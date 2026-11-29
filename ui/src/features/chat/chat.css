@@ -667,6 +667,7 @@
   font-weight: 700;
 }
 .tool-activity-check,
+.tool-activity-warning,
 .tool-activity-wait {
   display: grid;
   place-items: center;
@@ -677,6 +678,11 @@
   color: #66bf8c;
   font-size: 11px;
   line-height: 1;
+}
+.tool-activity-warning {
+  background: var(--danger-subtle);
+  color: var(--danger);
+  font-weight: 700;
 }
 .tool-activity-wait {
   background: var(--surface-sunken);
@@ -761,6 +767,33 @@
   padding: 5px 0;
   color: var(--muted);
   font-size: 11px;
+}
+.background-wait-details {
+  display: grid;
+  gap: 6px;
+  padding: 5px 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.background-wait-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  align-items: baseline;
+  margin: 0;
+}
+.background-wait-details dd {
+  margin: 0;
+  color: var(--text);
+}
+.background-wait-details p {
+  margin: 0;
+}
+.background-wait-details button {
+  justify-self: start;
+  padding: 4px 8px;
+  font-size: inherit;
 }
 @keyframes tool-pulse {
   50% {

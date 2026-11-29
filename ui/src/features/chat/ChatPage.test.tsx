@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Agent } from '../../app/types';
 import { Chat, ChatModelSelector } from './ChatPage';
@@ -1090,4 +1090,102 @@ it('keeps the same passive Runtime Actions card expanded as work resumes, withou
   );
   expect(screen.getByRole('region', { name: 'Background runtime actions' })).toBeTruthy();
   expect(container.querySelectorAll('.tool-activity')).toHaveLength(2);
+});
+
+it.each([false, true])('cancels only the expanded wait stage (claim race: %s)', async (claimed) => {
+  const stageId = 'exact-stage';
+  const wait = {
+    id: 'chain-root',
+    stageId,
+    waiting: true,
+    cancelTarget: { runId: stageId, agentId: 'receipt-owner' },
+    recovery: {
+      diagnostic: 'github_api_http_403',
+      lastCheckedAt: '2026-11-28T22:00:00Z',
+      lastVerifiedAt: '2026-11-28T21:50:00Z',
+      unresolvedSince: '2026-11-28T22:00:00Z',
+      nextRetryAt: '2026-11-28T22:08:00Z',
+      elapsedMinutes: 28,
+    },
+    activity: { runId: 'chain-root', liveLabel: 'Could not check GitHub workflow' },
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => (finish = resolve));
+  const post = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => pending);
+  vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'POST' ? post(_input, init) : Promise.resolve(json({ inputs: [] })),
+  );
+  try {
+    const { props, rerender, container } = renderChat({ backgroundActivities: [wait] });
+    const card = screen.getByText('Could not check GitHub workflow').closest('details')!;
+    const details = within(card);
+    expect(card.open).toBe(false);
+    expect(card.querySelector('.tool-activity-warning')?.textContent).toBe('!');
+    card.open = true;
+    expect(details.getByText('github_api_http_403')).toBeTruthy();
+    expect(
+      details.getByText('Last successful check').nextElementSibling?.querySelector('time')
+        ?.dateTime,
+    ).toBe(wait.recovery.lastVerifiedAt);
+    expect(
+      details.getByText('Next retry scheduled').nextElementSibling?.querySelector('time')?.dateTime,
+    ).toBe(wait.recovery.nextRetryAt);
+    const button = details.getByRole<HTMLButtonElement>('button', { name: 'Cancel wait' });
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    expect(container.querySelector('textarea')?.disabled).toBe(false);
+    fireEvent.click(button);
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      `/api/chat/${stageId}/cancel`,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ agentId: 'receipt-owner' }),
+      }),
+    );
+    finish(
+      claimed
+        ? json({ ok: false, error: 'workflow_follow_through_already_running' }, 409)
+        : json({ ok: true, runId: stageId }),
+    );
+    if (claimed) {
+      expect((await details.findByRole('status')).textContent).toMatch(/already resumed/);
+      expect(details.queryByRole('button', { name: 'Cancel wait' })).toBeNull();
+      rerender(
+        <Chat
+          {...props}
+          backgroundActivities={[
+            {
+              ...wait,
+              waiting: false,
+              recovery: undefined,
+              cancelTarget: undefined,
+              activity: { ...wait.activity, liveLabel: 'Following up on GitHub' },
+            },
+          ]}
+        />,
+      );
+      expect(
+        screen.getByText('Following up on GitHub', { selector: 'strong' }).closest('details'),
+      ).toBe(card);
+      expect(card.open).toBe(true);
+    } else {
+      await waitFor(() => expect(screen.queryByText('Could not check GitHub workflow')).toBeNull());
+      // A stale snapshot cannot resurrect the cancelled stage, but a new stage sharing the root can appear.
+      const successor = {
+        ...wait,
+        stageId: 'successor',
+        recovery: undefined,
+        cancelTarget: { runId: 'successor', agentId: 'receipt-owner' },
+        activity: { ...wait.activity, liveLabel: 'Waiting for GitHub' },
+      };
+      rerender(<Chat {...props} backgroundActivities={[wait]} />);
+      expect(screen.queryByText('Could not check GitHub workflow')).toBeNull();
+      rerender(<Chat {...props} backgroundActivities={[successor]} />);
+      expect(screen.getByText('Waiting for GitHub')).toBeTruthy();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

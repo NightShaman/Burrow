@@ -10,6 +10,7 @@ import type {
   ProgressEntry,
   ToolActivity,
   ToolActivityItem,
+  WorkflowWaitRecovery,
 } from '../../app/api';
 import { thoughtProgressFromEvents } from './chatThoughtProgress';
 
@@ -17,6 +18,9 @@ export type BackgroundRuntimeActivity = {
   id: string;
   originRunId?: string;
   waiting: boolean;
+  stageId?: string;
+  cancelTarget?: { runId: string; agentId: string };
+  recovery?: Omit<WorkflowWaitRecovery, 'elapsedMs'> & { elapsedMinutes: number };
   activity: ToolActivity;
 };
 
@@ -326,16 +330,35 @@ export function projectChatActivity(
     const waiting = row.status === 'waiting';
     const subject =
       row.kind === 'github' ? 'GitHub' : row.modId === 'burrow-auditor' ? 'Auditor' : 'mod result';
+    const recovery = waiting && row.kind === 'github' ? row.recovery : null;
+    const hasRecoveryIssue = Boolean(recovery?.diagnostic || recovery?.unresolvedSince);
     const tools = runtimeToolActivity({ runId: row.id, sessionId, progress: row.progress });
     return [
       {
         id: row.id,
         originRunId: row.originRunId,
         waiting,
+        stageId: row.stageId,
+        cancelTarget: waiting && row.cancelRunId ? { runId: row.cancelRunId, agentId } : undefined,
+        recovery: recovery
+          ? {
+              diagnostic: recovery.diagnostic,
+              lastCheckedAt: recovery.lastCheckedAt,
+              lastVerifiedAt: recovery.lastVerifiedAt,
+              nextRetryAt: recovery.nextRetryAt,
+              unresolvedSince: recovery.unresolvedSince,
+              // Keep one-second polls from changing otherwise identical transcript rows.
+              elapsedMinutes: Math.floor(recovery.elapsedMs / 60_000),
+            }
+          : undefined,
         activity: {
           ...tools,
           runId: row.id,
-          liveLabel: waiting ? `Waiting for ${subject}` : `Following up on ${subject}`,
+          liveLabel: hasRecoveryIssue
+            ? 'Could not check GitHub workflow'
+            : waiting
+              ? `Waiting for ${subject}`
+              : `Following up on ${subject}`,
         },
       },
     ];

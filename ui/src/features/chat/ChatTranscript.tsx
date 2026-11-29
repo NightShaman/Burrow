@@ -1,4 +1,5 @@
 import type { BackgroundRuntimeActivity } from './chatActivityProjection';
+import { BackgroundActivityCard } from './BackgroundActivityCard';
 import { contextReport } from './contextReport';
 import type { ChatInput } from './chatInputs';
 import { chatTerminalMetadata } from './chatTerminal';
@@ -373,13 +374,8 @@ export const ChatTranscript = memo(function ChatTranscript({
             )}
             {visibleBackgroundActivities.length > 0 && (
               <section aria-label="Background runtime actions">
-                {visibleBackgroundActivities.map(({ id, waiting, activity }) => (
-                  <ToolActivityCard
-                    key={id}
-                    activity={activity}
-                    waiting={waiting}
-                    live={!waiting}
-                  />
+                {visibleBackgroundActivities.map((row) => (
+                  <BackgroundActivityCard key={row.id} row={row} />
                 ))}
               </section>
             )}

@@ -823,10 +823,14 @@ export function ToolActivityCard({
   activity,
   live,
   waiting,
+  warning,
+  children,
 }: {
   activity: ToolActivity;
   live?: boolean;
   waiting?: boolean;
+  warning?: boolean;
+  children?: ReactNode;
 }) {
   // Render a friendly label only; activity items remain the raw stored receipt.
   const items = (activity.items ?? []).map((item) => ({
@@ -877,8 +881,17 @@ export function ToolActivityCard({
   return (
     <details className="tool-activity" onToggle={keepExpandedCardInView}>
       <summary>
-        <span className={waiting ? 'tool-activity-wait' : 'tool-activity-check'} aria-hidden="true">
-          {waiting ? null : '✓'}
+        <span
+          className={
+            warning
+              ? 'tool-activity-warning'
+              : waiting
+                ? 'tool-activity-wait'
+                : 'tool-activity-check'
+          }
+          aria-hidden="true"
+        >
+          {warning ? '!' : waiting ? null : '✓'}
         </span>
         <strong>{label}</strong>
         <span className="tool-activity-chevron" aria-hidden="true">
@@ -886,6 +899,7 @@ export function ToolActivityCard({
         </span>
       </summary>
       <div className="tool-activity-list">
+        {children}
         {items.length ? (
           items.map((item, index) => (
             <div className="tool-activity-item" key={item.id || `${item.label}-${index}`}>

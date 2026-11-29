@@ -431,12 +431,24 @@ export type ActiveChatRun = MinionAncestry & {
   a2a?: { parentAgentId?: string; parentRunId?: string; messageMode?: string } | null;
   a2aActivities?: ActiveA2AActivity[];
 };
+export type WorkflowWaitRecovery = {
+  diagnostic: string | null;
+  lastCheckedAt: string | null;
+  lastVerifiedAt: string | null;
+  nextRetryAt: string | null;
+  unresolvedSince: string | null;
+  elapsedMs: number;
+};
+
 /** Passive follow-through for the originating chat, never a foreground run. */
 export type ActiveBackgroundFollowThrough = {
   id: string;
   agentId: string;
   sessionId: string;
   originRunId?: string;
+  stageId?: string;
+  cancelRunId?: string | null;
+  recovery?: WorkflowWaitRecovery | null;
   kind: 'mod' | 'github';
   modId?: string;
   status: 'waiting' | 'running';

@@ -507,3 +507,66 @@ it.each([
     ]);
   }
 });
+
+it('distinguishes recovery trouble from ordinary waits and does not infer cancellability', () => {
+  const recovery = {
+    diagnostic: null,
+    lastCheckedAt: '2026-11-28T22:00:00Z',
+    lastVerifiedAt: '2026-11-28T22:00:00Z',
+    nextRetryAt: '2026-11-28T22:00:15Z',
+    unresolvedSince: null,
+    elapsedMs: 86_000,
+  };
+  const row = {
+    id: 'root',
+    stageId: 'stage',
+    agentId: 'a',
+    sessionId: 'parent',
+    kind: 'github',
+    status: 'waiting',
+    recovery,
+  } as const;
+  const backgroundFollowThrough = [
+    row,
+    {
+      ...row,
+      id: 'error',
+      cancelRunId: 'exact',
+      recovery: { ...recovery, diagnostic: 'github_api_http_429' },
+    },
+    {
+      ...row,
+      id: 'still-unresolved',
+      recovery: { ...recovery, unresolvedSince: recovery.lastCheckedAt },
+    },
+    {
+      ...row,
+      id: 'resumed',
+      status: 'running' as const,
+      cancelRunId: 'stale',
+      recovery: { ...recovery, diagnostic: 'old-error' },
+    },
+    { ...row, id: 'mod', kind: 'mod' as const, cancelRunId: 'mod-stage', recovery: null },
+  ];
+  const rows = projectChatActivity(
+    { ok: true, runs: [], backgroundFollowThrough },
+    selection,
+  ).backgroundActivities;
+  expect(rows.map(({ activity }) => activity.liveLabel)).toEqual([
+    'Waiting for GitHub',
+    'Could not check GitHub workflow',
+    'Could not check GitHub workflow',
+    'Following up on GitHub',
+    'Waiting for mod result',
+  ]);
+  expect(rows.map(({ cancelTarget }) => cancelTarget)).toEqual([
+    undefined,
+    { runId: 'exact', agentId: 'a' },
+    undefined,
+    undefined,
+    { runId: 'mod-stage', agentId: 'a' },
+  ]);
+  expect(rows[0].recovery?.elapsedMinutes).toBe(1);
+  expect(rows[3].recovery).toBeUndefined();
+  expect(rows[4].recovery).toBeUndefined();
+});
