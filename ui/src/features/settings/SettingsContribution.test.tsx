@@ -381,3 +381,89 @@ it('guarded Save updates the dirty inventory item instead of adding or updating 
   expect(handler.mock.calls.map(([id]) => id)).toEqual(['update-second', 'update-second']);
   expect(handler.mock.calls[1][1]).toMatchObject({ 'name-second': 'Second draft' });
 });
+
+it('saves grouped inventory forms independently across refresh and guards unsaved agent switches', async () => {
+  const makeContribution = (workspace = '/one', targetDefault = false, added = false) =>
+    validateSettingsContribution({
+      sections: [
+        {
+          id: 'hosts',
+          label: 'Hosts',
+          layout: 'form-inventory',
+          items: [
+            { id: 'one', label: 'One', fields: [{ id: 'one-root', label: 'Workspace' }] },
+            {
+              id: 'two',
+              label: 'Two',
+              formGroups: [
+                {
+                  id: 'first',
+                  label: 'Saved host',
+                  ...(targetDefault ? { meta: 'Default' } : {}),
+                  fields: [{ id: 'two-root', label: 'Workspace', value: workspace }],
+                  actions: [
+                    { id: 'save-two', label: 'Save workspace', tone: 'primary' },
+                    { id: 'default-two', label: 'Make default', fieldEffect: 'preserve' },
+                  ],
+                },
+                ...(added ? [{ id: 'new', label: 'New host' }] : []),
+                {
+                  id: 'add',
+                  label: 'Add host',
+                  fields: [{ id: 'new-root', label: 'New workspace' }],
+                  actions: [
+                    { id: 'add-two', label: 'Add host', tone: 'primary', fieldEffect: 'reset' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })!;
+  let contribution = makeContribution();
+  const overflow = document.createElement('div');
+  const draw = () => (
+    <UnsavedChangesProvider>
+      <DeclarativeSection
+        contribution={contribution}
+        section={contribution.sections[0]}
+        module={{ handleSettingsAction: handler }}
+        overflowTarget={overflow}
+      />
+    </UnsavedChangesProvider>
+  );
+  const handler = vi.fn(async (id, values) => {
+    if (id === 'default-two') contribution = makeContribution('/one', true);
+    if (id === 'save-two') contribution = makeContribution(values['two-root'], true);
+    if (id === 'add-two') contribution = makeContribution('/new-root', true, true);
+    view.rerender(draw());
+  });
+  const view = render(draw());
+  const select = (name: string) => fireEvent.click(within(overflow).getByRole('button', { name }));
+  select('Two');
+  fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: '/new-root' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Make default' }));
+  await screen.findByText('Default');
+  expect(screen.getByLabelText('Workspace')).toHaveProperty('value', '/new-root');
+  select('One');
+  const guard = screen.getByRole('alertdialog', { name: 'Unsaved changes' });
+  fireEvent.click(within(guard).getByRole('button', { name: 'Stay' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save workspace' }));
+  await waitFor(() =>
+    expect(handler).toHaveBeenCalledWith(
+      'save-two',
+      expect.objectContaining({ 'two-root': '/new-root' }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText('New workspace'), { target: { value: 'D:/Work' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add host' }));
+  await screen.findByText('New host');
+  expect(screen.getByLabelText('New workspace')).toHaveProperty('value', '');
+  expect(screen.getByLabelText('Workspace')).toHaveProperty('value', '/new-root');
+  expect(within(overflow).getByRole('button', { name: 'Two', pressed: true })).toBeTruthy();
+  expect(within(overflow).queryByRole('button', { name: 'Add host' })).toBeNull();
+  select('One');
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(within(overflow).getByRole('button', { name: 'One', pressed: true })).toBeTruthy();
+});

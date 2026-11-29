@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { recentFileReferentsFromToolResults, resolveFileReferent } from './file-referents.mjs';
 import { isAbsoluteRemotePath, normalizeRemotePathForMatching } from './remote-execution-path.mjs';
-import { mergeReadEvidence } from './read-evidence.mjs';
+import { mergeReadEvidence, observationExecution, observationKey } from './read-evidence.mjs';
 
 const MAX_TARGETS = 6;
 const MAX_REFERENTS = 8;
@@ -45,6 +45,7 @@ export function normalizeWorkingContext(context = null, pathContext = {}) {
   return {
     ...(continuityScope && continuityScope.length <= 160 ? { continuityScope } : {}),
     workspace: normalizeWorkspace(input.workspace, pathContext.remote),
+    ...(input.fileFacts?.length ? { fileFacts: mergeFileFacts(input.fileFacts) } : {}),
     targets: normalizePathList(input.targets || [], MAX_TARGETS, pathContext),
     referents: uniqueStrings(input.referents || [], MAX_REFERENTS),
     ...(Array.isArray(input.readEvidence) && input.readEvidence.length ? { readEvidence: mergeReadEvidence([], input.readEvidence) } : {}),
@@ -67,15 +68,36 @@ export async function verifiedEventsFromTurnInput({ workspaceResolution = null }
   }];
 }
 
+function mergeFileFacts(values = []) {
+  const seen = new Set();
+  return values.filter(item => {
+    if (!item?.path) return false;
+    const key = observationKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, MAX_TARGETS);
+}
+
 export function verifiedEventsFromToolResults(toolResults = [], { workspaceRoot = null, runId = null, traceDir = null, remote = false } = {}) {
   const targets = [];
+  const fileFacts = [];
   for (const result of toolResults || []) {
-    if (!remote && result?.ok && result.tool === 'files_read' && result.filePath) targets.push(result.filePath);
+    if (!result) continue;
+    const resultRemote = result.execution ? result.execution.kind === 'remote' : remote;
+    const context = { workspaceRoot: result.execution?.workspaceRoot || result.workspaceRoot || workspaceRoot, runId, traceDir, remote: resultRemote };
+    for (const referent of recentFileReferentsFromToolResults([result], context)) {
+      const filePath = resolveFileReferent(referent.path, context);
+      if (!filePath) continue;
+      if (result.execution) {
+        fileFacts.push({ path: filePath, role: referent.role, execution: observationExecution(result),
+          ...(result.executionTarget !== undefined ? { executionTarget: result.executionTarget } : {}) });
+      } else {
+        targets.push(filePath);
+      }
+    }
   }
-  for (const referent of recentFileReferentsFromToolResults(toolResults, { workspaceRoot, runId, traceDir, remote })) {
-    if (referent.path) targets.push(resolveFileReferent(referent.path, { workspaceRoot, remote }));
-  }
-  return targets.length ? [{ targets }] : [];
+  return targets.length || fileFacts.length ? [{ targets, fileFacts }] : [];
 }
 
 export function applyWorkingContextEvents(context = null, events = [], pathContext = {}) {
@@ -96,6 +118,7 @@ export function applyWorkingContextEvents(context = null, events = [], pathConte
       targets: workspaceChanged ? normalized.targets : [...normalized.targets, ...next.targets],
       referents: workspaceChanged ? normalized.referents : [...normalized.referents, ...next.referents],
       readEvidence: mergeReadEvidence(normalized.readEvidence, next.readEvidence),
+      fileFacts: mergeFileFacts([...(normalized.fileFacts || []), ...(next.fileFacts || [])]),
     }, pathContext);
   }
   return next;

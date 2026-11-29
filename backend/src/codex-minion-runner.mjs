@@ -252,7 +252,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
             pendingCheckpoint: null, checkpointFailure: null });
         } catch { fail('codex_checkpoint_repair_required'); }
       }
-      nativeSession = { version: 2, threadId: thread.id, target, executionHost, resolvedConnectionId: connectionId, modelConfig: { connectionId: logicalConnectionId, model: modelConfig.model,
+      nativeSession = { version: 2, threadId: thread.id, target, executionTargetId: parentExecutionContext?.selectedExecutionTargetId || parentExecutionContext?.defaultExecutionTargetId, executionHost, resolvedConnectionId: connectionId, modelConfig: { connectionId: logicalConnectionId, model: modelConfig.model,
         ...(modelConfig.extra ? { extra: modelConfig.extra } : {}) }, executionPolicy: policy, accountId: login.chatgptAccountId };
       // Persist resume identity before dispatch: never silently create a new thread
       // if the native turn later fails, is cancelled, or Burrow loses its process.

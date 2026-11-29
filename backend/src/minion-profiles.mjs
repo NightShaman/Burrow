@@ -1,8 +1,9 @@
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { minionOverrideEnabled } from './minion-depth.mjs';
 import { randomUUID } from 'node:crypto';
 import { normalizeCodexModelSelection, validateCodexModelSelection } from './codex-model-selection.mjs';
 import { normalizeClaudeModelSelection, validateClaudeModelSelection } from './claude-model-selection.mjs';
-import { localExecutionTarget, remoteExecutionTarget, resolveProcessExecutionTarget } from './process-execution-router.mjs';
+import { resolveProcessExecutionTarget } from './process-execution-router.mjs';
 
 export const MINION_PROFILE_HARNESSES = Object.freeze(['burrow', 'codex', 'claude']);
 const HARNESS = new Set(MINION_PROFILE_HARNESSES);
@@ -285,23 +286,19 @@ export function selectMinionProfile({ profiles = [], settings = {}, requestedPro
   return { profile: found, selectedProfileId, explicit: Boolean(explicit), blockers: [] };
 }
 
-/** Resolve existing Node Goblin catalog identities; `local` is reserved by
- * that catalog. Null alone means inheritance. No fallback on unavailable pins.
- */
+/** Legacy profile host IDs resolve only within the operator's assigned catalog. */
 export async function resolveMinionProfileExecutionTarget({ executionContext = null, profile = null } = {}) {
   const inherited = resolveProcessExecutionTarget(executionContext || {});
   const hostId = text(profile?.executionHostId);
   if (!hostId) return { target: inherited, inherited: true, blockers: [] };
-  if (hostId === 'local') return { target: localExecutionTarget(), inherited: inherited.kind === 'local', controller: null, blockers: [] };
-  if (inherited.kind === 'remote' && inherited.targetId === hostId) return { target: inherited, inherited: true, blockers: [] };
-  const providerId = inherited.kind === 'remote' ? inherited.providerId : 'node-goblin';
-  const controller = executionContext?.executionProviders?.get(providerId)
-    || (inherited.kind === 'remote' ? executionContext?.processExecutionController : null);
+  const matches = (executionContext?.executionTargets || []).filter(target =>
+    target.id === hostId || (hostId === 'local' ? target.kind === 'local' : target.kind === 'remote' && target.targetId === hostId));
   const unavailable = { target: null, inherited: false, blockers: [`minion_profile_execution_host_unavailable:${hostId}`] };
-  if (typeof controller?.describeHost !== 'function') return unavailable;
-  try { if (!await controller.describeHost(hostId)) return unavailable; }
-  catch { return unavailable; }
-  return { target: remoteExecutionTarget(providerId, hostId), controller, inherited: false, blockers: [] };
+  if (matches.length !== 1) return unavailable;
+  try {
+    const context = selectOperationExecutionContext(executionContext, matches[0].id);
+    return { context, target: context.processExecutionTarget, controller: context.processExecutionController, inherited: false, blockers: [] };
+  } catch { return unavailable; }
 }
 
 /** Operator-facing remediation for a profile blocker, surfaced to the model. */

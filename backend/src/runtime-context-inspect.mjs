@@ -1,8 +1,9 @@
+import { assignedOperationExecutionTargets } from './operation-execution-context.mjs';
 import { listSessionAttachments } from './attachment-store.mjs';
 import { runtimeHostContext } from './runtime-prompt-context.mjs';
 
-// No model-selected agent, session, host or path. Inspect the same admitted
-// execution environment and attachment namespace the turn already uses.
+// Inspect an admitted operation context; target selection only chooses among
+// operator-assigned hosts. Runtime-owned attachment identity stays unchanged.
 export async function inspectRuntimeContext({ section, executionContext, agentId, sessionId, conversationStore, agentRuntime, signal } = {}) {
   const tool = 'runtime_context_inspect';
   signal?.throwIfAborted();
@@ -13,6 +14,11 @@ export async function inspectRuntimeContext({ section, executionContext, agentId
     signal?.throwIfAborted();
     return { tool, ok: true, section, environment: { ...host,
       workspaceRoot: executionContext?.workspaceRoot || null,
+      executionTargets: assignedOperationExecutionTargets(executionContext),
+      defaultExecutionTargetId: executionContext?.defaultExecutionTargetId || null,
+      selectedExecutionTargetId: executionContext?.selectedExecutionTargetId || executionContext?.defaultExecutionTargetId || null,
+      executionEnvironment: executionContext?.executionEnvironment || null,
+      controllerAvailable: executionContext?.executionEnvironment?.kind !== 'remote' || Boolean(executionContext?.processExecutionController),
       uiTarget: uiTarget?.url ? { url: uiTarget.url, label: uiTarget.label || null } : null,
     } };
   }

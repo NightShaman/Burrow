@@ -30,6 +30,13 @@ export function compactSubagentEvidence(result = {}, { textLimit = 6_000, stdout
   for (const key of ['toolCallId', 'filePath', 'path', 'dirPath', 'id', 'status', 'exists', 'type', 'size', 'modifiedAt', 'resultFingerprint', 'beforeHash', 'afterHash', 'offsetBytes', 'returnedBytes', 'bytes', 'encoding', 'exitCode', 'signal', 'timedOut', 'cancelled', 'verificationCheck', 'verificationExecution', 'evidenceCount', 'evidenceTraceDir', 'evidenceDelivery']) {
     if (result[key] !== undefined) out[key] = result[key];
   }
+  // These server-owned identity fields must survive repeated child retention,
+  // delivery projection and handoff. Never copy arbitrary provider properties.
+  if (result.execution && typeof result.execution === 'object') {
+    out.execution = Object.fromEntries(['kind', 'providerId', 'targetId', 'executionTargetId', 'workspaceRoot',
+      'parentRunId', 'toolCallId', 'operationId'].filter(key => typeof result.execution[key] === 'string')
+      .map(key => [key, result.execution[key]]));
+  }
   const text = (key, limit) => {
     if (typeof result[key] !== 'string') return;
     out[key] = prefix(result[key], limit);

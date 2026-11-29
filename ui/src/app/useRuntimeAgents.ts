@@ -72,6 +72,8 @@ const asAgent = (entry: AgentOverviewEntry): Agent => ({
   files: [],
   subagents: [],
   executionEnvironment: entry.agent.executionEnvironment ?? null,
+  executionTargets: entry.agent.executionTargets,
+  defaultExecutionTargetId: entry.agent.defaultExecutionTargetId,
 });
 
 export function formatAgentActivity(status?: string) {

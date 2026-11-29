@@ -36,6 +36,67 @@ function executionEnvironment(value) {
   if (!targetId) throw new Error('agent_execution_environment_target_required');
   return { kind, providerId, targetId, workspaceRoot };
 }
+// Version 1 lives atomically in the existing execution_environment_json column.
+// An empty list represents the historical null assignment (local agent home).
+export function normalizeAgentExecutionConfig(input = {}, current = null) {
+  if (input.executionTargets !== undefined) {
+    const targets = input.executionTargets;
+    if (!Array.isArray(targets)) throw new Error('agent_execution_targets_invalid');
+    const ids = new Set(), hosts = new Set();
+    const executionTargets = targets.map(value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.id !== 'string' || !ID.test(value.id) || ['.', '..'].includes(value.id)) throw new Error('agent_execution_target_id_invalid');
+      if (ids.has(value.id)) throw new Error('agent_execution_target_id_duplicate');
+      ids.add(value.id);
+      if (!['local', 'remote'].includes(value.kind)) throw new Error('agent_execution_targets_invalid');
+      if (Object.keys(value).some(key => !['id', 'kind', 'providerId', 'targetId', 'workspaceRoot'].includes(key))) throw new Error('agent_execution_targets_invalid');
+      if (value.kind === 'remote' && (typeof value.providerId !== 'string' || typeof value.targetId !== 'string')) throw new Error('agent_execution_targets_invalid');
+      const target = executionEnvironment(value);
+      if (target.kind === 'local' && (value.providerId !== undefined || value.targetId !== undefined)) throw new Error('agent_execution_targets_invalid');
+      const host = target.kind === 'remote' ? JSON.stringify([target.providerId, target.targetId]) : 'local';
+      if (hosts.has(host)) throw new Error('agent_execution_target_host_duplicate');
+      hosts.add(host);
+      return { id: value.id, ...target };
+    });
+    const defaultExecutionTargetId = input.defaultExecutionTargetId !== undefined ? input.defaultExecutionTargetId : (targets.length ? current?.defaultExecutionTargetId ?? (targets.length === 1 ? targets[0].id : 'default') : 'default');
+    if (typeof defaultExecutionTargetId !== 'string' || (targets.length ? !ids.has(defaultExecutionTargetId) : defaultExecutionTargetId !== 'default')) throw new Error('agent_default_execution_target_invalid');
+    const selected = executionTargets.find(target => target.id === defaultExecutionTargetId);
+    const { id, ...environment } = selected || {};
+    const legacy = input.executionEnvironment === undefined ? null : executionEnvironment(input.executionEnvironment);
+    const derivedEnvironment = selected ? environment : (legacy?.kind === 'unresolved' ? legacy : null);
+    if (input.executionEnvironment !== undefined && JSON.stringify(derivedEnvironment) !== JSON.stringify(legacy)) throw new Error('agent_execution_configuration_conflict');
+    return { executionTargets, defaultExecutionTargetId, executionEnvironment: derivedEnvironment };
+  }
+  if (input.executionEnvironment !== undefined) {
+    const environment = executionEnvironment(input.executionEnvironment);
+    const targets = current?.executionTargets || [];
+    if ((!environment || environment.kind === 'unresolved') && targets.length > 1) throw new Error('agent_execution_environment_multi_target_patch_requires_targets');
+    const defaultId = current?.defaultExecutionTargetId || 'default';
+    if (input.defaultExecutionTargetId !== undefined && input.defaultExecutionTargetId !== defaultId) throw new Error('agent_execution_configuration_conflict');
+    const executionTargets = environment && environment.kind !== 'unresolved'
+      ? (targets.length ? targets.map(target => target.id === defaultId ? { id: defaultId, ...environment } : target) : [{ id: defaultId, ...environment }])
+      : [];
+    // Revalidate legacy writes as well, so replacing the default cannot alias a host.
+    if (executionTargets.length) return normalizeAgentExecutionConfig({ executionTargets, defaultExecutionTargetId: input.defaultExecutionTargetId !== undefined ? input.defaultExecutionTargetId : defaultId });
+    if (input.defaultExecutionTargetId !== undefined && input.defaultExecutionTargetId !== 'default') throw new Error('agent_default_execution_target_invalid');
+    return { executionTargets: [], defaultExecutionTargetId: 'default', executionEnvironment: environment };
+  }
+  if (input.defaultExecutionTargetId !== undefined) return normalizeAgentExecutionConfig({ executionTargets: current?.executionTargets || [], defaultExecutionTargetId: input.defaultExecutionTargetId });
+  return current || { executionTargets: [], defaultExecutionTargetId: 'default', executionEnvironment: null };
+}
+
+export function readAgentExecutionConfig(value) {
+  if (value?.version === 1) return normalizeAgentExecutionConfig(value);
+  if (value?.version !== undefined) throw new Error('agent_execution_config_version_unsupported');
+  return normalizeAgentExecutionConfig({ executionEnvironment: value ?? null });
+}
+
+export function serializeAgentExecutionConfig(input = {}, current = null) {
+  const config = normalizeAgentExecutionConfig(input, current);
+  // Unresolved historical assignments must survive backups without provider inference.
+  if (config.executionEnvironment?.kind === 'unresolved') return config.executionEnvironment;
+  return { version: 1, executionTargets: config.executionTargets, defaultExecutionTargetId: config.defaultExecutionTargetId };
+}
+
 function bootstrapSampleIdentitiesEnabled(value = process.env.BURROW_BOOTSTRAP_SAMPLE_IDENTITIES) { return ['1', 'true', 'yes', 'on'].includes(String(value ?? '0').trim().toLowerCase()); }
 
 // Mod-owned identities are a separate, deliberately closed capability contract.
@@ -74,7 +135,14 @@ function assertAgent(input = {}, { requireName = true, allowReserved = false } =
   if (requireName && (!name || name.length > 64)) throw new Error('agent_name_invalid');
   if (name !== undefined && name.length > 64) throw new Error('agent_name_invalid');
   if (availableCapabilities !== undefined && (!availableCapabilities.length || availableCapabilities.some((item) => item.length > 64))) throw new Error('agent_available_capabilities_invalid');
-  return { id, name, enabled, availableCapabilities, contextConfig, executionEnvironment: assignedExecutionEnvironment };
+  if (input.executionTargets !== undefined || input.defaultExecutionTargetId !== undefined) {
+    // Default-only PATCH needs the locked current list and is validated by the store.
+    if (input.executionTargets !== undefined && requireName) normalizeAgentExecutionConfig(input);
+    else if (input.defaultExecutionTargetId !== undefined && (typeof input.defaultExecutionTargetId !== 'string' || !ID.test(input.defaultExecutionTargetId))) throw new Error('agent_default_execution_target_invalid');
+  }
+  return { id, name, enabled, availableCapabilities, contextConfig, executionEnvironment: assignedExecutionEnvironment,
+    ...(input.executionTargets !== undefined ? { executionTargets: input.executionTargets } : {}),
+    ...(input.defaultExecutionTargetId !== undefined ? { defaultExecutionTargetId: input.defaultExecutionTargetId } : {}) };
 }
 
 function row(row) {
@@ -84,7 +152,7 @@ function row(row) {
     enabled: Boolean(row.enabled),
     availableCapabilities: parseJson(row.available_capabilities, DEFAULT_CAPABILITIES),
     contextConfig: normalizeAgentContextConfig(parseJson(row.context_config_json, {})),
-    executionEnvironment: row.execution_environment_json ? executionEnvironment(parseJson(row.execution_environment_json, null)) : null,
+    ...readAgentExecutionConfig(parseJson(row.execution_environment_json, null)),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -107,11 +175,12 @@ export async function ensureAgentRoots({ runtimeState, agent } = {}) {
   return agentRuntimeContext({ runtimeState, agent });
 }
 
-export function agentRuntimeContext({ runtimeState, agent } = {}) {
+export function agentRuntimeContext({ runtimeState, agent, executionProviders = null } = {}) {
   if (!runtimeState?.workspaceRoot || !agent?.id) throw new Error('agent_runtime_context_required');
   const workspaceRoot = path.resolve(runtimeState.workspaceRoot, agent.id);
   const dataRoot = workspaceRoot;
-  const globalRoot = path.resolve(runtimeState.workspaceRoot, 'global');
+  const config = normalizeAgentExecutionConfig(agent);
+  const environment = config.executionEnvironment || { kind: 'local', workspaceRoot };
   return {
     agentId: agent.id,
     agent,
@@ -120,7 +189,11 @@ export function agentRuntimeContext({ runtimeState, agent } = {}) {
     agentDataRoot: dataRoot,
     skillsRoot: agentSkillsRoot(workspaceRoot, agent.id),
     // Controller-owned persisted assignment. Null preserves local execution.
-    executionEnvironment: agent.executionEnvironment || null,
+    ...config,
+    executionTargets: config.executionTargets.length ? config.executionTargets : (environment.kind === 'local' ? [{ id: 'default', ...environment }] : []),
+    executionEnvironment: environment,
+    executionProviders,
+    processExecutionController: environment.kind === 'remote' ? executionProviders?.get?.(environment.providerId) || null : null,
     // No agent-specific filesystem boundary. Workspaces are context, not cages.
     filesystemBoundaries: [],
   };

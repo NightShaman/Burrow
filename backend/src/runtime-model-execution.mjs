@@ -60,8 +60,8 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
   };
   const finalWorkingContext = applyWorkingContextEvents(initialWorkingContext, [
     ...verifiedEventsFromToolResults(toolResults, { ...pathContext, runId: logger.runId, traceDir: logger.traceDir }),
-    // Retained excerpts are version-checked on the controller filesystem.
-    { readEvidence: pathContext.remote ? [] : retainedReadEvidenceFromToolResults(toolResults) },
+    // Each observation carries its own target; historical remote excerpts require provider verification.
+    { readEvidence: retainedReadEvidenceFromToolResults(toolResults) },
   ], pathContext);
   return { superseded: false, modelTurn, finalWorkingContext };
 }

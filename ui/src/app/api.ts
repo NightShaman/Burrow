@@ -1,3 +1,4 @@
+import type { AgentExecutionConfiguration } from './types';
 import { getBasicAuthHeader, hasBasicCredentials } from './auth';
 import { clientBudgets } from './clientBudgets';
 
@@ -57,20 +58,13 @@ export type RuntimeMetrics = {
   };
 };
 
-export type RuntimeAgent = {
+export type RuntimeAgent = AgentExecutionConfiguration & {
   modAgent?: import('./types').ModAgentMetadata | null;
   id: string;
   name: string;
   enabled: boolean;
   avatar?: string | null;
   contextConfig?: { a2aInDefault?: boolean };
-  executionEnvironment?: {
-    kind: 'local' | 'remote' | 'unresolved';
-    providerId?: string;
-    targetId?: string;
-    legacyKind?: string;
-    workspaceRoot: string;
-  } | null;
 };
 
 export type MinionHarness = 'burrow' | 'codex' | 'claude' | 'gemini';

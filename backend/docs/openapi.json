@@ -12138,6 +12138,18 @@
           },
           "executionEnvironment": {
             "$ref": "#/components/schemas/AgentExecutionEnvironment"
+          },
+          "executionTargets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentExecutionTarget"
+            },
+            "description": "Authoritative replacement of assignments. IDs must be distinct. Empty list restores the implicit local agent workspace default. Legacy executionEnvironment PATCH updates only the current default and preserves extra assignments; null with multiple targets is rejected."
+          },
+          "defaultExecutionTargetId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ID of an assigned target; default for an empty list is \"default\". Required for multiple targets unless the existing default remains assigned."
           }
         },
         "additionalProperties": false
@@ -12166,12 +12178,24 @@
           },
           "executionEnvironment": {
             "$ref": "#/components/schemas/AgentExecutionEnvironment"
+          },
+          "executionTargets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentExecutionTarget"
+            },
+            "description": "Authoritative replacement of assignments. IDs must be distinct. Empty list restores the implicit local agent workspace default. Legacy executionEnvironment PATCH updates only the current default and preserves extra assignments; null with multiple targets is rejected."
+          },
+          "defaultExecutionTargetId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ID of an assigned target; default for an empty list is \"default\". Required for multiple targets unless the existing default remains assigned."
           }
         },
         "additionalProperties": false
       },
       "AgentExecutionEnvironment": {
-        "description": "Default execution host and working directory. Use null to clear an assignment.",
+        "description": "Compatibility view derived from the default assignment. Historical single assignments promote to ID \"default\". Null retains the implicit local agent workspace. Legacy PATCH updates the default only; null with multiple assignments requires an explicit executionTargets replacement.",
         "oneOf": [
           {
             "type": "null"
@@ -24900,6 +24924,73 @@
             "maxItems": 7
           }
         }
+      },
+      "AgentExecutionTarget": {
+        "description": "Stable assigned execution target. Remote paths use target OS semantics. A provider/target pair may occur only once; local may occur only once.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AgentLocalExecutionTarget"
+          },
+          {
+            "$ref": "#/components/schemas/AgentRemoteExecutionTarget"
+          }
+        ]
+      },
+      "AgentLocalExecutionTarget": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "workspaceRoot"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,96}$"
+          },
+          "kind": {
+            "const": "local"
+          },
+          "workspaceRoot": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Absolute path on this target; remote Windows drive and UNC paths are preserved."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AgentRemoteExecutionTarget": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "workspaceRoot",
+          "providerId",
+          "targetId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,96}$"
+          },
+          "kind": {
+            "const": "remote"
+          },
+          "workspaceRoot": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Absolute path on this target; remote Windows drive and UNC paths are preserved."
+          },
+          "providerId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {

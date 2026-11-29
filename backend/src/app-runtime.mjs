@@ -1,3 +1,4 @@
+import { restoreSubagentExecutionDestination } from './subagent-session.mjs';
 import { createWorkflowFollowThroughProgress } from './workflow-follow-through-progress.mjs';
 import { runCodexSessionFollowup } from './codex-session-followup.mjs';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
@@ -303,6 +304,22 @@ async function runAskChatUnserialized({
   if (!contextBoundary) {
     const isolation = (await stores.conversations.getMetadata({ agentId: runtimeState.agentId, sessionId: resolvedSessionId, signal: normalizedArgs.abort_signal }))?.contextIsolation;
     if (isolation?.historySessionId) stores = { ...stores, conversations: withContextHistory(stores.conversations, { agentId: runtimeState.agentId, sessionId: resolvedSessionId, historySessionId: isolation.historySessionId }) };
+  }
+  // Restore before session/path/prompt preparation and before claiming a run.
+  // Missing or changed destinations never fall through to the current default.
+  const childMetadata = await stores.conversations.getMetadata({ agentId: runtimeState.agentId, sessionId: resolvedSessionId, signal: normalizedArgs.abort_signal });
+  if (childMetadata?.sessionKind === 'subagent' && childMetadata.harness === 'burrow') {
+    try {
+      agentRuntime = restoreSubagentExecutionDestination(agentRuntime, childMetadata.executionDestination);
+      if (childMetadata.subagentStatus === 'running') throw new Error('burrow_session_reconciliation_required');
+      workspaceRoot = childMetadata.executionDestination.target.root;
+      normalizedArgs.workspace_root = workspaceRoot;
+      normalizedArgs.target = childMetadata.executionDestination.target;
+    } catch (error) {
+      const failure = { ok: false, mode: 'ask', command, decision: 'failed', runId: resolvedRunId, sessionId: resolvedSessionId,
+        answerText: `Burrow minion follow-up cannot run: ${error.message}`, blockers: [error.message] };
+      return json ? failure : compactAskChatResult(failure);
+    }
   }
   const steeringIdentity = { agentId: runtimeState.agentId, sessionId: resolvedSessionId, runId: resolvedRunId };
   if (stores.steering) {

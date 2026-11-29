@@ -162,6 +162,8 @@ async function runSubagentToolCalls({ toolCalls = [], target, dataRoot, childSes
     conversationStore: parentExecutionContext?.conversationStore || parentExecutionContext?.stores?.conversations,
     stores: parentExecutionContext?.stores,
     executionProviders: parentExecutionContext?.executionProviders,
+    executionTargets: parentExecutionContext?.executionTargets,
+    defaultExecutionTargetId: parentExecutionContext?.defaultExecutionTargetId,
     minionDepth: parentExecutionContext?.minionDepth,
     agentId: parentExecutionContext?.agentId,
     executionBoundaries: parentExecutionContext?.executionBoundaries || null,
@@ -232,28 +234,39 @@ function applyFinalProviderDelivery({ toolCalls = [], toolResults = [], messages
   }
 }
 
+// A native path is only meaningful on the filesystem that produced it. Keep
+// physical origin, assignment and workspace through synthetic tool generation.
+function readContinuationIdentity(result) {
+  const execution = result.execution;
+  return JSON.stringify([execution?.kind || 'local', execution?.providerId || null,
+    execution?.targetId || null, execution?.executionTargetId || null,
+    execution?.workspaceRoot || result.workspaceRoot || null, result.filePath]);
+}
+
 function continuationToolCallsForTruncatedEvidence(toolResults = [], continuationCounts = new Map()) {
   const calls = [];
   const deliveredRanges = toolResults.filter(result => result?.ok && result.tool === 'files_read' && result.filePath)
-    .map(result => ({ filePath: result.filePath, start: Number(result.offsetBytes || 0),
+    .map(result => ({ identity: readContinuationIdentity(result), start: Number(result.offsetBytes || 0),
       end: Number(result.offsetBytes || 0) + Number(result.providerDelivery?.returnedBytes ?? result.delivery?.returnedBytes ?? result.returnedBytes ?? 0) }));
   for (const result of toolResults) {
     if (!result?.ok || !(result.providerDelivery?.truncated ?? result.delivery?.truncated ?? result.truncated) || !result.filePath) continue;
     let offsetBytes = Math.max(0, Number(result.providerDelivery?.nextOffsetBytes ?? result.delivery?.nextOffsetBytes ?? (Number(result.offsetBytes || 0) + Number(result.returnedBytes || 0))));
     if (!Number.isFinite(offsetBytes) || offsetBytes >= Number(result.bytes || 0)) continue;
     // Only contiguous delivered bytes close a gap; a disjoint later read does not.
+    const identity = readContinuationIdentity(result);
     let previous;
     do {
       previous = offsetBytes;
       for (const range of deliveredRanges) {
-        if (range.filePath === result.filePath && range.start <= offsetBytes && range.end > offsetBytes) offsetBytes = range.end;
+        if (range.identity === identity && range.start <= offsetBytes && range.end > offsetBytes) offsetBytes = range.end;
       }
     } while (previous !== offsetBytes);
     if (offsetBytes >= Number(result.bytes || 0)) continue;
-    const key = `${result.filePath}:${offsetBytes}`;
+    const key = JSON.stringify([identity, offsetBytes]);
     if (continuationCounts.has(key)) continue;
     continuationCounts.set(key, true);
-    calls.push({ name: 'files_read', arguments: { filePath: result.filePath, offsetBytes, maxBytes: 32_000 }, forcedContinuation: true });
+    calls.push({ name: 'files_read', arguments: { filePath: result.filePath, offsetBytes, maxBytes: 32_000,
+      ...(result.execution?.executionTargetId ? { executionTarget: result.execution.executionTargetId } : {}) }, forcedContinuation: true });
     if (calls.length >= 2) break;
   }
   return calls;
@@ -290,7 +303,7 @@ function boundedEvidenceLedger(toolResults = []) {
   const lines = [];
   let used = 0;
   for (const [index, result] of toolResults.entries()) {
-    const line = evidenceLabel(result, index + 1);
+    const line = evidenceLabel(result, index + 1) + (result.execution ? ` [execution: ${readContinuationIdentity(result)}]` : '');
     if (used + line.length + 1 > CHILD_EVIDENCE_LEDGER_CHAR_BUDGET) {
       lines.push(`[${toolResults.length - index} later evidence references omitted by ledger budget]`);
       break;
@@ -464,6 +477,8 @@ export async function runSpawnSubagentChild(options = {}) {
     conversationStore: parentExecutionContext?.conversationStore,
     stores: parentExecutionContext?.stores,
     executionProviders: parentExecutionContext?.executionProviders,
+    executionTargets: parentExecutionContext?.executionTargets,
+    defaultExecutionTargetId: parentExecutionContext?.defaultExecutionTargetId,
     telemetry,
     abortSignal: signal,
     parentRunId: id,

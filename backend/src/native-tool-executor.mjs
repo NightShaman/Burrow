@@ -1,3 +1,4 @@
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { resolveRemotePath } from './remote-execution-path.mjs';
 import { redactText } from './redaction.mjs';
 import { runExec } from './harness/exec.mjs';
@@ -16,9 +17,10 @@ function withExecutionProvenance(result, target, executionContext, toolCallId) {
   const parentRunId = executionContext?.parentRunId || null;
   return {
     ...result,
+    ...(executionContext?.executionTargets ? { workspaceRoot: executionContext?.target?.root || executionContext?.workspaceRoot || null } : {}),
     execution: target?.kind === 'remote'
-      ? { kind: 'remote', providerId: target.providerId, targetId: target.targetId, parentRunId, toolCallId: toolCallId || null, operationId: result.operationId || null }
-      : { kind: 'local', parentRunId, toolCallId: toolCallId || null },
+      ? { kind: 'remote', providerId: target.providerId, targetId: target.targetId, ...(executionContext?.executionTargets ? { workspaceRoot: executionContext?.target?.root || executionContext?.workspaceRoot || target?.workspaceRoot || null, executionTargetId: executionContext?.selectedExecutionTargetId || executionContext?.defaultExecutionTargetId || null } : {}), parentRunId, toolCallId: toolCallId || null, operationId: result.operationId || null }
+      : { kind: 'local', ...(executionContext?.executionTargets ? { workspaceRoot: executionContext?.target?.root || executionContext?.workspaceRoot || target?.workspaceRoot || null, executionTargetId: executionContext?.selectedExecutionTargetId || executionContext?.defaultExecutionTargetId || null } : {}), parentRunId, toolCallId: toolCallId || null },
   };
 }
 
@@ -63,6 +65,12 @@ export function createNativeToolExecutor({ executionContext = null, executionRoo
   };
 
   return async function executeNativeTool(action, { observedToolResults = [] } = {}) {
+    if (action.executionTarget !== undefined) {
+      const selected = selectOperationExecutionContext(executionContext, action.executionTarget);
+      const root = selected?.target?.root || selected?.workspaceRoot || executionRoot;
+      return createNativeToolExecutor({ executionContext: selected, executionRoot: root, rootDir, traceLogger, artifactPrefix, abortSignal, agentId, sessionId, resolvedConversationId })(
+        { ...action, executionTarget: undefined }, { observedToolResults });
+    }
     if (action.tool === 'shell_exec') {
       const target = resolveProcessExecutionTarget(executionContext || {});
       const cwd = action.cwd && target.kind === 'local' ? path.resolve(action.cwd) : action.cwd || executionRoot;
@@ -70,6 +78,8 @@ export function createNativeToolExecutor({ executionContext = null, executionRoo
         command: redactText(action.command).slice(0, 2000),
         cwd: redactText(cwd).slice(0, 1000),
         reason: typeof action.reason === 'string' ? action.reason.slice(0, 500) : null,
+        workspaceRoot: executionRoot,
+        executionTargetId: executionContext?.selectedExecutionTargetId || executionContext?.defaultExecutionTargetId || null,
         providerId: target.kind === 'remote' ? target.providerId : null,
       };
       const started = await traceLogger?.toolStart?.({
@@ -137,7 +147,7 @@ export function createNativeToolExecutor({ executionContext = null, executionRoo
           abortSignal,
         });
       } catch (error) {
-        const code = typeof error?.code === 'string' ? error.code : 'process_dispatch_failed';
+        const code = typeof error?.code === 'string' ? error.code : /^remote_process_controller_unavailable$/.test(error?.message) ? error.message : 'process_dispatch_failed';
         result = { tool: 'shell_exec', ok: false, command: action.command, cwd: process.cwd, error: code, failureClass: 'tool_dispatch_failed' };
       }
       if (protectedInput.bindings.length) result.protectedBindings = protectedInput.bindings;

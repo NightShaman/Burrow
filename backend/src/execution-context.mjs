@@ -77,6 +77,8 @@ export function createExecutionContext({
   mcpConnections = null,
   protectedValues = null,
   executionEnvironment = null,
+  executionTargets = null,
+  defaultExecutionTargetId = 'default',
   processExecutionTarget = null,
   processExecutionController = null,
   executionProviders = null,
@@ -89,6 +91,12 @@ export function createExecutionContext({
   const resolvedAgentWorkspaceRoot = optionalAbsolute(agentWorkspaceRoot, 'agent_workspace_root');
   const resolvedAgentDataRoot = optionalAbsolute(agentDataRoot, 'agent_data_root');
   const resolvedSkillsRoot = optionalAbsolute(skillsRoot, 'skills_root');
+  const configuredTarget = processExecutionTarget || executionEnvironment;
+  // Legacy callers may supply only the process target. Preserve its native
+  // path semantics when promoting it to the default assignment.
+  const assignedTargets = Array.isArray(executionTargets) && executionTargets.length ? executionTargets
+    : configuredTarget?.kind === 'unresolved' ? []
+      : [{ id: 'default', ...(configuredTarget || { kind: 'local' }), workspaceRoot: configuredTarget?.workspaceRoot || workspaceRoot }];
   const modAgent = agentRuntime?.agent?.modAgent;
   let selectedTools;
   if (modAgent) {
@@ -127,6 +135,8 @@ export function createExecutionContext({
     mcpTools: mcpTools instanceof Map ? mcpTools : new Map(),
     mcpConnections: mcpConnections instanceof Map ? mcpConnections : new Map(),
     protectedValues: protectedValues instanceof Map ? protectedValues : new Map(),
+    executionTargets: assignedTargets.map(target => ({ ...target })),
+    defaultExecutionTargetId,
     executionEnvironment: executionEnvironment && typeof executionEnvironment === 'object' ? { ...executionEnvironment } : null,
     processExecutionTarget: processExecutionTarget && typeof processExecutionTarget === 'object' ? { ...processExecutionTarget } : null,
     processExecutionController: processExecutionController && typeof processExecutionController.executeProcess === 'function' ? processExecutionController : null,

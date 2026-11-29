@@ -1,4 +1,5 @@
 import { conversationAuthority } from './conversation-authority.mjs';
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 
 function compact(value, fallback = '') {
   return String(value ?? fallback).trim();
@@ -8,7 +9,7 @@ export function subagentChildSessionId(id) {
   return `subagent-${compact(id, 'worker')}`.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 140);
 }
 
-export async function startSubagentChildSession({ dataRoot, id, workerProfile, harness = 'burrow', purpose, owner = {}, minionDepth = null, trace = {}, model = null, minionProfile = null, conversationStore = null } = {}) {
+export async function startSubagentChildSession({ dataRoot, id, workerProfile, harness = 'burrow', purpose, owner = {}, minionDepth = null, trace = {}, model = null, minionProfile = null, executionDestination = null, conversationStore = null } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
   if (!dataRoot || !id) return null;
   const sessionId = subagentChildSessionId(id);
@@ -20,6 +21,7 @@ export async function startSubagentChildSession({ dataRoot, id, workerProfile, h
   const parentRunId = compact(owner.parentRunId || owner.turnId || trace.runId);
   await conversationStore.updateMetadata({ agentId, sessionId, update: old => ({ ...old,
       sessionKind: 'subagent',
+      subagentStatus: 'running',
       harness,
       ...(minionDepth ? { minionDepth } : {}),
       workerProfile: compact(workerProfile),
@@ -29,6 +31,7 @@ export async function startSubagentChildSession({ dataRoot, id, workerProfile, h
       parentRunId: parentRunId || null,
       parentChild: true,
       model: model || null,
+      ...(executionDestination ? { executionDestination } : {}),
       ...(minionProfile ? { minionProfile } : {}),
     }) });
   await authority.appendTurnIfAbsent({
@@ -99,4 +102,36 @@ export async function finishSubagentChildSession({ dataRoot, sessionId, id, work
     model: model || existing.model || null,
   }) });
   return sessionId;
+}
+
+/** Server-owned admission snapshot, never accepted from model/HTTP arguments. */
+export function subagentExecutionDestination(context, target) {
+  const host = context?.processExecutionTarget || context?.executionEnvironment || { kind: 'local' };
+  return {
+    version: 1,
+    executionTargetId: context?.selectedExecutionTargetId || context?.defaultExecutionTargetId || 'default',
+    executionHost: { kind: host.kind, ...(host.kind === 'remote' ? { providerId: host.providerId, targetId: host.targetId } : {}) },
+    target: { kind: 'filesystem', root: target.root },
+  };
+}
+
+/** Restore a child's default, not the agent's configured default. Fail closed. */
+export function restoreSubagentExecutionDestination(context, saved, harness = 'burrow') {
+  if (saved?.version !== 1 || !saved.executionTargetId || !saved.executionHost || !saved.target?.root) {
+    throw new Error(`${harness}_session_host_unavailable`);
+  }
+  const selected = selectOperationExecutionContext(context, saved.executionTargetId);
+  const actual = selected.processExecutionTarget;
+  const host = saved.executionHost;
+  if (actual.kind !== host.kind || actual.providerId !== host.providerId || actual.targetId !== host.targetId) {
+    throw new Error(`${harness}_session_host_changed`);
+  }
+  const environment = Object.freeze({ ...host, workspaceRoot: saved.target.root });
+  const descriptors = Object.getOwnPropertyDescriptors(selected);
+  for (const [key, value] of Object.entries({
+    executionEnvironment: environment, processExecutionTarget: environment,
+    defaultExecutionTargetId: saved.executionTargetId, workspaceRoot: saved.target.root,
+    target: Object.freeze({ ...saved.target, boundaries: Object.freeze([]) }),
+  })) descriptors[key] = { value, enumerable: true, writable: false, configurable: false };
+  return Object.freeze(Object.defineProperties({}, descriptors));
 }

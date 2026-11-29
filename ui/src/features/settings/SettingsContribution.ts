@@ -16,6 +16,7 @@ export type SettingsAction = {
   label: string;
   tone?: 'default' | 'primary' | 'danger';
   confirm?: string;
+  fieldEffect?: 'preserve' | 'reset';
 };
 
 export type SettingsValues = Record<string, string | boolean>;
@@ -26,6 +27,16 @@ export type SettingsContributionRuntime = {
   onAction: (actionId: string, values: SettingsValues) => void | Promise<void>;
 };
 
+// Independently saveable groups within the selected inventory item.
+export type SettingsFormGroup = {
+  id: string;
+  label: string;
+  meta?: string;
+  description?: string;
+  fields?: SettingsField[];
+  actions?: SettingsAction[];
+};
+
 export type SettingsItem = {
   id: string;
   label: string;
@@ -34,6 +45,7 @@ export type SettingsItem = {
   detail?: string;
   metadata?: Array<{ label: string; value: string }>;
   editLabel?: string;
+  formGroups?: SettingsFormGroup[];
   fields?: SettingsField[];
   actions?: SettingsAction[];
 };
@@ -136,9 +148,40 @@ function validateActions(value: unknown): SettingsAction[] | undefined {
                 ? candidate.tone
                 : 'default',
             ...(typeof candidate.confirm === 'string' ? { confirm: candidate.confirm } : {}),
+            ...(candidate.fieldEffect === 'preserve' || candidate.fieldEffect === 'reset'
+              ? { fieldEffect: candidate.fieldEffect }
+              : {}),
           },
         ]
       : [];
+  });
+}
+
+function validateFormGroups(value: unknown): SettingsFormGroup[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids = new Set<string>();
+  return value.flatMap((entry): SettingsFormGroup[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const group = entry as Partial<SettingsFormGroup>;
+    if (
+      typeof group.id !== 'string' ||
+      !isValidOpaqueId(group.id) ||
+      ids.has(group.id) ||
+      typeof group.label !== 'string' ||
+      !group.label.trim()
+    )
+      return [];
+    ids.add(group.id);
+    return [
+      {
+        id: group.id,
+        label: group.label.trim(),
+        meta: typeof group.meta === 'string' ? group.meta : undefined,
+        description: typeof group.description === 'string' ? group.description : undefined,
+        fields: validateFields(group.fields),
+        actions: validateActions(group.actions),
+      },
+    ];
   });
 }
 
@@ -187,6 +230,7 @@ export function validateSettingsContribution(value: unknown): SettingsContributi
           }
           const itemFields = validateFields(item.fields);
           const itemActions = validateActions(item.actions);
+          const formGroups = validateFormGroups(item.formGroups);
           return [
             {
               id: item.id,
@@ -208,6 +252,7 @@ export function validateSettingsContribution(value: unknown): SettingsContributi
                   }
                 : {}),
               ...(itemFields ? { fields: itemFields } : {}),
+              ...(formGroups?.length ? { formGroups } : {}),
               ...(itemActions ? { actions: itemActions } : {}),
             },
           ];

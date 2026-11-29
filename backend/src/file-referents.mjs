@@ -49,12 +49,15 @@ function relativePathIfInsideWorkspace(filePath, workspaceRoot = null) {
 function compactFileReferent(value = {}, context = {}) {
   const filePath = value.path || value.filePath;
   if (typeof filePath !== 'string' || !filePath.trim()) return null;
-  const normalizedPath = context.remote
-    ? resolveFileReferent(filePath, context)
-    : relativePathIfInsideWorkspace(filePath, context.workspaceRoot);
+  const execution = value.execution;
+  const observedContext = execution ? { remote: execution.kind === 'remote', workspaceRoot: execution.workspaceRoot || context.workspaceRoot } : context;
+  const normalizedPath = execution || observedContext.remote
+    ? resolveFileReferent(filePath, observedContext)
+    : relativePathIfInsideWorkspace(filePath, observedContext.workspaceRoot);
   if (!normalizedPath) return null;
   return {
     path: normalizedPath,
+    ...(execution ? { execution: { ...execution } } : {}),
     role: normalizeRole(value.role),
     source: normalizeSource(value.source),
     ...(value.turnId ? { turnId: String(value.turnId) } : context.turnId ? { turnId: String(context.turnId) } : {}),
@@ -70,7 +73,7 @@ export function normalizeRecentFileReferents(values = [], context = {}) {
   for (const value of values || []) {
     const referent = compactFileReferent(value, context);
     if (!referent) continue;
-    const key = `${referent.path}\0${referent.role}\0${referent.source}`;
+    const key = `${referentIdentity(referent)}\0${referent.role}\0${referent.source}`;
     if (seen.has(key)) continue;
     seen.add(key);
     referents.push(referent);
@@ -91,8 +94,9 @@ export function recentFileReferentsFromToolResults(toolResults = [], context = {
   const candidates = [];
   for (const toolResult of toolResults || []) {
     if (!toolResult?.ok) continue;
+    const provenance = toolResult.execution ? { execution: { ...toolResult.execution, ...(toolResult.workspaceRoot && !toolResult.execution.workspaceRoot ? { workspaceRoot: toolResult.workspaceRoot } : {}) } } : {};
     if (toolResult.tool === 'files_read') {
-      if (toolResult.filePath) candidates.push({ path: toolResult.filePath, role: 'read', source: 'tool-result' });
+      if (toolResult.filePath) candidates.push({ path: toolResult.filePath, role: 'read', source: 'tool-result', ...provenance });
       continue;
     }
     if (!['files_write', 'files_edit', 'files_patch'].includes(toolResult.tool)) continue;
@@ -102,12 +106,12 @@ export function recentFileReferentsFromToolResults(toolResults = [], context = {
       : Array.isArray(toolResult.changedFiles) && toolResult.changedFiles.length ? toolResult.changedFiles : [];
     if (touchedFiles.length) {
       for (const touchedPath of touchedFiles) {
-        candidates.push({ path: touchedPath, role, source: 'tool-result' });
+        candidates.push({ path: touchedPath, role, source: 'tool-result', ...provenance });
       }
       continue;
     }
     if (toolResult.filePath) {
-      candidates.push({ path: toolResult.filePath, role, source: 'tool-result' });
+      candidates.push({ path: toolResult.filePath, role, source: 'tool-result', ...provenance });
     }
   }
   return normalizeRecentFileReferents(candidates, context);
@@ -125,23 +129,29 @@ function firstByRole(referents = [], roles = []) {
   return referents.find((referent) => roles.includes(referent.role)) || null;
 }
 
+function referentIdentity(item) {
+  const execution = item.execution;
+  return JSON.stringify([execution?.kind || 'local', execution?.providerId || null, execution?.targetId || null, execution?.executionTargetId || null, item.path]);
+}
+
 function uniqueByPath(referents = []) {
   const seen = new Set();
   const unique = [];
   for (const referent of referents) {
-    if (seen.has(referent.path)) continue;
-    seen.add(referent.path);
+    const key = referentIdentity(referent);
+    if (seen.has(key)) continue;
+    seen.add(key);
     unique.push(referent);
   }
   return unique;
 }
 
 export function recentFileReferentSummaryFromTurns(turns = [], { limit = 12, workspaceRoot = null, remote = false } = {}) {
-  const isRemoteFileResult = (entry) => remote && entry.type === 'tool_result'
+  const isCanonicalFileResult = (entry) => entry.type === 'tool_result'
     && entry.metadata?.canonicalExecution === true
     && ['files_read', 'files_write', 'files_edit', 'files_patch'].includes(entry.metadata.tool)
-    && entry.metadata.normalizedResult?.execution?.kind === 'remote';
-  const eligibleTurns = (turns || []).filter(entry => isReferentBearingTurn(entry) || isRemoteFileResult(entry));
+    && ['local', 'remote'].includes(entry.metadata.normalizedResult?.execution?.kind);
+  const eligibleTurns = (turns || []).filter(entry => isReferentBearingTurn(entry) || isCanonicalFileResult(entry));
   const recentTurns = eligibleTurns.slice(Math.max(0, eligibleTurns.length - limit)).reverse();
   const referents = [];
   for (const turn of recentTurns) {
@@ -154,7 +164,7 @@ export function recentFileReferentSummaryFromTurns(turns = [], { limit = 12, wor
       at: turn.ts,
     };
     const recorded = turn.metadata?.recentFiles;
-    const turnReferents = recorded || !isRemoteFileResult(turn)
+    const turnReferents = recorded || !isCanonicalFileResult(turn)
       ? normalizeRecentFileReferents(recorded || [], context)
       : recentFileReferentsFromToolResults([turn.metadata.normalizedResult], { ...context, workspaceRoot: turn.metadata.normalizedResult.workspaceRoot });
     referents.push(...turnReferents);

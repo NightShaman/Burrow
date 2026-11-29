@@ -69,17 +69,18 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   // no recent file-bearing turns exist. The durable receipts remain untouched.
   const recentFileSummary = recentFileReferentSummaryFromTurns(sessionSnapshot.entries, pathContext);
   const recentFileTargets = recentFileSummary.recentFiles
-    .filter((file) => ['changed', 'created', 'read'].includes(file.role))
+    .filter((file) => !file.execution && ['changed', 'created', 'read'].includes(file.role))
     .map((file) => resolveFileReferent(file.path, pathContext));
   const activeWorkingContext = {
     ...priorWorkingContext,
     targets: recentFileTargets,
-    referents: recentFileSummary.recentFiles.map((file) => resolveFileReferent(file.path, pathContext)),
+    referents: recentFileSummary.recentFiles.filter(file => !file.execution).map((file) => resolveFileReferent(file.path, pathContext)),
+    fileFacts: recentFileSummary.recentFiles.filter(file => file.execution).map(({ path, role, execution }) => ({ path, role, execution })),
   };
   // ReadEvidence is an active-session aid, not ambient new-session memory. A
   // fresh session without an interrupted run must begin from its actual
   // conversation/handoff state, never arbitrary prior file excerpts.
-  const validReadEvidence = !remote && (!isFreshConversation || interruptedRun)
+  const validReadEvidence = (!isFreshConversation || interruptedRun)
     ? await validateReadEvidence(await readSessionReadEvidence({ rootDir: sessionRoot, sessionId: resolvedSessionId, conversationStore:stores?.conversations, agentId }))
     : [];
   const compatibilityScope = normalizeContinuityScope(normalizedArgs.continuity_scope ?? normalizedArgs.continuityScope ?? normalizedArgs.working_project ?? normalizedArgs.workingProject);

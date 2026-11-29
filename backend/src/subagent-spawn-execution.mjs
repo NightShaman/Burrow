@@ -1,3 +1,4 @@
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { resolveModelConfig } from './config.mjs';
 import { CLAUDE_SELECTION_ACTIONS, validateClaudeModelSelection } from './claude-model-selection.mjs';
@@ -11,7 +12,7 @@ import { withTraceGuard } from './trace-guard.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createSubagentRecord, findSubagentBySpawnRequestKey, updateSubagentStatus, subagentVisibilitySummary } from './subagent-store.mjs';
-import { finishSubagentChildSession, startSubagentChildSession, subagentChildSessionId } from './subagent-session.mjs';
+import { finishSubagentChildSession, startSubagentChildSession, subagentChildSessionId, subagentExecutionDestination, restoreSubagentExecutionDestination } from './subagent-session.mjs';
 import { resolveExecutionTarget } from './execution-context.mjs';
 import { executionPolicyAllowsCommit, executionPolicyAllowsMutation, normalizeExecutionPolicyInput } from './execution-policy.mjs';
 import { runSubagentProcess } from './subagent-process-runner.mjs';
@@ -82,7 +83,7 @@ function normalizeTaskForSpawnRequest(value) {
   return compactString(value).replace(/\s+/g, ' ');
 }
 
-function spawnRequestIdentity({ parentSessionId, parentConversationId, parentRunId, targetRoot, capability, model, resolvedModel, resolvedConnectionId, modelProfile, harness = 'burrow', minionProfileId = null, executionHostId = null, task } = {}) {
+function spawnRequestIdentity({ parentSessionId, parentConversationId, parentRunId, targetRoot, capability, model, resolvedModel, resolvedConnectionId, modelProfile, harness = 'burrow', minionProfileId = null, executionHostId = null, executionHost = null, task } = {}) {
   // Transparent deterministic identity from explicit request fields. This is
   // deliberately mechanical: it must not infer semantic task equivalence.
   return JSON.stringify({
@@ -96,10 +97,10 @@ function spawnRequestIdentity({ parentSessionId, parentConversationId, parentRun
     resolvedModel: compactString(resolvedModel) || null,
     resolvedConnectionId: compactString(resolvedConnectionId) || null,
     modelProfile: compactString(modelProfile) || null,
-    // Added only when a profile governs the call, so identities of existing
-    // profile-less spawns (and their in-flight queued claims) are unchanged.
+    // Preserve legacy identities; new explicit selections also bind the physical host.
     ...(compactString(minionProfileId) ? { minionProfileId: compactString(minionProfileId) } : {}),
     ...(compactString(executionHostId) ? { executionHostId: compactString(executionHostId) } : {}),
+    ...(executionHost ? { executionHost } : {}),
     task: normalizeTaskForSpawnRequest(task),
   });
 }
@@ -257,23 +258,19 @@ export async function executeSpawnSubagentTool({
   if (!dataRoot) blockers.push('subagent_data_root_required');
   if (!['codex','claude','gemini'].includes(harness) && !modelConfig && !configuredModel) blockers.push('subagent_model_config_required');
 
-  // A profile may pin an execution host. Resolve it before target validation so
-  // the target is proven on the host that will actually run the child.
-  const hostResolution = await resolveMinionProfileExecutionTarget({ executionContext, profile });
+  // Explicit operation selection wins over a compatibility profile host.
+  let hostExecutionContext = executionContext;
+  let hostResolution = { blockers: [] };
+  try {
+    hostExecutionContext = selectOperationExecutionContext(executionContext, args.executionTarget);
+    if (hostExecutionContext?.selectedExecutionTargetId === undefined) {
+      hostResolution = await resolveMinionProfileExecutionTarget({ executionContext: hostExecutionContext, profile });
+      if (hostResolution.context) hostExecutionContext = hostResolution.context;
+    }
+  } catch (error) {
+    hostResolution = { blockers: [error.message] };
+  }
   blockers.push(...hostResolution.blockers);
-  const hostExecutionContext = executionContext && !hostResolution.inherited && hostResolution.target ? {
-    ...executionContext,
-    // Object spread drops the non-enumerable live dependencies; restore them.
-    conversationStore: executionContext.conversationStore,
-    stores: executionContext.stores,
-    telemetry: executionContext.telemetry,
-    abortSignal: executionContext.abortSignal,
-    executionProviders: executionContext.executionProviders,
-    processExecutionController: hostResolution.controller ?? (hostResolution.target.kind === 'remote' ? executionContext.processExecutionController : null),
-    processExecutionRouter: null,
-    processExecutionTarget: hostResolution.target,
-    executionEnvironment: { ...hostResolution.target },
-  } : executionContext;
 
   const requestedModel = compactString(args.model || args.modelId || args.model_id) || null;
   const native = NATIVE_HARNESSES.includes(harness);
@@ -393,7 +390,10 @@ export async function executeSpawnSubagentTool({
     resolvedConnectionId: modelSelection.resolvedConnectionId,
     modelProfile: modelSelection.requestedProfile,
     minionProfileId: profile?.id || null,
-    executionHostId: profile?.executionHostId || null,
+    executionHostId: args.executionTarget ?? executionContext?.selectedExecutionTargetId ?? profile?.executionHostId ?? null,
+    ...((args.executionTarget !== undefined || executionContext?.selectedExecutionTargetId !== undefined)
+      ? { executionHost: hostExecutionContext?.processExecutionTarget || hostExecutionContext?.executionEnvironment || { kind: 'local' } } : {}),
+    executionDestination: subagentExecutionDestination(hostExecutionContext, target),
     task: normalizeTaskForSpawnRequest(task),
   };
   spawnRequest.key = spawnRequestIdentity(spawnRequest);
@@ -439,10 +439,14 @@ export async function executeSpawnSubagentTool({
     const admittedId = queued.id;
     const admittedSessionId = queued.trace.childSessionId || subagentChildSessionId(admittedId);
     const admittedTraceDir = queued.trace.traceDir || null;
+    const destination = queued.spawnRequest?.executionDestination || spawnRequest.executionDestination;
+    if (existing?.spawnRequest?.executionDestination) {
+      hostExecutionContext = restoreSubagentExecutionDestination(hostExecutionContext, destination, harness);
+    }
     await startSubagentChildSession({ dataRoot, id: admittedId, harness: queued.harness, workerProfile: 'spawn_subagent', purpose: task,
       owner: queued.owner, minionDepth: queued.minionDepth,
       trace: { runId: admittedId, childSessionId: admittedSessionId, traceDir: admittedTraceDir },
-      model: queued.model, minionProfile: queued.minionProfile, conversationStore });
+      model: queued.model, minionProfile: queued.minionProfile, executionDestination: destination, conversationStore });
     const spawnedAt = new Date().toISOString();
     const running = await updateSubagentStatus({ dataRoot, id: admittedId, status: 'running', phase: 'spawned',
       trace: { runId: admittedId, childSessionId: admittedSessionId, traceDir: admittedTraceDir },
@@ -480,6 +484,7 @@ export async function executeSpawnSubagentTool({
   // unless the profile pinned a different execution target.
   const childParentExecutionContext = hostExecutionContext ? {
     ...hostExecutionContext,
+    defaultExecutionTargetId: hostExecutionContext.selectedExecutionTargetId || hostExecutionContext.defaultExecutionTargetId,
     executionProviders: executionContext.executionProviders,
     // Keep server-only dependencies that createExecutionContext hides from JSON.
     conversationStore: executionContext.conversationStore,
@@ -488,6 +493,11 @@ export async function executeSpawnSubagentTool({
     abortSignal: executionContext.abortSignal,
     traceContext: parentTraceContext,
   } : null;
+  // Live provider controllers cannot cross the subprocess JSON boundary.
+  // Keep assigned catalogs in-process so nested selections retain their authority.
+  if (!childRunner && (args.executionTarget !== undefined || executionContext?.selectedExecutionTargetId !== undefined || hostExecutionContext?.executionTargets?.length > 1)) {
+    childRunner = (await import('./subagent-worker-runner.mjs')).runSpawnSubagentChild;
+  }
   let childRun;
   try {
     abortSignal?.throwIfAborted();

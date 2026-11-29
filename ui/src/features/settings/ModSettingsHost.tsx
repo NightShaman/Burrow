@@ -65,6 +65,17 @@ export type ModSettingsContext = {
     executionEnvironment: Agent['executionEnvironment'],
   ) => Promise<void>;
 };
+export type SettingsActionContext = {
+  readAgents: () => Promise<readonly Agent[]>;
+  saveAgentExecutionConfiguration: (
+    agentId: string,
+    configuration: Pick<
+      Agent,
+      'executionTargets' | 'defaultExecutionTargetId' | 'executionEnvironment'
+    >,
+  ) => Promise<void>;
+};
+
 export type ModSettingsModule = {
   settingsSections?: ModSettingsSection[];
   mountSettings?: (context: ModSettingsContext) => MountResult | Promise<MountResult>;
@@ -73,6 +84,7 @@ export type ModSettingsModule = {
   handleSettingsAction?: (
     actionId: string,
     values: Record<string, string | boolean>,
+    context?: SettingsActionContext,
   ) => void | Promise<void>;
 };
 
@@ -357,7 +369,17 @@ export function ModSettingsHost({
               handleSettingsAction: async (actionId, values) => {
                 if (typeof module?.handleSettingsAction !== 'function')
                   throw new Error('The mod does not provide an action handler.');
-                await module.handleSettingsAction(actionId, values);
+                await module.handleSettingsAction(actionId, values, {
+                  readAgents: async () =>
+                    (await apiLocal<{ agents: Agent[] }>('/api/agents')).agents,
+                  saveAgentExecutionConfiguration: async (agentId, configuration) => {
+                    await apiLocal(`/api/agents/${encodeURIComponent(agentId)}`, {
+                      method: 'PATCH',
+                      headers: { 'content-type': 'application/json' },
+                      body: JSON.stringify(configuration),
+                    });
+                  },
+                });
                 if (module?.createSettingsContribution) {
                   try {
                     const { agents: currentAgents } = await apiLocal<{

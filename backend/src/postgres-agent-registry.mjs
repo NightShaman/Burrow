@@ -8,7 +8,7 @@ import {
   mergeAgentContextConfig,
   normalizeAgentContextConfig,
 } from "./agent-context-config.mjs";
-import { assertAgent, executionEnvironment, normalizeModAgent } from "./agent-registry.mjs";
+import { assertAgent, readAgentExecutionConfig, serializeAgentExecutionConfig, normalizeModAgent } from "./agent-registry.mjs";
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
 
 const DEFAULT_CAPABILITIES = Object.freeze(["chat", "files", "skills"]);
@@ -36,9 +36,7 @@ function row(r) {
       contextConfig: normalizeAgentContextConfig(
         parse(r.context_config_json, {}),
       ),
-      executionEnvironment: r.execution_environment_json
-        ? executionEnvironment(parse(r.execution_environment_json, null))
-        : null,
+      ...readAgentExecutionConfig(parse(r.execution_environment_json, null)),
       ...(r.mod_agent_json ? { modAgent: normalizeModAgent(parse(r.mod_agent_json, null)) } : {}),
       createdAt:
         r.created_at instanceof Date
@@ -174,7 +172,7 @@ export class PostgresAgentRegistryStore {
             a.enabled === false ? false : true,
             json(a.availableCapabilities || DEFAULT_CAPABILITIES),
             json(normalizeAgentContextConfig(a.contextConfig || {})),
-            a.executionEnvironment ? json(a.executionEnvironment) : null,
+            json(serializeAgentExecutionConfig(a)),
             at,
           ],
         );
@@ -215,13 +213,7 @@ export class PostgresAgentRegistryStore {
               ? current.contextConfig
               : mergeAgentContextConfig(current.contextConfig, a.contextConfig),
           ),
-          a.executionEnvironment === undefined
-            ? current.executionEnvironment
-              ? json(current.executionEnvironment)
-              : null
-            : a.executionEnvironment
-              ? json(a.executionEnvironment)
-              : null,
+          json(serializeAgentExecutionConfig(a, current)),
           at,
           current.id,
         ],
@@ -254,7 +246,7 @@ export class PostgresAgentRegistryStore {
           VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8,$8)
           ON CONFLICT (id) DO NOTHING RETURNING *`,
           [a.id, a.name, a.enabled !== false, json(a.availableCapabilities || (metadata ? ['chat'] : DEFAULT_CAPABILITIES)),
-            json(normalizeAgentContextConfig(a.contextConfig || {})), a.executionEnvironment ? json(a.executionEnvironment) : null,
+            json(normalizeAgentContextConfig(a.contextConfig || {})), json(serializeAgentExecutionConfig(a)),
             metadata ? json(metadata) : null, at]);
         if (inserted.rows[0]) return row(inserted.rows[0]);
         // SELECT FOR UPDATE cannot lock an absent row. If another writer won
@@ -276,8 +268,7 @@ export class PostgresAgentRegistryStore {
         a.enabled === undefined ? current.enabled : a.enabled,
         json(a.availableCapabilities === undefined ? current.availableCapabilities : a.availableCapabilities),
         json(a.contextConfig === undefined ? current.contextConfig : mergeAgentContextConfig(current.contextConfig, a.contextConfig)),
-        a.executionEnvironment === undefined ? (current.executionEnvironment ? json(current.executionEnvironment) : null)
-          : (a.executionEnvironment ? json(a.executionEnvironment) : null),
+        json(serializeAgentExecutionConfig(a, current)),
         metadata ? json(metadata) : null, now(), current.id,
       ]);
       return row(result.rows[0]);

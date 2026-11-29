@@ -1,3 +1,4 @@
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath, resolveRemotePath } from './remote-execution-path.mjs';
 import path from 'node:path';
 import { touchedFilesFromPatch, resolvePatchBaseRoot } from './harness/apply-patch.mjs';
@@ -54,6 +55,12 @@ async function addBoundaryBlockers({ blockers, review, boundaries, operation, co
 const patchPaths = touchedFilesFromPatch;
 
 async function reviewAction(action = {}, { workspaceRoot = null, executionContext = null, signal = executionContext?.abortSignal, deadline = executionContext?.deadline, timeoutMs = executionContext?.boundaryEvaluationTimeoutMs } = {}) {
+  try {
+    executionContext = selectOperationExecutionContext(executionContext, action.executionTarget);
+    if (action.executionTarget !== undefined) workspaceRoot = executionContext?.target?.root || executionContext?.workspaceRoot;
+  } catch (error) {
+    return { index: action.index, tool: action.tool, status: 'blocked', blockers: [String(error.message).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300)], executionTarget: action.executionTarget, warnings: [], risk: [] };
+  }
   const blockers = [];
   const warnings = [];
   const risk = [];

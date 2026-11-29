@@ -226,6 +226,8 @@ function nativeToolReceipt(result = {}) {
       ...(typeof execution.kind === 'string' ? { kind: execution.kind } : {}),
       ...(typeof execution.providerId === 'string' ? { providerId: truncatedNativeText(execution.providerId, 120) } : {}),
       ...(typeof execution.targetId === 'string' ? { targetId: truncatedNativeText(execution.targetId, 240) } : {}),
+      ...(typeof execution.executionTargetId === 'string' ? { executionTargetId: truncatedNativeText(execution.executionTargetId, 240) } : {}),
+      ...(typeof execution.workspaceRoot === 'string' ? { workspaceRoot: truncatedNativeText(execution.workspaceRoot, 2_000) } : {}),
       ...(typeof execution.parentRunId === 'string' ? { parentRunId: truncatedNativeText(execution.parentRunId, 240) } : {}),
       ...(typeof execution.toolCallId === 'string' ? { toolCallId: truncatedNativeText(execution.toolCallId, 240) } : {}),
       ...(typeof execution.operationId === 'string' ? { operationId: truncatedNativeText(execution.operationId, 240) } : {}),

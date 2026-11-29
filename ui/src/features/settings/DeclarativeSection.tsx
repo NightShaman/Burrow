@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import type { SettingsContribution, SettingsField, SettingsAction } from './SettingsContribution';
 import type { ModSettingsSection, ModSettingsModule } from './ModSettingsHost';
 import { Field, SettingSection } from './SettingsPrimitives';
@@ -12,7 +12,10 @@ function defaultFieldValues(
   return Object.fromEntries(
     [
       ...(definition.fields ?? []),
-      ...(definition.items?.flatMap((item) => item.fields ?? []) ?? []),
+      ...(definition.items?.flatMap((item) => [
+        ...(item.fields ?? []),
+        ...(item.formGroups?.flatMap((group) => group.fields ?? []) ?? []),
+      ]) ?? []),
     ].map((field) => [
       field.id,
       field.control === 'boolean' ? field.value === 'true' : (field.value ?? ''),
@@ -49,15 +52,19 @@ export function DeclarativeSection({
     message: string;
   } | null>(null);
   const confirm = useConfirm();
+  const navigate = useUnsavedNavigation();
   const actionPending = useRef(false);
   const actionOwner = useRef<object | null>(null);
+  const hasFormGroups = definition?.items?.some((item) => item.formGroups?.length);
+  // A grouped save refreshes the inventory; that refresh is not a new editor lifetime.
+  const definitionOwner = hasFormGroups ? undefined : definition;
   useEffect(() => {
     const owner = {};
     actionOwner.current = owner;
     return () => {
       actionOwner.current = null;
     };
-  }, [section.id, definition]);
+  }, [section.id, definitionOwner]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState(definition?.items?.[0]?.id ?? '');
   useEffect(() => {
@@ -78,14 +85,20 @@ export function DeclarativeSection({
     );
     previousDefaults.current = { sectionId: section.id, values: defaults };
     setBaseline(defaults);
-    setActionState(null);
-    setEditingId(null);
+    if (!hasFormGroups || previous.sectionId !== section.id) setActionState(null);
+    setEditingId((current) =>
+      hasFormGroups &&
+      previous.sectionId === section.id &&
+      definition.items?.some((item) => item.id === current)
+        ? current
+        : null,
+    );
     setSelectedId((current) =>
       definition.items?.some((item) => item.id === current)
         ? current
         : (definition.items?.[0]?.id ?? ''),
     );
-  }, [definition, section.id]);
+  }, [definition, hasFormGroups, section.id]);
   const busy = actionBusy || actionState?.status === 'saving';
   const valuesRef = useRef(values);
   valuesRef.current = values;
@@ -97,14 +110,16 @@ export function DeclarativeSection({
     definition?.items?.find((item) => item.id === selectedId) ?? definition?.items?.[0];
   const actionGroups = [
     { fields: definition?.fields, actions: definition?.actions },
-    ...(definition?.items ?? []),
+    ...(definition?.items?.flatMap((item) => [item, ...(item.formGroups ?? [])]) ?? []),
   ];
   const dirtyGroups = actionGroups.filter((group) =>
     group.fields?.some((field) => values[field.id] !== baseline[field.id]),
   );
   const actionForGroup = (group: (typeof actionGroups)[number]) =>
-    group.actions?.find((action) => action.tone === 'primary') ??
-    group.actions?.find((action) => action.tone !== 'danger');
+    group.actions?.find(
+      (action) => action.fieldEffect !== 'preserve' && action.tone === 'primary',
+    ) ??
+    group.actions?.find((action) => action.fieldEffect !== 'preserve' && action.tone !== 'danger');
   useUnsavedChanges({
     dirty,
     busy: Boolean(busy),
@@ -126,10 +141,11 @@ export function DeclarativeSection({
   const update = (id: string, value: string | boolean) =>
     setValues((current) => ({ ...current, [id]: value }));
   const runAction = async (
-    actionId: string,
+    action: SettingsAction,
     fields: SettingsField[] | undefined,
     owner: object,
   ): Promise<boolean> => {
+    const actionId = action.id;
     setActionState({ id: actionId, status: 'saving', message: 'Saving…' });
     const actionValues = { ...defaultFieldValues(definition), ...valuesRef.current };
     try {
@@ -139,9 +155,15 @@ export function DeclarativeSection({
       if (actionOwner.current !== owner) return false;
       setActionState({ id: actionId, status: 'success', message: 'Saved.' });
       const accepted = Object.fromEntries(
-        (fields ?? []).map((field) => [
+        (action.fieldEffect === 'preserve' ? [] : (fields ?? [])).map((field) => [
           field.id,
-          field.control === 'password' ? '' : actionValues[field.id],
+          field.control === 'password'
+            ? ''
+            : action.fieldEffect === 'reset'
+              ? field.control === 'boolean'
+                ? field.value === 'true'
+                : (field.value ?? '')
+              : actionValues[field.id],
         ]),
       );
       setBaseline((current) => ({ ...current, ...accepted }));
@@ -159,6 +181,7 @@ export function DeclarativeSection({
         definition.fields?.length &&
         unchanged &&
         fields === editing?.fields &&
+        action.fieldEffect !== 'preserve' &&
         fields
       )
         setEditingId(null);
@@ -193,13 +216,17 @@ export function DeclarativeSection({
       )
         return false;
       if (!owner || actionOwner.current !== owner) return false;
-      return await runAction(action.id, fields, owner);
+      return await runAction(action, fields, owner);
     } finally {
       actionPending.current = false;
       setActionBusy(false);
     }
   };
-  const actions = (items: SettingsAction[] | undefined, fields?: SettingsField[]) =>
+  const actions = (
+    items: SettingsAction[] | undefined,
+    fields?: SettingsField[],
+    grouped = false,
+  ) =>
     items?.length ? (
       <div className="card-actions">
         {items.map((action) => {
@@ -208,7 +235,13 @@ export function DeclarativeSection({
             <button
               type="button"
               className={
-                action.tone === 'primary' ? 'primary' : action.tone === 'danger' ? 'danger' : ''
+                action.tone === 'primary'
+                  ? 'primary'
+                  : action.tone === 'danger'
+                    ? 'danger'
+                    : grouped
+                      ? 'secondary'
+                      : ''
               }
               disabled={busy}
               key={action.id}
@@ -228,6 +261,45 @@ export function DeclarativeSection({
       {actionState.message}
     </p>
   );
+  const inventoryFields = (fields?: SettingsField[]) =>
+    fields?.map((field) => (
+      <Field label={field.label} key={field.id}>
+        {field.control === 'select' ? (
+          <select
+            disabled={busy}
+            value={String(values[field.id] ?? '')}
+            onChange={(event) => update(field.id, event.currentTarget.value)}
+          >
+            {field.options?.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        ) : field.control === 'boolean' ? (
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={values[field.id] === true}
+            onChange={(event) => update(field.id, event.currentTarget.checked)}
+          />
+        ) : (
+          <input
+            type={
+              field.control === 'password'
+                ? 'password'
+                : field.control === 'number'
+                  ? 'number'
+                  : 'text'
+            }
+            disabled={busy}
+            value={String(values[field.id] ?? '')}
+            onChange={(event) => update(field.id, event.currentTarget.value)}
+          />
+        )}
+        {field.description && <small className="settings-help">{field.description}</small>}
+      </Field>
+    ));
   if (definition.layout === 'form-inventory') {
     const reset = () => {
       setEditingId(null);
@@ -238,19 +310,26 @@ export function DeclarativeSection({
       <div className="memory-connection-list">
         {definition.items.map((item) => (
           <article
-            className={`memory-connection settings-inventory-card${editing?.id === item.id ? ' active' : ''}`}
+            className={`memory-connection settings-inventory-card${item.formGroups?.length ? ' grouped' : ''}${editing?.id === item.id ? ' active' : ''}`}
             key={item.id}
           >
-            {item.fields?.length ? (
+            {item.fields?.length || item.formGroups?.length ? (
               <button
                 type="button"
                 className="settings-inventory-select"
                 aria-pressed={editing?.id === item.id}
                 disabled={busy}
                 onClick={() => {
-                  setValues(baseline);
-                  setEditingId(item.id);
-                  setActionState(null);
+                  if (editing?.id === item.id) return;
+                  const select = () => {
+                    setEditingId(item.id);
+                    setActionState(null);
+                  };
+                  if (editing?.formGroups?.length || item.formGroups?.length) navigate(select);
+                  else {
+                    setValues(baseline);
+                    select();
+                  }
                 }}
               >
                 <strong>{item.label}</strong>
@@ -285,43 +364,24 @@ export function DeclarativeSection({
           {!editing && !definition.fields?.length && (
             <p className="settings-empty">No items available to configure.</p>
           )}
-          {(editing?.fields ?? definition.fields)?.map((field) => (
-            <Field label={field.label} key={field.id}>
-              {field.control === 'select' ? (
-                <select
-                  disabled={busy}
-                  value={String(values[field.id] ?? '')}
-                  onChange={(event) => update(field.id, event.currentTarget.value)}
-                >
-                  {field.options?.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              ) : field.control === 'boolean' ? (
-                <input
-                  type="checkbox"
-                  disabled={busy}
-                  checked={values[field.id] === true}
-                  onChange={(event) => update(field.id, event.currentTarget.checked)}
-                />
-              ) : (
-                <input
-                  type={
-                    field.control === 'password'
-                      ? 'password'
-                      : field.control === 'number'
-                        ? 'number'
-                        : 'text'
-                  }
-                  disabled={busy}
-                  value={String(values[field.id] ?? '')}
-                  onChange={(event) => update(field.id, event.currentTarget.value)}
-                />
-              )}
-              {field.description && <small className="settings-help">{field.description}</small>}
-            </Field>
+          {inventoryFields(editing?.fields ?? definition.fields)}
+          {editing?.formGroups?.map((group) => (
+            <fieldset className="settings-inventory-form-group" key={group.id}>
+              <legend>
+                {group.label}
+                {group.meta && <small>{group.meta}</small>}
+              </legend>
+              {group.description && <p className="settings-help">{group.description}</p>}
+              <div className="settings-inventory-group-body">
+                {group.fields?.length ? (
+                  <div className="settings-inventory-group-fields">
+                    {inventoryFields(group.fields)}
+                  </div>
+                ) : null}
+                {actions(group.actions, group.fields, true)}
+              </div>
+              {group.actions?.some((action) => action.id === actionState?.id) && feedback}
+            </fieldset>
           ))}
           {editing?.metadata?.length && (
             <details>
@@ -347,7 +407,9 @@ export function DeclarativeSection({
               Cancel
             </button>
           )}
-          {feedback}
+          {!editing?.formGroups?.some((group) =>
+            group.actions?.some((action) => action.id === actionState?.id),
+          ) && feedback}
           {!overflowTarget && (
             <details className="memory-saved saved-accordion">
               <summary>Saved {definition.label.toLowerCase()}</summary>

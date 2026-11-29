@@ -261,7 +261,7 @@ export async function runClaudeMinion({ id, task, target, dataRoot, childSession
       ...(saved?.sessionId && !handoff ? ['--resume', saved.sessionId] : [])];
     const executable = remote ? null : await discoverClaudeExecutable();
     await save({ sessionId: handoff ? null : saved?.sessionId || null, resolvedConnectionId, portableHistory: false, connectionId: selected.connectionId, model: selected.model,
-      modelConfig: selected, target, executionPolicy: policy, executionHost: host, state: 'running' });
+      modelConfig: selected, target, executionPolicy: policy, executionHost: host, executionTargetId: parentExecutionContext?.selectedExecutionTargetId || parentExecutionContext?.defaultExecutionTargetId, state: 'running' });
     await append('Claude Code starting.');
     signal.throwIfAborted();
     const env = { ...process.env };

@@ -74,7 +74,23 @@ export type ModAgentMetadata = {
   };
   visibility: { agents?: boolean; chat?: boolean };
 };
-export type Agent = {
+export type AgentExecutionTarget = (
+  | { kind: 'local' }
+  | { kind: 'remote'; providerId: string; targetId: string }
+) & { id: string; workspaceRoot: string };
+
+export type AgentExecutionConfiguration = {
+  executionTargets?: AgentExecutionTarget[];
+  defaultExecutionTargetId?: string;
+  executionEnvironment?: {
+    kind: 'local' | 'remote' | 'unresolved';
+    providerId?: string;
+    targetId?: string;
+    legacyKind?: string;
+    workspaceRoot: string;
+  } | null;
+};
+export type Agent = AgentExecutionConfiguration & {
   modAgent?: ModAgentMetadata | null;
   enabled?: boolean;
   id: string;
@@ -95,13 +111,6 @@ export type Agent = {
   subagents: Subagent[];
   minionScope?: 'agent' | 'session';
   minionCoverage?: 'current' | 'stale' | 'unavailable';
-  executionEnvironment?: {
-    kind: 'local' | 'remote' | 'unresolved';
-    providerId?: string;
-    targetId?: string;
-    legacyKind?: string;
-    workspaceRoot: string;
-  } | null;
   targetId?: string;
   resourceId?: string;
   targetName?: string;

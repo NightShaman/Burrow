@@ -1,3 +1,5 @@
+import { redactText } from './redaction.mjs';
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { executeWorkflowFollowThroughTool, WORKFLOW_FOLLOW_THROUGH_TOOLS } from './workflow-follow-through-tools.mjs';
 import { executeTaskWorkflowWaitTool } from './task-workflow-wait-tools.mjs';
 import { createCompletionEventSettings } from './completion-event-settings.mjs';
@@ -64,7 +66,8 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     : executionContext?.workspaceRoot || workspaceRoot || rootDir || process.cwd();
   const toolResults = [];
   const skipped = [];
-  const executeNativeTool = createNativeToolExecutor({ executionContext, executionRoot, rootDir, traceLogger, artifactPrefix, abortSignal, agentId, sessionId, resolvedConversationId });
+  const batchExecutionContext = executionContext;
+  const batchExecutionRoot = executionRoot;
 
   // Validate the whole batch before dispatch: conflicting immutable IDs must
   // not partially execute, and identical repeats are one provider operation.
@@ -86,6 +89,15 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       skipped.push({ index: action.index, tool: action.tool, toolCallId: action.toolCallId || null, status: 'cancelled' });
       continue;
     }
+    let executionContext;
+    try { executionContext = selectOperationExecutionContext(batchExecutionContext, action.executionTarget); }
+    catch (error) {
+      const reason = redactText(String(error.message)).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
+      toolResults.push({ tool: action.tool, ok: false, error: reason.split(':')[0], reason, executionTarget: action.executionTarget });
+      continue;
+    }
+    const executionRoot = action.executionTarget === undefined ? batchExecutionRoot : executionContext?.target?.root || executionContext?.workspaceRoot;
+    const executeNativeTool = createNativeToolExecutor({ executionContext, executionRoot, rootDir, traceLogger, artifactPrefix, abortSignal, agentId, sessionId, resolvedConversationId });
     const suppliedReview = reviews.find((item) => item.index === action.index) || null;
     if (suppliedReview?.status !== 'allowed') {
       const status = suppliedReview?.status || 'unreviewed';
@@ -556,6 +568,12 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     // to serialize its call-ID-paired tool message. Durable/runtime receipts
     // stay compact and never become a second prompt-evidence clipboard.
     nativeToolResults: toolResults,
-    toolResults: compactToolReceipts(toolResults),
+    toolResults: compactToolReceipts(toolResults).map((receipt, index) => {
+      const original = toolResults[index];
+      return { ...receipt,
+        ...(original.execution?.executionTargetId ? { execution: { ...receipt.execution, executionTargetId: original.execution.executionTargetId, workspaceRoot: original.execution.workspaceRoot } } : {}),
+        ...(original.executionTarget !== undefined ? { executionTarget: original.executionTarget, reason: original.reason } : {}),
+      };
+    }),
   };
 }

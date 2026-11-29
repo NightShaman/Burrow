@@ -231,7 +231,7 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
       ...(saved?.sessionId ? ['--resume', saved.sessionId] : [])];
     const executable = remote ? null : await discoverGeminiExecutable();
     await save({ sessionId: saved?.sessionId || null, resolvedConnectionId, portableHistory: false, connectionId: selected.connectionId, model: selected.model,
-      modelConfig: selected, target, executionPolicy: policy, executionHost: host, state: 'running' });
+      modelConfig: selected, target, executionPolicy: policy, executionHost: host, executionTargetId: parentExecutionContext?.selectedExecutionTargetId || parentExecutionContext?.defaultExecutionTargetId, state: 'running' });
     await append('Gemini Code starting.');
     signal.throwIfAborted();
     const env = { ...process.env };

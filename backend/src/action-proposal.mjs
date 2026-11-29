@@ -1,3 +1,4 @@
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath, isInvalidRemotePath } from './remote-execution-path.mjs';
 import { workflowFollowThroughToolSchemas, WORKFLOW_FOLLOW_THROUGH_TOOLS } from './workflow-follow-through-tools.mjs';
 import { taskWorkflowWaitToolSchemas } from './task-workflow-wait-tools.mjs';
@@ -49,16 +50,20 @@ function normalizeSpawnTarget(target, errors, isAbsolute = path.isAbsolute, remo
 }
 
 function normalizeAction(action, index, executionContext = null) {
+  const selectionErrors = [];
+  try { executionContext = selectOperationExecutionContext(executionContext, action?.executionTarget); }
+  catch (error) { selectionErrors.push(String(error.message).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300)); }
   const remote = (executionContext?.processExecutionTarget || executionContext?.executionEnvironment)?.kind === 'remote';
   const workspaceRoot = executionContext?.target?.kind === 'filesystem' ? executionContext.target.root
     : executionContext?.workspaceRoot || (executionContext?.processExecutionTarget || executionContext?.executionEnvironment)?.workspaceRoot;
   const isAbsolute = remote ? value => isAbsoluteRemotePath(value, workspaceRoot) : path.isAbsolute;
   const tool = String(action?.tool || '').trim();
-  const errors = [];
+  const errors = [...selectionErrors];
   if (!tool) errors.push('tool_required');
   if (tool && !ALLOWED_TOOLS.has(tool)) errors.push(`unsupported_tool:${tool}`);
 
   const normalized = {
+    ...(action?.executionTarget !== undefined ? { executionTarget: action.executionTarget } : {}),
     brainId: action?.id || null,
     expectedRevision: action?.expectedRevision,
     index,
@@ -538,6 +543,11 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     },
 
   ];
+  for (const tool of tools) {
+    if (['shell_exec', 'files_list', 'files_find', 'files_inspect', 'files_read', 'files_search', 'files_write', 'files_edit', 'files_patch', 'git_status', 'git_diff', 'spawn_subagent', 'runtime_context_inspect'].includes(tool.function?.name)) {
+      tool.function.parameters.properties.executionTarget = { type: 'string', minLength: 1, description: 'Optional assigned execution target ID for this operation only. Omit for the default; discover assigned IDs with runtime_context_inspect environment. Paths and commands use the selected host.' };
+    }
+  }
   return tools.filter((tool) => (includeSpawnSubagent || tool.function?.name !== 'spawn_subagent')
     && (includeForge || !['forge_catalog','forge_create_job','forge_list_jobs','forge_inspect_job','forge_attach_artifact','forge_list_gallery_folders','forge_list_gallery_images','forge_move_gallery_image'].includes(tool.function?.name))
     && (includeMutations || !['files_write', 'files_edit', 'files_patch'].includes(tool.function?.name))
@@ -563,7 +573,7 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   const tool = call.name;
   // Preserve provider call identity for every native tool. Remote execution
   // derives its stable operation identity from this runtime metadata.
-  const normalizeNative = (action) => normalizeAction({ ...action, toolCallId: call.id }, index, executionContext);
+  const normalizeNative = (action) => normalizeAction({ ...action, ...(args.executionTarget !== undefined ? { executionTarget: args.executionTarget } : {}), toolCallId: call.id }, index, executionContext);
   if (tool === 'mod_agent_tool') {
     const action = normalizeNative({ tool, modToolName: args.name, modToolArguments: args.arguments });
     if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments) || Object.keys(args).some(key => !['name', 'arguments'].includes(key))) action.errors.push('mod_tool_envelope_invalid');

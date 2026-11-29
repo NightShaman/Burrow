@@ -187,6 +187,8 @@ export function summarizeToolResults(toolResults = []) {
       kind: toolResult.execution.kind === 'remote' ? 'remote' : 'local',
       providerId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.providerId === 'string' ? toolResult.execution.providerId : '', 120) || null : undefined,
       targetId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.targetId === 'string' ? toolResult.execution.targetId : '', 240) || null : undefined,
+      executionTargetId: typeof toolResult.execution.executionTargetId === 'string' ? compactText(toolResult.execution.executionTargetId, 240) : undefined,
+      workspaceRoot: typeof toolResult.execution.workspaceRoot === 'string' ? compactText(toolResult.execution.workspaceRoot, 2_000) : undefined,
       parentRunId: compactText(typeof toolResult.execution.parentRunId === 'string' ? toolResult.execution.parentRunId : '', 240) || null,
       toolCallId: compactText(typeof toolResult.execution.toolCallId === 'string' ? toolResult.execution.toolCallId : '', 240) || null,
       operationId: compactText(typeof toolResult.execution.operationId === 'string' ? toolResult.execution.operationId : '', 240) || null,

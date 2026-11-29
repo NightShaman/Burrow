@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { resolveFileReferent } from './file-referents.mjs';
 
 const MAX_RETAINED_ITEMS = 12;
 const MAX_RETAINED_BYTES = 64 * 1024;
@@ -21,6 +22,26 @@ function lineRange({ content = '', offsetBytes = 0 } = {}) {
   return { start: 1, end: Math.max(1, lines) };
 }
 
+// Execution provenance belongs to each observation, never to the batch default.
+export function observationExecution(result = {}) {
+  if (!result.execution) return null; // Legacy local observations remain readable.
+  return { ...result.execution };
+}
+
+export function observationKey(item = {}) {
+  const execution = item.execution;
+  return JSON.stringify([execution?.kind || 'local', execution?.providerId || null,
+    execution?.targetId || null, execution?.executionTargetId || item.executionTarget || null,
+    item.path, item.range?.offsetBytes || 0]);
+}
+
+export function renderObservationProvenance(item = {}) {
+  if (!item.execution) return '';
+  const execution = item.execution;
+  return ` [execution: ${JSON.stringify({ kind: execution.kind, providerId: execution.providerId,
+    targetId: execution.targetId, executionTargetId: execution.executionTargetId || item.executionTarget })}]`;
+}
+
 export function retainedReadEvidenceFromToolResults(toolResults = []) {
   const newestFirst = [];
   for (const result of [...(toolResults || [])].reverse()) {
@@ -28,7 +49,9 @@ export function retainedReadEvidenceFromToolResults(toolResults = []) {
     const excerpt = result.content;
     if (!excerpt) continue;
     newestFirst.push({
-      path: path.resolve(result.filePath),
+      path: result.execution?.kind === 'remote' ? resolveFileReferent(result.filePath, { remote: true, workspaceRoot: result.execution?.workspaceRoot || result.workspaceRoot }) : path.resolve(result.filePath),
+      ...(observationExecution(result) ? { execution: observationExecution(result) } : {}),
+      ...(result.executionTarget !== undefined ? { executionTarget: result.executionTarget } : {}),
       version: {
         bytes: Number.isFinite(Number(result.bytes)) ? Number(result.bytes) : null,
         modifiedAt: result.modifiedAt || null,
@@ -43,8 +66,8 @@ export function retainedReadEvidenceFromToolResults(toolResults = []) {
   }
   const seen = new Set();
   return newestFirst.filter((item) => {
-    const key = `${item.path}\0${item.range.offsetBytes}`;
-    if (seen.has(key)) return false;
+    const key = observationKey(item);
+    if (!item.path || seen.has(key)) return false;
     seen.add(key);
     return true;
   }).reverse();
@@ -57,7 +80,7 @@ export function mergeReadEvidence(newEvidence = [], existingEvidence = []) {
   const retained = [];
   for (const item of candidates) {
     if (!item?.path || typeof item.excerpt !== 'string') continue;
-    const key = `${item.path}\0${item.range?.offsetBytes || 0}`;
+    const key = observationKey(item);
     if (seen.has(key)) continue;
     seen.add(key);
     // Do not retain a partial or arbitrarily truncated excerpt: it would no
@@ -74,6 +97,8 @@ export async function validateReadEvidence(items = []) {
   const valid = [];
   for (const item of items || []) {
     if (!item?.path || !item.version) continue;
+    // Core cannot verify another filesystem. A matching local stat proves nothing.
+    if (item.execution && item.execution.kind !== 'local') continue;
     try {
       const stat = await fs.stat(item.path);
       if (!stat.isFile()) continue;

@@ -1,3 +1,4 @@
+import { renderObservationProvenance } from './read-evidence.mjs';
 import { historicalExecutionEvidence } from './historical-execution-evidence.mjs';
 import { renderRecoveryCheckpoint, renderRuntimeRecovery } from './recovery-prompt.mjs';
 import { a2aReplyMechanics } from './a2a-reply-context.mjs';
@@ -392,7 +393,7 @@ function renderWorkingContext(context = null, maxChars = 0) {
   const records = Array.isArray(continuity?.records) ? continuity.records.filter((record) => record?.title && record?.content) : [];
   const warmCount = records.length + Number(continuity?.handoffCount || 0) + Number(continuity?.candidateCount || 0);
   const readEvidence = Array.isArray(context.readEvidence) ? context.readEvidence.filter((item) => item?.path && item?.excerpt) : [];
-  if (!workspace && !targets.length && !referents.length && !warmCount && !readEvidence.length && !interruptedRun && !activeProject) return '';
+  if (!workspace && !targets.length && !referents.length && !warmCount && !readEvidence.length && !context.fileFacts?.length && !interruptedRun && !activeProject) return '';
   const lines = [
     'Working Context. Preserves conversational continuity only. This reference ledger never selects the execution root, cwd, safety policy, continuity-scope authority, identity, role, persona, or task.',
     'Profile records and the latest user turn outrank Working Context. Absence of handoff, rolling continuity, or memory search results is never evidence that profile identity, role, persona, or current-task context is absent.',
@@ -408,10 +409,11 @@ function renderWorkingContext(context = null, maxChars = 0) {
   }
   if (workspace?.root) lines.push(`Latest explicit target: ${workspace.root}`);
   if (targets.length) lines.push('Recent file references:', ...targets.slice(0, 6).map((item) => `- ${item}`));
+  if (context.fileFacts?.length) lines.push('Observed file references (historical):', ...context.fileFacts.map(item => `- ${item.path}${renderObservationProvenance(item)} (${item.role})`));
   if (referents.length) lines.push('Referents:', ...referents.slice(0, 8).map((item) => `- ${item}`));
   if (interruptedRun) lines.push('', `Interrupted Run Recovery. ${renderRecoveryCheckpoint(interruptedRun)}`);
   if (readEvidence.length) {
-    const preamble = 'Retained ReadEvidence. Exact excerpts returned by earlier files_read calls. They are version-checked before use; this request includes only the evidence that fits its context budget. Reopen the file when you need content outside an included excerpt.';
+    const preamble = 'Retained ReadEvidence. Exact excerpts returned by earlier files_read calls. Local excerpts are version-checked before use; remote excerpts are historical observations and require provider verification before claiming current contents; this request includes only the evidence that fits its context budget. Reopen the file when you need content outside an included excerpt.';
     // No independent working-context default: this receives its allocation from
     // the request-level context budget calculated by ContextBuilder. Do not
     // claim ReadEvidence was retained unless at least one excerpt can follow.
@@ -419,7 +421,7 @@ function renderWorkingContext(context = null, maxChars = 0) {
     const evidenceLines = [];
     for (const item of readEvidence) {
       const range = item.range?.lines ? `lines ${item.range.lines.start}-${item.range.lines.end}` : `bytes ${item.range?.offsetBytes || 0}-${(item.range?.offsetBytes || 0) + (item.range?.returnedBytes || 0)}`;
-      const header = [`ReadEvidence: ${item.path} (${range}${item.truncated ? '; partial' : ''})`, item.headings?.length ? `Headings: ${item.headings.join(' | ')}` : null].filter(Boolean).join('\n');
+      const header = [`ReadEvidence: ${item.path}${renderObservationProvenance(item)} (${range}${item.truncated ? '; partial' : ''})`, item.headings?.length ? `Headings: ${item.headings.join(' | ')}` : null].filter(Boolean).join('\n');
       const excerptBudget = remaining - header.length - 2;
       if (excerptBudget <= 0) continue;
       const excerpt = item.excerpt.slice(0, excerptBudget);

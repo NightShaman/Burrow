@@ -1,5 +1,6 @@
+import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { renderRuntimeRecovery } from './recovery-prompt.mjs';
-import { resolveMinionProfileExecutionTarget, minionProfileAction } from './minion-profiles.mjs';
+import { minionProfileAction } from './minion-profiles.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { runCodexMinion } from './codex-minion-runner.mjs';
 import { runClaudeMinion } from './claude-minion-runner.mjs';
@@ -19,24 +20,24 @@ export async function runCodexSessionFollowup({ stores, executionContext, agentI
   if (!recoveryManifest) await authority.append({ sessionId, runId, traceDir, type: 'message', role: 'user', content: message,
     metadata: { kind: `${harness}-minion-followup` } });
   let result;
-  // A pinned profile host belongs to this session, not to the agent's current
-  // default profile. Resolve the durable pin without consulting live profiles.
-  const frozenHost = metadata.minionProfile ? native?.executionHost : null;
-  const hostId = metadata.minionProfile?.executionHostId
-    || (frozenHost?.kind === 'remote' ? frozenHost.targetId : frozenHost?.kind === 'local' ? 'local' : null);
-  const host = hostId
-    ? await resolveMinionProfileExecutionTarget({ executionContext, profile: { executionHostId: hostId } }) : null;
-  const followupContext = host?.target ? {
-    ...executionContext, stores: executionContext?.stores,
-    conversationStore: executionContext?.conversationStore,
-    telemetry: executionContext?.telemetry, abortSignal: executionContext?.abortSignal,
-    executionProviders: executionContext?.executionProviders,
-    processExecutionController: host.controller ?? (host.target.kind === 'remote' ? executionContext?.processExecutionController : null),
-    processExecutionRouter: null,
-    processExecutionTarget: host.target,
-    executionEnvironment: { ...host.target },
-  } : executionContext;
-  const blocker = host?.blockers?.[0] || (harness === 'codex' && !native?.threadId ? 'codex_session_unavailable'
+  // Restore the durable host before dispatch; current defaults cannot move a session.
+  let followupContext = executionContext;
+  let hostBlocker = null;
+  try {
+    const saved = native?.executionHost;
+    if (!saved) throw new Error(`${harness}_session_host_unavailable`);
+    const assignments = executionContext?.executionTargets || [];
+    const matches = assignments.filter(target => target.kind === saved.kind
+      && (saved.kind === 'local' || (target.providerId === saved.providerId && target.targetId === saved.targetId)));
+    const id = native.executionTargetId || (matches.length === 1 ? matches[0].id : null);
+    if (!id) throw new Error(`${harness}_session_host_unavailable`);
+    followupContext = selectOperationExecutionContext(executionContext, id);
+    const selected = followupContext.processExecutionTarget;
+    if (selected.kind !== saved.kind || selected.providerId !== saved.providerId || selected.targetId !== saved.targetId) {
+      throw new Error(`${harness}_session_host_changed`);
+    }
+  } catch (error) { hostBlocker = error.message; }
+  const blocker = hostBlocker || (harness === 'codex' && !native?.threadId ? 'codex_session_unavailable'
     : harness !== 'codex' && !native?.sessionId ? `${harness}_session_unavailable`
     : native?.state === 'running' ? `${harness}_session_reconciliation_required`
     : attachments.length ? `${harness}_followup_attachments_unsupported`

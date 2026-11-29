@@ -2654,3 +2654,59 @@ button:disabled {
 .oauth-modal .claude-login-actions {
   margin-bottom: 10px;
 }
+
+.settings-inventory-card.grouped.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+.settings-inventory-form-group {
+  min-inline-size: 0;
+  max-inline-size: 980px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.settings-inventory-form-group + .settings-inventory-form-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.settings-inventory-form-group > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+.settings-inventory-form-group > legend > small {
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-weight: normal;
+}
+.settings-inventory-form-group > :not(legend) {
+  clear: both;
+}
+.settings-inventory-group-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.settings-inventory-group-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  flex: 1 1 22rem;
+  min-inline-size: 0;
+  gap: 8px 12px;
+}
+.setting-section .settings-inventory-group-fields > .field {
+  min-inline-size: 0;
+  margin: 0;
+}
+.settings-inventory-group-body > .card-actions {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

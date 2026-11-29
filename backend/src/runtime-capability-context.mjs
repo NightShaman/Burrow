@@ -64,6 +64,8 @@ export function createRuntimeExecutionContext({ stores = null, runtimeState, res
     mcpConnections,
     protectedValues: new Map(),
     executionEnvironment: agentRuntime?.executionEnvironment || { kind: 'local', workspaceRoot: resolvedWorkingRoot },
+    executionTargets: agentRuntime?.executionTargets,
+    defaultExecutionTargetId: agentRuntime?.defaultExecutionTargetId,
     executionProviders: agentRuntime?.executionProviders || null,
     processExecutionController: agentRuntime?.processExecutionController || null,
     parentRunId,
