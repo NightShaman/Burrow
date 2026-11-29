@@ -93,6 +93,7 @@ jobs:
         env:
           BURROW_BACKEND_SOURCE: backend-source
         run: |
+          (cd backend-source && npm ci --no-audit --no-fund)
           node --test assembled/scripts/assembly/*.test.mjs
           (cd ui-source && npm ci --no-audit --no-fund)
       - name: Install PostgreSQL 17 with pgvector for owned SQL component gate
@@ -117,7 +118,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -eu
-          (cd backend-source && npm ci --no-audit --no-fund && npm run test:files -- \
+          (cd backend-source && npm run test:files -- \
             tests/postgres-r12-transactions.integration.test.mjs \
             tests/postgres-http-routes.integration.test.mjs \
             tests/postgres-session-rename.integration.test.mjs)

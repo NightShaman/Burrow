@@ -89,7 +89,7 @@ export function verifyNativePayload(root) {
 export async function smoke(image, root) {
   const expected = JSON.parse(readFileSync(`${root}/backend/RELEASE_PROVENANCE.json`, 'utf8'));
   const healthIdentity = { assembly: expected.assembly, backend: expected.backend, ui: expected.ui };
-  if (!/^[0-9a-f]{40}$/.test(expected.skills || '') || !readFileSync(`${root}/SOURCE_VERSIONS`, 'utf8').split(/\r?\n/).includes(`Burrow-Skills ${expected.skills}`)) {
+  if (expected.skills !== undefined && (!/^[0-9a-f]{40}$/.test(expected.skills || '') || !readFileSync(`${root}/SOURCE_VERSIONS`, 'utf8').split(/\r?\n/).includes(`Burrow-Skills ${expected.skills}`))) {
     throw new Error('Packaged skill provenance mismatch');
   }
   const name = `burrow-smoke-${randomUUID()}`;
@@ -111,6 +111,28 @@ export async function smoke(image, root) {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     if (!ready) throw new Error('Packaged runtime readiness deadline exceeded');
+    if (expected.skills) {
+      // Exercise startup's actual publication, not merely the manifest loader.
+      docker('exec', name, 'node', '--input-type=module', '-e', `
+        import {readFile} from 'node:fs/promises';
+        import {setTimeout as delay} from 'node:timers/promises';
+        const manifest=JSON.parse(await readFile('/opt/burrow/MANAGED_SKILL_SNAPSHOTS.json','utf8'));
+        const source=manifest.sources[0];
+        if(source.revision!==${JSON.stringify(expected.skills)}) throw Error('snapshot source mismatch');
+        const wanted=source.skills.find(s=>s.path==='burrow-runtime/SKILL.md').fetched;
+        const root=process.env.BURROW_WORKSPACE_ROOT || '/data/workspace';
+        const end=Date.now()+30000;
+        while(true) {
+          try {
+            const body=await readFile(root+'/global/managed-skills/burrow-runtime/SKILL.md','utf8');
+            const meta=JSON.parse(await readFile(root+'/global/managed-skills/burrow-runtime/.burrow-managed-skill.json','utf8'));
+            if(body===wanted.content && meta.revision===source.revision && meta.contentHash===wanted.contentHash) break;
+          } catch {}
+          if(Date.now()>end) throw Error('startup managed skill did not match packaged source');
+          await delay(100);
+        }
+      `);
+    }
     const index = await fetch(base, { headers: { authorization: credentials.authorization }, signal: AbortSignal.timeout(10000) });
     if (!index.ok || !index.headers.get('content-type')?.includes('text/html')) throw new Error('UI index not served');
     let identity = false;

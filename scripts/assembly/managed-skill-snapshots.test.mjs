@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { packageSnapshots, SKILL_IDS, SKILL_REPOSITORY } from './package-managed-skill-snapshots.mjs';
 
-const backendRoot = process.env.BURROW_BACKEND_SOURCE || '/mnt/local/hatchet/dev-managed-skill-pins';
+const backendRoot = process.env.BURROW_BACKEND_SOURCE || path.resolve('backend');
 test('packages real Git skill directory and SKILL.md declarations at one immutable revision', { skip: !fs.existsSync(path.join(backendRoot, 'src/managed-skill-snapshots.mjs')) }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-skill-fixture-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -35,7 +35,7 @@ test('packages real Git skill directory and SKILL.md declarations at one immutab
   }
 });
 
-test('assembly workflow checks out the pinned Public repository and packages before payload validation', async () => {
+test('assembly workflow checks out the pinned Development repository and packages before payload validation', async () => {
   const workflow = fs.readFileSync(new URL('../../.github/workflows/assemble.yml', import.meta.url), 'utf8');
   assert.match(workflow, /repository: NightShaman\/Burrow-Skills\s+ref: \$\{\{ steps\.revisions\.outputs\.skills \}\}/);
   assert.match(workflow, /package-managed-skill-snapshots\.mjs \.\.\/skills-source \.\.\/backend-source backend\/MANAGED_SKILL_SNAPSHOTS\.json/);

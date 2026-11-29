@@ -63,3 +63,11 @@ test('live workflow invokes the tested resolver before component CI or publicati
   assert.ok(resolver > 0 && resolver < gate && gate < publish);
   assert.match(workflow, /EVENT_NAME: \$\{\{ github.event_name \}\}/);
 });
+
+test('first skills-aware assembly bootstraps absent skills provenance, but rejects malformed or duplicate pins', async () => {
+  const legacy = metadata.split('\n').filter(line => !line.startsWith('Burrow-Skills ')).join('\n');
+  const result = await run({recorded: legacy});
+  assert.equal(result.result.skills, skills);
+  assert.equal(result.calls.filter(call => call.includes('Burrow-Skills/compare')).length, 0);
+  assert.throws(() => recordedPins(legacy+'\nBurrow-Skills bad\n'), /required canonical Burrow-Skills/);
+});
