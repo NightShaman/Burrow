@@ -16,10 +16,11 @@ export function manifestManagedSkills(modId, value) {
     const id = String(entry.id || '').trim();
     const repository = String(entry.repository || '').trim();
     const skillPath = String(entry.path || '').trim();
-    if (!SKILL_ID.test(id) || !repository || !skillPath) throw new Error(`mod_managed_skill_invalid:${modId}`);
+    const ref = entry.ref === undefined ? 'HEAD' : String(entry.ref).trim();
+    if (!SKILL_ID.test(id) || !repository || !skillPath || !ref || ref.startsWith('-') || /[\0\r\n:]/.test(ref)) throw new Error(`mod_managed_skill_invalid:${modId}`);
     if (ids.has(id)) throw new Error(`mod_managed_skill_duplicate:${modId}`);
     ids.add(id);
-    return Object.freeze({ id, repository, path: skillPath });
+    return Object.freeze({ id, repository, path: skillPath, ref });
   });
 }
 
@@ -37,6 +38,7 @@ async function writeTree(root, fetched, declaration) {
     owner: declaration.owner,
     repository: declaration.repository,
     path: declaration.path,
+    ref: declaration.ref || 'HEAD',
     revision: fetched.revision || null,
     version: fetched.version || null,
     contentHash: fetched.contentHash || null,
@@ -79,7 +81,7 @@ export async function reconcileManagedSkills({ root, declarations = [], fetchSki
   await fs.mkdir(stagingRoot, { recursive: true });
   try {
     for (const declaration of desired.values()) {
-      const fetched = await fetchSkill({ repository: declaration.repository, path: declaration.path });
+      const fetched = await fetchSkill({ repository: declaration.repository, ref: declaration.ref || 'HEAD', path: declaration.path });
       await writeTree(path.join(stagingRoot, declaration.id), fetched, declaration);
     }
     for (const entry of await fs.readdir(targetRoot, { withFileTypes: true })) {

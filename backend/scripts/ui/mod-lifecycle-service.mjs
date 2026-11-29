@@ -5,7 +5,7 @@ import {
   createManagedSkillSynchronizer,
   reconcileManagedSkills as reconcileManagedSkillFiles,
 } from '../../src/managed-skills.mjs';
-import { fetchGitSkill } from '../../src/git-skill-fetch.mjs';
+import { createManagedSkillSnapshotFetcher } from '../../src/managed-skill-snapshots.mjs';
 import { createAgentDeletionDispatch } from '../../src/agent-deletion-dispatch.mjs';
 
 const CORE_MANAGED_SKILLS = Object.freeze([
@@ -22,7 +22,8 @@ export function createModLifecycleService({
   publishModTools = publishLoadedModTools,
   logger = console,
   getManagedSkillRoot,
-  managedSkillFetch = fetchGitSkill,
+  managedSkillFetch = null,
+  managedSkillSnapshotManifestPath,
   managedSkillSyncIntervalMs = 6 * 60 * 60 * 1000,
   managedSkillSynchronizer: managedSkillSynchronizerDependency = null,
   coreManagedSkills = CORE_MANAGED_SKILLS,
@@ -32,6 +33,8 @@ export function createModLifecycleService({
     throw new Error('mod_lifecycle_runtime_dependencies_required');
   }
   if (typeof getManagedSkillRoot !== 'function') throw new Error('mod_lifecycle_managed_skill_root_required');
+
+  const managedSkillFetcher = managedSkillFetch || createManagedSkillSnapshotFetcher({ manifestPath: managedSkillSnapshotManifestPath });
 
   let loadedMods = [];
   const deletionDispatch = modLoadOptions.stores?.agents?.pendingIdentityDeletions
@@ -45,7 +48,7 @@ export function createModLifecycleService({
     return reconcileManagedSkillFiles({
       root,
       declarations: activeManagedSkillDeclarations(mods, managedSkillCoreDeclarations),
-      fetchSkill: managedSkillFetch,
+      fetchSkill: managedSkillFetcher,
     });
   }
 
