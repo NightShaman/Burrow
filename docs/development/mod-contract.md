@@ -136,6 +136,20 @@ Archive exports `mountArchive({modId,runtimeScope,root,api,date})`; `date` is `Y
 
 ## Lifecycle and compatibility
 
+A Mod owning an exclusive resource can declare `"updateStrategy": "stop-before-start"`.
+Core rejects busy updates before retiring the current host, then fully closes that
+host before activating the replacement. Only after successful activation and
+catalog publication does Core expose the new execution provider. A brief reconnect
+is expected; this is not zero-downtime listener transfer. Failed activation or
+publication uses distribution compensation to restore the previous files and
+reactivate them; the failed update stays failed. An unsuccessful recovery remains
+explicit. Existing trust, assignments and Mod data are not reset. This declaration
+is provider-neutral and also applies on the first update from an older Mod release.
+Omitting it (or `"staged"`) retains the usual activate-first publication strategy.
+Unknown strategy values are rejected. Required resources must actually be ready
+before a Mod resolves `activate()`.
+
+
 Flow: add Git source, refresh, install, explicitly enable, separately grant tools, then update/disable/uninstall. Fresh installs start disabled. Updates preserve enabled state. Active work can return busy. Disable removes live routes/tools. Uninstall removes code/catalog/grants but preserves settings, secrets, and mod-data.
 
 There is no manifest `apiVersion` or maximum-version range. Distribution accepts an optional calendar-versioned `minCoreVersion` and rejects a release requiring a newer Core. A boolean `restartRequired` defers automatic installation and surfaces the restart requirement to the operator. This page plus the reference mod define the current public contract. Breaking changes require coordinated Core docs/reference updates. Test against every release you claim to support.
