@@ -7,6 +7,9 @@ export const SKILL_REPOSITORY = 'https://github.com/GoblinKing-Burrow/Burrow-Ski
 export const SKILL_IDS = ['burrow-runtime', 'burrow-backdoor', 'goblin-secret-store', 'node-goblin-operations', 'burrow-menagerie', 'burrow-auditor'];
 
 export async function packageSnapshots({ skillsRoot, backendRoot, outputFile, revision }) {
+  skillsRoot = path.resolve(skillsRoot);
+  backendRoot = path.resolve(backendRoot);
+  outputFile = path.resolve(outputFile);
   if (!/^[a-f0-9]{40}$/.test(revision || '')) throw new Error('managed_skill_snapshot_revision_invalid');
   const actual = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: skillsRoot, encoding: 'utf8' }).trim();
   if (actual !== revision) throw new Error('managed_skill_snapshot_checkout_mismatch');
