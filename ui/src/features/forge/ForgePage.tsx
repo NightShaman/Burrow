@@ -385,7 +385,6 @@ export function Forge({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [imageState, setImageState] = useState<{ scope: string; draft: ImageDraft } | null>(null);
   const [videoState, setVideoState] = useState<{ scope: string; options: VideoOptions } | null>(
     null,
   );
@@ -556,14 +555,16 @@ export function Forge({
   };
   const imageCapability = mode === 'image' ? activeModel?.imageOptions : undefined;
   const imageScope = JSON.stringify([mode, selectedModel, imageCapability]);
-  const imageDraft =
-    imageState?.scope === imageScope
-      ? imageState.draft
-      : defaultImageDraft(imageCapability?.outputFormats);
+  const [imageState, setImageState] = useState<{ scope: string; draft: ImageDraft | null }>({
+    scope: imageScope,
+    draft: null,
+  });
+  const editedImageDraft = imageState.scope === imageScope ? imageState.draft : null;
+  // Reset retired drafts before the new controls commit. A passive reset can
+  // erase the first edit made after the catalog exposes those controls.
+  if (imageState.scope !== imageScope) setImageState({ scope: imageScope, draft: null });
+  const imageDraft = editedImageDraft ?? defaultImageDraft(imageCapability?.outputFormats);
   const imageError = imageCapability ? imageDraftError(imageDraft) : '';
-  useEffect(() => {
-    setImageState(null);
-  }, [imageScope]);
 
   const savedUnavailableReason =
     savedSelection && !selectedAvailable
@@ -657,7 +658,7 @@ export function Forge({
     )
       return;
     const imageOptions = imageCapability
-      ? imageDraftOptions(imageDraft, imageState?.scope === imageScope)
+      ? imageDraftOptions(imageDraft, editedImageDraft !== null)
       : undefined;
     if (
       imageOptions &&
@@ -713,7 +714,7 @@ export function Forge({
       setSelectedJobId(result.job.id);
       setPrompt('');
       setLyrics('');
-      setImageState(null);
+      setImageState(({ scope }) => ({ scope, draft: null }));
       if (mode === 'video') setVideoState(null);
       setReferenceState(null);
       setArtifactReferenceState(null);

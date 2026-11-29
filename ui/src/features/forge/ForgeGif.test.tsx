@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { Forge } from './ForgePage';
@@ -157,6 +157,24 @@ describe('capability-driven animated GIF jobs', () => {
     expect(screen.queryByLabelText('Output format')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /Image/i }));
     expect((screen.getByLabelText('Output format') as HTMLSelectElement).value).toBe('png');
+  });
+  it('keeps the first format edit when the catalog exposes the controls', async () => {
+    setup();
+    const observer = new MutationObserver(() => {
+      const select = screen.queryByLabelText<HTMLSelectElement>('Output format');
+      if (!select || select.disabled) return;
+      observer.disconnect();
+      choose('gif');
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      await ready();
+      await act(async () => {});
+      expect(screen.getByLabelText<HTMLSelectElement>('Output format').value).toBe('gif');
+      expect(screen.getByLabelText('Frames')).toBeTruthy();
+    } finally {
+      observer.disconnect();
+    }
   });
   it('blocks invalid frames/delay without losing prompt', async () => {
     setup();

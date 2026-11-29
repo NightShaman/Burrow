@@ -2,28 +2,18 @@ import { UnsavedChangesProvider } from '../../app/UnsavedChanges';
 import normalizedCss from './normalizedWorkspace.css?raw';
 import postcss from 'postcss';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { ModSettingsHost } from './ModSettingsHost';
-const { createSettingsContribution, mountSettings } = vi.hoisted(() => ({
-  createSettingsContribution: vi.fn(),
-  mountSettings: vi.fn(),
-}));
-vi.mock('./ModSettingsHostFixture', () => ({
-  createSettingsContribution,
-  mountSettings,
-  settingsContribution: undefined,
-  settingsSections: [
-    { id: 'main', label: 'Main', layout: 'form-inventory' },
-    { id: 'overview', label: 'Overview', layout: 'form' },
-    { id: 'documents', label: 'Documents', layout: 'document' },
-    { id: 'advanced', label: 'Advanced', layout: 'form-inventory' },
-    { id: 'legacy', label: 'Legacy', layout: 'unsupported' },
-  ],
-}));
+const createSettingsContribution = vi.fn();
+const mountSettings = vi.fn();
+beforeEach(() => {
+  vi.stubGlobal('__modSettingsLayoutFixture', { createSettingsContribution, mountSettings });
+});
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
 });
 it.each(['form', 'activity', 'form-inventory', 'list-detail'])(
   'advertises the validated %s layout without replacing portal targets',
@@ -53,7 +43,7 @@ it.each(['form', 'activity', 'form-inventory', 'list-detail'])(
         <ConfirmProvider>
           <ModSettingsHost
             modId="fixture"
-            settingsUrl="./ModSettingsHostFixture"
+            settingsUrl="./ModSettingsLayoutFixture"
             agents={[]}
             onAgentsChanged={async () => {}}
             navigationTarget={navigation}
@@ -87,7 +77,7 @@ it('honors explicit imperative inventory metadata without rendering empty declar
     <ConfirmProvider>
       <ModSettingsHost
         modId="fixture"
-        settingsUrl="./ModSettingsHostFixture"
+        settingsUrl="./ModSettingsLayoutFixture"
         agents={[]}
         onAgentsChanged={async () => {}}
         navigationTarget={null}
@@ -155,7 +145,7 @@ it('switches mixed imperative and declarative sections without competing DOM own
       <ConfirmProvider>
         <ModSettingsHost
           modId="fixture"
-          settingsUrl="./ModSettingsHostFixture"
+          settingsUrl="./ModSettingsLayoutFixture"
           agents={[]}
           onAgentsChanged={async () => {}}
           navigationTarget={navigation}
@@ -227,7 +217,7 @@ it('validates imperative document layout and keeps both portal targets across se
       <ConfirmProvider>
         <ModSettingsHost
           modId="fixture"
-          settingsUrl="./ModSettingsHostFixture"
+          settingsUrl="./ModSettingsLayoutFixture"
           agents={[]}
           onAgentsChanged={async () => {}}
           navigationTarget={navigation}
@@ -327,7 +317,7 @@ it('keeps the selector DOM across sections while rejecting retired updates and c
     <ConfirmProvider>
       <ModSettingsHost
         modId="fixture"
-        settingsUrl="./ModSettingsHostFixture"
+        settingsUrl="./ModSettingsLayoutFixture"
         agents={[]}
         onAgentsChanged={async () => {}}
         navigationTarget={navigation}
@@ -399,7 +389,7 @@ it.each(['mod', 'url', 'resource', 'declarative', 'failure'])(
     document.body.append(navigation);
     const props = {
       modId: 'fixture',
-      settingsUrl: './ModSettingsHostFixture',
+      settingsUrl: './ModSettingsLayoutFixture',
       agents: [],
       onAgentsChanged: async () => {},
       navigationTarget: navigation,
@@ -420,7 +410,11 @@ it.each(['mod', 'url', 'resource', 'declarative', 'failure'])(
     });
     await screen.findByRole('button', { name: 'Gerald' });
     if (change === 'mod') view.rerender(makeUi({ modId: 'other' }));
-    if (change === 'url') view.rerender(makeUi({ settingsUrl: './ModSettingsImperativeFixture' }));
+    if (change === 'url') {
+      view.rerender(makeUi({ settingsUrl: './ModSettingsHostFixture' }));
+      await screen.findByText('Fixture mounted');
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
     if (change === 'resource') view.rerender(makeUi({ selectedAgentId: 'other' }));
     if (change === 'declarative') {
       createSettingsContribution.mockResolvedValue({
@@ -460,7 +454,7 @@ it('guards cross-section actions and ignores invalid or retired navigation', asy
       <UnsavedChangesProvider>
         <ModSettingsHost
           modId="fixture"
-          settingsUrl="./ModSettingsHostFixture"
+          settingsUrl="./ModSettingsLayoutFixture"
           agents={[]}
           onAgentsChanged={async () => {}}
           navigationTarget={nav}
