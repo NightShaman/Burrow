@@ -88,6 +88,10 @@ export function verifyNativePayload(root) {
 
 export async function smoke(image, root) {
   const expected = JSON.parse(readFileSync(`${root}/backend/RELEASE_PROVENANCE.json`, 'utf8'));
+  const healthIdentity = { assembly: expected.assembly, backend: expected.backend, ui: expected.ui };
+  if (!/^[0-9a-f]{40}$/.test(expected.skills || '') || !readFileSync(`${root}/SOURCE_VERSIONS`, 'utf8').split(/\r?\n/).includes(`Burrow-Skills ${expected.skills}`)) {
+    throw new Error('Packaged skill provenance mismatch');
+  }
   const name = `burrow-smoke-${randomUUID()}`;
   const volume = `${name}-data`, token = randomUUID(), credentials = smokeCredentials();
   const docker = (...args) => execFileSync(process.env.BURROW_SMOKE_DOCKER || 'docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -102,7 +106,7 @@ export async function smoke(image, root) {
     while (Date.now() < deadline) {
       try {
         const response = await fetch(`${base}/health`, { headers: { 'x-burrow-smoke-token': token }, signal: AbortSignal.timeout(5000) });
-        if (response.ok) { verifyHealth(await response.json(), expected, token); ready = true; break; }
+        if (response.ok) { verifyHealth(await response.json(), healthIdentity, token); ready = true; break; }
       } catch (error) { if (error.message.includes('mismatch')) throw error; }
       await new Promise(resolve => setTimeout(resolve, 1000));
     }

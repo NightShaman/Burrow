@@ -48,6 +48,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BACKEND_SHA: ${{ steps.revisions.outputs.backend }}
           UI_SHA: ${{ steps.revisions.outputs.ui }}
+          SKILLS_SHA: ${{ steps.revisions.outputs.skills }}
         run: node assembled/scripts/assembly/build-decision.mjs assembled
       - name: Require trusted component CI for exact resolved SHAs
         if: steps.decision.outputs.required == 'true'
@@ -72,6 +73,13 @@ jobs:
           ref: ${{ steps.revisions.outputs.ui }}
           token: ${{ secrets.BURROW_SOURCE_TOKEN }}
           path: ui-source
+      - uses: actions/checkout@v4
+        if: steps.decision.outputs.required == 'true'
+        with:
+          repository: NightShaman/Burrow-Skills
+          ref: ${{ steps.revisions.outputs.skills }}
+          token: ${{ secrets.BURROW_SOURCE_TOKEN }}
+          path: skills-source
       - uses: actions/setup-node@v4
         if: steps.decision.outputs.required == 'true'
         with:
@@ -82,6 +90,8 @@ jobs:
             ui-source/package-lock.json
       - name: Install build dependencies and test assembly contracts
         if: steps.decision.outputs.required == 'true'
+        env:
+          BURROW_BACKEND_SOURCE: backend-source
         run: |
           node --test assembled/scripts/assembly/*.test.mjs
           (cd ui-source && npm ci --no-audit --no-fund)
@@ -140,6 +150,7 @@ jobs:
           install -d backend/deploy/installer
           cp -a ../backend-source/deploy/installer/burrow backend/deploy/installer/burrow
           cp -a ../backend-source/package.json ../backend-source/package-lock.json backend/
+          node scripts/assembly/package-managed-skill-snapshots.mjs ../skills-source ../backend-source backend/MANAGED_SKILL_SNAPSHOTS.json "${{ steps.revisions.outputs.skills }}"
           # The running /api/openapi.json route reads this contract from its
           # backend root. Do not ship the canonical source's entire docs tree.
           install -d backend/docs
@@ -152,11 +163,13 @@ jobs:
           cp ../backend-source/deploy/docker/docker-entrypoint.sh docker-entrypoint.sh
           cp ../backend-source/deploy/docker/compose.yml compose.yml
           cp ../backend-source/deploy/docker/.dockerignore .dockerignore
-          printf '{"assembly":"%s","backend":"%s","ui":"%s"}\n' "${{ steps.build.outputs.version }}" "${{ steps.revisions.outputs.backend }}" "${{ steps.revisions.outputs.ui }}" > backend/RELEASE_PROVENANCE.json
-          printf 'Burrow-Build-Version %s\nBurrow-Backend %s\nBurrow-UI %s\nBurrow-Assembly-Inputs %s\n' "${{ steps.build.outputs.version }}" "${{ steps.revisions.outputs.backend }}" "${{ steps.revisions.outputs.ui }}" "${{ steps.decision.outputs.inputs }}" > SOURCE_VERSIONS
+          printf '{"assembly":"%s","backend":"%s","ui":"%s","skills":"%s"}\n' "${{ steps.build.outputs.version }}" "${{ steps.revisions.outputs.backend }}" "${{ steps.revisions.outputs.ui }}" "${{ steps.revisions.outputs.skills }}" > backend/RELEASE_PROVENANCE.json
+          printf 'Burrow-Build-Version %s\nBurrow-Backend %s\nBurrow-UI %s\nBurrow-Skills %s\nBurrow-Assembly-Inputs %s\n' "${{ steps.build.outputs.version }}" "${{ steps.revisions.outputs.backend }}" "${{ steps.revisions.outputs.ui }}" "${{ steps.revisions.outputs.skills }}" "${{ steps.decision.outputs.inputs }}" > SOURCE_VERSIONS
           grep -R "${{ steps.revisions.outputs.ui }}" ui/dist/assets >/dev/null
       - name: Verify assembled payload shape
         if: steps.decision.outputs.required == 'true'
+        env:
+          BURROW_BACKEND_SOURCE: backend-source
         run: |
           set -eu
           node --test assembled/scripts/assembly/*.test.mjs

@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 
 const components = [
   { name: 'backend', repo: 'NightShaman/Burrow-Backend', key: 'Burrow-Backend' },
-  { name: 'ui', repo: 'NightShaman/Burrow-UI', key: 'Burrow-UI' }
+  { name: 'ui', repo: 'NightShaman/Burrow-UI', key: 'Burrow-UI' },
+  { name: 'skills', repo: 'NightShaman/Burrow-Skills', key: 'Burrow-Skills' }
 ];
 const shaPattern = /^[0-9a-f]{40}$/;
 
@@ -24,7 +25,7 @@ export function recordedPins(text) {
 export async function resolveRevisions({ eventName, eventSource = '', eventSha = '', eventRef = '', backendInput = '', uiInput = '', recorded, api }) {
   const pins = recordedPins(recorded);
   if (eventName !== 'repository_dispatch' && eventName !== 'workflow_dispatch') throw new Error('unsupported assembly event');
-  const refs = { backend: backendInput || 'main', ui: uiInput || 'main' };
+  const refs = { backend: backendInput || 'main', ui: uiInput || 'main', skills: 'main' };
   if (eventName === 'repository_dispatch') {
     if (eventRef !== 'main') throw new Error('Automatic assembly requires source_ref=main');
     // An unrecognized/case-mismatched dispatch must not silently fall back to both moving mains.
@@ -55,5 +56,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     backendInput: process.env.INPUT_BACKEND_SHA, uiInput: process.env.INPUT_UI_SHA,
     recorded: fs.readFileSync(process.argv[2], 'utf8'), api
   });
-  fs.appendFileSync(process.env.GITHUB_OUTPUT, `backend=${revisions.backend}\nui=${revisions.ui}\n`);
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `backend=${revisions.backend}\nui=${revisions.ui}\nskills=${revisions.skills}\n`);
 }

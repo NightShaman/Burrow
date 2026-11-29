@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { setBurrowReleaseAuthority, setNodeGoblinReleaseAuthority, stampSkills, PUBLIC_SKILL_IDS, TARGETS, validateInputs } from './stage-snapshots.mjs';
+import { removeDevelopmentSkillPayload, setBurrowReleaseAuthority, setNodeGoblinReleaseAuthority, stampBurrow, stampSkills, PUBLIC_SKILL_IDS, TARGETS, validateInputs } from './stage-snapshots.mjs';
 
 const sha = 'a'.repeat(40);
 const sources = { burrow: sha, burrowBackend: sha, burrowUi: sha, nodeGoblin: sha, goblinSecretStore: sha, burrowSkills: sha, burrowBackdoor: sha, burrowTutor: sha, burrowTheater: sha, burrowSwitchboard: sha, burrowAuditor: sha, burrowPlug: sha };
@@ -35,6 +35,28 @@ test('public snapshot rewrites Burrow installer release authority', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Public Burrow staging strips Development skill snapshots and pin while retaining Public skill source', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'public-skill-exclusion-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'backend'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'backend/src'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'backend/deploy'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'backend/package.json'), '{"version":"old"}\n');
+  fs.writeFileSync(path.join(root, 'backend/package-lock.json'), '{"version":"old","packages":{"":{"version":"old"}}}\n');
+  fs.writeFileSync(path.join(root, 'backend/src/release-version.mjs'), 'old\n');
+  fs.writeFileSync(path.join(root, 'backend/RELEASE_PROVENANCE.json'), '{}\n');
+  fs.writeFileSync(path.join(root, 'backend/MANAGED_SKILL_SNAPSHOTS.json'), '{"schemaVersion":1}\n');
+  fs.writeFileSync(path.join(root, 'SOURCE_VERSIONS'), `Burrow-Build-Version 2026.10.01\nBurrow-Backend ${sha}\nBurrow-UI ${sha}\nBurrow-Skills ${'b'.repeat(40)}\n`);
+  fs.writeFileSync(path.join(root, 'install.sh'), 'DEFAULT_REPOSITORY="NightShaman/Burrow"\n');
+  const publicSkills = { ...sources, burrowSkills: 'c'.repeat(40) };
+  stampBurrow(root, '2026.10.30', publicSkills);
+  removeDevelopmentSkillPayload(root);
+  assert.equal(fs.existsSync(path.join(root, 'backend/MANAGED_SKILL_SNAPSHOTS.json')), false);
+  const versions = fs.readFileSync(path.join(root, 'SOURCE_VERSIONS'), 'utf8');
+  assert.doesNotMatch(versions, /^Burrow-Skills /m);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'PUBLIC_RELEASE.json'))).sources.burrowSkills, 'c'.repeat(40));
 });
 
 test('public snapshot fails closed when Burrow installer authority is missing', () => {

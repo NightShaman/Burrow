@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assemblyDecision } from './build-decision.mjs';
 const backend = 'a'.repeat(40), ui = 'b'.repeat(40), inputs = 'c'.repeat(64);
-const recorded = `Burrow-Backend ${backend}\nBurrow-UI ${ui}\nBurrow-Assembly-Inputs ${inputs}\n`;
-const args = { eventName: 'repository_dispatch', recorded, backend, ui, inputs };
+const skills = 'd'.repeat(40);
+const recorded = `Burrow-Backend ${backend}\nBurrow-UI ${ui}\nBurrow-Skills ${skills}\nBurrow-Assembly-Inputs ${inputs}\n`;
+const args = { eventName: 'repository_dispatch', recorded, backend, ui, skills, inputs };
 test('coalesced source events skip only identical pins and assembly inputs', () => {
   assert.equal(assemblyDecision(args), false);
-  for (const change of [{ backend: 'd'.repeat(40) }, { ui: 'd'.repeat(40) }, { inputs: 'd'.repeat(64) }, { eventName: 'workflow_dispatch' }, { recorded: recorded.split('Burrow-Assembly-Inputs')[0] }]) {
+  for (const change of [{ backend: 'e'.repeat(40) }, { ui: 'e'.repeat(40) }, { skills: 'e'.repeat(40) }, { inputs: 'e'.repeat(64) }, { eventName: 'workflow_dispatch' }, { recorded: recorded.split('Burrow-Assembly-Inputs')[0] }]) {
     assert.equal(assemblyDecision({ ...args, ...change }), true);
   }
 });

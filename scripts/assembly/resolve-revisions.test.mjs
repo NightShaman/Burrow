@@ -4,22 +4,36 @@ import fs from 'node:fs';
 import { resolveRevisions, recordedPins } from './resolve-revisions.mjs';
 
 const old = 'a'.repeat(40), newer = 'b'.repeat(40), newest = 'c'.repeat(40);
-const metadata = `Burrow-Build-Version 2026.11.06.1\nBurrow-Backend ${old}\nBurrow-UI ${newer}\n`;
+const skills = 'd'.repeat(40);
+const metadata = `Burrow-Build-Version 2026.11.06.1\nBurrow-Backend ${old}\nBurrow-UI ${newer}\nBurrow-Skills ${skills}\n`;
 const source = 'NightShaman/Burrow-UI';
 const run = async ({ recorded = metadata, eventSource = source, eventSha = newest, eventRef = 'main', eventName = 'repository_dispatch', backendInput = '', uiInput = '', statuses = {} } = {}) => {
   const calls = [];
   const result = await resolveRevisions({ recorded, eventSource, eventSha, eventRef, eventName, backendInput, uiInput, api: async (endpoint, field) => {
     calls.push(endpoint);
-    if (field === 'sha') return endpoint.endsWith('/main') ? (endpoint.includes('Burrow-Backend') ? old : newer) : endpoint.split('/').at(-1);
+    if (field === 'sha') return endpoint.endsWith('/main') ? (endpoint.includes('Burrow-Backend') ? old : endpoint.includes('Burrow-Skills') ? skills : newer) : endpoint.split('/').at(-1);
     return statuses[endpoint] ?? 'ahead';
   } });
   return { result, calls };
 };
 test('canonical UI metadata is read exactly, never Burrow-Ui', () => {
-  assert.deepEqual(recordedPins(metadata), { backend: old, ui: newer });
+  assert.deepEqual(recordedPins(metadata), { backend: old, ui: newer, skills });
   for (const wrong of [metadata.replace('Burrow-UI', 'Burrow-Ui'), metadata.replace(`Burrow-UI ${newer}`, ''), metadata + `Burrow-UI ${old}\n`, metadata.replace(newer, 'invalid')]) {
     assert.throws(() => recordedPins(wrong), /required canonical Burrow-UI revision metadata/);
   }
+});
+test('skills resolve from the Public repository once and advance only forward from the recorded pin', async () => {
+  const calls = [];
+  const nextSkills = 'e'.repeat(40);
+  const result = await resolveRevisions({ eventName: 'workflow_dispatch', recorded: metadata, api: async (endpoint, field) => {
+    calls.push(endpoint);
+    if (field !== 'sha') return 'ahead';
+    if (endpoint.endsWith('/main')) return endpoint.includes('Burrow-Skills') ? nextSkills : endpoint.includes('Burrow-Backend') ? old : newer;
+    return endpoint.split('/').at(-1);
+  } });
+  assert.equal(result.skills, nextSkills);
+  assert.ok(calls.includes('repos/NightShaman/Burrow-Skills/commits/main'));
+  assert.ok(calls.includes(`repos/NightShaman/Burrow-Skills/compare/${skills}...${nextSkills}`));
 });
 test('forward UI dispatch compares recorded UI pin; identical dispatch omits compare', async () => {
   const forward = await run();
