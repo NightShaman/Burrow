@@ -437,4 +437,10 @@ CREATE TABLE workflow_follow_through_github_cooldown (
  consecutive_limits INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_limits BETWEEN 0 AND 7)
 );
 ` },
+  { version: 118, name: 'workflow-wait-recovery-health', sql: `
+ALTER TABLE workflow_follow_through_waits ADD COLUMN github_checked_at TIMESTAMPTZ;
+ALTER TABLE workflow_follow_through_waits ADD COLUMN github_verified_at TIMESTAMPTZ;
+ALTER TABLE workflow_follow_through_waits ADD COLUMN github_unresolved_since TIMESTAMPTZ;
+UPDATE workflow_follow_through_waits SET github_unresolved_since=now() WHERE status='waiting' AND github_poll_diagnostic IS NOT NULL;
+` },
 ]);

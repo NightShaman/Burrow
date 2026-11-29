@@ -491,7 +491,7 @@
         "tags": [
           "Chat"
         ],
-        "summary": "Cancel a chat run",
+        "summary": "Cancel a chat run or pending workflow wait receipt",
         "operationId": "cancelChatRun",
         "parameters": [
           {
@@ -512,7 +512,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "description": "Supplying the exact agentId of an active main run stops that run and holds its session main queue, including future queue_next submissions, until explicitly resumed. Omitting agentId uses legacy unique-run lookup but does not establish the queue hold. Stopping a side question does not hold the main queue."
+        "description": "Supplying the exact agentId of an active main run stops that run and holds its session main queue, including future queue_next submissions, until explicitly resumed. Omitting agentId uses legacy unique-run lookup but does not establish the queue hold. Stopping a side question does not hold the main queue. For backgroundFollowThrough.cancelRunId, cancels the pending receipt owned by the selected body.agentId without holding foreground inputs. Returns wait with status failed, error workflow_follow_through_cancelled and result.cancelled true. Claimed receipts return ok false with workflow_follow_through_already_running; use the execution run lifecycle."
       }
     },
     "/api/sessions": {
@@ -12719,7 +12719,7 @@
           },
           "backgroundFollowThrough": {
             "type": "array",
-            "description": "Passive background work for the exact requested agent and session generation. Not a foreground run; cannot steer or stop via chat controls.",
+            "description": "Passive background work for the exact requested agent and session generation. Not a foreground run. Pending receipts expose cancelRunId for the existing chat cancel route; claimed execution uses the normal run lifecycle.",
             "items": {
               "type": "object",
               "required": ["id", "agentId", "sessionId", "kind", "status"],
@@ -12728,6 +12728,69 @@
                 "agentId": { "type": "string" },
                 "sessionId": { "type": "string" },
                 "originRunId": { "type": "string" },
+                "stageId": { "type": "string", "description": "Current receipt ID; id remains the stable chain root." },
+                "cancelRunId": { "type": ["string", "null"], "description": "Pending receipt ID accepted by POST /api/chat/{runId}/cancel with body.agentId; null after claim." },
+                "recovery": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "description": "Stored exact GitHub recovery health; null for mod waits. Unresolved access fails after 24 hours; healthy unfinished runs have no age limit.",
+                      "properties": {
+                        "diagnostic": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastCheckedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "lastVerifiedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "nextRetryAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time",
+                          "description": "Stored target schedule, subject to provider cooldown and leases; null after waiting ends."
+                        },
+                        "unresolvedSince": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "elapsedMs": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "diagnostic",
+                        "lastCheckedAt",
+                        "lastVerifiedAt",
+                        "nextRetryAt",
+                        "unresolvedSince",
+                        "elapsedMs"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "kind": { "type": "string", "enum": ["mod", "github"] },
                 "modId": { "type": "string" },
                 "status": { "type": "string", "enum": ["waiting", "running"] },

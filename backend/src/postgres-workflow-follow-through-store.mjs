@@ -7,11 +7,19 @@ import { boundedRedactedValue } from './redaction.mjs';
 import { readGitHubWorkflowAttempt, sameWorkflowTarget } from './github-workflow-attempt.mjs';
 import { workflowFollowThroughToolActivity } from './workflow-follow-through-progress.mjs';
 
+function recovery(r) {
+  if (r.mod_return_id) return null;
+  const iso = v => v == null ? null : new Date(v).toISOString();
+  return { diagnostic: r.github_poll_diagnostic || null, lastCheckedAt: iso(r.github_checked_at), lastVerifiedAt: iso(r.github_verified_at),
+    nextRetryAt: r.status === 'waiting' ? iso(r.github_poll_due_at) : null,
+    unresolvedSince: iso(r.github_unresolved_since),
+    elapsedMs: Math.max(0, new Date(r.finished_at || Date.now()) - new Date(r.registered_at)) };
+}
 function row(r, includeProgress = false) {
   if (!r) return null;
   return { id:r.id, agentId:r.agent_id, sessionId:r.session_id, conversationId:r.conversation_id, resetIdentity:r.reset_identity,
     repository:r.repository, workflow:r.workflow, runId:r.run_id, runAttempt:r.run_attempt, headSha:r.head_sha, checkpoint:r.checkpoint,
-    source:r.source, status:r.status, completion:r.completion, result:r.result, error:r.error,
+    recovery: recovery(r), source:r.source, status:r.status, completion:r.completion, result:r.result, error:r.error,
     modReturnId:r.mod_return_id, ...(includeProgress ? { activityProgress:r.activity_progress } : {}),
     executionSessionId:r.execution_session_id, executionRunId:r.execution_run_id,
     registeredAt:r.registered_at, matchedAt:r.matched_at, claimedAt:r.claimed_at, finishedAt:r.finished_at };
@@ -92,8 +100,9 @@ export class PostgresWorkflowFollowThroughStore {
         if (prior.checkpoint !== checkpoint) throw new Error('workflow_follow_through_registration_conflict');
         if (prior.status !== 'waiting') return prior.id;
       }
-      if (!completion && !prior && lookup.diagnostic === 'github_api_identity_mismatch') throw new Error(lookup.diagnostic);
-      if (!completion && options.receiverError) throw new Error(options.receiverError);
+      // Receiver readiness is local configuration, not evidence of a repository
+      // webhook. Require an exact API read or verified signed completion.
+      if (!completion && (!prior || !prior.github_verified_at) && (lookup.diagnostic || lookup.deferred || lookup.signed)) throw new Error(lookup.diagnostic || 'github_api_access_unverified');
       const id = prior?.id ?? randomUUID();
       if (!prior) await c.query(`INSERT INTO workflow_follow_through_waits(id,agent_id,session_id,conversation_id,reset_identity,repository,workflow,run_id,run_attempt,head_sha,checkpoint,source,activity_progress)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb)`,[id,agentId,sessionId,conversationId,resetIdentity,target.repository,target.workflow,target.runId,target.runAttempt,target.headSha,checkpoint,JSON.stringify(source),JSON.stringify(owner.activityProgress || [])]);
@@ -102,14 +111,18 @@ export class PostgresWorkflowFollowThroughStore {
       // idempotent registration. Do not shorten an existing target's delay or
       // clear an in-flight recovery lease.
       if (!completion && lookup.deferred) await c.query(`UPDATE workflow_follow_through_waits
-        SET github_poll_due_at=GREATEST(github_poll_due_at,$6::timestamptz),github_poll_diagnostic=$7
+        SET github_poll_due_at=GREATEST(github_poll_due_at,$6::timestamptz),github_poll_diagnostic=$7,github_unresolved_since=CASE WHEN $7::text IS NULL THEN github_unresolved_since ELSE COALESCE(github_unresolved_since,clock_timestamp()) END
         WHERE status='waiting' AND repository=$1 AND workflow=$2 AND run_id=$3 AND run_attempt=$4 AND head_sha=$5`,
         [target.repository,target.workflow,target.runId,target.runAttempt,target.headSha,lookup.dueAt,lookup.diagnostic || null]);
       if (!completion && lookup.retryAfterMs > 0) await c.query(`UPDATE workflow_follow_through_waits
         SET github_poll_due_at=GREATEST(github_poll_due_at,$6::timestamptz),
-          github_poll_diagnostic=$7
+          github_poll_diagnostic=$7,github_unresolved_since=CASE WHEN $7::text IS NULL THEN github_unresolved_since ELSE COALESCE(github_unresolved_since,clock_timestamp()) END
         WHERE status='waiting' AND repository=$1 AND workflow=$2 AND run_id=$3 AND run_attempt=$4 AND head_sha=$5`,
         [target.repository,target.workflow,target.runId,target.runAttempt,target.headSha,lookup.dueAt,lookup.diagnostic || null]);
+      if (!lookup.deferred && !lookup.signed) await c.query(`UPDATE workflow_follow_through_waits
+        SET github_checked_at=clock_timestamp(),github_verified_at=CASE WHEN $2::text IS NULL THEN clock_timestamp() ELSE github_verified_at END,github_poll_diagnostic=$2,
+          github_unresolved_since=CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(github_unresolved_since,clock_timestamp()) END
+        WHERE id=$1 AND status='waiting'`, [id,lookup.diagnostic || null]);
       if (completion) await matchWorkflowFollowThrough(c, completion);
       return id;
     });
@@ -144,12 +157,22 @@ export class PostgresWorkflowFollowThroughStore {
     id=waitId(id); agentId=waitText(agentId,'agentId');
     return row((await this.pool.query('SELECT * FROM workflow_follow_through_waits WHERE id=$1 AND agent_id=$2',[id,agentId])).rows[0]);
   }
+  async cancelOwned({ id, agentId } = {}) {
+    id=waitId(id); agentId=waitText(agentId,'agentId');
+    const updated=await this.pool.query(`UPDATE workflow_follow_through_waits SET status='failed',
+      error='workflow_follow_through_cancelled',result=jsonb_build_object('ok',false,'cancelled',true),finished_at=clock_timestamp()
+      WHERE id=$1 AND agent_id=$2 AND status IN ('waiting','matched') RETURNING *`,[id,agentId]);
+    const wait=updated.rows[0] ? row(updated.rows[0]) : await this.getOwned({id,agentId});
+    if (wait?.status==='claimed' || wait?.status==='report_ready') throw new Error('workflow_follow_through_already_running');
+    if (updated.rowCount) this.publish();
+    return wait;
+  }
   async listActivity({ agentId, sessionId, conversationId, resetIdentity }, liveProgress = () => null) {
     // Walk only the ancestors of active rows in this conversation generation.
     // A successor may be registered before its parent settles; use the deepest
     // active stage instead of publishing a second row or changing the UI key.
     const {rows} = await this.pool.query(`WITH RECURSIVE active AS (
-      SELECT id,mod_return_id,source,status,activity_progress,registered_at
+      SELECT id,mod_return_id,source,status,activity_progress,registered_at,finished_at,github_poll_diagnostic,github_checked_at,github_verified_at,github_poll_due_at,github_unresolved_since
       FROM workflow_follow_through_waits
       WHERE agent_id=$1 AND session_id=$2 AND conversation_id=$3 AND reset_identity=$4
         AND status IN ('waiting','matched','claimed','report_ready')
@@ -168,7 +191,7 @@ export class PostgresWorkflowFollowThroughStore {
     SELECT leaves.*,m.owner_mod_id FROM leaves LEFT JOIN mod_follow_through_returns m ON m.id=leaves.mod_return_id
     ORDER BY leaves.registered_at,leaves.id`, [agentId,sessionId,conversationId,resetIdentity]);
     return rows.map(r => ({ id: r.root_id, agentId, sessionId, originRunId: r.source.runId,
-      kind: r.mod_return_id ? 'mod' : 'github', ...(r.owner_mod_id ? { modId: r.owner_mod_id } : {}),
+      stageId: r.id, cancelRunId: ['waiting','matched'].includes(r.status) ? r.id : null, recovery: recovery(r), kind: r.mod_return_id ? 'mod' : 'github', ...(r.owner_mod_id ? { modId: r.owner_mod_id } : {}),
       status: ['waiting','matched'].includes(r.status) ? 'waiting' : 'running',
       progress: liveProgress(r.id) || r.activity_progress,
     }));
@@ -249,6 +272,14 @@ export class PostgresWorkflowFollowThroughStore {
   }
   async reconcileWaitingGitHub(signal, { limit = 8 } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 32) throw new Error('workflow_follow_through_invalid_poll_limit');
+    // Expire only continuously unresolved access, including provider cooldowns.
+    // Healthy queued/in-progress runs have no wall-clock completion deadline.
+    const expired = await this.pool.query(`UPDATE workflow_follow_through_waits SET status='report_ready',
+      error='github_recovery_unresolved', result=jsonb_build_object('ok',false,'answerText',
+        'Background workflow wait failed: exact GitHub API access has remained unresolved for 24 hours (' || COALESCE(github_poll_diagnostic,'unknown') || '). The requested outcome has not been verified.'),
+      execution_run_id=COALESCE(execution_run_id,'workflow-follow-through-' || id::text)
+      WHERE status='waiting' AND mod_return_id IS NULL AND github_unresolved_since<=clock_timestamp()-interval '24 hours' RETURNING id`);
+    if (expired.rowCount) this.publish();
     // Claim a bounded number of exact targets durably. A lease recovers after
     // process loss; moving due_at before the request prevents multiple cores
     // from hammering the same target while the request is in flight.
@@ -277,9 +308,14 @@ export class PostgresWorkflowFollowThroughStore {
         signal?.throwIfAborted();
         await lockWaitIdentity(c, target.repository, target.runId, target.runAttempt);
         const signed = await this.signedCompletion(c, target);
-        if (signed || outcome.completion) return matchWorkflowFollowThrough(c, signed || outcome.completion);
+        if (signed || outcome.completion) {
+          if (outcome.completion) await c.query(`UPDATE workflow_follow_through_waits SET github_checked_at=clock_timestamp(),github_verified_at=clock_timestamp(),github_poll_diagnostic=NULL,github_unresolved_since=NULL
+            WHERE status='waiting' AND repository=$1 AND workflow=$2 AND run_id=$3 AND run_attempt=$4 AND head_sha=$5`,
+            [target.repository,target.workflow,target.runId,target.runAttempt,target.headSha]);
+          return matchWorkflowFollowThrough(c, signed || outcome.completion);
+        }
         if (outcome.deferred) {
-          await c.query(`UPDATE workflow_follow_through_waits SET github_poll_lease_until=NULL,github_poll_due_at=GREATEST(github_poll_due_at,$6::timestamptz),github_poll_diagnostic=$7
+          await c.query(`UPDATE workflow_follow_through_waits SET github_poll_lease_until=NULL,github_poll_due_at=GREATEST(github_poll_due_at,$6::timestamptz),github_poll_diagnostic=$7,github_unresolved_since=CASE WHEN $7::text IS NULL THEN github_unresolved_since ELSE COALESCE(github_unresolved_since,clock_timestamp()) END
             WHERE status='waiting' AND repository=$1 AND workflow=$2 AND run_id=$3 AND run_attempt=$4 AND head_sha=$5`,
             [target.repository,target.workflow,target.runId,target.runAttempt,target.headSha,outcome.dueAt,outcome.diagnostic || null]);
           return [];
@@ -288,8 +324,9 @@ export class PostgresWorkflowFollowThroughStore {
           WHERE status='waiting' AND repository=$1 AND workflow=$2 AND run_id=$3 AND run_attempt=$4 AND head_sha=$5`,
           [target.repository,target.workflow,target.runId,target.runAttempt,target.headSha])).rows[0]?.n || 0) + 1;
         const rateLimited = outcome.diagnostic === 'github_api_http_403' || outcome.diagnostic === 'github_api_http_429';
-        const backoff = Math.min(15 * 60_000, (rateLimited ? 60_000 : 15_000) * (2 ** Math.min(attempts - 1, 6)));
-        await c.query(`UPDATE workflow_follow_through_waits SET github_poll_attempts=$6,github_poll_diagnostic=$7,
+        const backoff = !outcome.diagnostic ? 15_000 : Math.min(15 * 60_000, (rateLimited ? 60_000 : 15_000) * (2 ** Math.min(attempts - 1, 6)));
+        await c.query(`UPDATE workflow_follow_through_waits SET github_poll_attempts=CASE WHEN $7::text IS NULL THEN 0 ELSE $6 END,github_poll_diagnostic=$7,
+          github_checked_at=clock_timestamp(),github_verified_at=CASE WHEN $7::text IS NULL THEN clock_timestamp() ELSE github_verified_at END,github_unresolved_since=CASE WHEN $7::text IS NULL THEN NULL ELSE COALESCE(github_unresolved_since,clock_timestamp()) END,
           github_poll_due_at=GREATEST(github_poll_due_at,clock_timestamp()+($8::bigint * interval '1 millisecond'),$9::timestamptz),github_poll_lease_until=NULL
           WHERE status='waiting' AND repository=$1 AND workflow=$2 AND run_id=$3 AND run_attempt=$4 AND head_sha=$5`,
           [target.repository,target.workflow,target.runId,target.runAttempt,target.headSha,attempts,outcome.diagnostic || null,backoff,outcome.dueAt || null]);
@@ -297,7 +334,7 @@ export class PostgresWorkflowFollowThroughStore {
       });
       if (matched.length) this.publish();
     }
-    const next = (await this.pool.query(`SELECT GREATEST(0,EXTRACT(epoch FROM min(GREATEST(github_poll_due_at,COALESCE(github_poll_lease_until,github_poll_due_at)))-now())*1000)::numeric AS ms
+    const next = (await this.pool.query(`SELECT GREATEST(0,EXTRACT(epoch FROM min(LEAST(GREATEST(github_poll_due_at,COALESCE(github_poll_lease_until,github_poll_due_at)),github_unresolved_since+interval '24 hours'))-now())*1000)::numeric AS ms
       FROM workflow_follow_through_waits WHERE status='waiting' AND mod_return_id IS NULL`)).rows[0]?.ms;
     return { checked: claimed.length, nextDelayMs: next == null ? null : Math.max(1000, Number(next)) };
   }

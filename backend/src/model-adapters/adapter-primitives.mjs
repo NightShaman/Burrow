@@ -324,6 +324,7 @@ function nativeToolReceipt(result = {}) {
     workflow_wait: ['wait'],
     mod_wait: ['wait'],
     workflow_wait_status: ['wait'],
+    workflow_wait_cancel: ['wait'],
     tasks_list_workflow_waits: ['waits', 'hasMore', 'nextCursor'],
     runtime_context_inspect: ['section', 'environment', 'references'],
     run_evidence_search: ['agentId', 'query', 'count', 'totalMatches', 'results', 'diagnostics', 'authority'],

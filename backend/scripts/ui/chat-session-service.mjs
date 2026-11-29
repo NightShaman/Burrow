@@ -491,6 +491,15 @@ async function cancelChatRun(runId, body = {}, agentRuntime = null) {
   const requestedAgentId = agentRuntime?.agentId || body.agentId;
   const matches = [...activeChatRuns.values()].filter(run => run.runId===runId);
   const record = requestedAgentId ? activeChatRuns.get(activeChatRunKey(requestedAgentId,runId)) : matches.length===1 ? matches[0] : null;
+  if (!record && requestedAgentId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runId) && postgresApplication?.stores?.workflowFollowThrough) {
+    try {
+      const wait = await postgresApplication.stores.workflowFollowThrough.cancelOwned({ id: runId, agentId: requestedAgentId });
+      if (wait) return { ok: true, runId, agentId: requestedAgentId, sessionId: wait.sessionId, status: wait.status, wait };
+    } catch (error) {
+      if (error.message === 'workflow_follow_through_already_running') return { ok: false, error: error.message, runId };
+      throw error;
+    }
+  }
   const cancelled = cancelActiveChatRunImpl(activeChatRuns, runId, { body, agentId: agentRuntime?.agentId || null });
   if (record && record.lane !== 'side_question') {
     chatInputRunner.cancelSession({ ...record, mainOnly: true });
