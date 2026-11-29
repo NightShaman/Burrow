@@ -4,7 +4,7 @@ import { safeOperationalError } from './runtime-server-log.mjs';
 
 export function taskExecutionMessage(task, project) {
   return [
-    'Task-board execution request. Work this task now and report concise evidence, blockers, and any changed files. Keep this task’s status aligned with your work: move it to `in_progress` when you begin execution and to `review` when the work is complete and ready for operator review. These transitions do not require confirmation. The operator owns the final move to `done`; do not mark tasks done yourself. Confirm other changes to task fields, assignment, or metadata with the operator unless already authorized.',
+    'Task-board execution request. Execute the task under the applicable operator instructions and its completion criteria. Task status, acceptance requirements, and response detail follow those instructions; this request does not impose a mandatory Review step or reserve Done for the operator.',
     `Task ID: ${task.id}`,
     `Task execution project: ${project.name} (${project.id})`,
     project.description ? `Project description: ${project.description}` : null,
