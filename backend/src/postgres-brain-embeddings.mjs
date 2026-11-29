@@ -42,7 +42,7 @@ export function cosine(a,b) {
  return aa&&bb ? dot/Math.sqrt(aa)/Math.sqrt(bb) : null;
 }
 export class PostgresBrainEmbeddings {
- constructor({pool,models,provider=new BrainEmbeddingProvider({models}),retryBaseMs=30000,retryMaxMs=3600000,logger=console}) { this.pool=pool;this.models=models;this.provider=provider;this.running=null;this.timer=null;this.stopped=false;this.active=new Set();this.logger=logger;this.operationalFailures=new Set();
+ constructor({pool,models,provider=new BrainEmbeddingProvider({models,workload:'brain-embedding'}),retryBaseMs=30000,retryMaxMs=3600000,logger=console}) { this.pool=pool;this.models=models;this.provider=provider;this.running=null;this.timer=null;this.stopped=false;this.active=new Set();this.logger=logger;this.operationalFailures=new Set();
   if(!Number.isSafeInteger(retryBaseMs)||retryBaseMs<1||!Number.isSafeInteger(retryMaxMs)||retryMaxMs<retryBaseMs) throw new Error('brain_embedding_retry_invalid');
   this.retryBaseMs=retryBaseMs;this.retryMaxMs=retryMaxMs; }
  operationalState(area,error,fields={}) {

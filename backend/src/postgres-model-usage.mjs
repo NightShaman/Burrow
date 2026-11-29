@@ -1,0 +1,76 @@
+export const POSTGRES_MODEL_USAGE_SQL = `
+CREATE TABLE model_usage_coverage (singleton BOOLEAN PRIMARY KEY CHECK(singleton), started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO model_usage_coverage(singleton) VALUES(true);
+CREATE TABLE model_usage_requests (
+ id TEXT PRIMARY KEY, workload TEXT NOT NULL DEFAULT 'chat', unit TEXT NOT NULL DEFAULT 'physical-call', source TEXT NOT NULL DEFAULT 'shared-boundary', model TEXT NOT NULL, agent_id TEXT, connection_id TEXT, pool_id TEXT,
+ started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TIMESTAMPTZ,
+ outcome TEXT CHECK(outcome IN ('success','failed','cancelled')), duration_ms DOUBLE PRECISION,
+ CHECK ((finished_at IS NULL) = (outcome IS NULL))
+);
+CREATE INDEX model_usage_requests_finished ON model_usage_requests(finished_at) WHERE finished_at IS NOT NULL;
+CREATE TABLE model_usage_attempts (
+ request_id TEXT NOT NULL REFERENCES model_usage_requests(id) ON DELETE CASCADE,
+ attempt INTEGER NOT NULL CHECK(attempt > 0), provider TEXT NOT NULL, api TEXT NOT NULL, connection_id TEXT,
+ started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TIMESTAMPTZ,
+ outcome TEXT CHECK(outcome IN ('success','failure','cancelled','timeout')), status INTEGER,
+ duration_ms DOUBLE PRECISION, total_tokens BIGINT CHECK(total_tokens >= 0), input_tokens BIGINT CHECK(input_tokens >= 0), output_tokens BIGINT CHECK(output_tokens >= 0),
+ cached_tokens BIGINT CHECK(cached_tokens >= 0), cache_write_tokens BIGINT CHECK(cache_write_tokens >= 0), reasoning_tokens BIGINT CHECK(reasoning_tokens >= 0),
+ PRIMARY KEY(request_id,attempt), CHECK ((finished_at IS NULL) = (outcome IS NULL))
+);
+CREATE INDEX model_usage_attempts_finished ON model_usage_attempts(finished_at) WHERE finished_at IS NOT NULL;
+-- Freeze membership at cutover, including in-flight IDs. Reporting reconciles
+-- their live legacy receipts; requests created after cutover use only shared rows.
+CREATE TABLE model_usage_legacy_cutover AS SELECT id FROM provider_pool_requests;
+ALTER TABLE model_usage_legacy_cutover ADD PRIMARY KEY(id);
+INSERT INTO model_usage_requests(id,source,model,pool_id,connection_id,started_at,finished_at,outcome,duration_ms)
+ SELECT 'legacy-pool:'||id,'legacy-openai-pool',model,pool_id,pool_id,started_at,finished_at,outcome,duration_ms
+ FROM provider_pool_requests WHERE finished_at IS NOT NULL;
+INSERT INTO model_usage_attempts(request_id,attempt,provider,api,connection_id,started_at,finished_at,outcome,status,duration_ms,input_tokens,output_tokens,cached_tokens)
+ SELECT 'legacy-pool:'||a.request_id,a.attempt,'openai-compatible','legacy-openai-pool',a.member_id,r.started_at,r.finished_at,
+ CASE WHEN a.outcome='failed' THEN 'failure' ELSE a.outcome END,a.status,a.duration_ms,a.input_tokens,a.output_tokens,a.cached_tokens
+ FROM provider_pool_attempts a JOIN model_usage_requests r ON r.id='legacy-pool:'||a.request_id
+ WHERE r.source='legacy-openai-pool';
+CREATE VIEW model_usage_reporting_requests AS
+ SELECT * FROM model_usage_requests WHERE source <> 'legacy-openai-pool'
+ UNION ALL
+ SELECT 'legacy-pool:'||p.id,'chat','physical-call','legacy-openai-pool',p.model,NULL,p.pool_id,p.pool_id,
+ p.started_at,p.finished_at,p.outcome,p.duration_ms
+ FROM provider_pool_requests p JOIN model_usage_legacy_cutover c ON c.id=p.id;
+CREATE VIEW model_usage_reporting_attempts AS
+ SELECT a.* FROM model_usage_attempts a JOIN model_usage_requests r ON r.id=a.request_id WHERE r.source <> 'legacy-openai-pool'
+ UNION ALL
+ SELECT 'legacy-pool:'||a.request_id,a.attempt,'openai-compatible','legacy-openai-pool',a.member_id,
+ r.started_at,r.finished_at,
+ CASE WHEN a.outcome='failed' THEN 'failure' ELSE a.outcome END,a.status,a.duration_ms,NULL::bigint,a.input_tokens,a.output_tokens,a.cached_tokens,NULL::bigint,NULL::bigint
+ FROM provider_pool_attempts a JOIN provider_pool_requests r ON r.id=a.request_id JOIN model_usage_legacy_cutover c ON c.id=r.id;
+
+`;
+
+// No content, URLs, credentials, trace blobs or provider error prose. No account
+// FK: deleting a connection must not delete accounting history.
+export class PostgresModelUsage {
+  constructor(pool) { this.pool = pool; }
+  async start(r) {
+    await this.pool.query(`INSERT INTO model_usage_requests(id,model,agent_id,connection_id,pool_id,workload,unit) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [r.id,r.model,r.agentId,r.connectionId,r.poolId,r.workload || 'chat',r.unit || 'physical-call']);
+  }
+  async dispatch(id, attempt, r) {
+    await this.pool.query(`INSERT INTO model_usage_attempts(request_id,attempt,provider,api,connection_id) VALUES($1,$2,$3,$4,$5)`,
+      [id,attempt,r.provider,r.api,r.accountId || null]);
+  }
+  async complete(id, attempt, r) {
+    const u = r.normalizedUsage;
+    await this.pool.query(`UPDATE model_usage_attempts SET finished_at=CURRENT_TIMESTAMP,outcome=$3,status=$4,duration_ms=$5,
+      input_tokens=$6,output_tokens=$7,cached_tokens=$8,cache_write_tokens=$9,reasoning_tokens=$10,total_tokens=$11
+      WHERE request_id=$1 AND attempt=$2 AND finished_at IS NULL`,
+      [id,attempt,r.outcome,r.status ?? null,r.durationMs,u.input,u.output,u.cached,u.cacheWrite,u.reasoning,u.total]);
+  }
+  async captureUsage(id, attempt, u) {
+    await this.pool.query(`UPDATE model_usage_attempts SET input_tokens=$3,output_tokens=$4,total_tokens=$5,
+      cached_tokens=$6,cache_write_tokens=$7,reasoning_tokens=$8 WHERE request_id=$1 AND attempt=$2 AND finished_at IS NULL`,
+      [id,attempt,u.input,u.output,u.total,u.cached,u.cacheWrite,u.reasoning]);
+  }
+  async finish(id, r) {
+    await this.pool.query(`UPDATE model_usage_requests SET finished_at=CURRENT_TIMESTAMP,outcome=$2,duration_ms=$3 WHERE id=$1 AND finished_at IS NULL`, [id,r.outcome,r.durationMs]);
+  }
+}

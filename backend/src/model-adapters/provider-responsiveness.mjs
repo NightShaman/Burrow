@@ -107,5 +107,29 @@ export function providerUsageValues(usage, { provider = '', api = '' } = {}) {
 // Project an already-normalized receipt without reinterpreting native fields.
 // This allowlist is also the safe usage payload for physical completion events.
 export function capturedProviderUsage(value) {
-  return Object.fromEntries(['input', 'output', 'total', 'cached'].map(kind => [kind, providerTokenCount(get(value, kind))]));
+  return { ...Object.fromEntries(['input', 'output', 'total', 'cached'].map(kind => [kind, providerTokenCount(get(value, kind))])), ...Object.fromEntries(['cacheWrite','reasoning'].filter(kind => Object.hasOwn(value || {},kind)).map(kind => [kind,providerTokenCount(value[kind])])) };
+}
+
+export function ledgerUsageValues(usage, context) {
+  if (context?.api === 'google-interactions' && usage) {
+    const output = providerTokenCount(usage.total_output_tokens);
+    const reasoning = Object.hasOwn(usage,'total_thought_tokens') ? providerTokenCount(usage.total_thought_tokens) : 0;
+    return {input:providerTokenCount(usage.total_input_tokens),output:sumTokens([output,reasoning]),
+      total:providerTokenCount(usage.total_tokens),cached:providerTokenCount(usage.total_cached_tokens),
+      reasoning:Object.hasOwn(usage,'total_thought_tokens') ? reasoning : null,cacheWrite:null};
+  }
+  return {...providerUsageValues(usage, context),cacheWrite:providerTokenCount(usage?.cache_creation_input_tokens),reasoning:providerTokenCount(usage?.output_tokens_details?.reasoning_tokens ?? usage?.completion_tokens_details?.reasoning_tokens)};
+}
+
+// Google candidates exclude thoughts; totalTokenCount is authoritative and can
+// also include tool-use prompt tokens. Reasoning is a subset of output.
+export function googleUsageMetadata(usage) {
+  if (!usage) return null;
+  const candidates = providerTokenCount(usage.candidatesTokenCount);
+  const hasThoughts = Object.hasOwn(usage,'thoughtsTokenCount');
+  const thoughts = hasThoughts ? providerTokenCount(usage.thoughtsTokenCount) : 0;
+  return {prompt_tokens:providerTokenCount(usage.promptTokenCount),
+    completion_tokens:sumTokens([candidates,thoughts]), total_tokens:providerTokenCount(usage.totalTokenCount),
+    prompt_tokens_details:{cached_tokens:providerTokenCount(usage.cachedContentTokenCount)},
+    ...(hasThoughts ? {completion_tokens_details:{reasoning_tokens:thoughts}} : {})};
 }

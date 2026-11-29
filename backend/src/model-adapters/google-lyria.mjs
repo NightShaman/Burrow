@@ -1,3 +1,4 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { classifyModelFailure, providerErrorSecrets, withProviderErrorScope } from '../model-failure.mjs';
 import { fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
 import { googleNativeBase, googleNativeHeaders, GOOGLE_MUSIC_MODELS } from './google-native-catalog.mjs';
@@ -50,7 +51,8 @@ export function createGoogleLyriaAdapter({ config = {}, fetchImpl = globalThis.f
       return { ok: false, requestId, provider: 'google', api: 'google-interactions', model, status: response.status, outputArtifacts: [], error: details.message, errorDetails: details, modelFailure: details.modelFailure };
     }
     let data; try { data = JSON.parse((await mediaBytes(response, budgets.metadata)).toString('utf8')); } catch (error) { if (classifyModelFailure(error).origin === 'upstream') throw error; return { ok: false, requestId, provider: 'google', api: 'google-interactions', model, status: response.status, outputArtifacts: [], error: 'Google returned invalid JSON' }; }
-    const failure = providerMediaEnvelopeResult(data, { requestId, provider: 'google', api: 'google-interactions', model, status: response.status });
+    await captureObservedUsage(data?.usage,{provider:'google',api:'google-interactions'});
+          const failure = providerMediaEnvelopeResult(data, { requestId, provider: 'google', api: 'google-interactions', model, status: response.status });
     if (failure) return failure;
     const audio = audioData(data);
     const encoded = audio.data;
@@ -59,7 +61,7 @@ export function createGoogleLyriaAdapter({ config = {}, fetchImpl = globalThis.f
     if (!extension) throw new Error('google_audio_mime_unsupported');
     if (!encoded || !/^[A-Za-z0-9+/]+=*$/.test(encoded)) return { ok: false, requestId, provider: 'google', api: 'google-interactions', model, status: response.status, outputArtifacts: [], error: 'Google returned no audio data' };
     const bytes = decodeMedia(encoded, Math.min(budgets.asset, budgets.total));
-    return { ok: true, requestId, provider: 'google', api: 'google-interactions', model, status: response.status, outputArtifacts: [{ kind: 'audio', name: `lyria-${requestId}.${extension}`, mimeType, sizeBytes: bytes.length, source: { bytes } }] };
+    return { ok: true, requestId, provider: 'google', api: 'google-interactions', model, status: response.status, usage:data.usage, outputArtifacts: [{ kind: 'audio', name: `lyria-${requestId}.${extension}`, mimeType, sizeBytes: bytes.length, source: { bytes } }] };
   }) };
 }
 

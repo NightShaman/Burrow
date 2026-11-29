@@ -1,3 +1,4 @@
+import { currentModelUsage, persistModelUsage } from '../model-usage-recording.mjs';
 import { performance } from 'node:perf_hooks';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hasProviderDelta, providerCompletion, providerUsageValues, capturedProviderUsage, providerTokenCount } from './provider-responsiveness.mjs';
@@ -87,8 +88,11 @@ export async function settleProviderDiagnostics(traceLogger, operation, { timing
   // thrown by flush; capture its classification before that can be overwritten.
   const recordedError = failed && result !== undefined ? retainModelFailure(primary, result) : primary;
   try { timing?.finish(original, { error: failed ? primary : null, signal }); } catch { /* Optional projection must not replace a provider result. */ }
-  try { await flushProviderDiagnostics(traceLogger); }
-  catch (secondary) {
+  let secondary = null;
+  try { await timing?.persist?.(); } catch (error) { secondary = error; }
+  // A ledger failure cannot strand already-scheduled trace writes.
+  try { await flushProviderDiagnostics(traceLogger); } catch (error) { secondary ||= error; }
+  if (secondary) {
     if (failed && result !== undefined) throw recordedError;
     throw retainModelFailure(secondary, original);
   }
@@ -99,6 +103,8 @@ export async function settleProviderDiagnostics(traceLogger, operation, { timing
 
 export function providerTiming({ traceLogger, requestId, provider, api, model, modelCall = null, identity = {}, contextBudgetTokens = null, clock = () => new Date().toISOString(), monotonicClock = () => performance.now() } = {}) {
   const route = routing.getStore();
+  const usageState = currentModelUsage();
+  let usageAttempt = null, usageCompletion = null, usageDetails = {};
   const ownership = { runId: traceLogger?.runId || null, requestId, provider, api, model, modelCall, ...identity,
     ...(route ? { poolId: route.poolId, poolName: route.poolName, poolRequestId: route.poolRequestId, accountId: route.accountId, accountName: route.accountName } : {}) };
   let firstUseful = false, dispatchedAt = null, responseStatus = null, receivedAt = null, finished = false;
@@ -127,6 +133,8 @@ export function providerTiming({ traceLogger, requestId, provider, api, model, m
     return payload;
   };
   const capture = (result, options = {}) => {
+    usageDetails = { cacheWrite: providerTokenCount(result?.normalizedUsage?.cacheWrite ?? result?.usage?.cache_creation_input_tokens),
+      reasoning: providerTokenCount(result?.normalizedUsage?.reasoning ?? result?.usage?.output_tokens_details?.reasoning_tokens ?? result?.usage?.completion_tokens_details?.reasoning_tokens) };
     const normalizedUsage = result?.normalizedUsage
       ? capturedProviderUsage(result.normalizedUsage) : providerUsageValues(result?.usage, { provider, api });
     const completion = providerCompletion(result, { ...options, observedStatus:responseStatus });
@@ -151,6 +159,14 @@ export function providerTiming({ traceLogger, requestId, provider, api, model, m
   };
   return {
     mark, ownership, now: monotonicClock,
+    async dispatch() {
+      if (!usageState) return;
+      usageAttempt = ++usageState.attempts;
+      await persistModelUsage(() => usageState.store.dispatch(usageState.id, usageAttempt, ownership), 'dispatch');
+    },
+    async persist() {
+      if (usageState && usageAttempt !== null && usageCompletion) await persistModelUsage(() => usageState.store.complete(usageState.id, usageAttempt, usageCompletion), 'complete');
+    },
     // The standard logger persists these events; legacy custom loggers may
     // intentionally discard provider events altogether.
     // Explicit opt-in is available to custom event-capable loggers.
@@ -175,6 +191,7 @@ export function providerTiming({ traceLogger, requestId, provider, api, model, m
       // persistence errors still fail the caller/recovery, not this provider.
       const receipt = physical || capture(result, options);
       const { outcome, status, failureCategory } = receipt;
+      usageCompletion = { ...receipt, normalizedUsage: { ...receipt.normalizedUsage, ...usageDetails }, durationMs: Math.max(0, (receivedAt ?? monotonicClock()) - dispatchedAt) };
       mark('provider-completed', { outcome, ...(status !== undefined ? { status } : {}), ...(failureCategory ? { failureCategory } : {}),
         result:receipt, durationMs: Math.max(0, (receivedAt ?? monotonicClock()) - dispatchedAt) });
     },
@@ -186,6 +203,7 @@ export function providerTiming({ traceLogger, requestId, provider, api, model, m
 export async function invokeProviderFetch(fetchImpl, url, options, { traceLogger, requestId, provider, api, model, modelCall = null, recoveryContext = null, clock = () => new Date().toISOString(), timing = providerTiming({ traceLogger, requestId, provider, api, model, modelCall, clock }) } = {}) {
   // This gate belongs to local recovery and MUST not acquire fetch provenance.
   await recoveryContext?.beforeDispatch?.();
+  await timing.dispatch?.();
   const invokedAt = clock();
   const monotonicMs = timing.now?.() ?? performance.now();
   // Observe only the fetch rejection, not diagnostics or the code following it.

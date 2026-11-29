@@ -1,3 +1,4 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { openaiMediaContract } from './forge-media-contract.mjs';
 import { classifyModelFailure, providerErrorSecrets, withProviderErrorScope } from '../model-failure.mjs';
 import { fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
@@ -202,6 +203,7 @@ export function createOpenAIGeneratedArtifactAdapter({ config = {}, fetchImpl = 
     } else {
       let data;
       try { data = JSON.parse((await mediaBytes(response, budgets.metadata)).toString('utf8')); } catch (error) { if (classifyModelFailure(error).origin === 'upstream') throw error; return { ok: false, requestId, provider, api: 'openai-generated-artifact', model, status: response.status, choice: null, outputArtifacts: [], error: 'image provider returned invalid JSON' }; }
+      await captureObservedUsage(data?.usage,{provider,api:'openai-generated-artifact'});
       const failure = providerMediaEnvelopeResult(data, { requestId, provider, api: 'openai-generated-artifact', model, status: response.status, choice: null });
       if (failure) return failure;
       responseId ||= text(data?.id) || null;

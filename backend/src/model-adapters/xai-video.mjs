@@ -1,3 +1,4 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readProviderError } from '../forge-diagnostics.mjs';
@@ -71,6 +72,7 @@ export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetc
           let payload;
           try { payload = JSON.parse(bytes.toString('utf8')); }
           catch { throw new Error(`xai_video_${step}_json_invalid`); }
+          await captureObservedUsage(payload?.usage,{provider:'xai',api:'video'});
           return { payload, status: response.status, failure: providerMediaEnvelopeResult(payload, { ...fields, status: response.status }) };
         }
         try {
@@ -114,7 +116,7 @@ export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetc
             throw error;
           }
           if (bytes.length < 12 || bytes.toString('ascii', 4, 8) !== 'ftyp') return failure(response.status, 'xai_video_download_not_mp4');
-          return { ...fields, ok: true, status: response.status, outputArtifacts: [{ kind: 'video', name: `xai-${fields.requestId}.mp4`,
+          return { ...fields, ok: true, status: response.status, usage:result.payload?.usage, outputArtifacts: [{ kind: 'video', name: `xai-${fields.requestId}.mp4`,
             mimeType: 'video/mp4', sizeBytes: bytes.length, source: { bytes } }] };
         } finally { clearTimeout(timer); }
       });

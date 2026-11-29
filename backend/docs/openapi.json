@@ -10185,9 +10185,9 @@
         "tags": [
           "Reporting"
         ],
-        "summary": "Read native OpenAI load-balanced provider-pool usage by UTC bucket",
+        "summary": "Read cross-provider model usage by UTC bucket",
         "operationId": "getReportingUsage",
-        "description": "Coverage is limited to native OpenAI load-balanced provider pools. Anthropic pools and direct provider calls are excluded. Empty rows indicate no matching stored pool records and cannot establish overall model inactivity. Grouped by request finish time. Includes all recorded attempts for the selected finished requests. Each token field has an independent known-attempt count and remains null when entirely unknown. Empty buckets are omitted. Hourly results have at most 745 rows, daily at most 367.",
+        "description": "Observed application usage covers direct OpenAI/compatible, Anthropic, Google chat, brain/conversation embeddings, Forge media jobs and native Codex/Claude/Gemini harness invocations. Historical coverage is partial (legacy OpenAI pool only). Observed application usage. Attempts are calls, Forge jobs, or native harness invocation aggregates as disclosed by units. Completed attempts remain visible while logical outcomes are pending. Bucket time is attempt finish, falling back to attempt start; requests without attempts use logical finish or start. Logical outcomes are current observations; distinct request counts can recur across buckets or groups. No token estimates. Legacy pool cutover IDs include in-flight requests and reconcile future receipts. No arbitrary result row cap.",
         "parameters": [
           {
             "name": "from",
@@ -10255,8 +10255,107 @@
               "enum": [
                 "success",
                 "failed",
-                "cancelled"
+                "cancelled",
+                "pending"
               ]
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "description": "Exact owning agent ID, when supplied by model resolution.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "description": "Physical protocol family: openai-compatible, anthropic, google.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "connectionId",
+            "in": "query",
+            "description": "Physical serving connection ID, including pool member IDs.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "api",
+            "in": "query",
+            "description": "Physical API mode; historical rows use legacy-openai-pool.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "groupBy",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "none",
+                "source",
+                "agentId",
+                "model",
+                "poolId",
+                "connectionId",
+                "provider",
+                "api",
+                "outcome",
+                "attemptOutcome",
+                "workload",
+                "unit"
+              ]
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "shared-boundary",
+                "legacy-openai-pool"
+              ]
+            }
+          },
+          {
+            "name": "attemptOutcome",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failure",
+                "cancelled",
+                "timeout"
+              ]
+            }
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "description": "Workload: chat, brain-embedding, conversation-embedding, embedding, forge or native-minion.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
             }
           }
         ],
@@ -24385,7 +24484,24 @@
           "cachedTokens",
           "inputKnownAttempts",
           "outputKnownAttempts",
-          "cachedKnownAttempts"
+          "cachedKnownAttempts",
+          "dimension",
+          "unfinishedAttempts",
+          "successfulAttempts",
+          "failedAttempts",
+          "cancelledAttempts",
+          "timeoutAttempts",
+          "cacheWriteKnownAttempts",
+          "reasoningKnownAttempts",
+          "averageAttemptDurationMs",
+          "cacheWriteTokens",
+          "reasoningTokens",
+          "pendingRequests",
+          "physicalCalls",
+          "forgeJobs",
+          "nativeInvocations",
+          "totalKnownAttempts",
+          "totalTokens"
         ],
         "properties": {
           "bucket": {
@@ -24453,6 +24569,89 @@
           "cachedKnownAttempts": {
             "type": "integer",
             "minimum": 0
+          },
+          "dimension": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Value of selected groupBy; null for none or unknown attribution."
+          },
+          "unfinishedAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "successfulAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "failedAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cancelledAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "timeoutAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cacheWriteKnownAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "reasoningKnownAttempts": {
+            "type": "number",
+            "minimum": 0
+          },
+          "averageAttemptDurationMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "cacheWriteTokens": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "reasoningTokens": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "pendingRequests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "physicalCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "forgeJobs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nativeInvocations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalKnownAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           }
         }
       },
@@ -24465,7 +24664,13 @@
           "from",
           "to",
           "bucket",
-          "rows"
+          "rows",
+          "recordingStartedAt",
+          "historicalCoverage",
+          "groupBy",
+          "accountingTime",
+          "units",
+          "coverageNotes"
         ],
         "properties": {
           "ok": {
@@ -24474,7 +24679,7 @@
           },
           "coverage": {
             "type": "string",
-            "const": "openai-provider-pool-only"
+            "const": "shared-model-dispatch-ledger"
           },
           "from": {
             "type": "string",
@@ -24495,8 +24700,48 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ReportingUsageRow"
-            },
-            "maxItems": 745
+            }
+          },
+          "recordingStartedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "historicalCoverage": {
+            "type": "string",
+            "const": "legacy-openai-pool-only"
+          },
+          "groupBy": {
+            "type": "string",
+            "enum": [
+              "none",
+              "source",
+              "agentId",
+              "model",
+              "poolId",
+              "connectionId",
+              "provider",
+              "api",
+              "outcome",
+              "attemptOutcome",
+              "workload",
+              "unit"
+            ]
+          },
+          "accountingTime": {
+            "type": "string",
+            "const": "attempt-finished-else-started"
+          },
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "coverageNotes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

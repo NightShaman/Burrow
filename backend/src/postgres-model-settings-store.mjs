@@ -1,3 +1,4 @@
+import { PostgresModelUsage } from './postgres-model-usage.mjs';
 import { withCodexEligibility } from './codex-pool-routing.mjs';
 import { PostgresProviderPoolMetrics } from './postgres-provider-pool-metrics.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
@@ -94,6 +95,7 @@ export class PostgresModelSettingsStore {
     this.pool = normalizePostgresPool(pool); this.key = key; this.ownsPool = ownsPool; this.clock = clock;
     this.logger = logger;
     this.oauthRefreshes = new Map();
+    this.usageRecorder = new PostgresModelUsage(this.pool);
     this.providerPoolMetrics = new PostgresProviderPoolMetrics(this.pool);
     this.bootstrapSampleIdentities = ["1", "true", "yes", "on"].includes(String(bootstrapSampleIdentities ?? "0").trim().toLowerCase());
   }

@@ -1,3 +1,4 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { googleNativeBase, googleNativeHeaders } from './google-native-catalog.mjs';
 import { googleSpeechContract, googleSpeechModel, GOOGLE_SPEECH_DEFAULT_VOICE } from './google-speech-contract.mjs';
@@ -128,11 +129,12 @@ export function createGoogleSpeechAdapter({ config = {}, fetchImpl = globalThis.
           }
           let data;
           try { data = JSON.parse(bytes.toString('utf8')); } catch { throw new Error('google_speech_response_json_invalid'); }
+          await captureObservedUsage(data?.usage,{provider:'google',api:'google-interactions'});
           const failure = providerMediaEnvelopeResult(data, resultFields);
           if (failure) return failure;
           if (data?.status !== 'completed') {
             const status = ['in_progress', 'failed', 'cancelled', 'incomplete', 'requires_action', 'requires_continuation'].includes(data?.status) ? data.status : 'invalid';
-            return { ...resultFields, ok: false, outputArtifacts: [], error: `google_speech_interaction_${status}` };
+            return { ...resultFields, ok: false, usage:data.usage, outputArtifacts: [], error: `google_speech_interaction_${status}` };
           }
           // REST steps are authoritative; output_audio is an SDK convenience
           // property, not an alternate response contract to guess or retry.
@@ -152,7 +154,7 @@ export function createGoogleSpeechAdapter({ config = {}, fetchImpl = globalThis.
             outputArtifacts.push({ kind: 'audio', name: `google-speech-${fields.requestId}-${outputArtifacts.length}.wav`,
               mimeType: 'audio/wav', sizeBytes: decoded.length, source: { bytes: decoded } });
           }
-          return { ...resultFields, ok: true, outputArtifacts };
+          return { ...resultFields, ok: true, usage:data.usage, outputArtifacts };
         } finally {
           callerSignal?.removeEventListener('abort', cancel);
         }

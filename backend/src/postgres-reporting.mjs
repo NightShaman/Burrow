@@ -1,34 +1,40 @@
 import { boundaryFailure } from './diagnostic-boundary.mjs';
 import { withPostgresTransaction } from './postgres-foundation.mjs';
 
-// Aggregate requests before joining attempts, preserving request counts across retries.
-const usageSql = `
-WITH selected AS (
-  SELECT id, date_bin($3::interval, finished_at, TIMESTAMPTZ '1970-01-01 00:00Z') AS bucket, outcome
-  FROM provider_pool_requests
-  WHERE finished_at >= $1 AND finished_at < $2
-    AND ($4::text IS NULL OR pool_id = $4)
-    AND ($5::text IS NULL OR model = $5)
-    AND ($6::text IS NULL OR outcome = $6)
-), requests AS (
-  SELECT bucket, count(*)::float8 AS requests,
-    count(*) FILTER (WHERE outcome = 'success')::float8 AS successes,
-    count(*) FILTER (WHERE outcome = 'failed')::float8 AS failures,
-    count(*) FILTER (WHERE outcome = 'cancelled')::float8 AS cancellations
-  FROM selected GROUP BY bucket
-), attempts AS (
-  SELECT bucket, count(a.request_id)::float8 AS attempts,
-    count(*) FILTER (WHERE a.attempt > 1)::float8 AS retries,
-    sum(a.input_tokens)::float8 AS "inputTokens",
-    sum(a.output_tokens)::float8 AS "outputTokens",
-    sum(a.cached_tokens)::float8 AS "cachedTokens",
-    count(a.input_tokens)::float8 AS "inputKnownAttempts",
-    count(a.output_tokens)::float8 AS "outputKnownAttempts",
-    count(a.cached_tokens)::float8 AS "cachedKnownAttempts"
-  FROM selected LEFT JOIN provider_pool_attempts a ON a.request_id = selected.id
-  GROUP BY bucket
-)
-SELECT * FROM requests JOIN attempts USING (bucket) ORDER BY bucket`;
+// Only allowlisted dimensions enter SQL. Request counts are distinct within
+// each physical dimension; a failover can legitimately appear in two groups.
+const dimensions = { workload: 'r.workload', unit: 'r.unit', source: 'r.source', none: 'NULL::text', agentId: 'r.agent_id', model: 'r.model', poolId: 'r.pool_id',
+  connectionId: 'a.connection_id', provider: 'a.provider', api: 'a.api', outcome: 'r.outcome', attemptOutcome: 'a.outcome' };
+function usageSql(groupBy) {
+  if (!Object.hasOwn(dimensions, groupBy)) throw new Error('invalid_reporting_dimension');
+  const dimension = dimensions[groupBy];
+  return `SELECT date_bin($3::interval, COALESCE(a.finished_at,a.started_at,r.finished_at,r.started_at), TIMESTAMPTZ '1970-01-01 00:00Z') AS bucket,
+    ${dimension} AS dimension,
+    count(DISTINCT r.id)::float8 AS requests,
+    count(DISTINCT r.id) FILTER(WHERE r.outcome IS NULL)::float8 AS "pendingRequests",
+    count(a.request_id) FILTER(WHERE r.unit='physical-call')::float8 AS "physicalCalls",
+    count(a.request_id) FILTER(WHERE r.unit='forge-job')::float8 AS "forgeJobs",
+    count(a.request_id) FILTER(WHERE r.unit='native-invocation')::float8 AS "nativeInvocations",
+    count(DISTINCT r.id) FILTER(WHERE r.outcome='success')::float8 AS successes,
+    count(DISTINCT r.id) FILTER(WHERE r.outcome='failed')::float8 AS failures,
+    count(DISTINCT r.id) FILTER(WHERE r.outcome='cancelled')::float8 AS cancellations,
+    count(a.request_id)::float8 AS attempts,
+    count(a.request_id) FILTER(WHERE a.outcome IS NULL)::float8 AS "unfinishedAttempts",
+    count(a.request_id) FILTER(WHERE a.outcome='success')::float8 AS "successfulAttempts",
+    count(a.request_id) FILTER(WHERE a.outcome='failure')::float8 AS "failedAttempts",
+    count(a.request_id) FILTER(WHERE a.outcome='cancelled')::float8 AS "cancelledAttempts",
+    count(a.request_id) FILTER(WHERE a.outcome='timeout')::float8 AS "timeoutAttempts",
+    count(a.request_id) FILTER(WHERE a.attempt>1)::float8 AS retries,
+    avg(a.duration_ms)::float8 AS "averageAttemptDurationMs",
+    ${[['total','total'],['input','input'],['output','output'],['cached','cached'],['cache_write','cacheWrite'],['reasoning','reasoning']].map(([column,name]) => `sum(a.${column}_tokens)::float8 AS "${name}Tokens", count(a.${column}_tokens)::float8 AS "${name}KnownAttempts"`).join(',')}
+    FROM model_usage_reporting_requests r LEFT JOIN model_usage_reporting_attempts a ON a.request_id=r.id
+    WHERE COALESCE(a.finished_at,a.started_at,r.finished_at,r.started_at) >= $1 AND COALESCE(a.finished_at,a.started_at,r.finished_at,r.started_at) < $2
+      AND ($4::text IS NULL OR r.pool_id=$4) AND ($5::text IS NULL OR r.model=$5)
+      AND ($6::text IS NULL OR COALESCE(r.outcome,'pending')=$6) AND ($7::text IS NULL OR r.agent_id=$7)
+      AND ($8::text IS NULL OR a.provider=$8) AND ($9::text IS NULL OR a.connection_id=$9)
+      AND ($10::text IS NULL OR a.api=$10) AND ($11::text IS NULL OR a.outcome=$11) AND ($12::text IS NULL OR r.source=$12) AND ($13::text IS NULL OR r.workload=$13)
+    GROUP BY bucket, dimension ORDER BY bucket, dimension`;
+}
 
 const runsSql = `
 SELECT date_bin($3::interval, completed_at, TIMESTAMPTZ '1970-01-01 00:00Z') AS bucket,
@@ -84,9 +90,10 @@ export function createPostgresReporting(pool) {
   };
 
   return {
-    async usage({ from, to, bucket, poolId, model, outcome }) {
-      const rows = await read(usageSql, [from, to, `1 ${bucket}`, poolId, model, outcome]);
-      return { coverage: 'openai-provider-pool-only', from, to, bucket, rows };
+    async usage({ from, to, bucket, poolId, model, outcome, agentId, provider, connectionId, api, attemptOutcome, source, workload, groupBy = 'none' }) {
+      const rows = await read(usageSql(groupBy), [from, to, `1 ${bucket}`, poolId, model, outcome, agentId, provider, connectionId, api, attemptOutcome, source, workload]);
+      const [coverage] = await read('SELECT started_at AS "recordingStartedAt" FROM model_usage_coverage', []);
+      return { coverage: 'shared-model-dispatch-ledger', ...coverage, historicalCoverage: 'legacy-openai-pool-only', accountingTime: 'attempt-finished-else-started', coverageNotes: ['Recording is best effort; persistence failures and interrupted dispatches can leave gaps.', 'Native harness tokens are invocation aggregates, known only with an observed fresh-session baseline; physical calls are unknown.', 'Forge records adapter jobs including supplied usage; polls and artifact downloads are not separate billable generations.', 'Child Burrow chat is recorded separately and is not ingested from native tool events.', 'Standalone adapters without an application recorder are not recorded.'], units: {physicalCalls:'observed provider calls', forgeJobs:'media adapter jobs, may contain polling or multiple HTTP calls', nativeInvocations:'external harness invocation aggregates; physical call count unknown'}, from, to, bucket, groupBy, rows };
     },
     async runs({ from, to, bucket, agentId, origin, outcome }) {
       const rows = await read(runsSql, [from, to, `1 ${bucket}`, agentId, origin, outcome]);

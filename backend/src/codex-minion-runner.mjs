@@ -101,7 +101,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
     // Check host routing before touching the target path, credentials or executable.
     const executionHost = resolveProcessExecutionTarget(parentExecutionContext || {});
     const remote = executionHost.kind === 'remote';
-    nativeTelemetry = createNativeMinionTelemetry({ harness: 'codex', runId: id, telemetry: parentExecutionContext?.telemetry,
+    nativeTelemetry = createNativeMinionTelemetry({ harness: 'codex', runId: id, telemetry: parentExecutionContext?.telemetry, recorder:parentExecutionContext?.stores?.models?.usageRecorder, agentId:owner.agentId || parentExecutionContext?.agentId, connectionId:modelConfig?.connectionId,
       executionTarget: remote ? 'remote' : 'local', requestedModel: modelConfig?.model, redact, onToolProgress: nativeActivity.observe });
     const savedHost = continuation?.executionHost || { kind: 'local' };
     if (continuation && (savedHost.kind !== executionHost.kind || savedHost.providerId !== executionHost.providerId || savedHost.targetId !== executionHost.targetId)) fail('codex_session_host_changed');
@@ -259,7 +259,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
       await saveNative({ state: 'running', runId: id, portableHistory: false, preparedHistory });
       signal?.throwIfAborted();
       dispatched = true;
-      nativeTelemetry?.start({ model: actualModel, fresh: !continuation || Boolean(handoff) });
+      nativeTelemetry?.start({ model: actualModel, connectionId, poolId:poolEngine ? logicalConnectionId : undefined, fresh: !continuation || Boolean(handoff) });
       const turn = await client.startTurn({ threadId: thread.id,
         ...(modelConfig.extra?.reasoning?.effort ? { effort: modelConfig.extra.reasoning.effort } : {}),
         input: [{ type: 'text', text: `${handoff || poolRecovery?.replay ? codexHandoffContext(preparedHistory) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${poolRecovery?.reconciled ? 'Continue the unfinished work in the last checkpoint. Completed actions must not be repeated.' : task}` }] }, { signal, onTurnEvent: nativeTelemetry?.observe });
@@ -358,6 +358,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
         blockers: ['codex_cleanup_failed'], warnings: [], sideEffectsApplied: dispatched ? null : false };
     }
   }
+  await nativeTelemetry?.flush();
   await nativeActivity.flush();
   if (client && !result.ok) attachDiagnostics(result, client.diagnostics.snapshot());
   if (poolRecovery?.originalResult && !route) {

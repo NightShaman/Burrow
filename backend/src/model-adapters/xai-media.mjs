@@ -1,3 +1,4 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { readProviderError, sanitizeDiagnostic } from '../forge-diagnostics.mjs';
 import { classifyModelFailure, markProviderTransportError, providerErrorSecrets, withProviderErrorScope } from '../model-failure.mjs';
@@ -175,6 +176,7 @@ export function createXaiMediaAdapter({ config = {}, fetchImpl = globalThis.fetc
               name: `xai-speech-${fields.requestId}.${format.extension}`, mimeType: format.mimeType, sizeBytes: bytes.length, source: { bytes } }] };
           }
           const payload = await readJson(response, budgets.metadata, signal, callSecrets);
+          await captureObservedUsage(payload?.usage,{provider:'xai',api:'images'});
           const failed = envelopeFailure(payload, { ...fields, status: response.status }, callSecrets);
           if (failed) return failed;
           if (!Array.isArray(payload?.data) || !payload.data.length) return failure(response.status, 'xai_returned_no_image');
@@ -215,7 +217,7 @@ export function createXaiMediaAdapter({ config = {}, fetchImpl = globalThis.fetc
             outputArtifacts.push({ kind: 'image', name: `xai-image-${fields.requestId}-${outputArtifacts.length + 1}.${imageExtensions[mimeType]}`,
               mimeType, sizeBytes: bytes.length, source: { bytes } });
           }
-          return { ...fields, ok: true, status: response.status, error: null, outputArtifacts };
+          return { ...fields, ok: true, status: response.status, error: null, usage:payload.usage, outputArtifacts };
         });
       });
     },

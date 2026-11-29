@@ -183,7 +183,7 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
     signal.throwIfAborted();
     const host = resolveProcessExecutionTarget(parentExecutionContext || {});
     const remote = host.kind === 'remote';
-    nativeTelemetry = createNativeMinionTelemetry({ harness: 'gemini', runId: id, telemetry: parentExecutionContext?.telemetry,
+    nativeTelemetry = createNativeMinionTelemetry({ harness: 'gemini', runId: id, telemetry: parentExecutionContext?.telemetry, recorder:parentExecutionContext?.stores?.models?.usageRecorder, agentId:owner.agentId || parentExecutionContext?.agentId, connectionId:modelConfig?.connectionId,
       executionTarget: remote ? 'remote' : 'local', requestedModel: modelConfig?.model, redact, onToolProgress: nativeActivity.observe });
     const boundaries = parentExecutionContext?.executionBoundaries;
     if (boundaries && (!Array.isArray(boundaries.hardBlocks) || boundaries.hardBlocks.some(rule => rule.enabled !== false))) fail('gemini_execution_boundaries_unsupported');
@@ -251,7 +251,7 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
     child = remote ? await openRemoteGeminiProcess(controller, host.targetId, target.root, { args, apiKey: auth.apiKey })
       : spawn(executable, args, { cwd: target.root, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env });
     spawned = true;
-    nativeTelemetry?.start({ fresh: !saved?.sessionId });
+    nativeTelemetry?.start({ model:selected.model,connectionId:resolvedConnectionId, fresh: !saved?.sessionId });
     client = processClient(child, event => {
       nativeTelemetry?.observe(event);
       if (event.type === 'init' && typeof event.model === 'string') actualModel = redact(event.model).slice(0, 240);
@@ -331,6 +331,7 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
     }
     if (cleanupUnconfirmed) result = { ...result, ...base, ok: false, summary: 'Gemini process cleanup could not be confirmed.', blockers: ['gemini_cleanup_failed'], warnings: [], sideEffectsApplied: null };
   }
+  await nativeTelemetry?.flush();
   await nativeActivity.flush();
   return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned, cancelled: signal.aborted };
 }

@@ -1,3 +1,4 @@
+import { withModelUsage } from './model-usage-recording.mjs';
 import { createProviderPoolModelAdapter } from './model-adapters/provider-pool.mjs';
 import { googleNativeApi } from './model-adapters/google-native-catalog.mjs';
 import { createGoogleNativeModelAdapter } from './model-adapters/google.mjs';
@@ -23,8 +24,14 @@ export { createAnthropicMessagesModelAdapter } from './model-adapters/anthropic.
 export { createOpenAIGeneratedArtifactAdapter } from './model-adapters/openai-generated-artifacts.mjs';
 
 export function createModelAdapter(options = {}) {
+  const adapter = createUnrecordedModelAdapter(options);
+  // Generated media uses separate job/polling transports, outside chat usage.
+  return adapter.api === 'openai-generated-artifact' ? adapter : withModelUsage(adapter, options.config || {});
+}
+
+function createUnrecordedModelAdapter(options = {}) {
   const config = options.config || {};
-  if (config.providerPool || ['openai-lb', 'anthropic-lb'].includes(config.api || config.apiType)) return createProviderPoolModelAdapter(options, createModelAdapter);
+  if (config.providerPool || ['openai-lb', 'anthropic-lb'].includes(config.api || config.apiType)) return createProviderPoolModelAdapter(options, createUnrecordedModelAdapter);
   if (googleNativeApi(config)) return createGoogleNativeModelAdapter(options);
   const mode = apiMode(config);
   if (mode === 'anthropic-messages') return createAnthropicMessagesModelAdapter(options);

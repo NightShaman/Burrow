@@ -1,6 +1,7 @@
+import { persistModelUsage } from './model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { appendSubagentToolProgress } from './subagent-store.mjs';
-import { configuredProviderId, providerUsageValues } from './model-adapters/provider-responsiveness.mjs';
+import { configuredProviderId, ledgerUsageValues } from './model-adapters/provider-responsiveness.mjs';
 
 const toolNames = {
   codex: new Set(['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall', 'webSearch', 'imageView', 'imageGeneration']),
@@ -11,7 +12,7 @@ const counts = values => Object.fromEntries(Object.entries(values).filter(([, v]
 const codexUsage = ({ inputTokens, outputTokens, totalTokens, cachedInputTokens, cacheWriteInputTokens, reasoningOutputTokens } = {}) =>
   counts({ input: inputTokens, output: outputTokens, total: totalTokens, cached: cachedInputTokens, cacheWrite: cacheWriteInputTokens, reasoning: reasoningOutputTokens });
 const geminiUsage = ({ input_tokens, output_tokens, total_tokens, cached } = {}) => counts({ input: input_tokens, output: output_tokens, total: total_tokens, cached });
-const claudeUsage = usage => counts(providerUsageValues(usage, { provider: 'anthropic' }));
+const claudeUsage = usage => counts(ledgerUsageValues(usage, { provider: 'anthropic' }));
 const idKey = id => typeof id === 'string' && id.length > 0 && id.length <= 300 ? id : null;
 
 const issueDetail = {
@@ -61,8 +62,8 @@ export function createNativeMinionActivity({ dataRoot, runId, sessionId, traceDi
 
 /** CLI stdout/app-server producer. Never forward content, paths, arbitrary tool
  * labels, native IDs, account data, diagnostics, or individual usage snapshots. */
-export function createNativeMinionTelemetry({ harness, runId, telemetry, executionTarget, requestedModel, redact = value => value, onToolProgress }) {
-  if (typeof telemetry?.observe !== 'function' && typeof onToolProgress !== 'function') return null;
+export function createNativeMinionTelemetry({ harness, runId, telemetry, executionTarget, requestedModel, recorder, agentId, connectionId, redact = value => value, onToolProgress }) {
+  if (typeof telemetry?.observe !== 'function' && typeof onToolProgress !== 'function' && !recorder) return null;
   const emit = (type, payload) => { try { telemetry?.observe?.({ type, runId, payload: { ...payload, harness } }); } catch { /* optional observer */ } };
   // Model labels are protocol/config identifiers, not arbitrary CLI text.
   const modelId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value)
@@ -70,17 +71,27 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
   const requestModel = modelId(requestedModel);
   const invocation = randomUUID();
   const tools = new Map();
+  let writes = Promise.resolve(), startedAt;
+  const write = (stage, operation) => { writes = writes.then(() => persistModelUsage(operation, stage)); };
   let sequence = 0, started = false, ended = false, model, usage, nativeOutcome;
   let fresh = false, codexSnapshot, invalidCodexUsage = false;
   const responses = new Set();
   const childId = () => `${invocation}:${++sequence}`;
 
-  function start({ model: reportedModel, fresh: isFresh } = {}) {
+  function start({ model: reportedModel, fresh: isFresh, connectionId: servingConnectionId = connectionId, poolId } = {}) {
     if (started) return;
     started = true;
+    startedAt = performance.now();
+    if (recorder) {
+      write('start', () => recorder.start({id:invocation,model:requestModel || modelId(reportedModel) || 'unknown',agentId:configuredProviderId(agentId),connectionId:configuredProviderId(servingConnectionId),poolId:configuredProviderId(poolId),workload:'native-minion',unit:'native-invocation'}));
+      write('dispatch', () => recorder.dispatch(invocation,1,{provider:harness,api:'native-harness',accountId:configuredProviderId(servingConnectionId)}));
+    }
     fresh = isFresh;
     model = modelId(reportedModel);
     emit('native-minion', { phase: 'start', activityId: invocation, requestedModel: requestModel });
+  }
+  function publishUsage(value) {
+    if (recorder) write('capture', () => recorder.captureUsage(invocation,1,value || {}));
   }
   function publishTool(type, data) {
     try { onToolProgress?.({ type, data, ts: new Date().toISOString() }); } catch { /* display observer only */ }
@@ -123,6 +134,7 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
       const next = codexUsage(params.tokenUsage.total);
       if (Object.entries(codexSnapshot || {}).some(([kind, value]) => next[kind] !== undefined && next[kind] < value)) invalidCodexUsage = true;
       codexSnapshot = next;
+      publishUsage(invalidCodexUsage ? {} : next);
     } else if (method === 'turn/completed') {
       nativeOutcome = params.turn?.status === 'completed' ? 'success' : params.turn?.status === 'interrupted' ? 'cancelled' : 'failure';
     }
@@ -148,7 +160,7 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
       }
     } else if (event.type === 'result' && nativeOutcome === undefined) {
       nativeOutcome = event.is_error || event.subtype !== 'success' ? 'failure' : 'success';
-      if (fresh) usage = claudeUsage(event.usage);
+      if (fresh) { usage = claudeUsage(event.usage); publishUsage(usage); }
     }
   }
   function gemini(event) {
@@ -161,7 +173,7 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
       nativeOutcome = event.error || event.status !== 'success' ? 'failure' : 'success';
       // Gemini hydrates cumulative session metrics on resume. There is no
       // independently observed pre-turn baseline in stream-json.
-      if (fresh && (!event.stats?.models || Object.keys(event.stats.models).length)) usage = geminiUsage(event.stats);
+      if (fresh && (!event.stats?.models || Object.keys(event.stats.models).length)) { usage = geminiUsage(event.stats); publishUsage(usage); }
       for (const value of fresh ? Object.keys(event.stats?.models || {}) : []) {
         const reported = modelId(value);
         if (reported) emit('native-minion', { phase: 'usage-model', activityId: invocation, model: reported });
@@ -170,12 +182,13 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
   }
   return {
     start,
+    async flush() { await writes; },
     observe(event) {
       if (!started || ended) return;
       try {
         if (harness === 'codex') {
           if (event.method === 'model/rerouted') model = null; // Aggregate may cover more than one model.
-          if (event.params?.item?.type === 'contextCompaction') invalidCodexUsage = true;
+          if (event.params?.item?.type === 'contextCompaction') { invalidCodexUsage = true; publishUsage({}); }
           codex(event);
         } else if (harness === 'claude') claude(event);
         else if (harness === 'gemini') gemini(event);
@@ -187,8 +200,14 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
       const outcome = cancelled ? 'cancelled' : timedOut ? 'timeout' : result?.ok ? 'success' : 'failure';
       for (const id of tools.keys()) endTool(id, 'unobserved', undefined,
         cancelled || nativeOutcome === 'cancelled' ? 'cancelled' : 'unobserved');
+      const supplied = harness === 'codex' ? (!invalidCodexUsage ? codexSnapshot : undefined) : usage;
+      const durationMs = performance.now() - startedAt;
+      if (recorder) {
+        write('complete', () => recorder.complete(invocation,1,{outcome,durationMs,normalizedUsage:supplied || {}}));
+        write('finish', () => recorder.finish(invocation,{outcome:outcome === 'success' ? 'success' : outcome === 'cancelled' ? 'cancelled' : 'failed',durationMs}));
+      }
       emit('native-minion', { phase: 'result', activityId: invocation, model, outcome, nativeOutcome,
-        usage: harness === 'codex' ? (nativeOutcome === 'success' && !invalidCodexUsage ? codexSnapshot : undefined) : usage });
+        usage: supplied });
     },
   };
 }

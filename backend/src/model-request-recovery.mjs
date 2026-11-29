@@ -55,6 +55,7 @@ export function createModelRequestRecovery(adapter, {
         return currentModelCall;
       },
       finalizers: new Map(),
+      completionFinalizers: new Map(),
     };
     const finish = async result => {
       invocationActive = false;
@@ -73,6 +74,11 @@ export function createModelRequestRecovery(adapter, {
         try { await finalize(result); } catch (error) { recordFault(error); }
       }
       try { await guard(); } catch (error) { recordFault(error); }
+      // Durable logical accounting observes the outcome after provider/pool
+      // finalizers and the final ownership guard, rather than a physical receipt.
+      for (const finalize of recoveryContext.completionFinalizers.values()) {
+        try { await finalize(result); } catch (error) { recordFault(error); }
+      }
       // Completion bookkeeping can fail or be cancelled after a successful
       // generation. Correct both durable summary AND transition consumers;
       // an earlier resumed event cannot remain the final observed state.

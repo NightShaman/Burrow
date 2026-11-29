@@ -14,7 +14,9 @@ export function reportingOperation(method, pathname) {
 
 const filterText = value => [...value].length <= 256 && value.trim() === value && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
 const filters = {
-  usage: { poolId: filterText, model: filterText, outcome: ['success', 'failed', 'cancelled'] },
+  usage: { workload: filterText, poolId: filterText, model: filterText, agentId: filterText, provider: filterText, connectionId: filterText, api: filterText,
+    source: ['shared-boundary', 'legacy-openai-pool'], groupBy: ['workload','unit','none', 'source', 'agentId', 'model', 'poolId', 'connectionId', 'provider', 'api', 'outcome', 'attemptOutcome'],
+    attemptOutcome: ['success', 'failure', 'cancelled', 'timeout'], outcome: ['success', 'failed', 'cancelled', 'pending'] },
   runs: { agentId: filterText, origin: ['operator', 'background', 'agent', 'mod'], outcome: ['completed', 'failed', 'cancelled'] },
   tasks: { projectId: filterText, assignedAgentId: filterText, status: TASK_STATUSES, priority: TASK_PRIORITIES },
 };

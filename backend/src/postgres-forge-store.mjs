@@ -1,3 +1,6 @@
+import { PostgresModelUsage } from './postgres-model-usage.mjs';
+import { recordObservedWork, MODEL_USAGE_RECORDER } from './model-usage-recording.mjs';
+import { ledgerUsageValues } from './model-adapters/provider-responsiveness.mjs';
 import { forgeMediaContract } from './model-adapters/forge-media-contract.mjs';
 import { createForgeMediaAdapter } from './model-adapters/forge-media.mjs';
 import { readForgeGallery, listForgeGalleryFolders, listForgeGalleryImages, createForgeGalleryFolder, moveForgeGalleryImage, eligibleGalleryJob, eligibleGalleryArtifact } from './postgres-forge-gallery.mjs';
@@ -164,6 +167,7 @@ export class PostgresForgeStore {
     if (!pool?.query || !pool?.connect)
       throw new Error("forge_postgres_pool_required");
     this.pool = normalizePostgresPool(pool);
+    this.usageRecorder = new PostgresModelUsage(this.pool);
     this.ownsPool = ownsPool;
     this.resolveAgent = resolveAgent;
     this.resolveOperator =
@@ -963,13 +967,17 @@ export class PostgresForgeStore {
         validateVideoRequest(config, job.videoOptions, dispatch?.sourceImages?.length ?? 0);
         config = withVideoOptions(config, job.videoOptions);
       }
-      const adapter = this.mediaAdapterFactory({ config, adapterFactory: this.adapterFactory,
+      const adapter = this.mediaAdapterFactory({ config: {...config,[MODEL_USAGE_RECORDER]:undefined}, adapterFactory: this.adapterFactory,
         googleAdapterFactory: this.googleAdapterFactory, videoAdapterFactory: this.videoAdapterFactory });
       stage = "provider";
       job.providerDispatchState = 'may_have_started';
       job.calls = [{ connectionId: job.connectionId, modelId: job.modelId, startedAt: at(), status: 'running' }];
       if (!(await this.save(job))) return;
-      const result = await adapter.complete({ prompt: dispatch?.prompt ?? job.prompt, ...(dispatch?.sourceImages ? { sourceImages: dispatch.sourceImages } : {}) });
+      const result = await recordObservedWork(this.usageRecorder, {model:job.modelId,connectionId:job.connectionId,agentId:job.agentId,
+        workload:'forge',unit:'forge-job',provider:contract.provider,api:contract.id}, async () => {
+        const result = await adapter.complete({ prompt: dispatch?.prompt ?? job.prompt, ...(dispatch?.sourceImages ? { sourceImages: dispatch.sourceImages } : {}) });
+        return {...result,normalizedUsage:result.normalizedUsage || ledgerUsageValues(result.usage,{provider:result.provider,api:result.api})};
+      });
       if (!result.ok || !result.outputArtifacts?.length)
         throw Object.assign(
           new Error(result.error || "Provider returned no artifacts"),

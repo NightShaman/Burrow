@@ -165,7 +165,7 @@ export function conversationEmbeddingCandidateQuery({agentId,vector,dimensions,e
 }
 
 export class PostgresConversationEmbeddings {
- constructor({pool,models,settings,provider=new BrainEmbeddingProvider({models}),retryBaseMs=30000,retryMaxMs=3600000,batchSize=64,embeddingBatchSize=8,pollMs=2000,logger=console}={}) {
+ constructor({pool,models,settings,provider=new BrainEmbeddingProvider({models,workload:'conversation-embedding'}),retryBaseMs=30000,retryMaxMs=3600000,batchSize=64,embeddingBatchSize=8,pollMs=2000,logger=console}={}) {
   if(!pool||typeof settings?.reconcile!=='function')throw new Error('conversation_embedding_settings_required');
   if(!Number.isSafeInteger(retryBaseMs)||retryBaseMs<1||!Number.isSafeInteger(retryMaxMs)||retryMaxMs<retryBaseMs||!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>256||!Number.isSafeInteger(embeddingBatchSize)||embeddingBatchSize<1||embeddingBatchSize>256||!Number.isSafeInteger(pollMs)||pollMs<10)throw new Error('conversation_embedding_options_invalid');
   Object.assign(this,{pool,settings,provider,retryBaseMs,retryMaxMs,batchSize,embeddingBatchSize,pollMs,logger});

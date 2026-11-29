@@ -1,3 +1,4 @@
+import { googleUsageMetadata } from './provider-responsiveness.mjs';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { redactStructuredJsonText } from '../redaction.mjs';
 import { buildProviderMessageManifest } from './adapter-primitives.mjs';
@@ -79,7 +80,7 @@ export async function readGoogleSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_
       if (providerResponseModel(data.modelVersion)) responseModel = providerResponseModel(data.modelVersion);
       if (providerResponseIdentifier(data.responseId)) responseId = providerResponseIdentifier(data.responseId);
       if (metadataOnly) {
-        usageMetadata = data.usageMetadata || usageMetadata;
+        if (data.usageMetadata) usageMetadata = { ...usageMetadata, ...data.usageMetadata };
         continue;
       }
       for (const [position, candidate] of (data.candidates || []).entries()) {
@@ -97,7 +98,7 @@ export async function readGoogleSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_
         if (part.text) await (part.thought ? onThoughtDelta : onTextDelta)?.({ delta: part.text });
       }
       finishReason = c?.finishReason || finishReason;
-      usageMetadata = data.usageMetadata || usageMetadata;
+      if (data.usageMetadata) usageMetadata = { ...usageMetadata, ...data.usageMetadata };
     }
   };
   if (response.body?.getReader) {
@@ -190,8 +191,8 @@ export function createGoogleNativeModelAdapter({ config = {}, fetchImpl = fetch,
       const ok = response.ok && !data.error && candidate?.finishReason === 'STOP' && (text.length > 0 || calls.length > 0);
       const assistant = { role:'assistant', content:parts.map(part => ({ type:'google_part', part })), ...(calls.length ? { tool_calls:calls.map(c => ({ id:c.id, type:'function', function:{ name:c.name, arguments:c.rawArguments } })) } : {}) };
       const cachedTokens = data.usageMetadata?.cachedContentTokenCount ?? null;
-      const usage = data.usageMetadata ? { prompt_tokens:data.usageMetadata.promptTokenCount ?? null, completion_tokens:data.usageMetadata.candidatesTokenCount ?? null, total_tokens:data.usageMetadata.totalTokenCount ?? null, prompt_tokens_details:{ cached_tokens:cachedTokens } } : null;
-      const normalizedUsage = providerUsageValues(usage, { provider:'google', api });
+      const usage = googleUsageMetadata(data.usageMetadata);
+      const normalizedUsage = { ...providerUsageValues(usage, { provider:'google', api }), ...(data.usageMetadata?.thoughtsTokenCount != null ? {reasoning:usage.completion_tokens_details.reasoning_tokens} : {}) };
       const contextUsage = contextUsageFromResponse(requestContext, usage, clock);
       const result = recordResult(providerFailureResult({ ok, requestId, modelCall, provider:'google', api, model, responseModel:providerResponseModel(data.modelVersion), responseId:providerResponseIdentifier(data.responseId), status:response.status, choice:{ index:0, finishReason:candidate?.finishReason, text, message:{ role:'assistant', content:text }, toolCalls:calls }, usage, normalizedUsage, contextUsage, error:ok ? null : `google_generation_failed:${response.status}:${candidate?.finishReason || 'no_candidate'}`, raw:{ usageMetadata:data.usageMetadata }, nativeTranscript:[...source,...(parts.length ? [assistant] : [])], ...(!ok && data.error ? { modelFailure: classifyModelFailure(markProviderEnvelopeFailure({}, data.error)) } : {}), ...(!ok && signal?.aborted ? { cancelled: true } : {}) }));
       await providerCallback(() => onContextUsage?.(contextUsageCallback(requestContext, contextUsage, {

@@ -1,3 +1,5 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
+import { ledgerUsageValues, googleUsageMetadata } from './provider-responsiveness.mjs';
 import { providerErrorSecrets, withProviderErrorScope } from '../model-failure.mjs';
 import { fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
 import { randomUUID } from 'node:crypto';
@@ -28,6 +30,7 @@ export function createGoogleMediaAdapter({ config = {}, fetchImpl = fetch, idFac
       const response=await fetchProviderMedia(fetchImpl, `${base}/models/${encodeURIComponent(model)}:generateContent`, { method:'POST', headers, body:JSON.stringify({ contents:[{ role:'user', parts }], generationConfig:{ responseModalities:['TEXT','IMAGE'] } }), ...(signal ? {signal} : {}) });
       if (!response.ok) { const details=await readProviderError(response,providerErrorSecrets(config, headers)); return {ok:false,status:response.status,error:details.message,errorDetails:details,modelFailure:details.modelFailure,outputArtifacts:[]}; }
       const data=JSON.parse((await mediaBytes(response,budgets.metadata)).toString('utf8'));
+      await captureObservedUsage(googleUsageMetadata(data?.usageMetadata),{provider:'google',api:'google-generative-language'});
       const failure = providerMediaEnvelopeResult(data, { requestId, provider: 'google', api: 'google-generative-language', model, status: response.status });
       if (failure) return failure;
       const outputArtifacts=[]; let total=0;
@@ -40,7 +43,7 @@ export function createGoogleMediaAdapter({ config = {}, fetchImpl = fetch, idFac
         const bytes=decodeMedia(encoded,Math.min(budgets.asset,budgets.total-total)); total+=bytes.length;
         outputArtifacts.push({kind:'image',name:`google-${requestId}-${outputArtifacts.length}.${extension}`,mimeType,sizeBytes:bytes.length,source:{bytes}});
       }
-      return {ok:outputArtifacts.length>0,requestId,provider:'google',api:'google-generative-language',model,status:response.status,outputArtifacts,error:outputArtifacts.length ? null : 'google_returned_no_image'};
+      return {ok:outputArtifacts.length>0,requestId,provider:'google',api:'google-generative-language',model,status:response.status,usage:googleUsageMetadata(data.usageMetadata),normalizedUsage:ledgerUsageValues(googleUsageMetadata(data.usageMetadata)),outputArtifacts,error:outputArtifacts.length ? null : 'google_returned_no_image'};
       });
     } };
 }

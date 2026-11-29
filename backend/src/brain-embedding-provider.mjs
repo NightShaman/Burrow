@@ -1,3 +1,5 @@
+import { recordObservedWork, captureObservedUsage } from './model-usage-recording.mjs';
+import { providerUsageValues } from './model-adapters/provider-responsiveness.mjs';
 import { sanitizeProviderMessage, providerErrorSecrets } from './model-failure.mjs';
 import { googleNativeBase, discoverGoogleModels } from './model-adapters/google-native-catalog.mjs';
 // Saved model metadata has no embedding modality/capability contract. Use exact
@@ -58,7 +60,7 @@ export function embeddingVector(value) {
  return value;
 }
 export class BrainEmbeddingProvider {
- constructor({models,fetchImpl=fetch,timeoutMs=embeddingTimeout()}) { this.models=models; this.fetch=fetchImpl; this.timeoutMs=embeddingTimeout(timeoutMs); }
+ constructor({models,fetchImpl=fetch,timeoutMs=embeddingTimeout(),recorder=models?.usageRecorder,workload='embedding'}) { this.recorder=recorder;this.workload=workload;this.models=models; this.fetch=fetchImpl; this.timeoutMs=embeddingTimeout(timeoutMs); }
  async context(connectionId,signal,{discovery=false}={}) {
   let connection;
   try { connection=await this.models.get(connectionId); } catch(error) { throw providerFailure('brain_embedding_provider_request_failed',true,error); }
@@ -131,13 +133,20 @@ export class BrainEmbeddingProvider {
     url=`${c.base}/openai/deployments/${encodeURIComponent(model)}/embeddings?api-version=${c.version}`;
    } else url=`${c.base}/embeddings`;
   }
-  const data=await this.request(url,{method:'POST',headers:{...c.headers,'content-type':'application/json'},body:JSON.stringify(body)},signal,c.protectedValues);
-  if(c.kind==='openai' || c.kind==='azure') {
-   if(!data || data.error || !Array.isArray(data.data) || data.data.length!==1 || !data.data[0] || (data.data[0].index!=null && data.data[0].index!==0)) throw providerFailure('brain_embedding_invalid_response',false,data?.error?.message,c.protectedValues);
-   return embeddingVector(data.data[0].embedding);
-  }
-  return embeddingVector(c.kind==='ollama'?data?.embeddings?.[0]:data?.embedding?.values);
+  const receipt=await recordObservedWork(this.recorder,{model,connectionId,workload:this.workload,unit:'physical-call',provider:c.kind,api:'embeddings'},async () => {
+   const data=await this.request(url,{method:'POST',headers:{...c.headers,'content-type':'application/json'},body:JSON.stringify(body)},signal,c.protectedValues);
+   const usage=data?.usage || (data?.prompt_eval_count != null ? {input_tokens:data.prompt_eval_count} : null);
+   await captureObservedUsage(usage);
+   let vector;
+   if(c.kind==='openai' || c.kind==='azure') {
+    if(!data || data.error || !Array.isArray(data.data) || data.data.length!==1 || !data.data[0] || (data.data[0].index!=null && data.data[0].index!==0)) throw providerFailure('brain_embedding_invalid_response',false,data?.error?.message,c.protectedValues);
+    vector=embeddingVector(data.data[0].embedding);
+   } else vector=embeddingVector(c.kind==='ollama'?data?.embeddings?.[0]:data?.embedding?.values);
+   return {ok:true,vector,normalizedUsage:providerUsageValues(usage)};
+  });
+  return receipt.vector;
  }
+
  async discover(connectionId,{signal}={}) {
   signal?.throwIfAborted();
   // Saved OpenAI models and Azure manual fallback need no credentials or OAuth

@@ -1,3 +1,4 @@
+import { BrainEmbeddingProvider } from './brain-embedding-provider.mjs';
 import { PostgresTaskWorkflowWaitStore } from './postgres-task-workflow-wait-store.mjs';
 import { PostgresWorkflowFollowThroughStore } from './postgres-workflow-follow-through-store.mjs';
 import path from 'node:path';
@@ -116,11 +117,11 @@ export async function createPostgresApplication({
     completionEventSettings: new PostgresCompletionEventSettingsStore({ ...common, key: encryptionKey, ...(clock ? { clock } : {}) }),
     conversations: new PostgresSessionStore({ ...common, ...(clock ? { clock } : {}) }),
     };
-    stores.brainEmbeddings = new PostgresBrainEmbeddings({ pool: sharedPool, models: stores.models, logger });
+    stores.brainEmbeddings = new PostgresBrainEmbeddings({ pool: sharedPool, models: stores.models, provider: new BrainEmbeddingProvider({models:stores.models,workload:'brain-embedding'}), logger });
     stores.completionEvents.workflowFollowThroughWake = () => stores.workflowFollowThrough.publish();
     stores.followThrough.workflowFollowThrough = stores.workflowFollowThrough;
     stores.brains.embeddings = stores.brainEmbeddings;
-    stores.conversationEmbeddings = new PostgresConversationEmbeddings({ pool: sharedPool, models: stores.models, settings: stores.brainEmbeddings, logger });
+    stores.conversationEmbeddings = new PostgresConversationEmbeddings({ pool: sharedPool, models: stores.models, settings: stores.brainEmbeddings, provider: new BrainEmbeddingProvider({models:stores.models,workload:'conversation-embedding'}), logger });
     stores.brainEmbeddings.conversations = stores.conversationEmbeddings;
     stores.conversations.embeddings = stores.conversationEmbeddings;
     stores.sessionRecallBackfill = createSessionRecallBackfillWorker({pool:sharedPool,onError:({code})=>logger?.warn?.('session_recall_backfill_unavailable',{code})});

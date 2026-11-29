@@ -1,3 +1,4 @@
+import { MODEL_USAGE_RECORDER, MODEL_USAGE_AGENT } from './model-usage-recording.mjs';
 import { createPostgresAnthropicCoordinationStore } from './anthropic-coordination-store.mjs';
 import { isProviderPool, assertProviderPoolMembers } from './provider-pool-settings.mjs';
 import { createProviderUsageService } from './provider-usage-service.mjs';
@@ -144,6 +145,8 @@ export async function resolveModelConfig(args = {}) {
   const effortSelected = ['model_reasoning_effort', 'reasoning_effort', 'reasoningEffort'].some(key => args[key] !== undefined) || Boolean(agentSelection?.reasoningEffort);
   const extra = reasoningEffort === 'off' ? undefined : { reasoning: { effort: reasoningEffort } };
   const result = {
+    [MODEL_USAGE_RECORDER]: (args.modelSettings || args.stores?.models || args.runtimeStores?.models)?.usageRecorder,
+    [MODEL_USAGE_AGENT]: text(args.agent_id ?? args.agentId) || null,
     provider: connection.provider,
     providerName: connection.provider,
     api: connection.apiType,

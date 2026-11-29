@@ -1,3 +1,4 @@
+import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { googleNativeBase, googleNativeHeaders, googleModelId, googleVideoSupported } from './google-native-catalog.mjs';
 import { mediaBudgets, mediaBytes, decodeMedia } from './generated-media-budgets.mjs';
@@ -101,6 +102,7 @@ export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.f
           }
           let data;
           try { data = JSON.parse(bytes.toString('utf8')); } catch { throw new Error('google_video_response_json_invalid'); }
+          await captureObservedUsage(data?.usage,{provider:'google',api:'google-interactions'});
           const failure = providerMediaEnvelopeResult(data, { ...fields, status: response.status });
           if (failure) return failure;
           if (data?.status !== 'completed') {
@@ -108,7 +110,7 @@ export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.f
             // be treated as a successful generation or trigger another paid POST.
             const status = ['in_progress', 'failed', 'cancelled', 'incomplete', 'requires_action', 'requires_continuation'].includes(data?.status)
               ? data.status : 'invalid';
-            return { ...fields, ok: false, status: response.status, outputArtifacts: [], error: `google_video_interaction_${status}` };
+            return { ...fields, ok: false, status: response.status, usage:data.usage, outputArtifacts: [], error: `google_video_interaction_${status}` };
           }
           const videos = (Array.isArray(data.steps) ? data.steps : [])
             .filter(step => step?.type === 'model_output')
@@ -126,7 +128,7 @@ export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.f
             outputArtifacts.push({ kind: 'video', name: `google-${fields.requestId}-${outputArtifacts.length}.mp4`,
               mimeType: 'video/mp4', sizeBytes: decoded.length, source: { bytes: decoded } });
           }
-          return { ...fields, ok: true, status: response.status, outputArtifacts };
+          return { ...fields, ok: true, status: response.status, usage:data.usage, outputArtifacts };
         } finally {
           clearTimeout(timer);
           callerSignal?.removeEventListener('abort', cancel);

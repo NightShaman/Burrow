@@ -195,7 +195,7 @@ export async function runClaudeMinion({ id, task, target, dataRoot, childSession
     signal.throwIfAborted();
     const host = resolveProcessExecutionTarget(parentExecutionContext || {});
     const remote = host.kind === 'remote';
-    nativeTelemetry = createNativeMinionTelemetry({ harness: 'claude', runId: id, telemetry: parentExecutionContext?.telemetry,
+    nativeTelemetry = createNativeMinionTelemetry({ harness: 'claude', runId: id, telemetry: parentExecutionContext?.telemetry, recorder:parentExecutionContext?.stores?.models?.usageRecorder, agentId:owner.agentId || parentExecutionContext?.agentId, connectionId:modelConfig?.connectionId,
       executionTarget: remote ? 'remote' : 'local', requestedModel: modelConfig?.model, redact, onToolProgress: nativeActivity.observe });
     const boundaries = parentExecutionContext?.executionBoundaries;
     if (boundaries && (!Array.isArray(boundaries.hardBlocks) || boundaries.hardBlocks.some(rule => rule.enabled !== false))) fail('claude_execution_boundaries_unsupported');
@@ -271,7 +271,7 @@ export async function runClaudeMinion({ id, task, target, dataRoot, childSession
     child = remote ? await openRemoteClaudeProcess(controller, host.targetId, target.root, { args, token: resolved.token })
       : spawn(executable, args, { cwd: target.root, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env });
     spawned = true;
-    nativeTelemetry?.start({ fresh: !saved?.sessionId || Boolean(handoff) });
+    nativeTelemetry?.start({ model:selected.model,connectionId:resolvedConnectionId,poolId:poolEngine ? selected.connectionId : undefined, fresh: !saved?.sessionId || Boolean(handoff) });
     client = processClient(child, event => {
       nativeTelemetry?.observe(event);
       checkpoint.observe(event);
@@ -350,6 +350,7 @@ export async function runClaudeMinion({ id, task, target, dataRoot, childSession
     if (cleanupUnconfirmed) result = { ...result, ...base, ok: false, summary: 'Claude process cleanup could not be confirmed.', blockers: ['claude_cleanup_failed'], warnings: [], sideEffectsApplied: null };
   }
   if (client && !result.ok) attachDiagnostics(result, client.diagnostics());
+  await nativeTelemetry?.flush();
   await nativeActivity.flush();
   return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned, cancelled: signal.aborted };
 }
