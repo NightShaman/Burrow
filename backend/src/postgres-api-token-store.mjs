@@ -1,7 +1,8 @@
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { API_TOKEN_SCOPES } from './api-token-store.mjs';
 
-export const API_TOKEN_SCOPES = Object.freeze(['diagnostics:read']);
+export { API_TOKEN_SCOPES };
 export const POSTGRES_API_TOKEN_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS api_tokens (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, token_prefix TEXT NOT NULL,

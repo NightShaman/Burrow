@@ -15,7 +15,7 @@ const INFRA_CODES = new Set([
   'ENOENT', 'ENOSPC', 'ENOTDIR', 'ENOTFOUND', 'EPERM', 'EPIPE', 'EROFS', 'ETIMEDOUT', 'ESOCKETTIMEDOUT', 'EAI_AGAIN',
   'ABORT_ERR', 'ERR_ABORTED', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_PREMATURE_CLOSE', 'ERR_WORKER_OUT_OF_MEMORY',
   '08000', '08003', '08006', '23505', '25006', '28000', '28P01', '40001', '40P01', '42P01',
-  '53300', '53400', '57P01', '57P02', '57P03', '58000', '58030',
+  '53300', '53400', '57014', '57P01', '57P02', '57P03', '58000', '58030',
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET', 'CERT_HAS_EXPIRED',
   'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID',
   'ERR_INVALID_URL', 'ERR_JWT_EXPIRED', 'ERR_JWT_CLAIM_VALIDATION_FAILED', 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED',
@@ -32,6 +32,8 @@ const RUNTIME_CODES = new Set([
   'runtime_database_already_owned', 'runtime_database_ownership_failed', 'background_operation_failed',
   'infrastructure_failed', 'receipt_storage_failed', 'managed_skill_sync_failed',
   'codex_client_version_refresh_failed', 'model_catalog_refresh_failed', 'mcp_catalog_refresh_failed',
+  // postgres-foundation.mjs checkout deadline.
+  'history_query_budget_exceeded',
   // brain-embedding-provider.mjs / postgres-brain-embeddings.mjs.
   'brain_embedding_provider_http_failed', 'brain_embedding_provider_request_failed',
   'brain_embedding_invalid_vector', 'brain_embedding_input_invalid', 'brain_embedding_connection_missing',

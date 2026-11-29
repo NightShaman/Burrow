@@ -56,6 +56,10 @@
     {
       "name": "Completion events",
       "description": "Operator-owned GitHub workflow_run completion watches and retained event execution receipts."
+    },
+    {
+      "name": "Reporting",
+      "description": "Read-only aggregate reports for Grafana and other HTTP clients."
     }
   ],
   "paths": {
@@ -4807,9 +4811,11 @@
                     "items": {
                       "type": "string",
                       "enum": [
-                        "diagnostics:read"
+                        "diagnostics:read",
+                        "reporting:read"
                       ]
-                    }
+                    },
+                    "description": "Defaults to diagnostics:read when omitted. Send only reporting:read for Grafana."
                   },
                   "expiresAt": {
                     "type": [
@@ -10173,6 +10179,369 @@
           }
         }
       }
+    },
+    "/api/reporting/usage": {
+      "get": {
+        "tags": [
+          "Reporting"
+        ],
+        "summary": "Read native OpenAI load-balanced provider-pool usage by UTC bucket",
+        "operationId": "getReportingUsage",
+        "description": "Coverage is limited to native OpenAI load-balanced provider pools. Anthropic pools and direct provider calls are excluded. Empty rows indicate no matching stored pool records and cannot establish overall model inactivity. Grouped by request finish time. Includes all recorded attempts for the selected finished requests. Each token field has an independent known-attempt count and remains null when entirely unknown. Empty buckets are omitted. Hourly results have at most 745 rows, daily at most 367.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Inclusive UTC lower bound.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Exclusive UTC upper bound. Must be after from. Maximum span is 31 days for hour or 366 days for day.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "required": true,
+            "description": "Fixed UTC bucket width. First or last bucket can be partial.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hour",
+                "day"
+              ]
+            }
+          },
+          {
+            "name": "poolId",
+            "in": "query",
+            "description": "Exact provider-pool ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "description": "Exact requested model ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Logical request outcome.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failed",
+                "cancelled"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "ReportingBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate rows. An empty selection yields an empty rows array.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingUsage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidReportingQuery"
+          },
+          "401": {
+            "$ref": "#/components/responses/ReportingTokenRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ReportingUnavailable"
+          }
+        }
+      }
+    },
+    "/api/reporting/runs": {
+      "get": {
+        "tags": [
+          "Reporting"
+        ],
+        "summary": "Read terminal agent run summaries by UTC bucket",
+        "operationId": "getReportingRuns",
+        "description": "Uses the persisted agent-run completion feed and groups by completion time. Covers retained terminal receipts, including failure and cancellation. Empty buckets are omitted. Hourly results have at most 745 rows, daily at most 367.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Inclusive UTC lower bound.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Exclusive UTC upper bound. Must be after from. Maximum span is 31 days for hour or 366 days for day.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "required": true,
+            "description": "Fixed UTC bucket width. First or last bucket can be partial.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hour",
+                "day"
+              ]
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "description": "Exact agent ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "description": "Run origin.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "operator",
+                "background",
+                "agent",
+                "mod"
+              ]
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Terminal outcome.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "completed",
+                "failed",
+                "cancelled"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "ReportingBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate rows. An empty selection yields an empty rows array.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingRuns"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidReportingQuery"
+          },
+          "401": {
+            "$ref": "#/components/responses/ReportingTokenRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ReportingUnavailable"
+          }
+        }
+      }
+    },
+    "/api/reporting/tasks": {
+      "get": {
+        "tags": [
+          "Reporting"
+        ],
+        "summary": "Read task board current status counts",
+        "operationId": "getReportingTasks",
+        "description": "Snapshot of current task board rows grouped by current status. When both bounds are supplied, select tasks by creation time and still return their current status. Includes current rows whose UI archive projection is active. Statuses without matching tasks are omitted.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Inclusive creation-time lower bound. Supply with to.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Exclusive creation-time upper bound. Supply with from. Maximum span is 366 days.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Exact current project ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "assignedAgentId",
+            "in": "query",
+            "description": "Exact current assignee agent ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f\\ufffd]+(?<!\\s)$"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Current task status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "backlog",
+                "todo",
+                "in_progress",
+                "review",
+                "done",
+                "cancelled",
+                "parked"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "description": "Current task priority.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "critical",
+                "high",
+                "normal",
+                "low"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "ReportingBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate rows. An empty selection yields an empty rows array.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingTasks"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidReportingQuery"
+          },
+          "401": {
+            "$ref": "#/components/responses/ReportingTokenRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ReportingUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11549,6 +11918,89 @@
             }
           }
         }
+      },
+      "InvalidReportingQuery": {
+        "description": "Invalid date, bucket, range or filter, or an unknown, duplicate or empty parameter.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ok",
+                "error"
+              ],
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "error": {
+                  "type": "string",
+                  "const": "invalid_reporting_query"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReportingTokenRequired": {
+        "description": "Bearer credentials are required, including on installations with UI authentication disabled.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ok",
+                "error"
+              ],
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "error": {
+                  "type": "string",
+                  "const": "reporting_token_required"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string",
+              "const": "Bearer"
+            }
+          }
+        }
+      },
+      "ReportingUnavailable": {
+        "description": "Reporting could not complete because the database was unavailable, the query reached its limit, or reporting capacity was busy.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ok",
+                "error"
+              ],
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "error": {
+                  "type": "string",
+                  "const": "reporting_unavailable"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -12722,14 +13174,38 @@
             "description": "Passive background work for the exact requested agent and session generation. Not a foreground run. Pending receipts expose cancelRunId for the existing chat cancel route; claimed execution uses the normal run lifecycle.",
             "items": {
               "type": "object",
-              "required": ["id", "agentId", "sessionId", "kind", "status"],
+              "required": [
+                "id",
+                "agentId",
+                "sessionId",
+                "kind",
+                "status"
+              ],
               "properties": {
-                "id": { "type": "string", "description": "Stable across chained waits and resumed execution." },
-                "agentId": { "type": "string" },
-                "sessionId": { "type": "string" },
-                "originRunId": { "type": "string" },
-                "stageId": { "type": "string", "description": "Current receipt ID; id remains the stable chain root." },
-                "cancelRunId": { "type": ["string", "null"], "description": "Pending receipt ID accepted by POST /api/chat/{runId}/cancel with body.agentId; null after claim." },
+                "id": {
+                  "type": "string",
+                  "description": "Stable across chained waits and resumed execution."
+                },
+                "agentId": {
+                  "type": "string"
+                },
+                "sessionId": {
+                  "type": "string"
+                },
+                "originRunId": {
+                  "type": "string"
+                },
+                "stageId": {
+                  "type": "string",
+                  "description": "Current receipt ID; id remains the stable chain root."
+                },
+                "cancelRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Pending receipt ID accepted by POST /api/chat/{runId}/cancel with body.agentId; null after claim."
+                },
                 "recovery": {
                   "anyOf": [
                     {
@@ -12791,12 +13267,29 @@
                     }
                   ]
                 },
-                "kind": { "type": "string", "enum": ["mod", "github"] },
-                "modId": { "type": "string" },
-                "status": { "type": "string", "enum": ["waiting", "running"] },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "mod",
+                    "github"
+                  ]
+                },
+                "modId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "running"
+                  ]
+                },
                 "progress": {
                   "type": "array",
-                  "items": { "type": "object", "additionalProperties": true },
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "description": "Bounded tool activity identities and status; no checkpoint or raw tool payloads."
                 }
               },
@@ -23875,6 +24368,293 @@
         },
         "additionalProperties": false,
         "description": "Compact canonical list projection. Execution and toolHistory match detail, without loading traces, tool output, response prose, or detail packets."
+      },
+      "ReportingUsageRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "requests",
+          "successes",
+          "failures",
+          "cancellations",
+          "attempts",
+          "retries",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens",
+          "inputKnownAttempts",
+          "outputKnownAttempts",
+          "cachedKnownAttempts"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC bucket start. Can precede from if the first bucket is partial."
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "successes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancellations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Attempts with an attempt number greater than one."
+          },
+          "inputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Sum across known attempts. Null when no attempts reported this field."
+          },
+          "outputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Sum across known attempts. Null when no attempts reported this field."
+          },
+          "cachedTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Sum across known attempts. Null when no attempts reported this field."
+          },
+          "inputKnownAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputKnownAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cachedKnownAttempts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ReportingUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "coverage",
+          "from",
+          "to",
+          "bucket",
+          "rows"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "coverage": {
+            "type": "string",
+            "const": "openai-provider-pool-only"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingUsageRow"
+            },
+            "maxItems": 745
+          }
+        }
+      },
+      "ReportingRunsRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "runs",
+          "completed",
+          "failed",
+          "cancelled",
+          "averageDurationMs"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC bucket start. Can precede from if the first bucket is partial."
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "averageDurationMs": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "ReportingRuns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "coverage",
+          "from",
+          "to",
+          "bucket",
+          "rows"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "coverage": {
+            "type": "string",
+            "const": "agent-run-completion-feed"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingRunsRow"
+            },
+            "maxItems": 745
+          }
+        }
+      },
+      "ReportingTasksRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "count"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "backlog",
+              "todo",
+              "in_progress",
+              "review",
+              "done",
+              "cancelled",
+              "parked"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ReportingTasks": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "coverage",
+          "from",
+          "to",
+          "asOf",
+          "rows"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "coverage": {
+            "type": "string",
+            "const": "current-task-board"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingTasksRow"
+            },
+            "maxItems": 7
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -23883,6 +24663,11 @@
         "in": "header",
         "name": "X-Hub-Signature-256",
         "description": "sha256=<64 hexadecimal digits>: HMAC-SHA256 over the exact raw request bytes using the effective Settings secret or optional BURROW_GITHUB_WEBHOOK_SECRET environment override. Not a UI session, bearer token, or literal API key. Recompute for each delivery; do not paste the secret here."
+      },
+      "ReportingBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Operator-created Burrow API token with the reporting:read scope."
       }
     }
   },

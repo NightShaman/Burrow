@@ -443,4 +443,7 @@ ALTER TABLE workflow_follow_through_waits ADD COLUMN github_verified_at TIMESTAM
 ALTER TABLE workflow_follow_through_waits ADD COLUMN github_unresolved_since TIMESTAMPTZ;
 UPDATE workflow_follow_through_waits SET github_unresolved_since=now() WHERE status='waiting' AND github_poll_diagnostic IS NOT NULL;
 ` },
+  { version: 119, name: 'agent-run-completions-completed-at-index', sql: `
+CREATE INDEX agent_run_completions_completed_at_idx ON agent_run_completions (completed_at);
+` },
 ]);

@@ -12,8 +12,9 @@ function raw(pathname, query = []) {
   return url;
 }
 function body(obj) { return { mode: 'raw', raw: JSON.stringify(obj, null, 2), options: { raw: { language: 'json' } } }; }
-function req(name, method, pathname, { query = [], body: requestBody = null, description = '' } = {}) {
+function req(name, method, pathname, { query = [], body: requestBody = null, description = '', auth } = {}) {
   const request = { method, header: [{ key: 'Accept', value: 'application/json' }] , url: raw(pathname, query), description };
+  if (auth) request.auth = auth;
   if (requestBody !== null) {
     request.header.push({ key: 'Content-Type', value: 'application/json' });
     request.body = body(requestBody);
@@ -21,6 +22,13 @@ function req(name, method, pathname, { query = [], body: requestBody = null, des
   return { name, request };
 }
 function folder(name, item, description = '') { return { name, description, item }; }
+
+const reportingAuth = { type: 'bearer', bearer: [{ key: 'token', value: '{{reportingToken}}', type: 'string' }] };
+const reportingRange = [
+  ['from', '2026-08-01T00:00:00Z', 'Inclusive UTC bound'],
+  ['to', '2026-08-02T00:00:00Z', 'Exclusive UTC bound'],
+  ['bucket', 'hour', 'hour or day'],
+];
 
 const collection = {
   info: {
@@ -37,6 +45,7 @@ const collection = {
   },
   variable: [
     { key: 'baseUrl', value: 'http://127.0.0.1:42817' },
+    { key: 'reportingToken', value: '' },
     { key: 'agentId', value: 'hatchet' },
     { key: 'sessionId', value: 'default' },
     { key: 'archiveSessionId', value: 'default.reset.2026-08-15T20-05-44-730Z' },
@@ -79,6 +88,11 @@ const collection = {
       req('Run steering status', 'GET', '/api/chat/{{runId}}/steering', { query: [['agentId', '{{agentId}}'], ['sessionId', '{{sessionId}}']] }),
       req('Active chat runs', 'GET', '/api/chat/runs/active', { query: [['agentId', '{{agentId}}'], ['sessionId', '{{sessionId}}']] }),
     ]),
+    folder('Reporting', [
+      req('Native OpenAI provider-pool usage', 'GET', '/api/reporting/usage', { auth: reportingAuth, query: reportingRange }),
+      req('Terminal agent runs', 'GET', '/api/reporting/runs', { auth: reportingAuth, query: reportingRange }),
+      req('Current task status counts', 'GET', '/api/reporting/tasks', { auth: reportingAuth }),
+    ], 'Set reportingToken in your local environment to a Burrow token scoped to reporting:read.'),
     folder('Agents', [
       req('List agents', 'GET', '/api/agents', { query: [['includeDisabled', 'true']] }),
       req('Agent overview', 'POST', '/api/agents/overview', { body: { sessions: { '{{agentId}}': '{{sessionId}}' }, minionScope: 'agent' } }),
