@@ -14,6 +14,6 @@ export function isCurrentTurnSupport(message) {
 export function historicalProviderTurnMessages(snapshot) {
   if (snapshot?.version !== 1 || !Array.isArray(snapshot.messages)) return [];
   return snapshot.messages.filter(message => !['system', 'developer'].includes(message?.role)
-    && !['support-context-provider', 'historical-support-snapshot', 'prior-execution-continuity', 'mod-shared-context-provider', 'mod-agent-context-provider']
+    && !['support-context-provider', 'historical-support-snapshot', 'prior-execution-continuity', 'mod-shared-context-provider', 'mod-agent-context-provider', 'historical-execution-evidence']
       .includes(message?.metadata?.providerMessageSource));
 }

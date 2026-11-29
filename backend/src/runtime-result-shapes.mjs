@@ -3,6 +3,7 @@ import { compactSearchMatch } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { compactSubagentEvidence, evidenceDeliveryCounts } from './subagent-evidence.mjs';
 import path from 'node:path';
+import { redactText } from './redaction.mjs';
 
 // Runtime ownership rule:
 // Tool implementations own raw results and any full artifact. Everything that
@@ -21,7 +22,7 @@ const RECEIPT_TEXT_LIMITS = Object.freeze({
 });
 
 function compactText(value, maxChars) {
-  const text = typeof value === 'string' ? value : String(value || '');
+  const text = redactText(typeof value === 'string' ? value : String(value || ''));
   return text.length > maxChars ? `${text.slice(0, maxChars)}\n[${text.length - maxChars} chars omitted]` : text;
 }
 
@@ -116,7 +117,7 @@ export function summarizeToolResults(toolResults = []) {
     tool: 'agents_list', toolCallId: toolResult.toolCallId || null,
     ok: toolResult.ok ?? null, error: toolResult.error || null,
     query: toolResult.query ?? null, includeDisabled: toolResult.includeDisabled,
-    agents: Array.isArray(toolResult.agents) ? toolResult.agents.map(({ id, name, enabled }) => ({ id, name, enabled })) : undefined,
+    agents: Array.isArray(toolResult.agents) ? toolResult.agents.slice(0, RECEIPT_TEXT_LIMITS.list).map(({ id, name, enabled }) => ({ id: compactText(id, 160), name: compactText(name, 240), enabled })) : undefined,
     resultCount: toolResult.resultCount, totalCount: toolResult.totalCount,
     nextCursor: toolResult.nextCursor ?? null,
   } : ({
@@ -136,14 +137,14 @@ export function summarizeToolResults(toolResults = []) {
       toolErrorCode: typeof toolResult.toolErrorCode === 'string' && /^[A-Za-z0-9_.-]{1,80}$/.test(toolResult.toolErrorCode) ? toolResult.toolErrorCode : undefined,
       httpStatus: Number.isInteger(toolResult.httpStatus) && toolResult.httpStatus >= 100 && toolResult.httpStatus <= 599 ? toolResult.httpStatus : undefined,
       diagnostic: typeof toolResult.diagnostic === 'string' ? compactText(toolResult.diagnostic, RECEIPT_TEXT_LIMITS.error) : undefined,
-      protection: toolResult.protection && typeof toolResult.protection === 'object' ? {
-        status: ['clear', 'protected', 'withheld'].includes(toolResult.protection.status) ? toolResult.protection.status : 'withheld',
-        count: Number.isFinite(Number(toolResult.protection.count)) ? Number(toolResult.protection.count) : 0,
-        types: Array.isArray(toolResult.protection.types) ? toolResult.protection.types.filter((item) => typeof item === 'string').slice(0, 8) : undefined,
-        reason: typeof toolResult.protection.reason === 'string' ? compactText(toolResult.protection.reason, 120) : undefined,
-        producer: typeof toolResult.protection.producer === 'string' ? compactText(toolResult.protection.producer, 120) : undefined,
-      } : undefined,
     } : {}),
+    protection: toolResult.protection && typeof toolResult.protection === 'object' ? {
+      status: ['clear', 'protected', 'withheld'].includes(toolResult.protection.status) ? toolResult.protection.status : 'withheld',
+      count: Number.isFinite(Number(toolResult.protection.count)) ? Number(toolResult.protection.count) : 0,
+      types: Array.isArray(toolResult.protection.types) ? toolResult.protection.types.filter((item) => typeof item === 'string').slice(0, 8) : undefined,
+      reason: typeof toolResult.protection.reason === 'string' ? compactText(toolResult.protection.reason, 120) : undefined,
+      producer: typeof toolResult.protection.producer === 'string' ? compactText(toolResult.protection.producer, 120) : undefined,
+    } : undefined,
     command: toolResult.command ? compactText(toolResult.command, RECEIPT_TEXT_LIMITS.command) : null,
     attachmentId: typeof toolResult.attachmentId === 'string' ? compactText(toolResult.attachmentId, 500) : undefined,
     ...(toolResult.tool?.startsWith('forge_') ? {
@@ -184,11 +185,11 @@ export function summarizeToolResults(toolResults = []) {
     target: toolResult.target?.root ? { kind: toolResult.target.kind || null, root: toolResult.target.root } : undefined,
     execution: toolResult.execution && typeof toolResult.execution === 'object' ? {
       kind: toolResult.execution.kind === 'remote' ? 'remote' : 'local',
-      providerId: toolResult.execution.kind === 'remote' ? compactText(toolResult.execution.providerId, 120) || null : undefined,
-      targetId: toolResult.execution.kind === 'remote' ? compactText(toolResult.execution.targetId, 240) || null : undefined,
-      parentRunId: compactText(toolResult.execution.parentRunId, 240) || null,
-      toolCallId: compactText(toolResult.execution.toolCallId, 240) || null,
-      operationId: compactText(toolResult.execution.operationId, 240) || null,
+      providerId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.providerId === 'string' ? toolResult.execution.providerId : '', 120) || null : undefined,
+      targetId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.targetId === 'string' ? toolResult.execution.targetId : '', 240) || null : undefined,
+      parentRunId: compactText(typeof toolResult.execution.parentRunId === 'string' ? toolResult.execution.parentRunId : '', 240) || null,
+      toolCallId: compactText(typeof toolResult.execution.toolCallId === 'string' ? toolResult.execution.toolCallId : '', 240) || null,
+      operationId: compactText(typeof toolResult.execution.operationId === 'string' ? toolResult.execution.operationId : '', 240) || null,
     } : undefined,
     touchedFiles: compactList(toolResult.touchedFiles),
     changedFiles: compactList(toolResult.changedFiles),
@@ -196,7 +197,7 @@ export function summarizeToolResults(toolResults = []) {
     nextOffsetBytes: Number.isFinite(Number(toolResult.nextOffsetBytes)) ? Number(toolResult.nextOffsetBytes) : undefined,
     returnedBytes: Number.isFinite(Number(toolResult.returnedBytes)) ? Number(toolResult.returnedBytes) : undefined,
     bytes: Number.isFinite(Number(toolResult.bytes)) ? Number(toolResult.bytes) : undefined,
-    exitCode: toolResult.exitCode ?? undefined,
+    exitCode: Number.isSafeInteger(toolResult.exitCode) ? toolResult.exitCode : undefined,
     error: toolResult.error ? compactText(toolResult.error, RECEIPT_TEXT_LIMITS.error) : null,
     failureClass: toolResult.failureClass || null,
     profile: toolResult.profile || undefined,
@@ -235,18 +236,18 @@ export function summarizeToolResults(toolResults = []) {
     project: typeof toolResult.project === 'string' ? compactText(toolResult.project, 500) : undefined,
     requestedProject: typeof toolResult.requestedProject === 'string' ? compactText(toolResult.requestedProject, 500) : undefined,
     entersPrompt: toolResult.entersPrompt === false ? false : undefined,
-    resultCount: Number.isFinite(Number(toolResult.resultCount)) ? Number(toolResult.resultCount) : undefined,
+    resultCount: Number.isSafeInteger(toolResult.resultCount) ? toolResult.resultCount : undefined,
     provider: typeof toolResult.provider === 'string' ? compactText(toolResult.provider, 120) : undefined,
     connectionId: toolResult.tool === 'mcp_call' ? undefined : (typeof toolResult.connectionId === 'string' ? compactText(toolResult.connectionId, 120) : undefined),
     mcpToolName: typeof toolResult.mcpToolName === 'string' ? compactText(toolResult.mcpToolName, 240) : undefined,
     modToolName: toolResult.tool === 'mod_agent_tool' && typeof toolResult.modToolName === 'string' ? compactText(toolResult.modToolName, 240) : undefined,
     nextCursor: typeof toolResult.nextCursor === 'string' ? toolResult.nextCursor : undefined,
-    totalCount: Number.isFinite(Number(toolResult.totalCount)) ? Number(toolResult.totalCount) : undefined,
+    totalCount: Number.isSafeInteger(toolResult.totalCount) ? toolResult.totalCount : undefined,
     providers: Array.isArray(toolResult.providers)
       ? toolResult.providers.slice(0, RECEIPT_TEXT_LIMITS.list).map((provider) => ({ id: provider?.id || null, name: typeof provider?.name === 'string' ? compactText(provider.name, 120) : null, transport: provider?.transport || null, catalogToolCount: Number(provider?.catalogToolCount) || 0, grantedToolCount: Number(provider?.grantedToolCount) || 0, available: provider?.available === true }))
       : undefined,
-    mcpCapabilities: Array.isArray(toolResult.tools)
-      ? toolResult.tools.slice(0, 20).map((tool) => ({ name: typeof tool?.name === 'string' ? compactText(tool.name, 240) : null, description: typeof tool?.description === 'string' ? compactText(tool.description, 2_000) : null, inputSchema: tool?.inputSchema && typeof tool.inputSchema === 'object' && !Array.isArray(tool.inputSchema) ? tool.inputSchema : { type: 'object', properties: {} }, granted: tool?.granted === true }))
+    mcpCapabilities: Array.isArray(toolResult.tools ?? toolResult.mcpCapabilities)
+      ? (toolResult.tools ?? toolResult.mcpCapabilities).slice(0, 20).map((tool) => ({ name: typeof tool?.name === 'string' ? compactText(tool.name, 240) : null, description: typeof tool?.description === 'string' ? compactText(tool.description, 2_000) : null, inputSchema: tool?.inputSchema && typeof tool.inputSchema === 'object' && !Array.isArray(tool.inputSchema) ? tool.inputSchema : { type: 'object', properties: {} }, granted: tool?.granted === true }))
       : undefined,
     // Skill discovery must preserve the bounded capability cards that informed
     // the agent. Full loaded instructions remain native-result-only.
@@ -346,7 +347,18 @@ export function summarizeToolResults(toolResults = []) {
     evidence: Array.isArray(toolResult.evidence)
       ? compactChildEvidence(toolResult)
       : undefined,
-  }));
+  })).map((receipt, index) => {
+    const source = toolResults[index];
+    const omissions = {};
+    for (const field of ['agents', 'tasks', 'matches', 'results', 'entries', 'paths', 'blockers', 'warnings', 'providers', 'skills', 'profiles', 'items', 'jobs', 'runs', 'models', 'artifacts', 'evidence']) {
+      if (Number.isSafeInteger(source.collectionOmissions?.[field]) && source.collectionOmissions[field] > 0) omissions[field] = source.collectionOmissions[field];
+      if (Array.isArray(source[field]) && Array.isArray(receipt[field]) && source[field].length > receipt[field].length) {
+        omissions[field] = (omissions[field] || 0) + source[field].length - receipt[field].length;
+      }
+    }
+    if (Object.keys(omissions).length) receipt.collectionOmissions = omissions;
+    return receipt;
+  });
 }
 
 export const compactToolReceipts = summarizeToolResults;

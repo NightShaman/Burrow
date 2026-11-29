@@ -4,7 +4,7 @@ import { toolActivityPresentation } from './tool-activity-labels.mjs';
 import { appendRuntimeActivity, appendRuntimeSessionEntry, appendRuntimeSessionTurn } from './runtime-session-writer.mjs';
 import { appendValidatedRuntimeReceipt, validateRuntimeInvariantsBeforeSideEffects } from './runtime-receipt-finalizer.mjs';
 import { buildOutcome, skippedActionsFromChatToolLoop, summarizeToolResults } from './runtime-result-shapes.mjs';
-import { boundedRedactedValue } from './redaction.mjs';
+import { boundedRedactedValue, redactStructuredJsonText } from './redaction.mjs';
 import { completionEvidence } from './completion-addendum.mjs';
 import { deriveRunEvidence, persistRunEvidence } from './run-evidence.mjs';
 import { buildExecutionDigest } from './execution-digest.mjs';
@@ -175,10 +175,11 @@ export function enforcePlainChatTerminalIntegrity({ modelOk = false, answerText 
 }
 
 export async function appendChatToolLoopEntries({ stores = null, agentId = 'hatchet', sessionRoot, dataRoot = null, sessionId, logger, loop = null } = {}) {
-  if (!loop?.iterations?.length) return;
-  for (const iteration of loop.iterations.slice(-PERSISTED_CHAT_LOOP_ITERATIONS)) {
+  if (!loop?.iterations?.length && !loop?.toolResults?.length) return;
+  const iterations = loop.iterations?.length ? loop.iterations : [{ iteration: null, toolCalls: [], proposalExecution: { toolResults: loop.toolResults || [] } }];
+  for (const iteration of iterations.slice(-PERSISTED_CHAT_LOOP_ITERATIONS)) {
     const toolCalls = compactPersistedToolCalls(iteration.toolCalls);
-    await appendRuntimeSessionEntry({
+    if (toolCalls.length) await appendRuntimeSessionEntry({
       stores, agentId, sessionRoot,
       dataRoot,
       sessionId,
@@ -192,7 +193,7 @@ export async function appendChatToolLoopEntries({ stores = null, agentId = 'hatc
       metadata: { decision: 'chat_tool_call', canonicalExecution: true, iteration: iteration.iteration, toolCalls },
     });
     for (const result of iteration.proposalExecution?.toolResults || []) {
-      const normalizedResult = summarizeToolResults([result])[0] || result;
+      const normalizedResult = summarizeToolResults([JSON.parse(redactStructuredJsonText(JSON.stringify(result)))])[0];
       // Manifest readers use metadata.attachments. Copy the byte-free records:
       // metadata redaction intentionally truncates repeated object identities.
       const attachments = normalizedResult.attachments?.map(item => ({ ...item })) || [];
@@ -202,7 +203,7 @@ export async function appendChatToolLoopEntries({ stores = null, agentId = 'hatc
         sessionId,
         type: 'tool_result',
         role: null,
-        content: JSON.stringify(normalizedResult),
+        content: redactStructuredJsonText(JSON.stringify(normalizedResult)),
         runId: logger.runId,
         traceDir: logger.traceDir,
         visibility: 'debug',

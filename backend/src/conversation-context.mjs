@@ -1,3 +1,4 @@
+import { projectHistoricalExecutionReceipts } from './historical-execution-evidence.mjs';
 import { normalizeProviderMessage } from './provider-messages.mjs';
 import { providerTurnsFromTranscript, providerTurnForEntry, providerTurnChars } from './conversation-message-budget.mjs';
 import { summarizeSessionTurns } from './session-entry.mjs';
@@ -192,6 +193,7 @@ export function buildConversationContext({ transcript = [], limits = {} } = {}) 
   const attachmentManifest = safeAttachmentManifest(entries);
   return {
     recentMessages,
+    historicalExecutionReceipts: projectHistoricalExecutionReceipts(entries),
     attachmentManifest,
     priorSummary,
     priorMessages,

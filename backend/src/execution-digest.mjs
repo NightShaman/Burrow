@@ -1,37 +1,44 @@
+import { redactAndTruncateText } from './redaction.mjs';
 import { summarizeToolResults } from './runtime-result-shapes.mjs';
 
-const DEFAULT_MAX_CHARS = 6_000;
-const DEFAULT_MAX_ITEMS = 24;
+export const DEFAULT_EXECUTION_MAX_CHARS = 6_000;
+export const DEFAULT_EXECUTION_MAX_ITEMS = 24;
 
 function compactText(value, maxChars) {
-  const text = String(value || '').replace(/\s+/g, ' ').trim();
-  if (!text) return '';
-  return text.length <= maxChars ? text : `${text.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
+  const { text, truncated, originalChars } = redactAndTruncateText(String(value || '').replace(/\s+/g, ' ').trim(), { maxChars });
+  if (!truncated) return text;
+  let kept = text.length;
+  for (let i = 0; i < 3; i += 1) kept = Math.max(0, maxChars - ` [${originalChars - kept} chars omitted]`.length);
+  return `${text.slice(0, kept)} [${originalChars - kept} chars omitted]`;
 }
 
-function resultSubject(result = {}) {
+export function resultSubject(result = {}) {
   return compactText(
-    result.filePath || result.path || result.dirPath || result.command || result.mcpToolName || result.query || result.pattern || result.task?.title || result.id,
+    (result.outcomeCheck ? `${result.outcomeCheck.expected.repository}@${result.outcomeCheck.expected.version}` : '') || result.filePath || result.path || result.dirPath || result.command || result.mcpToolName || result.query || result.pattern || result.task?.title || result.id,
     240,
   );
 }
 
-function resultFinding(result = {}) {
+export function resultFinding(result = {}) {
+  if (result.outcomeCheck) return compactText(`Outcome ${result.outcomeCheck.status}: ${result.outcomeCheck.reasonCode} — ${result.outcomeCheck.reason}`, 480);
   if (result.protection?.status === 'protected') return `${Number(result.protection.count) || 0} sensitive value${Number(result.protection.count) === 1 ? '' : 's'} protected`;
   if (result.protection?.status === 'withheld') return `sensitive response withheld${result.protection.reason ? ` (${result.protection.reason})` : ''}`;
-  if (result.protection?.status === 'clear' && result.tool === 'mcp_call') return 'response declared clear';
-  if (Array.isArray(result.changedFiles) && result.changedFiles.length) return `changed ${result.changedFiles.slice(0, 8).join(', ')}`;
-  if (Array.isArray(result.touchedFiles) && result.touchedFiles.length) return `touched ${result.touchedFiles.slice(0, 8).join(', ')}`;
+  if (Array.isArray(result.changedFiles) && result.changedFiles.length) return compactText(`changed ${result.changedFiles.join(', ')}`, 480);
+  if (Array.isArray(result.touchedFiles) && result.touchedFiles.length) return compactText(`touched ${result.touchedFiles.join(', ')}`, 480);
   const candidates = result.ok === false
-    ? [result.error, result.stderr, result.summary, result.preview, result.stdout, result.content, result.reply?.error, result.reply?.content]
-    : [result.error, result.summary, result.preview, result.content, result.stdout, result.stderr, result.reply?.content];
+    ? [result.diagnostic, result.stderr, result.error, result.summary, result.preview, result.stdout, result.content, result.reply?.error, result.reply?.content]
+    : [result.diagnostic, result.error, result.summary, result.preview, result.content, result.stdout, result.stderr, result.reply?.content];
   for (const candidate of candidates) {
     const value = compactText(candidate, 480);
     if (value) return value;
   }
+  for (const field of ['matches', 'results', 'entries', 'paths', 'blockers', 'warnings']) {
+    if (Array.isArray(result[field]) && result[field].length) return compactText(JSON.stringify({ [field]: result[field] }), 480);
+  }
+  if (result.protection?.status === 'clear' && result.tool === 'mcp_call') return 'response declared clear';
   if (typeof result.exists === 'boolean') return result.exists ? 'path exists' : 'path does not exist';
-  if (Number.isFinite(Number(result.exitCode))) return `exit ${result.exitCode}`;
-  if (Number.isFinite(Number(result.resultCount))) return `${result.resultCount} result${Number(result.resultCount) === 1 ? '' : 's'}`;
+  if (Number.isSafeInteger(result.exitCode)) return `exit ${result.exitCode}`;
+  if (Number.isSafeInteger(result.resultCount)) return `${result.resultCount} result${Number(result.resultCount) === 1 ? '' : 's'}`;
   return result.ok === false ? 'failed without a detailed error' : 'completed';
 }
 
@@ -110,18 +117,18 @@ function selectDigestResults(results, limit) {
 
 /**
  * A bounded semantic handoff for one tool-using run. Raw tool protocol and full
- * outputs remain trace/audit material; this is the only execution record that
- * returns to ordinary provider conversation on later turns.
+ * outputs remain trace/audit material. This diagnostic prose is never replayed;
+ * historical context uses the typed canonical receipt projection instead.
  */
-export function buildExecutionDigest({ toolResults = [], maxChars = DEFAULT_MAX_CHARS, maxItems = DEFAULT_MAX_ITEMS } = {}) {
+export function buildExecutionDigest({ toolResults = [], maxChars = DEFAULT_EXECUTION_MAX_CHARS, maxItems = DEFAULT_EXECUTION_MAX_ITEMS } = {}) {
   const results = summarizeToolResults(toolResults);
   if (!results.length) return null;
-  const limit = Math.max(1, Number(maxItems) || DEFAULT_MAX_ITEMS);
+  const limit = Math.max(1, Number(maxItems) || DEFAULT_EXECUTION_MAX_ITEMS);
   const selected = selectDigestResults(results, limit);
   const lines = selected.map(digestLine);
   if (results.length > selected.length) lines.push(`- ${results.length - selected.length} additional tool result${results.length - selected.length === 1 ? '' : 's'} omitted from this digest; raw execution history remains available in the session trace.`);
   const failures = results.filter((result) => result.ok === false).length;
   const header = `Execution digest for this completed run: ${results.length} tool call${results.length === 1 ? '' : 's'}; ${failures ? `${failures} failed` : 'all reported successful or completed'}.`;
   const text = [header, ...lines].join('\n');
-  return compactText(text, Math.max(256, Number(maxChars) || DEFAULT_MAX_CHARS));
+  return compactText(text, Math.max(256, Number(maxChars) || DEFAULT_EXECUTION_MAX_CHARS));
 }
