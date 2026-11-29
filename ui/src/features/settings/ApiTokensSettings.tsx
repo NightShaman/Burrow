@@ -18,6 +18,12 @@ type ApiTokenMetadata = {
 type ApiTokensResponse = { ok: boolean; supportedScopes: string[]; tokens: ApiTokenMetadata[] };
 type CreatedTokenResponse = { ok: boolean; token: ApiTokenMetadata & { token: string } };
 
+const diagnosticsScope = 'diagnostics:read';
+const scopeLabels = new Map([
+  [diagnosticsScope, 'Diagnostics (read-only)'],
+  ['reporting:read', 'Reporting (read-only)'],
+]);
+
 function formatDate(value?: string | null) {
   if (!value) return 'Never';
   const date = new Date(value);
@@ -30,12 +36,17 @@ export function ApiTokensSettings({
   const confirm = useConfirm();
   const [tokens, setTokens] = useState<ApiTokenMetadata[]>([]);
   const [supportedScopes, setSupportedScopes] = useState<string[]>([]);
+  const [scope, setScope] = useState('');
   const [name, setName] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [revealed, setRevealed] = useState<{ id: string; value: string } | null>(null);
   const [busy, setBusy] = useState<'idle' | 'loading' | 'creating' | 'revoking'>('loading');
   const [error, setError] = useState('');
-  const draftDirty = name !== '' || expiresAt !== '';
+  const defaultScope =
+    supportedScopes.length === 1 && supportedScopes[0] === diagnosticsScope ? diagnosticsScope : '';
+  const selectedScope = scope || defaultScope;
+  const canCreate = busy === 'idle' && !!name.trim() && supportedScopes.includes(selectedScope);
+  const draftDirty = name !== '' || expiresAt !== '' || (scope !== '' && scope !== defaultScope);
   const load = async () => {
     setBusy('loading');
     setError('');
@@ -57,8 +68,9 @@ export function ApiTokensSettings({
     void load();
   }, []);
   const create = async () => {
-    if (busy !== 'idle' || !name.trim() || !supportedScopes.includes('diagnostics:read')) {
+    if (!canCreate) {
       if (!name.trim()) setError('Enter a token name before creating a token.');
+      else if (!selectedScope && supportedScopes.length) setError('Choose a token scope.');
       return false;
     }
     setBusy('creating');
@@ -70,7 +82,7 @@ export function ApiTokensSettings({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          scopes: ['diagnostics:read'],
+          scopes: [selectedScope],
           ...(expiresAt ? { expiresAt: new Date(`${expiresAt}T23:59:59`).toISOString() } : {}),
         }),
       });
@@ -78,6 +90,7 @@ export function ApiTokensSettings({
       setRevealed({ id: result.token.id, value: result.token.token });
       setName('');
       setExpiresAt('');
+      setScope('');
       return true;
     } catch (cause) {
       setError(
@@ -100,6 +113,7 @@ export function ApiTokensSettings({
     discard: () => {
       setName('');
       setExpiresAt('');
+      setScope('');
       setError('');
     },
   });
@@ -201,7 +215,6 @@ export function ApiTokensSettings({
               value={name}
               disabled={busy !== 'idle'}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Diagnostics dashboard"
             />
           </Field>
           <Field label="Expires (optional)">
@@ -213,9 +226,26 @@ export function ApiTokensSettings({
             />
           </Field>
         </div>
-        <p className="settings-description api-token-scope">
-          Scope: <code>diagnostics:read</code>
-        </p>
+        <Field label="Scope">
+          <select
+            value={selectedScope}
+            disabled={busy !== 'idle' || !supportedScopes.length}
+            onChange={(event) => setScope(event.target.value)}
+          >
+            <option value="" disabled>
+              {busy === 'loading'
+                ? 'Loading scopes…'
+                : supportedScopes.length
+                  ? 'Choose a scope'
+                  : 'No scopes available'}
+            </option>
+            {supportedScopes.map((value) => (
+              <option key={value} value={value}>
+                {scopeLabels.get(value) ?? value}
+              </option>
+            ))}
+          </select>
+        </Field>
         {revealed && (
           <div className="api-token-reveal" role="status">
             <div className="api-token-reveal-message">
@@ -235,9 +265,7 @@ export function ApiTokensSettings({
             className="primary"
             type="button"
             onClick={() => void create()}
-            disabled={
-              busy !== 'idle' || !name.trim() || !supportedScopes.includes('diagnostics:read')
-            }
+            disabled={!canCreate}
           >
             {busy === 'creating' ? 'Creating…' : 'Create API token'}
           </button>

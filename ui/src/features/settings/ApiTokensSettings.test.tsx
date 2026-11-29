@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
@@ -39,6 +39,70 @@ describe('ApiTokensSettings', () => {
     expect(await screen.findByDisplayValue('secret-once')).toBeTruthy();
     expect(screen.getByText(/will not be shown again/i)).toBeTruthy();
     expect(localStorage.getItem('secret-once')).toBeNull();
+  });
+
+  it('offers advertised scopes and creates a reporting-only token', async () => {
+    apiMock.mockResolvedValueOnce({
+      ok: true,
+      supportedScopes: ['diagnostics:read', 'reporting:read'],
+      tokens: [],
+    });
+    render(
+      <ConfirmProvider>
+        <ApiTokensSettings />
+      </ConfirmProvider>,
+    );
+    expect(await screen.findByRole('option', { name: 'Reporting (read-only)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Diagnostics (read-only)' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'Grafana' } });
+    const create = screen.getByRole('button', { name: 'Create API token' });
+    expect(create).toHaveProperty('disabled', true);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Scope' }), {
+      target: { value: 'reporting:read' },
+    });
+    expect(create).toHaveProperty('disabled', false);
+    apiMock.mockResolvedValueOnce({
+      ok: true,
+      token: { id: 'tok-2', name: 'Grafana', scopes: ['reporting:read'], token: 'fixture-token' },
+    });
+    fireEvent.click(create);
+    expect(await screen.findByDisplayValue('fixture-token')).toBeTruthy();
+    expect(apiMock).toHaveBeenLastCalledWith('/api/settings/api-tokens', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Grafana', scopes: ['reporting:read'] }),
+    });
+    expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveProperty('value', '');
+  });
+
+  it('does not offer reporting to an older Core', async () => {
+    render(
+      <ConfirmProvider>
+        <ApiTokensSettings />
+      </ConfirmProvider>,
+    );
+    expect(await screen.findByRole('option', { name: 'Diagnostics (read-only)' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'Reporting (read-only)' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveProperty(
+      'value',
+      'diagnostics:read',
+    );
+  });
+
+  it('disables creation when Core does not advertise any scopes', async () => {
+    apiMock.mockResolvedValueOnce({ ok: true, supportedScopes: [], tokens: [] });
+    render(
+      <ConfirmProvider>
+        <ApiTokensSettings />
+      </ConfirmProvider>,
+    );
+    expect(await screen.findByRole('option', { name: 'No scopes available' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'Dashboard' } });
+    expect(screen.getByRole('button', { name: 'Create API token' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(apiMock).toHaveBeenCalledTimes(1);
   });
 
   it('revokes a token through the DELETE contract', async () => {
@@ -99,8 +163,8 @@ describe('ApiTokensSettings', () => {
       </ConfirmProvider>,
     );
     expect(await screen.findByText('Diagnostics')).toBeTruthy();
-    expect(container.querySelector('input[placeholder="Diagnostics dashboard"]')).toBeTruthy();
-    expect(container.textContent).not.toContain('Diagnostics');
+    expect(within(container).getByLabelText('Token name')).toBeTruthy();
+    expect(within(container).queryByText('Diagnostics', { exact: true })).toBeNull();
     expect(overflow.getAttribute('aria-label')).toBeNull();
     expect(overflow.querySelector('[aria-label="Existing API tokens"]')?.textContent).toContain(
       'Diagnostics',
