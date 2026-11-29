@@ -1215,12 +1215,19 @@ try {
       mobile: false,
     });
     await pause();
-    await evaluate("document.querySelector('.agent-sidebar-order-list').scrollTop=100000");
+    await evaluate(
+      "document.querySelector('.settings-family-rails .settings-prototype-overflow').scrollTop=100000",
+    );
     const order = await evaluate(
-      "(()=>{const e=document.querySelector('.agent-sidebar-order-list'),r=e.getBoundingClientRect(),b=e.lastElementChild.getBoundingClientRect();return {height:r.height,scrollTop:e.scrollTop,count:e.children.length,lastVisible:b.bottom<=r.bottom+2}})()",
+      "(()=>{const e=document.querySelector('.settings-family-rails .settings-prototype-overflow'),list=e.querySelector('.agent-sidebar-order-list'),r=e.getBoundingClientRect(),b=list.lastElementChild.getBoundingClientRect();return {height:r.height,scrollTop:e.scrollTop,overflow:Math.max(0,e.scrollHeight-e.clientHeight),count:list.children.length,lastVisible:b.top>=r.top-2&&b.bottom<=r.bottom+2,listScrollTop:list.scrollTop}})()",
     );
     results.push({ railDensity: { width, ...order } });
-    if (order.count !== 17 || order.height > 522 || order.scrollTop <= 0 || !order.lastVisible)
+    if (
+      order.count !== 17 ||
+      Math.abs(order.scrollTop - order.overflow) > 2 ||
+      !order.lastVisible ||
+      order.listScrollTop !== 0
+    )
       throw new Error('Rail17 density failed ' + JSON.stringify(order));
     await revealAndCheck('.agent-sidebar-order-list > div:last-child', 'rail-last-agent', width);
     await screenshot('rail-last-agent-' + width);

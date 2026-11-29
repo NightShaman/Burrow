@@ -46,7 +46,7 @@ it('empty and other-node agent inventory cannot prune hidden IDs', () => {
   const setPreferences = vi.fn();
   render(
     <AgentSidebarSettings
-      agents={[]}
+      groups={[{ id: 'agents', label: 'Agents', agents: [] }]}
       preferences={{ view: 'regular', order: ['b', 'a'] }}
       setPreferences={setPreferences}
     />,

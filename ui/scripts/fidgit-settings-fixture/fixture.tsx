@@ -7,6 +7,7 @@ import { UnsavedChangesProvider } from '../../src/app/UnsavedChanges';
 import type { Agent, SavedProvider, SettingsTab, PanelId } from '../../src/app/types';
 import type { ScheduledJob } from '../../src/features/settings/schedules';
 import type { WorkflowWatch } from '../../src/features/settings/AgentWorkflowEvents';
+import { ownerPanelId, panelsForOwners } from '../../src/app/panelRegistry';
 import type { Theme } from '../../src/app/usePersistedLayout';
 import '../../src/app.css';
 // Outer shell mirrors App.tsx; use production CSS without fixture layout overrides.
@@ -40,6 +41,15 @@ const agents = [
   status: 'idle',
   description: 'Synthetic goblin ' + (i + 1),
 })) as Agent[];
+const menagerieId = 'burrow-menagerie';
+const mixedRail = new URLSearchParams(location.search).has('mixed-rail');
+const residents: Agent[] = ['Gerald', 'Kerning', 'Ratchet', 'Chord'].map((name) => ({
+  ...agents[0],
+  id: name.toLowerCase(),
+  name,
+  avatar: name[0],
+  modAgent: { ownerModId: menagerieId, capabilities: {}, visibility: { agents: false } },
+}));
 const githubToolNames = [
   'get_me',
   'search_repositories',
@@ -380,6 +390,7 @@ window.fetch = (async (input, init) => {
   let data: any;
   if (path === '/api/mods')
     data = {
+      ok: true,
       mods: [
         {
           id: 'fixture-extension',
@@ -717,7 +728,7 @@ Object.assign(window, {
 });
 function Fixture() {
   const [tab, setTab] = useState<SettingsTab>('connections');
-  const [agentCount, setAgentCount] = useState(agents.length);
+  const [agentCount, setAgentCount] = useState(mixedRail ? 12 : agents.length);
   const [agentNames, setAgentNames] = useState<Record<string, string>>({});
   const fixtureAgents = useMemo(
     () =>
@@ -795,7 +806,7 @@ function Fixture() {
           navigationTarget={nav}
           tab={tab}
           setTab={setTab}
-          agents={fixtureAgents}
+          agents={mixedRail ? [...fixtureAgents, ...residents] : fixtureAgents}
           selected={agents[0]}
           savedProviders={savedProviders}
           onModelConnectionsChanged={async () => setProviders([...providers])}
@@ -804,7 +815,7 @@ function Fixture() {
           onFirstRunComplete={() => {}}
           leftTopPanel={'agents' as PanelId}
           setLeftTopPanel={panel}
-          leftBottomPanel={'workspace' as PanelId}
+          leftBottomPanel={mixedRail ? ownerPanelId(menagerieId) : ('workspace' as PanelId)}
           setLeftBottomPanel={panel}
           rightTopPanel={'accounts' as PanelId}
           setRightTopPanel={panel}
@@ -812,9 +823,12 @@ function Fixture() {
           setRightBottomPanel={panel}
           leftSinglePanel={'agents' as PanelId}
           setLeftSinglePanel={panel}
-          rightSinglePanel={'workspace' as PanelId}
+          rightSinglePanel={mixedRail ? 'accounts' : 'workspace'}
           setRightSinglePanel={panel}
-          leftRailLayout="single"
+          leftRailLayout={mixedRail ? 'divided' : 'single'}
+          availablePanels={
+            mixedRail ? panelsForOwners([{ modId: menagerieId, name: 'Menagerie' }]) : undefined
+          }
           setLeftRailLayout={panel}
           rightRailLayout="single"
           setRightRailLayout={panel}

@@ -48,7 +48,7 @@ describe('AgentSidebarSettings', () => {
       return (
         <>
           <AgentSidebarSettings
-            agents={agents}
+            groups={[{ id: 'agents', label: 'Agents', agents }]}
             preferences={preferences}
             setPreferences={setPreferences}
           />
@@ -68,7 +68,7 @@ describe('AgentSidebarSettings', () => {
     });
     render(
       <AgentSidebarSettings
-        agents={agents}
+        groups={[{ id: 'agents', label: 'Agents', agents }]}
         preferences={current}
         setPreferences={setPreferences}
       />,
@@ -94,12 +94,22 @@ it('moves visible agents by keyboard with focus, live feedback, and hidden IDs p
   const Harness = () => {
     const [preferences, setPreferences] = useState<AgentRailPreferences>({
       view: 'regular',
-      order: ['hidden', 'smatchet', 'hatchet'],
+      order: ['hidden', 'smatchet', 'gerald', 'hatchet', 'kerning'],
     });
     return (
       <>
         <AgentSidebarSettings
-          agents={agents}
+          groups={[
+            { id: 'agents', label: 'Agents', agents },
+            {
+              id: 'menagerie',
+              label: 'Menagerie',
+              agents: [
+                { ...agents[0], id: 'gerald', name: 'Gerald' },
+                { ...agents[1], id: 'kerning', name: 'Kerning' },
+              ],
+            },
+          ]}
           preferences={preferences}
           setPreferences={setPreferences}
         />
@@ -111,13 +121,18 @@ it('moves visible agents by keyboard with focus, live feedback, and hidden IDs p
   const hatchet = screen.getByRole('listitem', { name: /Hatchet.*move/i });
   hatchet.focus();
   fireEvent.keyDown(hatchet, { key: 'ArrowUp', altKey: true });
-  expect(screen.getByTestId('order').textContent).toBe('hidden,hatchet,smatchet');
+  expect(screen.getByTestId('order').textContent).toBe('hidden,hatchet,gerald,smatchet,kerning');
   expect(document.activeElement).toBe(hatchet);
-  expect(screen.getByRole('status', { name: 'Agent order update' }).textContent).toMatch(
+  expect(screen.getByRole('status', { name: 'Agents order update' }).textContent).toMatch(
     /Hatchet.*position 1 of 2/i,
   );
   fireEvent.keyDown(hatchet, { key: 'ArrowUp', altKey: true });
-  expect(screen.getByTestId('order').textContent).toBe('hidden,hatchet,smatchet');
+  expect(screen.getByTestId('order').textContent).toBe('hidden,hatchet,gerald,smatchet,kerning');
   fireEvent.keyDown(hatchet, { key: 'ArrowDown', altKey: true });
-  expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,hatchet');
+  expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,gerald,hatchet,kerning');
+  const kerning = screen.getByRole('listitem', { name: /Kerning.*move/i });
+  fireEvent.keyDown(kerning, { key: 'ArrowUp', altKey: true });
+  expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,kerning,hatchet,gerald');
+  fireEvent.drop(hatchet, { dataTransfer: { getData: () => 'kerning' } });
+  expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,kerning,hatchet,gerald');
 });

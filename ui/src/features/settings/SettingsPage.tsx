@@ -5,7 +5,7 @@ import './settingsWorkspace.css';
 import './normalizedWorkspace.css';
 import './personalizationWorkspace.css';
 import './settingsSizing.css';
-import { enabledAgents, settingsAgents, chatAgents } from '../../app/agentCatalog';
+import { agentRailMembers, enabledAgents, settingsAgents } from '../../app/agentCatalog';
 import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { OpenTelemetrySettings } from './OpenTelemetrySettings';
 import { BrowserTabSettings } from './BrowserTabSettings';
@@ -156,14 +156,24 @@ export function Settings({
   const [modsSection, setModsSection] = useState<'installed' | 'sources' | 'automatic-checks'>(
     'installed',
   );
-  const hasAgentsPanel = (
-    leftRailLayout === 'divided' ? [leftTopPanel, leftBottomPanel] : [leftSinglePanel]
-  )
-    .concat(rightRailLayout === 'divided' ? [rightTopPanel, rightBottomPanel] : [rightSinglePanel])
-    .some(
-      (panel) =>
-        panel === 'agents' || (typeof panel === 'string' && ownerPanelModId(panel) !== null),
-    );
+  const activePanels = new Set([
+    ...(leftRailLayout === 'divided' ? [leftTopPanel, leftBottomPanel] : [leftSinglePanel]),
+    ...(rightRailLayout === 'divided' ? [rightTopPanel, rightBottomPanel] : [rightSinglePanel]),
+  ]);
+  const agentPanelGroups = [...activePanels].flatMap((id) => {
+    const ownerModId = typeof id === 'string' ? ownerPanelModId(id) : null;
+    if (id !== 'agents' && !ownerModId) return [];
+    return [
+      {
+        id,
+        label: ownerModId
+          ? (availablePanels?.find((panel) => panel.id === id)?.label ?? ownerModId)
+          : 'Agents',
+        agents: agentRailMembers(catalog, ownerModId ?? undefined),
+      },
+    ];
+  });
+  const hasAgentsPanel = agentPanelGroups.length > 0;
   const [modNavigationColumn, setModNavigationColumn] = useState<HTMLElement | null>(null);
   const [modSelectorColumn, setModSelectorColumn] = useState<HTMLElement | null>(null);
   const [hasModSelector, setHasModSelector] = useState(false);
@@ -317,7 +327,7 @@ export function Settings({
       {tab === 'general' && generalSection === 'rail-panels' && hasAgentsPanel && (
         <div className="settings-overflow-content">
           <AgentSidebarSettings
-            agents={chatAgents(catalog)}
+            groups={agentPanelGroups}
             preferences={agentRailPreferences}
             setPreferences={setAgentRailPreferences}
           />

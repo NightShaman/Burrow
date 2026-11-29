@@ -19,6 +19,14 @@ export function chatAgents<T extends Pick<Agent, 'enabled' | 'activity' | 'modAg
 ): T[] {
   return enabledAgents(agents);
 }
+/** The roster shown in either the core Agents rail or a mod owner's rail. */
+export function agentRailMembers(agents: Agent[], ownerModId?: string): Agent[] {
+  return chatAgents(agents).filter((agent) =>
+    ownerModId
+      ? agent.modAgent?.ownerModId === ownerModId && agent.modAgent.visibility.agents === false
+      : agent.modAgent?.visibility.agents !== false,
+  );
+}
 export function capabilityAgents<T extends Pick<Agent, 'enabled' | 'activity' | 'modAgent'>>(
   agents: T[],
   capability: 'brains' | 'forge',

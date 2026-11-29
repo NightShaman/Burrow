@@ -1,10 +1,10 @@
 import { useState, type ComponentProps } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Settings } from './SettingsPage';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { api } from '../../app/api';
-import type { SettingsTab } from '../../app/types';
+import type { Agent, SettingsTab } from '../../app/types';
 import type { ModContribution } from '../../app/apiTargets';
 vi.mock('../../app/api', async (original) => ({
   ...(await original<typeof import('../../app/api')>()),
@@ -842,32 +842,62 @@ it('places owner-managed entity buttons in the native top row and keeps sections
   unmount();
 });
 
-it.each(['owner-only', 'mixed', 'empty'] as const)(
-  'agent options visibility: %s panels',
+it.each(['owner-only', 'mixed', 'agents-only', 'empty'] as const)(
+  'matches each configured rail roster: %s',
   (fixture) => {
     vi.mocked(api).mockResolvedValue({ wizardStep: 'ready' });
-    const owner = 'owner-agents:example' as const;
-    const left = fixture === 'mixed' ? 'agents' : fixture === 'owner-only' ? owner : 'none';
-    const right = fixture === 'mixed' ? owner : 'none';
+    const owner = 'owner-agents:menagerie' as const;
+    const hasAgents = fixture === 'mixed' || fixture === 'agents-only';
+    const hasResidents = fixture === 'mixed' || fixture === 'owner-only';
+    const resident = (id: string, name: string, inAgents = false, ownerModId = 'menagerie') =>
+      ({
+        id,
+        name,
+        avatar: name[0],
+        modAgent: { ownerModId, capabilities: {}, visibility: { agents: inAgents } },
+      }) as Agent;
+    const hatchet = { id: 'hatchet', name: 'Hatchet', avatar: 'H' } as Agent;
+    const catalog = [
+      hatchet,
+      resident('gerald', 'Gerald'),
+      resident('kerning', 'Kerning'),
+      resident('chord', 'Chord', true),
+      resident('guest', 'Guest', false, 'other'),
+      { ...resident('ratchet', 'Ratchet'), enabled: false },
+    ];
     render(
       <Settings
         {...({
           tab: 'general',
           setTab: vi.fn(),
-          agents: [],
-          selected: { id: '', name: '' },
+          agents: catalog,
+          selected: hatchet,
           savedProviders: [],
+          availablePanels: [{ id: owner, label: 'Menagerie' }],
           onOperatorProfileChanged: vi.fn(),
-          agentRailPreferences: { view: 'regular', order: [] },
+          agentRailPreferences: { view: 'regular', order: catalog.map(({ id }) => id) },
           setAgentRailPreferences: vi.fn(),
-          leftRailLayout: 'single',
-          leftSinglePanel: left,
+          leftRailLayout: fixture === 'mixed' ? 'divided' : 'single',
+          leftTopPanel: 'agents',
+          leftBottomPanel: owner,
+          leftSinglePanel: hasAgents ? 'agents' : hasResidents ? owner : 'none',
           rightRailLayout: 'single',
-          rightSinglePanel: right,
+          // Repeating a panel in another slot must not duplicate the options.
+          rightSinglePanel: hasAgents ? 'agents' : 'none',
         } as unknown as ComponentProps<typeof Settings>)}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
-    expect(Boolean(screen.queryByText('Agent panel options'))).toBe(fixture !== 'empty');
+    const roster = (name: string) => {
+      const list = screen.queryByRole('list', { name: `Reorder ${name}` });
+      return (
+        list &&
+        within(list)
+          .getAllByRole('listitem')
+          .map((row) => row.querySelector('b')?.textContent)
+      );
+    };
+    expect(roster('Agents')).toEqual(hasAgents ? ['Hatchet', 'Chord'] : null);
+    expect(roster('Menagerie')).toEqual(hasResidents ? ['Gerald', 'Kerning'] : null);
   },
 );

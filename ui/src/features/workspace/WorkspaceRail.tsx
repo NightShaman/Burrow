@@ -1,5 +1,5 @@
 import { contextUsageLabel } from './contextUsageLabel';
-import { chatAgents } from '../../app/agentCatalog';
+import { agentRailMembers } from '../../app/agentCatalog';
 import { useEffect, useState, type PointerEvent, type ReactNode } from 'react';
 import type { Agent, FileNode, PanelId } from '../../app/types';
 import type { RailLayout } from '../../app/usePersistedLayout';
@@ -156,12 +156,7 @@ export function AgentsPanel({
   | 'onSelectAgent'
   | 'onSelectSubagent'
 > & { ownerModId?: string; view?: AgentRailView; order?: string[] }) {
-  const orderedAgents = orderAgents(chatAgents(agents), order);
-  const members = orderedAgents.filter((agent) =>
-    ownerModId
-      ? agent.modAgent?.ownerModId === ownerModId && agent.modAgent.visibility.agents === false
-      : agent.modAgent?.visibility.agents !== false,
-  );
+  const members = orderAgents(agentRailMembers(agents, ownerModId), order);
   return (
     <section className={`agent-pane ${view === 'compact' ? 'compact' : ''}`}>
       {members.map((agent) => (
