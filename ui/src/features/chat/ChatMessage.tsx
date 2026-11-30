@@ -595,12 +595,14 @@ export const ChatMessage = memo(function ChatMessage({
   onPromote,
   onInputAction,
   inputActionPending,
+  showInputResume = true,
 }: {
   chatInput?: ChatInputMetadata;
   input?: ChatInput;
   onPromote?: (id: string, text: string) => void;
   onInputAction?: (id: string, action: 'cancel' | 'resume') => void;
   inputActionPending?: string;
+  showInputResume?: boolean;
   side: 'agent' | 'operator';
   name: string;
   avatar: string;
@@ -710,7 +712,7 @@ export const ChatMessage = memo(function ChatMessage({
                 {input.status === 'running' ? 'Cancel this input' : 'Cancel input'}
               </button>
             )}
-            {input?.status === 'held' && onInputAction && (
+            {showInputResume && input?.status === 'held' && onInputAction && (
               <button
                 disabled={Boolean(inputActionPending)}
                 onClick={() => onInputAction(input.id, 'resume')}

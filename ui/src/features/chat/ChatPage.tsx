@@ -333,12 +333,13 @@ export function Chat({
     selectionBlocked,
   ]);
   const inputAction = useCallback(
-    (id: string, action: 'cancel' | 'resume') => {
+    (...args: Parameters<typeof inputs.action>) => {
+      const [, action] = args;
       setSteeringError('');
-      void inputs.action(id, action).catch((error) => {
+      void inputs.action(...args).catch((error) => {
         if (currentContext.current === context)
           setSteeringError(
-            `Could not ${action}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+            `Could not ${action === 'resume' ? 'resume queue' : action}: ${error instanceof Error ? error.message : 'Unknown error'}`,
           );
       });
     },
@@ -379,6 +380,7 @@ export function Chat({
         chatInputs={inputs.inputs}
         onPromote={promote}
         onInputAction={inputAction}
+        showInputResume={inputs.holdMain === undefined}
         inputActionPending={inputs.pending}
       />
 
@@ -418,14 +420,17 @@ export function Chat({
           selectionBlocked ||
           submitting ||
           (explicitDelivery &&
-            (intent === 'steer'
-              ? !steeringReady || !exactTargetAvailable
-              : intent === 'side_question'
-                ? !exactTargetAvailable || inputs.generation === null
-                : inputs.generation === null)) ||
+            ((intent !== 'steer' && Boolean(inputs.pending)) ||
+              (intent === 'steer'
+                ? !steeringReady || !exactTargetAvailable
+                : intent === 'side_question'
+                  ? !exactTargetAvailable || inputs.generation === null
+                  : inputs.generation === null))) ||
           Boolean(promotion && inputs.generation === null)
         }
         steeringActive={isSending}
+        onResumeQueue={inputs.holdMain === true ? () => inputAction(null, 'resume') : undefined}
+        resumeQueueDisabled={selectionBlocked || Boolean(inputs.pending)}
         showIntent={explicitDelivery}
         busyIntent={intent}
         onIntentChange={chooseIntent}

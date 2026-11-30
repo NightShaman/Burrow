@@ -3,11 +3,18 @@ import { createRoot } from 'react-dom/client';
 import { Chat } from '../../src/features/chat/ChatPage';
 import { ChatArchiveReader } from '../../src/features/tasks/ArchiveReaders';
 import { projectChatActivity } from '../../src/features/chat/chatActivityProjection';
-import { reconcileChatInputs, type ChatInput } from '../../src/features/chat/chatInputs';
+import {
+  pendingChatInput,
+  reconcileChatInputs,
+  type ChatInput,
+} from '../../src/features/chat/chatInputs';
 import type { Agent } from '../../src/app/types';
 import type { ChatAttachment } from '../../src/app/api';
 import '../../src/app.css';
 const at = new Date().toISOString();
+const params = new URLSearchParams(window.location.search);
+let generation = 3;
+let holdMain = true;
 const base: ChatInput = {
   id: 'side-1',
   intent: 'side_question',
@@ -56,6 +63,7 @@ let inputs: ChatInput[] = [
     position: 1,
   },
 ];
+if (params.has('empty-main')) inputs = [base];
 let failNext = false;
 const requests: string[] = [];
 window.fetch = async (url, init) => {
@@ -71,7 +79,7 @@ window.fetch = async (url, init) => {
     failNext = false;
     return new Response(JSON.stringify({ error: 'chat_run_not_found' }), { status: 404 });
   }
-  if (path.includes('/api/chat/inputs?')) response = { generation: 3, inputs };
+  if (path.includes('/api/chat/inputs?')) response = { generation, holdMain, inputs };
   else if (path === '/api/chat/inputs') {
     const body = JSON.parse(String(init?.body));
     const input = {
@@ -81,7 +89,7 @@ window.fetch = async (url, init) => {
       runId: `run-${inputs.length}`,
       createdAt: new Date().toISOString(),
       completedAt: null,
-      status: body.intent === 'side_question' ? 'succeeded' : 'queued',
+      status: body.intent === 'side_question' ? 'succeeded' : holdMain ? 'held' : 'queued',
       snapshot: body.intent === 'side_question' ? base.snapshot : null,
       result: body.intent === 'side_question' ? base.result : null,
       position: inputs.length,
@@ -89,8 +97,14 @@ window.fetch = async (url, init) => {
     inputs = [...inputs, input];
     response = { input };
   } else if (path.endsWith('/resume')) {
+    holdMain = false;
     inputs = inputs.map((i) => (i.status === 'held' ? { ...i, status: 'queued' } : i));
-    response = { input: inputs[1], inputs };
+    response = {
+      generation,
+      holdMain,
+      inputs,
+      ...(path !== '/api/chat/inputs/resume' ? { input: inputs[1] } : {}),
+    };
   } else if (path.endsWith('/cancel')) {
     const id = path.split('/').at(-2);
     inputs = inputs.map((i) => (i.id === id ? { ...i, status: 'cancelled' } : i));
@@ -129,7 +143,7 @@ const agent: Agent = {
 function Fixture() {
   const [draft, setDraft] = useState('Keep the main task running; this is a follow-up.');
   const [attached, setAttached] = useState<ChatAttachment[]>([]);
-  const [busy, setBusy] = useState(true),
+  const [busy, setBusy] = useState(!params.has('empty-main')),
     [archive, setArchive] = useState(false),
     [reset, setReset] = useState(0);
   const runtime = projectChatActivity(
@@ -171,6 +185,8 @@ function Fixture() {
         <button
           onClick={() => {
             inputs = [];
+            generation++;
+            holdMain = false;
             setDraft('');
             setReset((v) => v + 1);
           }}
@@ -182,7 +198,8 @@ function Fixture() {
       <main
         style={{
           height: 'calc(100dvh - 100px)',
-          maxWidth: 1100,
+          width: '100%',
+          maxWidth: params.has('narrow-panel') ? 360 : 1100,
           margin: 'auto',
           display: 'flex',
           flexDirection: 'column',
@@ -247,10 +264,14 @@ function Fixture() {
             }
             onSend={(value, accepted) => {
               requests.push(`ordinary Send: ${value}`);
+              document.getElementById('requests')!.textContent = requests.join(' | ');
+              if (!inputs.some((input) => input.intent === 'queue_next' && pendingChatInput(input)))
+                holdMain = false;
               accepted?.();
               setBusy(true);
             }}
             onCancel={() => {
+              holdMain = true;
               inputs = inputs.map((i) =>
                 i.intent === 'queue_next' && i.status === 'queued' ? { ...i, status: 'held' } : i,
               );

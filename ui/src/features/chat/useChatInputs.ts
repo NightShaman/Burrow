@@ -8,6 +8,7 @@ type InputScope = { key: string };
 type InputState = {
   scope: InputScope;
   generation: number | null;
+  holdMain?: boolean;
   inputs: ChatInput[];
   error: string;
 };
@@ -46,7 +47,7 @@ export function useChatInputs(agentId: string, sessionId: string, resetGeneratio
     const poll = async () => {
       const readVersion = mutationVersion.current;
       try {
-        const result = await api<{ generation: number; inputs: ChatInput[] }>(
+        const result = await api<{ generation: number; holdMain?: boolean; inputs: ChatInput[] }>(
           `/api/chat/inputs?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(sessionId)}`,
         );
         if (live && readVersion === mutationVersion.current)
@@ -57,10 +58,17 @@ export function useChatInputs(agentId: string, sessionId: string, resetGeneratio
                 : result.inputs;
             return previous.scope === scope &&
               previous.generation === result.generation &&
+              previous.holdMain === result.holdMain &&
               previous.inputs === inputs &&
               !previous.error
               ? previous
-              : { scope, generation: result.generation, inputs, error: '' };
+              : {
+                  scope,
+                  generation: result.generation,
+                  holdMain: result.holdMain,
+                  inputs,
+                  error: '',
+                };
           });
       } catch (error) {
         if (live)
@@ -134,25 +142,34 @@ export function useChatInputs(agentId: string, sessionId: string, resetGeneratio
     }
   };
   const action = useCallback(
-    async (id: string, action: 'cancel' | 'resume') => {
+    async (...[id, action]: [id: string, action: 'cancel' | 'resume'] | [null, 'resume']) => {
       if (busy.current) return;
+      const generation = stateRef.current.scope === scope ? stateRef.current.generation : null;
+      if (generation === null)
+        throw new Error('Conversation generation is not loaded. Try again after inputs refresh.');
       busy.current = scope;
-      setPending(id);
+      setPending(id ?? 'resume');
       try {
-        const response = await api<{ input: ChatInput; inputs?: ChatInput[] }>(
-          `/api/chat/inputs/${encodeURIComponent(id)}/${action}`,
+        const response = await api<{ input?: ChatInput; inputs?: ChatInput[] }>(
+          `/api/chat/inputs${id === null ? '' : `/${encodeURIComponent(id)}`}/${action}`,
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agentId, sessionId, generation: stateRef.current.generation }),
+            body: JSON.stringify({ agentId, sessionId, generation }),
           },
         );
         if (current.current !== scope) return;
         mutationVersion.current++;
-        merge(response.inputs ?? [response.input]);
-        setVersion((v) => v + 1);
+        // Session Resume returns a fresh snapshot, which can already belong to a reset
+        // generation. Let GET replace the snapshot instead of merging it into old rows.
+        if (id !== null) {
+          const updated = response?.inputs ?? (response?.input ? [response.input] : []);
+          if (stateRef.current.generation === generation && updated.length) merge(updated);
+          setVersion((v) => v + 1);
+        }
       } finally {
         if (current.current === scope) {
+          if (id === null) setVersion((v) => v + 1);
           busy.current = null;
           setPending('');
         }
@@ -163,6 +180,7 @@ export function useChatInputs(agentId: string, sessionId: string, resetGeneratio
   return {
     inputs: state.scope === scope ? state.inputs : emptyInputs,
     generation: state.scope === scope ? state.generation : null,
+    holdMain: state.scope === scope ? state.holdMain : undefined,
     error: state.scope === scope ? state.error : '',
     pending,
     submit,

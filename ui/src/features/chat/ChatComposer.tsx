@@ -49,6 +49,8 @@ type ChatComposerProps = {
   canAskSide?: boolean;
   onSend: () => void;
   onCancel?: () => void;
+  onResumeQueue?: () => void;
+  resumeQueueDisabled?: boolean;
   placeholder: string;
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   conversationTurns?: SessionTurn[];
@@ -77,6 +79,8 @@ export function ChatComposer({
   canAskSide = false,
   onSend,
   onCancel,
+  onResumeQueue,
+  resumeQueueDisabled = false,
   placeholder,
   onKeyDown,
   conversationTurns = [],
@@ -393,6 +397,21 @@ export function ChatComposer({
           placeholder={placeholder}
         />
         <div className="compose-footer">
+          {onResumeQueue && (
+            <div className="chat-queue-status">
+              <span role="status">Queue paused</span>
+              <button
+                type="button"
+                disabled={resumeQueueDisabled}
+                onClick={() => {
+                  messageInput.current?.focus();
+                  onResumeQueue();
+                }}
+              >
+                Resume queue
+              </button>
+            </div>
+          )}
           <div className="compose-actions">
             <button
               className="copy-conversation"

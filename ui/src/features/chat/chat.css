@@ -1373,6 +1373,7 @@
   color: var(--muted);
 }
 .chat-input-actions button,
+.chat-queue-status button,
 .chat-promote,
 .chat-promotion button {
   min-height: 28px;
@@ -1394,6 +1395,32 @@
 .chat-input-actions summary {
   cursor: pointer;
 }
+.composer:has(.chat-queue-status) {
+  flex-basis: auto;
+}
+.composer:has(.chat-queue-status) textarea {
+  min-height: 2lh;
+}
+.compose-footer:has(.chat-queue-status) {
+  flex-wrap: wrap;
+}
+.chat-queue-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-end: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chat-queue-status button:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+}
+.chat-queue-status button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .chat-promotion {
   display: flex;
   align-items: center;
@@ -1405,6 +1432,7 @@
 }
 .chat-intent:focus-visible,
 .chat-input-actions button:focus-visible,
+.chat-queue-status button:focus-visible,
 .chat-promote:focus-visible,
 .chat-promotion button:focus-visible {
   outline: 2px solid var(--accent);

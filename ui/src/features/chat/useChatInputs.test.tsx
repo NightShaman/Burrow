@@ -212,10 +212,61 @@ it('separates changed payloads and server generations from ambiguous attempts', 
   expect(new Set(posts.map((post) => post.idempotencyKey)).size).toBe(3);
 });
 
+it('does not inherit a paused state or a late Resume when moving to another session', async () => {
+  const { result, rerender } = renderHook(({ session }) => useChatInputs('agent', session, 0), {
+    initialProps: { session: 'A' },
+  });
+  vi.mocked(api).mockImplementation(async (path) => ({
+    generation: 5,
+    holdMain: path.includes('sessionId=B'),
+    inputs: [],
+  }));
+  rerender({ session: 'B' });
+  await waitFor(() => expect(result.current.holdMain).toBe(true));
+  let resolve!: (response: unknown) => void;
+  vi.mocked(api).mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+  let pending!: ReturnType<typeof result.current.action>;
+  act(() => {
+    pending = result.current.action(null, 'resume');
+  });
+  rerender({ session: 'A' });
+  expect(result.current.holdMain).toBeUndefined();
+  await waitFor(() => expect(result.current.holdMain).toBe(false));
+  await act(async () => {
+    resolve({ generation: 5, holdMain: false, inputs: [{ ...input, id: 'B-only' }] });
+    await pending;
+  });
+  expect(result.current.inputs).toEqual([]);
+});
+
+it('refreshes rather than merging a session Resume response from a newer server generation', async () => {
+  vi.mocked(api).mockResolvedValue({ generation: 4, holdMain: true, inputs: [input] });
+  const { result } = renderHook(() => useChatInputs('agent', 'default', 0));
+  await waitFor(() => expect(result.current.holdMain).toBe(true));
+  const newer = {
+    generation: 5,
+    holdMain: true,
+    inputs: [{ ...input, id: 'new-generation', generation: 5 }],
+  };
+  let refresh!: (v: unknown) => void;
+  vi.mocked(api)
+    .mockResolvedValueOnce(newer)
+    .mockImplementationOnce(() => new Promise((resolve) => (refresh = resolve)));
+  await act(async () => {
+    await result.current.action(null, 'resume');
+  });
+  expect(result.current.generation).toBe(4);
+  expect(result.current.inputs).toEqual([input]);
+  await act(async () => refresh(newer));
+  expect(result.current.generation).toBe(5);
+  expect(result.current.inputs).toEqual(newer.inputs);
+  expect(result.current.holdMain).toBe(true);
+});
+
 it('preserves unchanged input rows across polls, exposes generation/status/error changes, and clears poll errors', async () => {
   vi.useFakeTimers();
   try {
-    let payload = { generation: 4, inputs: [input, { ...input, id: 'two' }] };
+    let payload = { generation: 4, holdMain: false, inputs: [input, { ...input, id: 'two' }] };
     vi.mocked(api).mockImplementation(async () => structuredClone(payload));
     const { result } = renderHook(() => useChatInputs('agent', 'default', 0));
     await act(async () => {});
@@ -223,9 +274,14 @@ it('preserves unchanged input rows across polls, exposes generation/status/error
     await act(async () => vi.advanceTimersByTimeAsync(4500));
     expect(api).toHaveBeenCalledTimes(4);
     expect(result.current.inputs).toBe(previous);
-    payload = { ...payload, generation: 5 };
+    payload = { ...payload, holdMain: true };
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(result.current.holdMain).toBe(true);
+    expect(result.current.inputs).toBe(previous);
+    payload = { ...payload, generation: 5, holdMain: false };
     await act(async () => vi.advanceTimersByTimeAsync(1500));
     expect(result.current.generation).toBe(5);
+    expect(result.current.holdMain).toBe(false);
     expect(result.current.inputs).toBe(previous);
     payload.inputs[0] = { ...input, status: 'failed', error: 'Synthetic failure' };
     await act(async () => vi.advanceTimersByTimeAsync(1500));

@@ -37,6 +37,7 @@ type ChatTranscriptProps = {
   onPromote?: (id: string, text: string) => void;
   onInputAction?: (id: string, action: 'cancel' | 'resume') => void;
   inputActionPending?: string;
+  showInputResume?: boolean;
   selected: Agent | Subagent;
   parent: Agent;
   agents?: Agent[];
@@ -100,6 +101,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   onPromote,
   onInputAction,
   inputActionPending,
+  showInputResume,
 }: ChatTranscriptProps) {
   const isSubagent = 'stream' in selected;
   const agentId = attachmentAgentId ?? parent.resourceId ?? parent.id;
@@ -328,6 +330,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                   onPromote={onPromote}
                   onInputAction={onInputAction}
                   inputActionPending={inputActionPending}
+                  showInputResume={showInputResume}
                   key={`${turn.runId ?? 'turn'}-${index}`}
                   side={
                     turn.role === 'user' || (isAgentMessage && !fromCurrentAgent)

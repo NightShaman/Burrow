@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Chat } from './ChatPage';
 import { api } from '../../app/api';
@@ -198,7 +198,96 @@ it('side submission retains native attachments and does not cancel or send main 
   expect(props.onSend).not.toHaveBeenCalled();
   expect(props.onCancel).not.toHaveBeenCalled();
 });
-it('held queue offers explicit resume-all and cancellation', async () => {
+it('shows an empty server pause at the composer and explicitly resumes without sending or clearing the draft', async () => {
+  let holdMain = true;
+  let finishResume!: () => void;
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/api/chat/inputs/resume') {
+      await new Promise<void>((resolve) => (finishResume = resolve));
+      holdMain = false;
+      return { generation: 7, holdMain, inputs: [] };
+    }
+    if (path.includes('/api/chat/inputs?')) return { generation: 7, holdMain, inputs: [] };
+    return path.includes('/steering?') ? { steering: [] } : {};
+  });
+  const { props, container } = fixture({ isSending: false, activeRunId: '' });
+  const composer = within(container.querySelector<HTMLElement>('.composer')!);
+  expect((await composer.findByRole('status')).textContent).toBe('Queue paused');
+  expect(composer.getByRole('button', { name: 'Send message' })).toHaveProperty('disabled', false);
+  const resume = composer.getByRole('button', { name: 'Resume queue' });
+  fireEvent.click(resume);
+  expect(resume).toHaveProperty('disabled', true);
+  fireEvent.click(resume);
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0][0]).toBe('/api/chat/inputs/resume');
+  expect(JSON.parse(posts()[0][1]!.body as string)).toEqual({
+    agentId: 'agent',
+    sessionId: 'default',
+    generation: 7,
+  });
+  await act(async () => finishResume());
+  await waitFor(() => expect(composer.queryByText('Queue paused')).toBeNull());
+  expect(props.onSend).not.toHaveBeenCalled();
+  expect(composer.getByRole('textbox', { name: 'Message' })).toHaveProperty(
+    'value',
+    'Next message',
+  );
+});
+
+it('preserves the pause and draft when resume is rejected', async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/api/chat/inputs/resume') throw new Error('chat_input_generation_conflict');
+    if (path.includes('/api/chat/inputs?')) return { generation: 7, holdMain: true, inputs: [] };
+    return path.includes('/steering?') ? { steering: [] } : {};
+  });
+  fixture({ isSending: false, activeRunId: '' });
+  const resume = await screen.findByRole('button', { name: 'Resume queue' });
+  fireEvent.click(resume);
+  await screen.findByText('Could not resume queue: chat_input_generation_conflict');
+  expect(resume).toHaveProperty('disabled', false);
+  expect(screen.getByText('Queue paused')).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveProperty('value', 'Next message');
+});
+
+it('does not route an ordinary Send into an empty paused queue or clear the hold locally', async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.includes('/api/chat/inputs?')
+      ? { generation: 7, holdMain: true, inputs: [] }
+      : path.includes('/steering?')
+        ? { steering: [] }
+        : {},
+  );
+  const { props } = fixture({ isSending: false, activeRunId: '' });
+  await screen.findByText('Queue paused');
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  expect(props.onSend).toHaveBeenCalledWith('Next message', expect.any(Function));
+  expect(posts()).toHaveLength(0);
+  expect(screen.getByText('Queue paused')).toBeTruthy();
+});
+
+it('keeps held backlog visible and cancellable, with one session-level Resume in the composer', async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.includes('/api/chat/inputs?')
+      ? {
+          generation: 7,
+          holdMain: true,
+          inputs: [{ ...input, intent: 'queue_next', status: 'held', result: null }],
+        }
+      : path.includes('/steering?')
+        ? { steering: [] }
+        : {},
+  );
+  const { container } = fixture({ isSending: false, activeRunId: '' });
+  await screen.findByText('Queue paused');
+  expect(screen.getByRole('button', { name: 'Cancel input' })).toBeTruthy();
+  const composer = within(container.querySelector<HTMLElement>('.composer')!);
+  expect(screen.getAllByRole('button', { name: 'Resume queue' })).toEqual([
+    composer.getByRole('button', { name: 'Resume queue' }),
+  ]);
+  expect(composer.getByRole('button', { name: 'Queue next' })).toBeTruthy();
+});
+
+it('retains per-input resume for a server that does not report session hold', async () => {
   vi.mocked(api).mockImplementation(async (path) =>
     path.includes('/steering?')
       ? { steering: [] }
