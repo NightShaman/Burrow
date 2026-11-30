@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+      - name: Install packaged backend dependencies for snapshot contracts
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix backend
       - name: Check shell syntax
         run: sh -n install.sh
       - name: Test isolated installer, assembly and promotion contracts

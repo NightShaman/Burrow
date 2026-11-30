@@ -42,3 +42,11 @@ test('assembly workflow checks out the pinned Development repository and package
   assert.match(workflow, /Burrow-Skills %s/);
   assert.match(workflow, /"skills":"%s"/);
 });
+
+
+test('isolated packaging workflow installs declared snapshot parser dependencies before running contracts', () => {
+  const workflow = fs.readFileSync(new URL('../../.github/workflows/native-installer.yml', import.meta.url), 'utf8');
+  const install = workflow.indexOf('npm ci --ignore-scripts --no-audit --no-fund --prefix backend');
+  const contracts = workflow.indexOf('node --test scripts/install/*.test.mjs scripts/assembly/*.test.mjs scripts/promotion/*.test.mjs');
+  assert.ok(install > 0 && install < contracts);
+});

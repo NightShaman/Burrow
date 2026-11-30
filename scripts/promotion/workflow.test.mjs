@@ -18,6 +18,8 @@ test('validation-only dispatch disables publication while retaining tests', () =
 test('all-target pending discovery runs before source freezing', () => {
   const discovery = workflow.indexOf('- name: Discover pending publication across every Public snapshot');
   assert.ok(discovery > 0 && discovery < workflow.indexOf('- name: Freeze source revisions'));
+  const discoveryStep = workflow.slice(discovery, workflow.indexOf('- name: Freeze source revisions'));
+  assert.match(discoveryStep, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(workflow, /node orchestrator\/scripts\/promotion\/discover-publication\.mjs orchestrator\/scripts\/promotion\/targets\.json previous\.json/);
   assert.doesNotMatch(workflow, /Read last public manifest|Check terminal Burrow release evidence/);
 });

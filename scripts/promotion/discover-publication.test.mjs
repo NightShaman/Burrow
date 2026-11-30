@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { discoverPublication } from './discover-publication.mjs';
+import { discoverPublication, readPublicJson } from './discover-publication.mjs';
 import { createPromotionPlan } from './plan.mjs';
 
 const config = JSON.parse(await readFile(new URL('./targets.json', import.meta.url), 'utf8'));
@@ -82,4 +82,39 @@ test('malformed manifests, terminal evidence and network/API failures fail close
   }
   await assert.rejects(discoverPublication({ config, readJson: async () => { throw new Error('HTTP 503'); } }), /HTTP 503/);
   await assert.rejects(discoverPublication({ config, readJson: async url => { if (url.includes('/main/')) return old; throw new Error('HTTP 403'); } }), /HTTP 403/);
+});
+
+test('release discovery authenticates GitHub API requests without forwarding tokens to public snapshot hosts', async () => {
+  const token = 'test-only-discovery-token';
+  const releaseUrl = 'https://api.github.com/repos/GoblinKing-Burrow/Burrow/releases/tags/v2026.11.29';
+  const seen = [];
+  const fetchImpl = async (url, options) => {
+    seen.push({ url, options });
+    if (url === releaseUrl && options.headers.Authorization !== `Bearer ${token}`) {
+      return new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 });
+    }
+    return Response.json({ ok: true });
+  };
+  assert.deepEqual(await readPublicJson(releaseUrl, { token, fetchImpl }), { ok: true });
+  for (const url of [
+    'https://raw.githubusercontent.com/GoblinKing-Burrow/Burrow/main/PUBLIC_RELEASE.json',
+    'https://api.github.com.example.test/repos/test',
+    'http://api.github.com/repos/test',
+  ]) {
+    assert.deepEqual(await readPublicJson(url, { token, fetchImpl }), { ok: true });
+  }
+  assert.equal(seen[0].options.headers.Authorization, `Bearer ${token}`);
+  for (const request of seen.slice(1)) assert.equal(request.options.headers.Authorization, undefined);
+});
+
+test('HTTP discovery distinguishes missing snapshots from auth, throttling and service failures', async () => {
+  const url = 'https://api.github.com/repos/GoblinKing-Burrow/Burrow/releases/tags/v2026.11.29';
+  assert.equal(await readPublicJson(url, { token: '', fetchImpl: async () => new Response(null, { status: 404 }) }), null);
+  for (const status of [401, 403, 429, 500, 503]) {
+    await assert.rejects(readPublicJson(url, {
+      token: 'test-only-discovery-token',
+      fetchImpl: async () => new Response('not a JSON response', { status }),
+    }), { message: `promotion_discovery_http:${status}:${url}` });
+  }
+  await assert.rejects(readPublicJson(url, { token: '', fetchImpl: async () => { throw new Error('network offline'); } }), /network offline/);
 });

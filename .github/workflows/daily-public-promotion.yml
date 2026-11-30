@@ -39,6 +39,8 @@ jobs:
         with:
           node-version: '24'
       - name: Discover pending publication across every Public snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node orchestrator/scripts/promotion/discover-publication.mjs orchestrator/scripts/promotion/targets.json previous.json
       - name: Freeze source revisions
         if: env.PROMOTION_TERMINAL_COMPLETE != 'false'

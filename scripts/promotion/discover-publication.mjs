@@ -46,8 +46,11 @@ export async function discoverPublication({ config, readJson }) {
   return { previous: pending[0] || completed.at(-1) || null, terminalComplete: pending.length === 0 };
 }
 
-async function readPublicJson(url) {
-  const response = await fetch(url, { headers: { 'User-Agent': 'Burrow-Public-promotion', Accept: 'application/json' }, signal: AbortSignal.timeout(30000) });
+export async function readPublicJson(url, { token = process.env.GH_TOKEN, fetchImpl = fetch } = {}) {
+  const headers = { 'User-Agent': 'Burrow-Public-promotion', Accept: 'application/json' };
+  // Snapshot files are public; credentials belong only on the GitHub API origin.
+  if (token && new URL(url).origin === 'https://api.github.com') headers.Authorization = `Bearer ${token}`;
+  const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(30000) });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`promotion_discovery_http:${response.status}:${url}`);
   return response.json();
