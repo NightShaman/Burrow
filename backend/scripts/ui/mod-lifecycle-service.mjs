@@ -84,7 +84,7 @@ export function createModLifecycleService({
     managedSkillCoreDeclarations = [...skills];
   }
 
-  async function transition({ modId, enabled, installed, action, reactivate = false } = {}) {
+  async function transition({ modId, enabled, installed, action, reactivate = false, updateStrategy, persistInstallation } = {}) {
     // Distribution's startup journal repairs durable metadata before any host
     // activation. Keep callbacks delivered during that barrier non-operative.
     if (starting) return;
@@ -119,44 +119,87 @@ export function createModLifecycleService({
       return;
     }
 
-    if (reactivate && old) {
-      // Newly approved interfaces require a fresh host. Stop the old listener
-      // before activation; overlapping Node Goblin listeners cannot share a port.
-      await cleanupMods([old], { logger });
-      Object.assign(old, { host: null, routes: [], store: null, lifecycleCleanup: null, status: 'disabled' });
+    // Resource-owning Mods can request an exclusive handoff. Distribution
+    // supplies the validated candidate declaration, including the first update
+    // from an older Mod that did not yet declare the strategy. Never infer this
+    // from a Mod ID, provider name, or particular transport.
+    const exclusiveUpdate = action === 'update'
+      && (updateStrategy === 'stop-before-start' || old?.manifest?.updateStrategy === 'stop-before-start');
+    if ((reactivate || exclusiveUpdate) && old?.host) {
+      // Pause and check idle in the same synchronous admission barrier before
+      // releasing sockets/processes. Ordinary staged Mods retain their current
+      // activate-first/rollback-in-place behavior.
+      const resume = old.host.pauseAdmissions?.();
+      try { await cleanupMods([old], { logger }); }
+      finally {
+        resume?.();
+        Object.assign(old, { host: null, routes: [], store: null, lifecycleCleanup: null, status: 'failed', error: 'mod_activation_pending' });
+      }
     }
 
     const [next] = await loadMods({ ...modLoadOptions, deletionDispatch, onlyModIds: [modId], replaceExecutionProviders: action === 'update' });
     if (!next || next.status !== 'loaded') {
       if (next) await cleanupMods([next], { logger });
+      if (exclusiveUpdate && old && !old.host) old.error = next?.error || 'mod_activation_failed';
       throw Object.assign(new Error(next?.error || 'mod_activation_failed'), { statusCode: 409 });
     }
 
     // Activation awaits child IPC; acquire an idle admission barrier before
     // the fallible asynchronous catalog write. Keep the original host tracked
     // until publication succeeds, so distribution compensation cannot orphan it.
+    function assertCandidateAvailable() {
+      if (next.status !== 'loaded' || next.host?.isAvailable?.({ ignoreAdmissions: true }) === false) {
+        throw Object.assign(new Error(next.error || 'mod_host_unavailable'), { statusCode: 409 });
+      }
+    }
     let resumeAdmissions;
+    let resumeCandidate;
+    let published = false;
+    let oldRetired = false;
     try {
       if (old?.host?.activeOperationCount?.() > 0) throw Object.assign(new Error('mod_busy'), { statusCode: 409 });
       resumeAdmissions = old?.host?.pauseAdmissions?.();
+      // Tools are published by the catalog write and the provider is needed by
+      // configuration hooks. Neither may accept work until the entire update,
+      // including its durable installation metadata, has committed.
+      resumeCandidate = next.host?.pauseAdmissions?.();
       if (action === 'update') await publishModTools(next, modLoadOptions.modCatalogWriter);
-      next.commitProviderReplacement?.();
+      assertCandidateAvailable();
+      const finishProviderPublication = next.commitProviderReplacement?.({ deferAgentProvider: true });
       loadedMods = old
         ? loadedMods.map((entry) => entry.id === modId ? next : entry)
         : [...loadedMods, next];
-      reconcileMinionCompletions([next]);
-      void deletionDispatch?.wake().catch(() => {});
+      published = true;
+      // Skill synchronization owns its fetch failure diagnostics and retries.
+      await managedSkillSynchronizer.tick();
+      await modLoadOptions.onExecutionProviderActivated?.(modId);
+      assertCandidateAvailable();
+      // Distribution supplies persistence inside the same admission barrier.
+      // Validate within and after its transaction (including COMMIT) so a live
+      // controller withdrawal cannot be reported as a successful installation.
+      await persistInstallation?.(assertCandidateAvailable);
+      if (old) {
+        await cleanupMods([old], { logger });
+        oldRetired = true;
+      }
+      assertCandidateAvailable();
+      // Synchronous final publication: no work can enter between the health
+      // decision and releasing the candidate's admission lease.
+      resumeCandidate?.();
+      finishProviderPublication?.();
     } catch (error) {
       await cleanupMods([next], { logger });
+      if (published) loadedMods = old
+        ? loadedMods.map((entry) => entry === next ? old : entry)
+        : loadedMods.filter((entry) => entry !== next);
+      if (oldRetired) Object.assign(old, { host: null, routes: [], store: null, lifecycleCleanup: null, status: 'failed', error: 'mod_replaced' });
       resumeAdmissions?.();
+      if (exclusiveUpdate && old && !old.host) old.error = 'mod_publication_failed';
       throw error;
     }
+    reconcileMinionCompletions([next]);
+    void deletionDispatch?.wake().catch(() => {});
 
-    if (old) await cleanupMods([old], { logger });
-    // Skill delivery is auxiliary: its synchronizer owns failure diagnostics and
-    // periodic retries. A missing upstream skill must not undo a valid mod update.
-    await managedSkillSynchronizer.tick();
-    await modLoadOptions.onExecutionProviderActivated?.(modId);
   }
 
   return Object.freeze({

@@ -364,9 +364,13 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       report('mod_operation_recovery_started', { modId: operationalId(journal.modId) }, 'warn');
       if (journal.operation === 'install') {
         if (journal.version !== 1 || typeof journal.operationId !== 'string' || !journal.operationId || journal.modId === MOD_DATA_DIRECTORY || !MOD_ID.test(journal.modId) || journal.target !== expectedTarget || path.dirname(journal.backup) !== modsRoot || !path.basename(journal.backup).startsWith(`${journal.modId}.backup-`)) throw new Error('mod_install_recovery_journal_invalid');
+        if (journal.previousInstallation && (journal.previousInstallation.modId !== journal.modId || !Object.hasOwn(journal.previousInstallation, 'operation'))) throw new Error('mod_install_recovery_journal_invalid');
         const recoveryDb = await repositoryFactory();
         try {
-          const committed = await recoveryDb.installationOperation(journal.modId) === journal.operationId;
+          const committed = journal.phase !== 'compensating' && await recoveryDb.installationOperation(journal.modId) === journal.operationId;
+          if (journal.phase === 'compensating' && journal.previousInstallation) {
+            await recoveryDb.transaction(tx => tx.restoreInstallation(journal.previousInstallation, journal.operationId, journal.installationApproval));
+          }
           if (committed) {
             await cleanupPath(journal.backup, { recursive: true, force: true });
           } else {
@@ -647,7 +651,8 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       const hadTarget = await fs.stat(target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
       const operationId = crypto.randomUUID();
       const journalPath = path.join(recoveryRoot, `install-${id}-${operationId}.json`);
-      const journal = { version: 1, operation: 'install', operationId, modId: prepared.id, target, backup, hadTarget, digest, enabled, wasInstalled };
+      const previousInstallation = await db.installationSnapshot?.(id, source.id);
+      const journal = { ...(previousInstallation ? { previousInstallation } : {}), version: 1, operation: 'install', operationId, modId: prepared.id, target, backup, hadTarget, digest, enabled, wasInstalled };
       await durableJson(journalPath, journal);
       let metadataCommitted = false;
       const candidate = { ...prepared, systemCapabilities: prepared.manifest.systemCapabilities };
@@ -661,27 +666,46 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
         await renamePath(prepared.root, target);
         const directory = await fs.open(modsRoot, 'r');
         try { await directory.sync(); } finally { await directory.close(); }
-        if (wasInstalled && enabled) await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update' });
-        await db.transaction(async tx => {
-          await tx.saveInstallation(source, prepared, version, digest, now(), operationId);
-          if (executionApprovalEligible) installationApproval = await approveOperatorExecutionProvider(tx, candidate, { candidateInstallation });
-        });
+        let persisted = false;
+        const persistInstallation = async (validate = () => {}) => {
+          if (persisted) throw new Error('mod_installation_already_persisted');
+          await db.transaction(async tx => {
+            await tx.saveInstallation(source, prepared, version, digest, now(), operationId);
+            if (executionApprovalEligible) installationApproval = await approveOperatorExecutionProvider(tx, candidate, { candidateInstallation });
+            validate();
+          });
+          // COMMIT itself yields. A controller may have withdrawn after the last
+          // transaction callback check; compensation restores this exact write.
+          validate();
+          persisted = true;
+        };
+        if (wasInstalled && enabled) await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update', updateStrategy: prepared.manifest.updateStrategy, persistInstallation });
+        if (!persisted) await persistInstallation();
         metadataCommitted = true;
         await cleanupPath(backup, { recursive: true, force: true });
         await removeDurably(journalPath);
       } catch (error) {
         if (metadataCommitted) throw error;
+        // Persist compensation intent before undoing a committed metadata write.
+        // A restart must not mistake its operation marker for update success.
         try {
+          await durableJson(journalPath, { ...journal, phase: 'compensating', installationApproval });
+          if (previousInstallation) await db.transaction(tx => tx.restoreInstallation(previousInstallation, operationId, installationApproval));
+        } catch (recoveryError) {
+          error.databaseRecoveryError = recoveryError;
+          report('mod_operation_compensation_failed', { modId: operationalId(id), phase: 'databaseRecovery', errorCode: infrastructureErrorCode(recoveryError, 'mod_operation_recovery_failed') }, 'error');
+        }
+        if (!error.databaseRecoveryError) try {
           const backupPresent = await fs.stat(backup).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
           if (backupPresent || !hadTarget) await cleanupPath(target, { recursive: true, force: true });
           if (backupPresent) await renamePath(backup, target);
           await syncDirectory(modsRoot);
         } catch (recoveryError) { error.filesystemRecoveryError = recoveryError; report('mod_operation_compensation_failed', { modId: operationalId(id), phase: 'filesystemRecovery', errorCode: infrastructureErrorCode(recoveryError, 'mod_operation_recovery_failed') }, 'error'); }
-        if (wasInstalled && enabled && !error.filesystemRecoveryError) {
-          try { await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update' }); }
+        if (wasInstalled && enabled && !error.filesystemRecoveryError && !error.databaseRecoveryError) {
+          try { await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update', updateStrategy: prepared.manifest.updateStrategy }); }
           catch (recoveryError) { error.runtimeRecoveryError = recoveryError; report('mod_operation_compensation_failed', { modId: operationalId(id), phase: 'runtimeRecovery', errorCode: infrastructureErrorCode(recoveryError, 'mod_operation_recovery_failed') }, 'error'); }
         }
-        if (!error.filesystemRecoveryError && !error.runtimeRecoveryError) await removeDurably(journalPath);
+        if (!error.filesystemRecoveryError && !error.runtimeRecoveryError && !error.databaseRecoveryError) await removeDurably(journalPath);
         throw error;
       }
       restart?.();

@@ -86,6 +86,10 @@ function opaqueCode(error, fallback = 'remote_process_failed') {
   const code = String(error?.code || error?.message || '');
   return /^[a-z0-9_]+$/.test(code) ? code : fallback;
 }
+function operationErrorState(error) {
+  return error?.operationState === 'terminal' || error?.operationState === 'not-started'
+    ? error.operationState : 'unknown';
+}
 function safeErrorDetails(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   try {
@@ -238,16 +242,19 @@ async function activate(message) {
   if (message.systemCapability === SYSTEM_PROTOCOL) {
     controllerInstanceId = String(message.controllerInstanceId || '');
     if (!controllerInstanceId) throw new Error('system_controller_instance_invalid');
-    let registered = false;
+    let registration = null;
     context.processExecution = Object.freeze({
       registerController(controller) {
-        if (registered || !controller || typeof controller.executeProcess !== 'function' || typeof controller.executeNativeFilesystem !== 'function') throw new Error('system_controller_invalid');
-        registered = true;
+        if (stopping || registration || !controller || typeof controller.executeProcess !== 'function' || typeof controller.executeNativeFilesystem !== 'function') throw new Error('system_controller_invalid');
+        // Ownership belongs to this registration, not the reusable controller
+        // object. A saved cleanup callback must never withdraw its successor.
+        const owner = {};
+        registration = owner;
         systemController = controller;
         send({ type: 'system-controller-ready', protocol: SYSTEM_PROTOCOL });
         return () => {
-          if (!registered) return;
-          registered = false;
+          if (registration !== owner) return;
+          registration = null;
           systemController = null;
           send({ type: 'system-controller-unregistered', protocol: SYSTEM_PROTOCOL }, () => {});
         };
@@ -381,7 +388,7 @@ process.on('message', async (message) => {
     } catch (error) {
       if (!activeSystemFilesystems.has(message.requestId)) return;
       send({ type: 'system-controller-filesystem-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
-        operationId: operation.operationId, targetId: operation.targetId, ok: false, error: opaqueCode(error, 'remote_filesystem_failed') }, () => {});
+        operationId: operation.operationId, targetId: operation.targetId, ok: false, error: opaqueCode(error, 'remote_filesystem_failed'), operationState: operationErrorState(error) }, () => {});
     } finally { activeSystemFilesystems.delete(message.requestId); }
     return;
   }
@@ -414,7 +421,7 @@ process.on('message', async (message) => {
     } catch (error) {
       if (!activeSystemProcesses.has(message.requestId)) return;
       send({ type: 'system-controller-process-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
-        operationId: operation.operationId, targetId: operation.targetId, ok: false, error: opaqueCode(error) }, () => {});
+        operationId: operation.operationId, targetId: operation.targetId, ok: false, error: opaqueCode(error), operationState: operationErrorState(error) }, () => {});
     } finally { activeSystemProcesses.delete(message.requestId); }
     return;
   }

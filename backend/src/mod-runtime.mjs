@@ -149,6 +149,7 @@ export async function parseModManifest(root, expectedId) {
   if (!name) throw new Error(`mod_name_required:${id}`);
   if (manifest.minCoreVersion !== undefined && !parseCoreRelease(manifest.minCoreVersion)) throw new Error(`mod_min_core_version_invalid:${id}`);
   if (manifest.restartRequired !== undefined && typeof manifest.restartRequired !== 'boolean') throw new Error(`mod_restart_required_invalid:${id}`);
+  if (manifest.updateStrategy !== undefined && !['staged', 'stop-before-start'].includes(manifest.updateStrategy)) throw new Error(`mod_update_strategy_invalid:${id}`);
   const systemCapabilities = manifestSystemCapabilities(id, manifest);
   const server = manifest.server ? safeRelative(manifest.server, `mod_server_invalid:${id}`) : null;
   if (systemCapabilities.length && !server) throw new Error(`system_mod_server_required:${id}`);
@@ -264,6 +265,10 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
     try {
       let routes = [];
       let commitProviderReplacement = null;
+      // Replacement privacy belongs to this activation transaction, not the
+      // lifetime of the host. A published host can later withdraw/re-register
+      // its controller through the normal API without another lifecycle commit.
+      let providerPublicationPending = replaceExecutionProviders;
       if (mod.server) {
         const declaredCapabilities = mod.systemCapabilities || [];
         const grants = modAuthority ? (await modAuthority.read(mod.id)).grants : [];
@@ -275,7 +280,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
           mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, pendingHttpRuns, modAuthority, modManagement: effectiveCapabilities.includes('mod-management-v1') ? modManagement : null, coreApi: effectiveCapabilities.includes('core-api-v1') ? coreApi : null }) : null, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs,
           onSystemControllerReady(controllerProxy) {
             if (!systemCapability || !executionProviders) return;
-            unregisterController = executionProviders.register(mod.id, controllerProxy, { replace: replaceExecutionProviders });
+            unregisterController = executionProviders.register(mod.id, controllerProxy, { replace: providerPublicationPending });
             commitProviderReplacement = unregisterController.commit || null;
           },
           onSystemControllerUnavailable() {
@@ -325,7 +330,16 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
       Object.assign(mod, { routes, store, lifecycleCleanup: host ? () => host.close() : null, host, status: 'loaded' });
       // The transition coordinator calls this only after replacement catalog
       // persistence succeeds; failed staged hosts cannot displace a live owner.
-      mod.commitProviderReplacement = () => { commitProviderReplacement?.(); if (host) publishModAgentProvider(mod); else revokeModAgentProvider(mod.id); };
+      mod.commitProviderReplacement = ({ deferAgentProvider = false } = {}) => {
+        if (mod.status !== 'loaded' || (host && !host.isAvailable({ ignoreAdmissions: true }))) {
+          throw Object.assign(new Error(mod.error || 'mod_host_unavailable'), { code: mod.error || 'mod_host_unavailable' });
+        }
+        commitProviderReplacement?.();
+        providerPublicationPending = false;
+        const publishAgent = () => { if (host) publishModAgentProvider(mod); else revokeModAgentProvider(mod.id); };
+        if (deferAgentProvider) return publishAgent;
+        publishAgent();
+      };
       if (mod.status === 'loaded' && !replaceExecutionProviders) await publishModTools(mod, modCatalogWriter);
       if (host && !host.commitActivation()) throw Object.assign(new Error('mod_host_unavailable'), { code: 'mod_host_unavailable' });
       if (host && !replaceExecutionProviders) publishModAgentProvider(mod);

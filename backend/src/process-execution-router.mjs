@@ -102,28 +102,36 @@ export function createExecutionProviderRegistry() {
       if (!controller || typeof controller.executeProcess !== 'function') throw new Error('execution_provider_invalid');
       const previous = controllers.get(id) || null;
       if (previous && !replace) throw new Error(`execution_provider_duplicate:${id}`);
-      let committed = !previous;
-      if (!previous) controllers.set(id, controller);
+      // Ownership belongs to this registration, not just the controller object.
+      // A cleanup/exit invalidates a private candidate's saved commit as well.
+      const registration = { controller };
+      let active = true;
+      let committed = !replace;
+      if (committed) controllers.set(id, registration);
       const unregister = () => {
-        if (!committed) return;
-        if (controllers.get(id) === controller) controllers.delete(id);
+        active = false;
+        if (controllers.get(id) === registration) controllers.delete(id);
       };
       // A replacement remains private until its host has fully activated and the
       // live mod registry is ready to publish it. This prevents work from being
       // routed into a candidate that may still be rolled back.
       unregister.commit = () => {
-        if (committed) return;
-        if (controllers.get(id) !== previous) throw new Error(`execution_provider_replacement_conflict:${id}`);
-        controllers.set(id, controller);
+        if (!active) throw new Error(`execution_provider_registration_unavailable:${id}`);
+        if (committed) {
+          if (controllers.get(id) !== registration) throw new Error(`execution_provider_replacement_conflict:${id}`);
+          return;
+        }
+        if ((controllers.get(id) || null) !== previous) throw new Error(`execution_provider_replacement_conflict:${id}`);
+        controllers.set(id, registration);
         committed = true;
       };
       return unregister;
     },
-    get(providerId) { return controllers.get(String(providerId || '')) || null; },
+    get(providerId) { return controllers.get(String(providerId || ''))?.controller || null; },
     async discoverHosts() {
       const hosts = [];
       const errors = [];
-      for (const [providerId, controller] of controllers) {
+      for (const [providerId, { controller }] of controllers) {
         if (typeof controller.listHosts !== 'function') {
           errors.push({ providerId, error: 'remote_host_listing_unsupported' });
           continue;
@@ -152,12 +160,12 @@ export function createExecutionProviderRegistry() {
     },
     async listHosts() { return (await this.discoverHosts()).hosts; },
     async describeHost(providerId, targetId) {
-      const controller = controllers.get(requiredId(providerId, 'provider_id'));
+      const controller = controllers.get(requiredId(providerId, 'provider_id'))?.controller;
       if (!controller || typeof controller.describeHost !== 'function') return null;
       return controller.describeHost(requiredId(targetId, 'target_id'));
     },
     async configure(providerId, configuration) {
-      const controller = controllers.get(requiredId(providerId, 'provider_id'));
+      const controller = controllers.get(requiredId(providerId, 'provider_id'))?.controller;
       if (!controller || typeof controller.configureTelemetry !== 'function') return { configured: false, reason: 'provider_configuration_unsupported' };
       return controller.configureTelemetry(configuration);
     },

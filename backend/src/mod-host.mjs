@@ -267,12 +267,33 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   let shutdownError = null;
   let unavailable = false;
   let systemControllerReady = false;
+  // A capability grant alone need not register a controller. Once activation
+  // does register one, a live child without that controller is not a healthy
+  // publication candidate (it can still serve routes and register again).
+  let systemControllerRegistered = false;
   const controllerInstanceId = systemCapability ? randomUUID() : null;
   const pendingSystemProcess = new Map();
   const pendingSystemConfiguration = new Map();
   const pendingSystemHostDescriptions = new Map();
   const pendingSystemHostLists = new Map();
   const pendingCodex = new Map();
+  // Native processes live between RPCs. Keep only their transport identities,
+  // never prompts, credentials, stdin or output. An uncertain open remains busy
+  // until terminal evidence or explicit controller shutdown reconciles it.
+  const nativeSessions = new Map();
+  const nativeSessionKey = (targetId, runtime, operationId) =>
+    typeof targetId === 'string' && targetId && typeof operationId === 'string' && operationId
+      ? JSON.stringify([targetId, runtime, operationId]) : null;
+  const activeOperationCount = () => pending.size + activeCapabilities.size
+    + pendingSystemProcess.size + pendingSystemFilesystem.size + pendingCodex.size + nativeSessions.size;
+  function settleNativeSession(entry, result) {
+    if (!entry.sessionKey || !entry.nativeSession || nativeSessions.get(entry.sessionKey) !== entry.nativeSession
+      || !result || typeof result !== 'object') return;
+    // A response about another operation is not terminal evidence for this one.
+    if (result.operationId != null && result.operationId !== entry.operationId) return;
+    if ((entry.action === 'read' && result.done === true)
+      || (entry.action === 'close' && result.closed === true)) nativeSessions.delete(entry.sessionKey);
+  }
   const activeCapabilities = new Map();
   const cancelCapabilities = () => { for (const { controller } of activeCapabilities.values()) controller.abort(hostError("mod_capability_shutdown")); activeCapabilities.clear(); capabilities?.dispose?.(); };
   async function serviceCapabilityRequest(message) {
@@ -345,36 +366,85 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   }
   const cancelInvocationCapabilities = requestId => { for (const entry of activeCapabilities.values()) if (entry.parentInvocationId === requestId) entry.controller.abort(hostError("mod_capability_cancelled")); };
   const pendingSystemFilesystem = new Map();
-  const rejectSystemProcesses = (code = 'remote_process_controller_unavailable') => {
+  const rejectSystemProcesses = (code = 'remote_process_controller_unavailable', { preserveOperations = false } = {}) => {
     const error = hostError(code);
-    for (const entry of pendingSystemProcess.values()) {
+    for (const [requestId, entry] of pendingSystemProcess) {
       clearTimeout(entry.dispatchTimer);
       clearTimeout(entry.watchdogTimer);
       entry.abortSignal?.removeEventListener?.('abort', entry.cancel);
+      entry.clientSettled = true;
       entry.reject(error);
+      // Rejecting a caller is not proof that the child handler terminated.
+      // Keep its identity until the matching result or host shutdown/exit.
+      if (!preserveOperations) pendingSystemProcess.delete(requestId);
     }
-    pendingSystemProcess.clear();
     for (const entry of pendingSystemConfiguration.values()) { clearTimeout(entry.timer); entry.reject(error); }
     pendingSystemConfiguration.clear();
     for (const entry of pendingSystemHostDescriptions.values()) { clearTimeout(entry.timer); entry.reject(error); }
     pendingSystemHostDescriptions.clear();
     for (const entry of pendingSystemHostLists.values()) { clearTimeout(entry.timer); entry.reject(error); }
     pendingSystemHostLists.clear();
-    for (const entry of pendingCodex.values()) { clearTimeout(entry.timer); entry.reject(error); }
-    pendingCodex.clear();
-  };
-  const rejectSystemFilesystems = (code = 'remote_native_filesystem_controller_unavailable') => {
-    const error = hostError(code);
-    for (const entry of pendingSystemFilesystem.values()) {
-      entry.abortSignal?.removeEventListener?.('abort', entry.cancel);
+    for (const [requestId, entry] of pendingCodex) {
+      clearTimeout(entry.timer);
+      entry.clientSettled = true;
       entry.reject(error);
+      // Withdrawal rejects the caller, not the remote process. Keep uncertain
+      // opens correlated so a late completion after a racing close re-arms its
+      // lifetime. Other RPCs can be reconciled by a fresh terminal read/close.
+      if (!preserveOperations || entry.action !== 'open') pendingCodex.delete(requestId);
     }
-    pendingSystemFilesystem.clear();
+    if (!preserveOperations) nativeSessions.clear();
+  };
+  const rejectSystemFilesystems = (code = 'remote_native_filesystem_controller_unavailable', { preserveOperations = false } = {}) => {
+    const error = hostError(code);
+    for (const [requestId, entry] of pendingSystemFilesystem) {
+      entry.abortSignal?.removeEventListener?.('abort', entry.cancel);
+      entry.clientSettled = true;
+      entry.reject(error);
+      if (!preserveOperations) pendingSystemFilesystem.delete(requestId);
+    }
+  };
+  // A correlated child reply may only report a transport failure. Release work
+  // on a validated result or the provider's explicit terminal/not-started proof,
+  // never on correlation or caller rejection alone.
+  const settleSystemOperation = (message, entries, validate, fallback, invalid) => {
+    if (message.protocol !== systemCapability || message.controllerInstanceId !== controllerInstanceId) return;
+    const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+    const entry = entries.get(requestId);
+    if (!entry || message.operationId !== entry.operationId || message.targetId !== entry.targetId) return;
+    let result, error;
+    let terminal = false;
+    if (message.ok === true) {
+      try { result = validate(message.result, entry); terminal = true; }
+      catch { error = hostError(invalid); }
+    } else {
+      error = hostError(safeSystemControllerError(message.error, fallback));
+      terminal = message.operationState === 'terminal' || message.operationState === 'not-started';
+    }
+    clearTimeout(entry.dispatchTimer);
+    clearTimeout(entry.watchdogTimer);
+    entry.abortSignal?.removeEventListener?.('abort', entry.cancel);
+    const clientSettled = entry.clientSettled;
+    entry.clientSettled = true;
+    if (terminal) {
+      entries.delete(requestId);
+      // A deliberate same-identity replay may return terminal evidence for an
+      // earlier uncertain dispatch. Never replay automatically or retain payloads.
+      // Not-started proves only this call did not run; it cannot retire prior work.
+      if (message.ok === true || message.operationState === 'terminal') {
+        for (const [oldId, old] of entries) {
+          if (old.clientSettled && old.operationId === entry.operationId && old.targetId === entry.targetId && old.tool === entry.tool)
+            entries.delete(oldId);
+        }
+      }
+    }
+    if (!clientSettled) { if (error) entry.reject(error); else entry.resolve(result); }
   };
   const revokeSystemController = (code) => {
     const shutdown = code === 'system_controller_shutdown';
-    rejectSystemProcesses(shutdown ? 'remote_process_controller_closed' : 'remote_process_controller_unavailable');
-    rejectSystemFilesystems(shutdown ? 'remote_native_filesystem_controller_closed' : 'remote_native_filesystem_controller_unavailable');
+    const options = { preserveOperations: !shutdown && !stopped };
+    rejectSystemProcesses(shutdown ? 'remote_process_controller_closed' : 'remote_process_controller_unavailable', options);
+    rejectSystemFilesystems(shutdown ? 'remote_native_filesystem_controller_closed' : 'remote_native_filesystem_controller_unavailable', options);
     if (!systemControllerReady) return;
     systemControllerReady = false;
     onSystemControllerUnavailable?.(code);
@@ -460,6 +530,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         return;
       }
       systemControllerReady = true;
+      systemControllerRegistered = true;
       try {
         onSystemControllerReady?.(createSystemControllerProxy());
       } catch {
@@ -480,17 +551,9 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       return;
     }
     if (message?.type === 'system-controller-filesystem-result') {
-      if (message.protocol !== systemCapability || message.controllerInstanceId !== controllerInstanceId) return;
-      const requestId = typeof message.requestId === 'string' ? message.requestId : '';
-      const entry = pendingSystemFilesystem.get(requestId);
-      if (!entry || message.operationId !== entry.operationId || message.targetId !== entry.targetId) return;
-      pendingSystemFilesystem.delete(requestId);
-      entry.abortSignal?.removeEventListener?.('abort', entry.cancel);
-      if (message.ok !== true) entry.reject(hostError(safeSystemControllerError(message.error, 'remote_filesystem_failed')));
-      else {
-        try { entry.resolve(validateSystemFilesystemResult(message.result, entry.operationId, entry.targetId, entry.tool)); }
-        catch { entry.reject(hostError('remote_filesystem_result_invalid')); }
-      }
+      settleSystemOperation(message, pendingSystemFilesystem,
+        (result, entry) => validateSystemFilesystemResult(result, entry.operationId, entry.targetId, entry.tool),
+        'remote_filesystem_failed', 'remote_filesystem_result_invalid');
       return;
     }
     if (message?.type === 'system-controller-configuration-result') {
@@ -511,7 +574,14 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       if (message.protocol !== systemCapability || message.controllerInstanceId !== controllerInstanceId) return;
       const entry = pendingCodex.get(message.requestId); if (!entry) return;
       pendingCodex.delete(message.requestId); clearTimeout(entry.timer);
-      if (message.ok === true) entry.resolve(message.result); else entry.reject(hostError('codex_remote_rpc_failed'));
+      // An earlier close can race an open still executing in the provider.
+      // Rearm its lifetime on completion, including a late/uncertain outcome.
+      if (entry.action === 'open' && entry.sessionKey && !nativeSessions.has(entry.sessionKey))
+        nativeSessions.set(entry.sessionKey, entry.nativeSession);
+      if (message.ok === true) {
+        settleNativeSession(entry, message.result);
+        if (!entry.clientSettled) entry.resolve(message.result);
+      } else if (!entry.clientSettled) entry.reject(hostError('codex_remote_rpc_failed'));
       return;
     }
     if (message?.type === 'system-controller-host-list-result') {
@@ -547,19 +617,9 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       return;
     }
     if (message?.type === 'system-controller-process-result') {
-      if (message.protocol !== systemCapability || message.controllerInstanceId !== controllerInstanceId) return;
-      const requestId = typeof message.requestId === 'string' ? message.requestId : '';
-      const entry = pendingSystemProcess.get(requestId);
-      if (!entry || message.operationId !== entry.operationId || message.targetId !== entry.targetId) return;
-      pendingSystemProcess.delete(requestId);
-      clearTimeout(entry.dispatchTimer);
-      clearTimeout(entry.watchdogTimer);
-      entry.abortSignal?.removeEventListener?.('abort', entry.cancel);
-      if (message.ok !== true) entry.reject(hostError(safeSystemControllerError(message.error, 'remote_process_failed')));
-      else {
-        try { entry.resolve(validateSystemProcessResult(message.result, entry.operationId, entry.targetId)); }
-        catch { entry.reject(hostError('remote_process_result_invalid')); }
-      }
+      settleSystemOperation(message, pendingSystemProcess,
+        (result, entry) => validateSystemProcessResult(result, entry.operationId, entry.targetId),
+        'remote_process_failed', 'remote_process_result_invalid');
       return;
     }
     if (message?.type === 'shutdown-failed') {
@@ -637,6 +697,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   });
   child.once('exit', (code, signal) => {
     stopped = true;
+    // IPC disconnect can mark this host unavailable before exit. Its eventual
+    // process exit is the terminal ownership boundary, even if that earlier
+    // notification makes markUnavailable below a no-op.
+    rejectSystemProcesses('remote_process_controller_closed');
+    rejectSystemFilesystems('remote_native_filesystem_controller_closed');
     exitDetails = { exitCode: code, signal: signal || null };
     clearTimeout(disconnectTimer);
     clearTimeout(activationTimer);
@@ -726,12 +791,30 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         if (admissionsPaused || !systemControllerReady || closing || stopped || !child.connected) throw hostError('codex_controller_unavailable');
         if (!['codex.open', 'codex.write', 'codex.read', 'codex.close', 'claude.open', 'claude.write', 'claude.read', 'claude.close', 'gemini.open', 'gemini.write', 'gemini.read', 'gemini.close'].includes(request?.method)) throw hostError('codex_method_invalid');
         const requestId = randomUUID();
+        const [runtime, action] = request.method.split('.');
+        const operationId = request.params?.operationId;
+        const sessionKey = nativeSessionKey(request.targetId, runtime, operationId);
+        // Admission and lifetime acquisition are synchronous after the authority
+        // await, sharing the same barrier as pauseAdmissions(). A pending open
+        // may have already spawned even when its response times out or fails.
+        const nativeSession = action === 'open' ? {} : nativeSessions.get(sessionKey);
+        if (action === 'open' && sessionKey) nativeSessions.set(sessionKey, nativeSession);
         return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { pendingCodex.delete(requestId); reject(hostError('codex_rpc_timeout')); }, 15000);
-          pendingCodex.set(requestId, { resolve, reject, timer });
+          const entry = { resolve, reject, action, operationId, sessionKey, nativeSession, clientSettled: false, timer: null };
+          entry.timer = setTimeout(() => {
+            entry.clientSettled = true;
+            // Retain late open correlation: a close sent before a delayed open
+            // response cannot establish that the subsequently opened process died.
+            if (action !== 'open') pendingCodex.delete(requestId);
+            reject(hostError('codex_rpc_timeout'));
+          }, 15000);
+          pendingCodex.set(requestId, entry);
           child.send({ type: 'system-controller-codex', protocol: systemCapability, controllerInstanceId, requestId, request }, error => {
-            if (!error || !pendingCodex.has(requestId)) return;
-            pendingCodex.delete(requestId); clearTimeout(timer); reject(hostError('codex_rpc_send_failed'));
+            if (!error || pendingCodex.get(requestId) !== entry) return;
+            entry.clientSettled = true;
+            if (action !== 'open') pendingCodex.delete(requestId);
+            clearTimeout(entry.timer);
+            reject(hostError('codex_rpc_send_failed'));
           });
         });
       },
@@ -804,7 +887,9 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
             clearTimeout(entry.dispatchTimer);
             entry.watchdogTimer = setTimeout(() => {
               if (pendingSystemProcess.get(requestId) !== entry) return;
-              pendingSystemProcess.delete(requestId);
+              // Cancellation timed out: the caller has an unknown outcome,
+              // not terminal proof. A late child result still owns this entry.
+              entry.clientSettled = true;
               abortSignal?.removeEventListener?.('abort', cancel);
               reject(hostError('remote_process_cancel_timeout'));
             }, finiteTimeout(systemProcessWatchdogGraceMs, SYSTEM_PROCESS_WATCHDOG_GRACE_MS));
@@ -821,12 +906,12 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           // same cancellation/grace path as Stop, including unknown outcome.
           const dispatchTimer = setTimeout(cancel, Math.min(2_147_483_647, finiteTimeout(request.process.timeoutMs, 30_000) + grace));
           dispatchTimer.unref?.();
-          pendingSystemProcess.set(requestId, { operationId, targetId, resolve, reject, abortSignal, cancel, dispatchTimer, watchdogTimer: null });
+          pendingSystemProcess.set(requestId, { operationId, targetId, resolve, reject, abortSignal, cancel, dispatchTimer, watchdogTimer: null, clientSettled: false });
           abortSignal?.addEventListener?.('abort', cancel, { once: true });
           child.send({ type: 'system-controller-process-execute', protocol: systemCapability, controllerInstanceId, requestId, operation }, (error) => {
             const entry = pendingSystemProcess.get(requestId);
             if (!error || !entry) return;
-            pendingSystemProcess.delete(requestId);
+            entry.clientSettled = true;
             clearTimeout(entry.dispatchTimer);
             clearTimeout(entry.watchdogTimer);
             abortSignal?.removeEventListener?.('abort', cancel);
@@ -858,18 +943,19 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         return new Promise((resolve, reject) => {
           const cancel = () => {
             const entry = pendingSystemFilesystem.get(requestId);
-            if (!entry) return;
-            pendingSystemFilesystem.delete(requestId);
+            if (!entry || entry.clientSettled) return;
+            entry.clientSettled = true;
             abortSignal?.removeEventListener?.('abort', cancel);
             if (child.connected) child.send({ type: 'system-controller-filesystem-cancel', protocol: systemCapability, controllerInstanceId, requestId, operationId, targetId }, () => {});
             reject(hostError('remote_filesystem_aborted'));
           };
-          pendingSystemFilesystem.set(requestId, { operationId, targetId, tool, resolve, reject, abortSignal, cancel });
-          if (abortSignal?.aborted) { cancel(); return; }
+          if (abortSignal?.aborted) { reject(hostError('remote_filesystem_aborted')); return; }
+          pendingSystemFilesystem.set(requestId, { operationId, targetId, tool, resolve, reject, abortSignal, cancel, clientSettled: false });
           abortSignal?.addEventListener?.('abort', cancel, { once: true });
           child.send({ type: 'system-controller-filesystem-execute', protocol: systemCapability, controllerInstanceId, requestId, operation }, (error) => {
-            if (!error || !pendingSystemFilesystem.has(requestId)) return;
-            pendingSystemFilesystem.delete(requestId);
+            const entry = pendingSystemFilesystem.get(requestId);
+            if (!error || !entry) return;
+            entry.clientSettled = true;
             abortSignal?.removeEventListener?.('abort', cancel);
             reject(hostError('remote_filesystem_send_failed'));
             markUnavailable('system_controller_send_failed');
@@ -935,7 +1021,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   // Acquire synchronously with the idle check: no work may enter while a
   // replacement awaits catalog storage. The caller owns release on rollback.
   function pauseAdmissions() {
-    if (admissionsPaused || pending.size + activeCapabilities.size + pendingSystemProcess.size + pendingSystemFilesystem.size > 0) {
+    if (admissionsPaused || activeOperationCount() > 0) {
       throw Object.assign(hostError('mod_busy'), { statusCode: 409 });
     }
     admissionsPaused = true;
@@ -945,8 +1031,13 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   // loadMods commits after Core validates routes/tools and completes load-time
   // publication. A crash during that work is one activation failure, not a second
   // runtime failure for a mod that never became available.
+  function isAvailable({ ignoreAdmissions = false } = {}) {
+    return activationSucceeded && !unavailable && !stopped && !closing && (ignoreAdmissions || !admissionsPaused) && child.connected
+      && (!systemControllerRegistered || systemControllerReady);
+  }
+
   function commitActivation() {
-    if (unavailable || stopped || closing) return false;
+    if (!isAvailable()) return false;
     activationCommitted = true;
     return true;
   }
@@ -972,5 +1063,5 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     return closePromise;
   }
 
-  return { child, activated, commitActivation, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, isAvailable: () => activationSucceeded && !unavailable && !stopped && !closing && !admissionsPaused && child.connected, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount: () => pending.size + activeCapabilities.size + pendingSystemProcess.size + pendingSystemFilesystem.size, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
+  return { child, activated, commitActivation, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
 }

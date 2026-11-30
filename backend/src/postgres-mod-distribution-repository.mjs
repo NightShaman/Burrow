@@ -149,6 +149,31 @@ export function createPostgresModDistributionRepository({ pool } = {}) {
       async installationExists(id) { return first(await query('SELECT 1 AS present FROM mod_installations WHERE mod_id=$1',[id])); },
       async installationOperation(id) { return first(await query("SELECT value_json FROM settings_meta WHERE key=$1", [`mod_install_operation:${id}`]))?.value_json ?? null; },
       async lifecycle(id) { return first(await query('SELECT enabled FROM mod_lifecycle WHERE mod_id=$1',[id])); },
+      // Only installation-owned fields; no conversation, credential or Mod data.
+      async installationSnapshot(id, sourceId) {
+        return {
+          modId: id,
+          installation: first(await query('SELECT * FROM mod_installations WHERE mod_id=$1', [id])) ?? null,
+          lifecycle: first(await query('SELECT * FROM mod_lifecycle WHERE mod_id=$1', [id])) ?? null,
+          operation: await make(queryer).installationOperation(id),
+          source: first(await query('SELECT id,mod_id,mod_name,latest_version,status,error,updated_at FROM mod_sources WHERE id=$1', [sourceId])) ?? null,
+        };
+      },
+      async restoreInstallation(snapshot, operationId, approval = null) {
+        // A later operator installation must never be undone by stale recovery.
+        const currentOperation = await make(queryer).installationOperation(snapshot.modId);
+        if (currentOperation === snapshot.operation) return; // already rolled back
+        if (currentOperation !== operationId) throw new Error('mod_install_recovery_conflict');
+        await make(queryer).restoreMetadata(snapshot);
+        if (!snapshot.installation) await query('DELETE FROM mod_installations WHERE mod_id=$1', [snapshot.modId]);
+        if (!snapshot.lifecycle) await query('DELETE FROM mod_lifecycle WHERE mod_id=$1', [snapshot.modId]);
+        const source = snapshot.source;
+        if (source) await query('UPDATE mod_sources SET mod_id=$2,mod_name=$3,latest_version=$4,status=$5,error=$6,updated_at=$7 WHERE id=$1',
+          [source.id, source.mod_id, source.mod_name, source.latest_version, source.status, source.error, source.updated_at]);
+        if (snapshot.operation === null) await query('DELETE FROM settings_meta WHERE key=$1', [`mod_install_operation:${snapshot.modId}`]);
+        else await query('UPDATE settings_meta SET value_json=$2::jsonb,updated_at=now() WHERE key=$1', [`mod_install_operation:${snapshot.modId}`, JSON.stringify(snapshot.operation)]);
+        if (approval) await make(queryer).restoreExecutionProviderApproval(approval);
+      },
       async saveInstallation(source, prepared, version, digest, timestamp, operationId = null) { if (queryer === pool) return withPostgresTransaction(pool, client => make(client).saveInstallation(source, prepared, version, digest, timestamp, operationId)); await query("UPDATE mod_sources SET mod_id=$1,mod_name=$2,latest_version=$3,status='ready',error=NULL,updated_at=$4 WHERE id=$5",[prepared.id,prepared.name,version,timestamp,source.id]); await query('INSERT INTO mod_installations (mod_id,source_id,version,archive_sha256,installed_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5) ON CONFLICT(mod_id) DO UPDATE SET source_id=EXCLUDED.source_id,version=EXCLUDED.version,archive_sha256=EXCLUDED.archive_sha256,installed_at=EXCLUDED.installed_at,updated_at=EXCLUDED.updated_at,auto_update_enabled=CASE WHEN mod_installations.source_id=EXCLUDED.source_id THEN mod_installations.auto_update_enabled ELSE FALSE END,auto_update_reason=NULL',[prepared.id,source.id,version,digest,timestamp]); await query('INSERT INTO mod_lifecycle (mod_id,enabled,created_at,updated_at) VALUES ($1,FALSE,$2,$2) ON CONFLICT(mod_id) DO NOTHING',[prepared.id,timestamp]); if (operationId) await query("INSERT INTO settings_meta(key,value_json,updated_at) VALUES($1,$2,$3) ON CONFLICT(key) DO UPDATE SET value_json=EXCLUDED.value_json,updated_at=EXCLUDED.updated_at", [`mod_install_operation:${prepared.id}`, JSON.stringify(operationId), timestamp]); },
       async setLifecycle(id, enabled, timestamp) { return changes(await query('INSERT INTO mod_lifecycle (mod_id,enabled,created_at,updated_at) VALUES ($1,$2,$3,$3) ON CONFLICT(mod_id) DO UPDATE SET enabled=EXCLUDED.enabled,updated_at=EXCLUDED.updated_at',[id,Boolean(enabled),timestamp])); },
       async previousLifecycle(id) { return first(await query('SELECT enabled FROM mod_lifecycle WHERE mod_id=$1',[id])); },
