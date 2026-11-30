@@ -156,6 +156,65 @@ describe('editable code in the existing composer', () => {
     expect(document.activeElement).toBe(after());
   });
 
+  it.each(['', '\n  \t\n'])('dismisses an empty code block with Escape: %j', (body) => {
+    const onSend = vi.fn();
+    render(<Fixture initial={'Before\n```\n' + body + '\n```\nAfter'} onSend={onSend} />);
+    code().focus();
+    fireEvent.keyDown(code(), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Code block 1' })).toBeNull();
+    expect(message().value).toBe('Before\nAfter');
+    expect(document.activeElement).toBe(message());
+    expect(message().selectionStart).toBe('Before'.length);
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onSend).toHaveBeenCalledWith('Before\nAfter');
+  });
+
+  it('offers an explicit remove control and returns an accidental empty block to plain text', () => {
+    render(<Fixture />);
+    change(message(), '```');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove code block 1' }));
+    expect(screen.queryByRole('textbox', { name: 'Code block 1' })).toBeNull();
+    expect(message().value).toBe('');
+    expect(document.activeElement).toBe(message());
+    change(message(), 'Normal text again');
+    expect(screen.getByTestId('draft').textContent).toBe('Normal text again');
+  });
+
+  it.each([1, 2, 3])('removes only code block %i and preserves the surrounding draft', (number) => {
+    const onSend = vi.fn();
+    const texts = ['Before', 'Between one', 'Between two', 'After'];
+    const snippets = ['first', 'second', 'third'];
+    render(
+      <Fixture
+        initial={texts
+          .map((text, index) => text + (index < 3 ? '\n```\n' + snippets[index] + '\n```\n' : ''))
+          .join('')}
+        onSend={onSend}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: `Remove code block ${number}` }));
+    expect(screen.getAllByRole('textbox', { name: /^Code block / })).toHaveLength(2);
+    const remaining = snippets.filter((_, index) => index !== number - 1);
+    expect(code().value).toBe(remaining[0]);
+    expect(code(2).value).toBe(remaining[1]);
+    const merged = number === 1 ? message() : after(number - 1);
+    expect(merged.value).toBe(texts[number - 1] + '\n' + texts[number]);
+    expect(document.activeElement).toBe(merged);
+    const expected = screen.getByTestId('draft').textContent;
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onSend).toHaveBeenCalledWith(expected);
+    expect(expected).not.toContain(snippets[number - 1]);
+  });
+
+  it('does not dismiss an empty block while Escape belongs to an IME composition', () => {
+    render(<Fixture initial="```" />);
+    code().focus();
+    fireEvent.keyDown(code(), { key: 'Escape', isComposing: true });
+    expect(document.activeElement).toBe(code());
+    expect(screen.getByTestId('draft').textContent).toBe('```\n\n```');
+  });
+
   it('indents literal code and never recalls history while editing it', () => {
     const parentKey = vi.fn();
     render(<Fixture initial={'```\nline\n```'} parentKey={parentKey} />);

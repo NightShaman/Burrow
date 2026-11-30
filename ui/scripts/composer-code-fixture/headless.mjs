@@ -135,6 +135,42 @@ try {
   groups.push('safe nested fences and empty block removal');
 
   await message().pressSequentially('```');
+  await code().fill('\n  \t\n');
+  await code().press('Escape');
+  assert.equal(await code().count(), 0);
+  assert.equal(await message().inputValue(), '');
+  assert(await message().evaluate((el) => el === document.activeElement));
+  await message().pressSequentially('```');
+  await page.getByRole('button', { name: 'Continue message', exact: true }).click();
+  assert(await after().evaluate((el) => el === document.activeElement));
+  await page.getByRole('button', { name: 'Remove code block 1', exact: true }).click();
+  assert.equal(await code().count(), 0);
+  assert(await message().evaluate((el) => el === document.activeElement));
+  await message().fill('Before\n```js\nRemove this snippet\n```\nAfter');
+  await page.getByRole('button', { name: 'Remove code block 1', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await code().count(), 0);
+  assert.equal(await message().inputValue(), 'Before\nAfter');
+  assert(await message().evaluate((el) => el === document.activeElement));
+  await message().press('Enter');
+  assert.equal(await wire(), 'Before\nAfter');
+  groups.push(
+    'empty Escape cancellation and explicit X removal by mouse/keyboard, prose send without fences',
+  );
+
+  await message().fill('Before\n```\none\n```\nBetween\n```\ntwo\n```\nAfter');
+  await page.getByRole('button', { name: 'Remove code block 2', exact: true }).click();
+  assert.equal(await code().inputValue(), 'one');
+  assert.equal(await code(2).count(), 0);
+  assert.equal(await after().inputValue(), 'Between\nAfter');
+  assert(await after().evaluate((el) => el === document.activeElement));
+  await after().press('Enter');
+  assert.equal(await wire(), 'Before\n```\none\n```\nBetween\nAfter');
+  groups.push(
+    'removing one populated code block preserves other snippets, neighboring prose and Markdown',
+  );
+
+  await message().pressSequentially('```');
   await code().fill('Keep this code');
   await page.getByRole('checkbox', { name: 'Reject send' }).check();
   await code().press('Control+Enter');

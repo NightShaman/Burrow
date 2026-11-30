@@ -70,6 +70,20 @@ export function ComposerInput({
     pendingCaret.current = caret ?? null;
     onChange(serializeComposerBlocks(next));
   };
+  const removeCodeBlock = (index: number) => {
+    const before = blocks[index - 1].text;
+    const after = blocks[index + 1].text;
+    const separator =
+      before && after && !before.endsWith('\n') && !after.startsWith('\n') ? '\n' : '';
+    commit(
+      [
+        ...blocks.slice(0, index - 1),
+        { kind: 'text', text: before + separator + after },
+        ...blocks.slice(index + 2),
+      ],
+      { block: index - 1, start: before.length, end: before.length },
+    );
+  };
   const changeBlock = (index: number, text: string, start: number, end = start) => {
     const block = blocks[index];
     if (block.kind === 'code') {
@@ -147,7 +161,8 @@ export function ComposerInput({
         onSend();
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        focus({ block: index + 1, start: 0, end: 0 });
+        if (!block.text.trim()) removeCodeBlock(index);
+        else focus({ block: index + 1, start: 0, end: 0 });
       } else if (
         event.key === 'Tab' &&
         !event.shiftKey &&
@@ -160,16 +175,7 @@ export function ComposerInput({
         changeBlock(index, edit.text, edit.start, edit.end);
       } else if (event.key === 'Backspace' && !block.text) {
         event.preventDefault();
-        const before = blocks[index - 1].text;
-        const after = blocks[index + 1].text;
-        commit(
-          [
-            ...blocks.slice(0, index - 1),
-            { kind: 'text', text: before + after },
-            ...blocks.slice(index + 2),
-          ],
-          { block: index - 1, start: before.length, end: before.length },
-        );
+        removeCodeBlock(index);
       }
       // Enter and Shift+Enter are native multiline editing, never send/history.
       return;
@@ -260,13 +266,24 @@ export function ComposerInput({
           <div className="composer-code-block" key={index}>
             <div className="composer-code-header">
               <span>{block.language || 'Code'}</span>
-              <button type="button" onClick={() => focus({ block: index + 1, start: 0, end: 0 })}>
-                Continue message
-              </button>
+              <div className="composer-code-actions">
+                <button type="button" onClick={() => focus({ block: index + 1, start: 0, end: 0 })}>
+                  Continue message
+                </button>
+                <button
+                  type="button"
+                  className="composer-code-remove"
+                  aria-label={`Remove code block ${codeNumber}`}
+                  title="Remove code block"
+                  onClick={() => removeCodeBlock(index)}
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              </div>
             </div>
             <span className="sr-only" id={`composer-code-help-${index}`}>
-              Enter adds a line. Tab indents; Shift+Tab leaves the field. Escape continues the
-              message. Control or Command+Enter sends.
+              Enter adds a line. Tab indents; Shift+Tab leaves the field. Escape removes an empty
+              block or continues the message. Control or Command+Enter sends.
             </span>
             {textarea}
           </div>

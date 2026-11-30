@@ -1567,6 +1567,17 @@
   color: var(--muted);
   font-size: 12px;
 }
+.composer-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.composer-code-header .composer-code-remove {
+  width: 26px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
 .composer-code-header button {
   min-height: 26px;
   padding: 3px 7px;
