@@ -120,7 +120,16 @@ export async function runAskChat(options = {}) {
       });
     }
     return result;
-  } catch (error) { failure = error; throw error; }
+  } catch (error) {
+    failure = error;
+    // The physical execution has unwound. A runtime-lifetime owner lock does
+    // not make its old running head live, and the fallback feed write below
+    // can fail independently. Retire only this generation; never replay it or
+    // disturb a successor that has already acquired the session lane.
+    try { await completionState.retireFailedExecution?.(); }
+    catch (retirementError) { console.warn('runtime_failed_head_retirement_failed', retirementError?.code || retirementError?.name || 'Error'); }
+    throw error;
+  }
   finally {
     // Only a Core-supplied store can publish; no serialized input controls
     // source/origin or peer metadata. Never include objectives or transcript.
@@ -365,6 +374,11 @@ async function runAskChatUnserialized({
     // the recipient prompt. Its source run is trusted, bounded provenance—not
     // an ambiguous interrupted foreign turn.
     acceptedLatestRunIds: incomingAgentMessage?.sourceRunId ? [incomingAgentMessage.sourceRunId] : [],
+  });
+  if (completionState && continuity.current) completionState.retireFailedExecution = () => continuityAuthority.retire({
+    sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation,
+    reason: normalizedArgs.abort_signal?.aborted ? 'runtime_execution_cancelled' : 'runtime_execution_failed',
+    objective: message, recovery: recoveryTurn,
   });
   if (modAgent && continuity.current) { modContinuityAuthority = continuityAuthority; modContinuity = continuity; }
   if (!continuity.current) {

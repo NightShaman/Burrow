@@ -1499,8 +1499,11 @@ async function agentOverview(body = {}) {
       ? body.sessions[agent.id].trim()
       : 'default';
     const base = { agent, identity: identitiesByAgentId.get(agent.id) || null, sessionId, selection: await modelsStore().modelSelection(agent.id) };
-    if (!agent.enabled) return { ...base, status: { agents: [] }, contexts: {} };
     try {
+      if (!agent.enabled) {
+        const activity = await postgresApplication.stores.conversations.agentActivity({ agentId: agent.id });
+        return { ...base, status: { activity, agents: [] }, contexts: {} };
+      }
       const agentRuntime = await resolveAgentRuntime(agent.id);
       const [status, runtime] = await Promise.all([
         agentStatusForSession(sessionId, agentRuntime, { minionScope: body.minionScope }),
@@ -1539,10 +1542,11 @@ async function agentOverview(body = {}) {
 
 async function agentStatusForSession(sessionId = 'default', agentRuntime = null, { minionScope = 'session' } = {}) {
   agentRuntime ||= await resolveAgentRuntime();
-  const [records, metadata, settings] = await Promise.all([
+  const [records, metadata, settings, activity] = await Promise.all([
     listSubagentSummaries(agentRuntime),
     postgresApplication.stores.conversations.getMetadata({ agentId: agentRuntime.agentId, sessionId }),
     readMinionSettings(metadataStore(), agentRuntime.agentId),
+    postgresApplication.stores.conversations.agentActivity({ agentId: agentRuntime.agentId }),
   ]);
   const requested = sessionMinionAncestry({ sessionId, metadata, maxDepth: settings.maxDepth });
   const agentRuns = [...activeChatRuns.values()].filter(run => run.agentId === agentRuntime.agentId);
@@ -1580,6 +1584,7 @@ async function agentStatusForSession(sessionId = 'default', agentRuntime = null,
   return {
     sessionId,
     minionScope,
+    activity,
     agents: [
       child ? { ...rowFor(child), ...ancestry } : {
         ...ancestry,

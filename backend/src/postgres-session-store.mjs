@@ -1,4 +1,5 @@
 import { PostgresSessionReadStore, sessionReadQuery } from './postgres-session-read.mjs';
+import { readPostgresAgentActivity } from './postgres-agent-activity.mjs';
 import { text, required, cursorValue, limitValue, rowEntry, proofRunKey } from './postgres-session-values.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
 import { archivePayloadKeySQL } from './postgres-archive-lexical.mjs';
@@ -369,6 +370,8 @@ export class PostgresSessionStore {
   // evidence. The target's generation window, not today's live metadata, owns
   // its history. One statement gives selection and payloads one MVCC snapshot.
   async exportArchiveTranscript(args = {}) { return this.archiveReads.exportArchiveTranscript(args); }
+
+  async agentActivity({ agentId } = {}) { return readPostgresAgentActivity(this.pool, agentId); }
 
   async getMetadata({ agentId: rawAgentId, sessionId: rawSessionId, signal, deadline } = {}) {
     const sql = 'SELECT metadata,created_at,updated_at FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2';
