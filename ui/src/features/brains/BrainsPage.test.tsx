@@ -87,7 +87,7 @@ describe('Brains workspace', () => {
     expect(window.location.search).toContain('agentId=b');
   });
   it('creates, updates, and deletes with the selected owner and expected revision', async () => {
-    const saved = brain();
+    const saved = brain({ sourceRefs: ['session:s:message:m', 'run:r'] });
     vi.mocked(api).mockImplementation(async (_path, init) =>
       !init
         ? { items: [], nextCursor: null }
@@ -100,21 +100,30 @@ describe('Brains workspace', () => {
     render(<Brains agents={agents} />);
     await screen.findByText('No saved memories for this agent.');
     fireEvent.click(screen.getByText('New memory'));
+    expect(screen.queryByLabelText(/source references/i)).toBeNull();
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Remember this' } });
     fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'content' } });
     fireEvent.click(screen.getByText('Create memory'));
     await screen.findByText(/revision 1/);
+    expect(screen.queryByLabelText(/source references/i)).toBeNull();
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/api/brains?agentId=a', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Remember this', content: 'content', sourceRefs: [] }),
+    });
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Changed' } });
     fireEvent.click(screen.getByText('Save memory'));
-    await waitFor(() =>
-      expect(
-        vi
-          .mocked(api)
-          .mock.calls.some(
-            ([, i]) => i?.method === 'PUT' && JSON.parse(i.body as string).expectedRevision === 1,
-          ),
-      ).toBe(true),
-    );
+    await screen.findByText(/revision 2/);
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/api/brains/b1?agentId=a', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Changed',
+        content: 'content',
+        sourceRefs: saved.sourceRefs,
+        expectedRevision: 1,
+      }),
+    });
     fireEvent.click(screen.getByText('Delete memory'));
     await waitFor(() =>
       expect(

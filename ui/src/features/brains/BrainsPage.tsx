@@ -20,24 +20,18 @@ export type Brain = {
   evidenceDisclosure?: string;
 };
 type Results = { items: Brain[]; nextCursor: string | null };
-type Draft = { title: string; content: string; sourceRefs: string };
+type Draft = { title: string; content: string };
 type ErrorKind = 'list' | 'conflict' | 'other' | '';
-const emptyDraft: Draft = { title: '', content: '', sourceRefs: '' };
+const emptyDraft: Draft = { title: '', content: '' };
 const localTime = (value: string) => {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? 'Unknown' : date.toLocaleString();
 };
 const ownerId = (agent: Agent) => agent.resourceId ?? agent.id;
-const sourceRefs = (text: string) =>
-  text
-    .split('\n')
-    .map((value) => value.trim())
-    .filter(Boolean);
 const errorText = (error: unknown) => (error instanceof Error ? error.message : 'Request failed.');
 const toDraft = (brain: Brain): Draft => ({
   title: brain.title,
   content: brain.content,
-  sourceRefs: brain.sourceRefs.join('\n'),
 });
 const originLabel = (brain: Brain) => {
   if (brain.origin === 'dreaming') return 'Dream-generated';
@@ -226,7 +220,7 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
       const body = {
         title: draft.title.trim(),
         content: draft.content.trim(),
-        sourceRefs: sourceRefs(draft.sourceRefs),
+        sourceRefs: current?.sourceRefs ?? [],
         ...(current ? { expectedRevision: current.revision } : {}),
       };
       const saved = await api<Brain>(
@@ -537,17 +531,6 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
                   value={draft.content}
                   onChange={(event) =>
                     setDraft((value) => ({ ...value, content: event.target.value }))
-                  }
-                />
-              </label>
-              <label>
-                Source references (one per line)
-                <textarea
-                  disabled={writeBusy}
-                  rows={4}
-                  value={draft.sourceRefs}
-                  onChange={(event) =>
-                    setDraft((value) => ({ ...value, sourceRefs: event.target.value }))
                   }
                 />
               </label>
