@@ -3,7 +3,13 @@ import { modelSelectionWriteVersion } from './useModelSelectionWriter';
 import { chatAgents } from './agentCatalog';
 import { minionOutcome } from './minionOutcome';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type AgentStatus, type ContextStatus, type RuntimeAgent } from './api';
+import {
+  api,
+  type AgentActivity,
+  type AgentStatus,
+  type ContextStatus,
+  type RuntimeAgent,
+} from './api';
 import type { Agent, ContextDetails, SavedProvider, Subagent } from './types';
 import { usePolling, type IsPollingCancelled } from './usePolling';
 import { childStreamId } from './useRuntimeSelection';
@@ -32,7 +38,7 @@ type AgentOverviewEntry = {
   identity?: AgentIdentity | null;
   sessionId: string;
   selection: ModelSelection;
-  status: { agents: AgentStatus[]; minionScope?: 'agent' | 'session' };
+  status: { agents: AgentStatus[]; minionScope?: 'agent' | 'session'; activity?: AgentActivity };
   contexts: Record<string, ContextStatus>;
   error?: string;
 };
@@ -59,7 +65,7 @@ const asAgent = (entry: AgentOverviewEntry): Agent => ({
   targetName: entry.agent.modAgent ? undefined : 'Local',
   name: entry.identity?.name || entry.agent.name,
   avatar: entry.identity?.avatar || avatarFor(entry.agent),
-  activity: entry.agent.enabled ? 'Idle' : 'Disabled',
+  activity: entry.agent.enabled ? formatAgentActivity(entry.status.activity) : 'Disabled',
   context: null,
   contextConfig: entry.agent.contextConfig,
   provider: '',
@@ -256,7 +262,11 @@ export function useRuntimeAgents({
           if (anchorChangedInFlight)
             return {
               ...(oldAgent ?? asAgent(entry)),
-              activity: entry.agent.enabled ? 'Unknown' : 'Disabled',
+              activity: entry.agent.enabled
+                ? entry.status.activity
+                  ? formatAgentActivity(entry.status.activity)
+                  : 'Unknown'
+                : 'Disabled',
               context: null,
               contextDetails: undefined,
               minionScope: 'session',
@@ -364,7 +374,7 @@ export function useRuntimeAgents({
           return {
             ...configured,
             activity: entry.agent.enabled
-              ? formatAgentActivity(parentStatus?.status?.toLowerCase())
+              ? formatAgentActivity(entry.status.activity ?? parentStatus?.status)
               : 'Disabled',
             context: contextPercent(parentContext),
             contextDetails: contextDetails(parentContext),

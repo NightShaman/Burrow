@@ -1458,3 +1458,98 @@ it('keeps acknowledged model, connection and tuning across an older in-flight ov
   unmount();
   runtimeProviders.current = [];
 });
+
+describe('agent-wide display activity', () => {
+  beforeEach(() => {
+    apiMock.mockReset();
+    runtimeProviders.current = [];
+  });
+
+  const agent = { id: 'smatchet', name: 'Smatchet', enabled: true };
+  const overview = (activity?: string, status = 'IDLE', enabled = true) => ({
+    agents: [
+      {
+        agent: { ...agent, enabled },
+        sessionId: 'default',
+        selection: null,
+        status: { activity, agents: [{ sessionId: 'default', status }] },
+        contexts: {},
+      },
+    ],
+  });
+
+  it.each([
+    ['working', 'IDLE', 'Working'],
+    ['waiting', 'IDLE', 'Waiting'],
+    ['working', 'WAITING', 'Working'],
+    ['idle', 'THINKING', 'Idle'],
+    [undefined, 'THINKING', 'Thinking'],
+  ])('uses aggregate %s ahead of session %s', async (activity, sessionStatus, expected) => {
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/api/agents') return { agents: [agent] };
+      if (path === '/api/agents/overview') return overview(activity, sessionStatus);
+      throw Error(`Unexpected path: ${path}`);
+    });
+    const { result } = renderRuntimeAgents('smatchet');
+    await waitFor(() => expect(result.current.registryState).toBe('ready'));
+    expect(result.current.agents[0].activity).toBe(expected);
+  });
+
+  it('reconciles background work, external wait, resume, settlement and reload from the runtime', async () => {
+    let activity = 'working';
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/api/agents') return { agents: [agent] };
+      if (path === '/api/agents/overview') return overview(activity);
+      throw Error(`Unexpected path: ${path}`);
+    });
+    const view = renderRuntimeAgents('smatchet');
+    await waitFor(() => expect(view.result.current.agents[0]?.activity).toBe('Working'));
+    // The runtime owns whether a continuation completed, failed or was cancelled.
+    for (const next of ['waiting', 'working', 'idle', 'waiting', 'idle']) {
+      activity = next;
+      await act(async () => {
+        await view.result.current.refreshAgents();
+      });
+      expect(view.result.current.agents[0].activity.toLowerCase()).toBe(next);
+    }
+    activity = 'waiting';
+    view.unmount();
+    const reloaded = renderRuntimeAgents('smatchet');
+    await waitFor(() => expect(reloaded.result.current.agents[0]?.activity).toBe('Waiting'));
+  });
+
+  it('keeps a disabled identity disabled even when an activity is present', async () => {
+    apiMock.mockImplementation(async (path) =>
+      path === '/api/agents' ? { agents: [agent] } : overview('working', 'THINKING', false),
+    );
+    const { result } = renderRuntimeAgents('smatchet');
+    await waitFor(() => expect(result.current.registryState).toBe('ready'));
+    expect(result.current.agents[0].activity).toBe('Disabled');
+  });
+
+  it('keeps agent-wide activity when a changed session anchor fences context', async () => {
+    let anchor = 'default';
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/api/agents') return { agents: [agent] };
+      if (path === '/api/agents/overview') {
+        anchor = 'another-session';
+        return overview('working');
+      }
+      throw Error(`Unexpected path: ${path}`);
+    });
+    const { result } = renderHook(() =>
+      useRuntimeAgents({
+        selectedAgentId: 'smatchet',
+        selectedStreamId: 'smatchet',
+        setSelectedAgentId,
+        parentSessionIdForAgent: () => anchor,
+        runtimeProviders,
+        setSelectedStreamId,
+        onNoAgents,
+        reportError,
+      }),
+    );
+    await waitFor(() => expect(result.current.registryState).toBe('ready'));
+    expect(result.current.agents[0]).toMatchObject({ activity: 'Working', context: null });
+  });
+});

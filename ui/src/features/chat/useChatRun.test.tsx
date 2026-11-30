@@ -1434,3 +1434,51 @@ describe('UI01/UI02 interrupted-stream ownership', () => {
     expect(session.refreshConversation).toHaveBeenCalledWith('nigel', 'session-1');
   });
 });
+
+it('reports locally active agents across sessions without changing selected-session eligibility', async () => {
+  const completions: Array<(value: Awaited<ReturnType<typeof streamChat>>) => void> = [];
+  streamChatMock.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        completions.push(resolve);
+      }),
+  );
+  const session = createSession();
+  const { result, rerender } = renderHook(
+    ({ sessionId }) =>
+      useChatRun({
+        selectedAgentId: 'nigel',
+        selected: undefined,
+        savedProviders: [],
+        session: { ...session, sessionId },
+        setAgentActivity: vi.fn(),
+      }),
+    { initialProps: { sessionId: 'session-1' } },
+  );
+  let first!: Promise<void>;
+  act(() => {
+    first = result.current.sendMessage();
+  });
+  expect(result.current.activeAgentIds).toEqual(['nigel']);
+  rerender({ sessionId: 'session-2' });
+  expect(result.current.activeRunForSelection).toBeNull();
+  expect(result.current.activeAgentIds).toEqual(['nigel']);
+  let second!: Promise<void>;
+  act(() => {
+    second = result.current.sendMessage();
+  });
+  expect(result.current.activeAgentIds).toEqual(['nigel']);
+  await act(async () => {
+    completions[0]({
+      terminalType: 'run.completed',
+      finalResult: { ok: true, answerText: 'Done' },
+    });
+    await first;
+  });
+  expect(result.current.activeAgentIds).toEqual(['nigel']);
+  await act(async () => {
+    completions[1]({ terminalType: 'run.failed', finalResult: { ok: false, answerText: '' } });
+    await second;
+  });
+  expect(result.current.activeAgentIds).toEqual([]);
+});

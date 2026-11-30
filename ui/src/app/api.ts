@@ -80,6 +80,9 @@ export type MinionAncestry = {
   rootRunId?: string | null;
 };
 
+/** Agent-wide display activity; never a selected-session composer lock. */
+export type AgentActivity = 'working' | 'waiting' | 'idle';
+
 export type AgentStatus = MinionAncestry & {
   harness?: MinionHarness;
   sessionId: string;

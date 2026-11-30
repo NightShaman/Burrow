@@ -143,6 +143,10 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 18%, transparent);
   animation: agent-pulse 1.15s ease-in-out infinite;
 }
+.agent-status.waiting i {
+  background: var(--warn);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 18%, transparent);
+}
 .agent-status.streaming i {
   background: var(--ok);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 18%, transparent);

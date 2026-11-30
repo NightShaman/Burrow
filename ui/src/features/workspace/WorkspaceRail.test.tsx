@@ -691,3 +691,31 @@ it.each(['regular', 'compact'] as const)(
     expect(onSelectSubagent).toHaveBeenCalledWith('smatchet', 'codex');
   },
 );
+
+describe.each(['regular', 'compact'] as const)('agent status in %s view', (view) => {
+  it.each(['Working', 'Waiting', 'Idle'])(
+    'keeps %s in the existing selectable card',
+    (activity) => {
+      const onSelectAgent = vi.fn();
+      const displayed = { ...agent, activity };
+      render(
+        <AgentsPanel
+          agents={[displayed]}
+          view={view}
+          selectedStreamId={agent.id}
+          expandedAgents={new Set()}
+          onToggleAgent={vi.fn()}
+          onSelectAgent={onSelectAgent}
+          onSelectSubagent={vi.fn()}
+        />,
+      );
+      const select = screen.getByRole('button', { name: 'Select Smatchet' });
+      expect(within(select).getByText(activity).className).toBe(
+        `agent-status ${activity.toLowerCase()}`,
+      );
+      expect(select.getAttribute('aria-pressed')).toBe('true');
+      fireEvent.click(select);
+      expect(onSelectAgent).toHaveBeenCalledWith(displayed);
+    },
+  );
+});

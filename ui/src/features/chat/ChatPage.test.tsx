@@ -1219,3 +1219,22 @@ it.each([false, true])('cancels only the expanded wait stage (claim race: %s)', 
     vi.unstubAllGlobals();
   }
 });
+
+describe('agent-bar activity is not a composer lock', () => {
+  it.each(['Working', 'Waiting'])(
+    'keeps normal sending available while the agent is %s elsewhere',
+    (activity) => {
+      const backgroundAgent = { ...agent, activity };
+      const { onSend } = renderChat({ selected: backgroundAgent, parent: backgroundAgent });
+      const input = screen.getByRole('textbox', { name: 'Message' });
+      expect(input).toHaveProperty('disabled', false);
+      fireEvent.change(input, { target: { value: 'A normal follow-up' } });
+      const send = screen.getByRole('button', { name: 'Send message' });
+      expect(send).toHaveProperty('disabled', false);
+      expect(screen.queryByRole('button', { name: 'Stop response' })).toBeNull();
+      if (activity === 'Working') fireEvent.click(send);
+      else fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onSend).toHaveBeenCalledWith('A normal follow-up', expect.any(Function));
+    },
+  );
+});

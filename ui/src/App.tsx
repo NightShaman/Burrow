@@ -26,7 +26,7 @@ import { ownerPanelModId, ownerPanelsForAgents } from './app/panelRegistry';
 import { useAgentRailPreferences } from './app/useAgentRailPreferences';
 import { useAppTabs } from './app/useAppTabs';
 import { useRuntimeDashboard } from './app/useRuntimeDashboard';
-import { formatAgentActivity, useRuntimeAgents } from './app/useRuntimeAgents';
+import { useRuntimeAgents } from './app/useRuntimeAgents';
 import { childStreamId, useRuntimeSelection } from './app/useRuntimeSelection';
 import {
   AgentsPanel,
@@ -291,7 +291,6 @@ function AppContent() {
   } = useRuntimeDashboard({ setAgents, runtimeProviders, reportError });
   const visibleTabs = tabs;
   const activeTab = visibleTabs.find((tab) => tab.id === activeTabId) ?? visibleTabs[0];
-  const railAgents = availableAgents;
   // The NDJSON stream is the authority for a live run. Polling traces here used
   // to race the stream and replace its tool card with stale snapshots.
   const selectAgent = (agent: Agent) => {
@@ -426,17 +425,14 @@ function AppContent() {
       setIsResettingSession(false);
     }
   };
-  const setParentActivity = (agentId: string, status: string) => {
-    setAgents((current) =>
-      current.map((agent) =>
-        agent.id === agentId
-          ? { ...agent, activity: formatAgentActivity(status.toLowerCase()) }
-          : agent,
-      ),
-    );
+  const reconcileParentActivity = (_agentId: string, status: string) => {
+    // A finished foreground run can leave background work or a durable wait.
+    // Re-read runtime truth instead of optimistically replacing it with Idle.
+    if (status.toLowerCase() === 'idle') void refreshAgents();
   };
   const {
     activeRunForSelection,
+    activeAgentIds = [],
     activeRunId,
     sendMessage,
     cancelRun,
@@ -464,17 +460,28 @@ function AppContent() {
       refreshSessions,
       refreshConversation,
     },
-    setAgentActivity: setParentActivity,
-    onRunStopped: retireRuntimeRun,
+    setAgentActivity: reconcileParentActivity,
+    onRunStopped: (run) => {
+      retireRuntimeRun(run);
+      void refreshAgents();
+    },
     onCompactionFinished: () => {
       void refreshAgents();
     },
   });
+  // A poll started before submission must not hide local execution behind
+  // Waiting/Idle. Include runs in other sessions; this is only a rail label.
+  const railAgents = availableAgents.map((agent) =>
+    activeAgentIds.includes(agent.id) ? { ...agent, activity: 'Working' } : agent,
+  );
   const displayedRun = activeRunForSelection ?? runtimeRun;
   const cancelDisplayedRun = activeRunForSelection
     ? cancelRun
     : runtimeRun
-      ? () => cancelRuntimeRun(runtimeRun)
+      ? async () => {
+          await cancelRuntimeRun(runtimeRun);
+          void refreshAgents();
+        }
       : () => {};
   const composers = useChatComposers({
     agents: availableAgents,

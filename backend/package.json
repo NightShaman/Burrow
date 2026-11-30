@@ -1,6 +1,6 @@
 {
   "name": "burrow",
-  "version": "2026.11.30.5",
+  "version": "2026.11.30.6",
   "private": true,
   "type": "module",
   "bin": {
