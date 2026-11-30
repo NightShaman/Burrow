@@ -18,6 +18,7 @@ import { createTraceLogger as createTraceLoggerDefault } from '../../src/trace-l
 import { toolActivityPresentation } from '../../src/tool-activity-labels.mjs';
 import { observeModelRecovery } from '../../src/http-operational-log.mjs';
 import { projectSubagentTree as projectSubagentTreeDefault, sessionMinionAncestry as sessionMinionAncestryDefault } from '../../src/subagent-projection.mjs';
+import { projectFollowThroughSubagents } from '../../src/workflow-follow-through-subagents.mjs';
 
 /**
  * Owns the in-process HTTP chat session authority: per-agent/session HTTP
@@ -599,6 +600,13 @@ async function currentActiveChatRunSummaries({ agentId = null, sessionId = null 
       ...run,
       metadata: run.sessionId === sessionId ? metadata : await postgresApplication.stores.conversations.getMetadata({ agentId: agentRuntime.agentId, sessionId: run.sessionId }),
     })));
+    if (backgroundFollowThrough && agentRuntime.agentId === agentId) {
+      backgroundFollowThrough = backgroundFollowThrough.map(row => {
+        const publicRow = { ...row };
+        delete publicRow.executionScopes;
+        return { ...publicRow, subagents: projectFollowThroughSubagents({ row, records, agentId: agentRuntime.agentId, activeSessions }) };
+      });
+    }
     const tree = projectSubagentTree(records, { agentId: agentRuntime.agentId, sessionId, rootSessionId: requested?.depth > 0 ? requested.rootSessionId : null, activeSessions });
     const expectedRoot = requested?.depth > 0 ? requested.rootSessionId : tree.find(item => item.sessionId === sessionId)?.rootSessionId || sessionId;
     const liveSessions = new Set(agentRuns.map(run => run.sessionId));

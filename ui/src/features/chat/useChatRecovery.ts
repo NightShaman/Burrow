@@ -50,7 +50,7 @@ export function useChatRecovery({
   // the retired identity and one final transcript refresh succeeds.
   const retiredRuns = useRef(new Set<string>());
   const retiredRefreshNeeded = useRef(new Set<string>());
-  const terminalRefreshNeeded = useRef(new Set<string>());
+  const activityRefreshNeeded = useRef(new Set<string>());
   const retireRuntimeRun = useCallback((run: RunIdentity) => {
     const key = runKey(run);
     retiredRuns.current.add(key);
@@ -77,10 +77,10 @@ export function useChatRecovery({
     const current = () => scope.current === owner && !controller.signal.aborted;
     let timer: number | undefined;
     let hadRuns = false;
-    let backgroundIds = new Set<string>();
+    let backgroundStages = new Map<string, string | undefined>();
     let refreshedTerminalRuns: ActiveChatRunsResponse['runs'] | undefined;
     let refreshedGeneration: number | undefined;
-    const terminalScopeKey = JSON.stringify([agentId, sessionId]);
+    const conversationKey = JSON.stringify([agentId, sessionId]);
     const poll = async () => {
       const generation = conversationCacheGeneration;
       try {
@@ -148,14 +148,21 @@ export function useChatRecovery({
             ? previous
             : { runtimeRun, childActivities, a2aActivities, backgroundActivities };
         });
-        if (hadRuns && !projection.hadRuns) terminalRefreshNeeded.current.add(terminalScopeKey);
+        if (hadRuns && !projection.hadRuns) activityRefreshNeeded.current.add(conversationKey);
         hadRuns = projection.hadRuns;
-        // Reconcile when a passive wait settles, not on every poll while it is idle.
-        const nextBackgroundIds = new Set(reportedBackground.keys());
-        if ([...backgroundIds].some((id) => !nextBackgroundIds.has(id))) {
-          terminalRefreshNeeded.current.add(terminalScopeKey);
+        // A continuation can write commentary and park on a new stage between
+        // polls, keeping the same row id. Reconcile settlement or stage changes,
+        // but do not reload the transcript while the same wait is idle.
+        const nextBackgroundStages = new Map(
+          projection.backgroundActivities.map(({ id, stageId }) => [id, stageId]),
+        );
+        for (const [id, stageId] of backgroundStages) {
+          if (!nextBackgroundStages.has(id) || nextBackgroundStages.get(id) !== stageId) {
+            activityRefreshNeeded.current.add(conversationKey);
+            break;
+          }
         }
-        backgroundIds = nextBackgroundIds;
+        backgroundStages = nextBackgroundStages;
         // Child workers and Forge deliveries persist outside the active-run registry;
         // also refresh after the last activity disappears to pick up terminal writes.
         const settledRetired = [...retiredRefreshNeeded.current].filter((key) => {
@@ -172,7 +179,7 @@ export function useChatRecovery({
               isChildSession ||
               refreshedGeneration !== generation ||
               !chatValuesEqual(refreshedTerminalRuns, response.runs))) ||
-          terminalRefreshNeeded.current.has(terminalScopeKey) ||
+          activityRefreshNeeded.current.has(conversationKey) ||
           settledRetired.length
         ) {
           const applied = await callbacks.current.onRefresh({
@@ -183,7 +190,7 @@ export function useChatRecovery({
           if (current() && applied && conversationCacheGeneration === generation) {
             refreshedTerminalRuns = response.runs;
             refreshedGeneration = generation;
-            terminalRefreshNeeded.current.delete(terminalScopeKey);
+            activityRefreshNeeded.current.delete(conversationKey);
             setActivity((previous) => {
               const rows = previous.backgroundActivities.filter(({ id }) =>
                 reportedBackground.has(id),

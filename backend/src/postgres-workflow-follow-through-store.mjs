@@ -5,7 +5,7 @@ import { normalizeWaitTarget, waitText, waitId, lockWaitIdentity } from './task-
 import { buildSessionEntry } from './session-entry.mjs';
 import { boundedRedactedValue } from './redaction.mjs';
 import { readGitHubWorkflowAttempt, sameWorkflowTarget } from './github-workflow-attempt.mjs';
-import { workflowFollowThroughToolActivity } from './workflow-follow-through-progress.mjs';
+import { workflowFollowThroughToolActivity, followThroughSubagentsFromProgress } from './workflow-follow-through-progress.mjs';
 
 function recovery(r) {
   if (r.mod_return_id) return null;
@@ -172,7 +172,7 @@ export class PostgresWorkflowFollowThroughStore {
     // A successor may be registered before its parent settles; use the deepest
     // active stage instead of publishing a second row or changing the UI key.
     const {rows} = await this.pool.query(`WITH RECURSIVE active AS (
-      SELECT id,mod_return_id,source,status,activity_progress,registered_at,finished_at,github_poll_diagnostic,github_checked_at,github_verified_at,github_poll_due_at,github_unresolved_since
+      SELECT id,mod_return_id,source,status,execution_session_id,execution_run_id,activity_progress,registered_at,finished_at,github_poll_diagnostic,github_checked_at,github_verified_at,github_poll_due_at,github_unresolved_since
       FROM workflow_follow_through_waits
       WHERE agent_id=$1 AND session_id=$2 AND conversation_id=$3 AND reset_identity=$4
         AND status IN ('waiting','matched','claimed','report_ready')
@@ -190,11 +190,27 @@ export class PostgresWorkflowFollowThroughStore {
     )
     SELECT leaves.*,m.owner_mod_id FROM leaves LEFT JOIN mod_follow_through_returns m ON m.id=leaves.mod_return_id
     ORDER BY leaves.registered_at,leaves.id`, [agentId,sessionId,conversationId,resetIdentity]);
-    return rows.map(r => ({ id: r.root_id, agentId, sessionId, originRunId: r.source.runId,
+    return Promise.all(rows.map(async r => ({ id: r.root_id, agentId, sessionId, originRunId: r.source.runId,
+      executionSessionId: r.execution_session_id, executionRunId: r.execution_run_id,
+      executionScopes: await this.executionScopes({ id: r.id, agentId, sessionId, conversationId, resetIdentity }),
       stageId: r.id, cancelRunId: ['waiting','matched'].includes(r.status) ? r.id : null, recovery: recovery(r), kind: r.mod_return_id ? 'mod' : 'github', ...(r.owner_mod_id ? { modId: r.owner_mod_id } : {}),
       status: ['waiting','matched'].includes(r.status) ? 'waiting' : 'running',
       progress: liveProgress(r.id) || r.activity_progress,
-    }));
+    })));
+  }
+  // Internal lineage join shared by the activity projection and final receipt.
+  // Origin-generation predicates apply to every ancestor, not just the leaf.
+  async executionScopes({ id, agentId, sessionId, conversationId, resetIdentity }) {
+    const { rows } = await this.pool.query(`WITH RECURSIVE chain AS (
+      SELECT id,source,execution_session_id,execution_run_id FROM workflow_follow_through_waits
+        WHERE id=$1 AND agent_id=$2 AND session_id=$3 AND conversation_id=$4 AND reset_identity=$5
+      UNION
+      SELECT p.id,p.source,p.execution_session_id,p.execution_run_id FROM workflow_follow_through_waits p
+        JOIN chain c ON p.id::text=c.source->>'handoffId'
+        WHERE p.agent_id=$2 AND p.session_id=$3 AND p.conversation_id=$4 AND p.reset_identity=$5
+    ) SELECT execution_session_id AS "sessionId",execution_run_id AS "runId" FROM chain
+      WHERE execution_session_id IS NOT NULL AND execution_run_id IS NOT NULL`, [id,agentId,sessionId,conversationId,resetIdentity]);
+    return rows;
   }
   async claim() {
     return withPostgresTransaction(this.pool,async c=>{
@@ -258,6 +274,8 @@ export class PostgresWorkflowFollowThroughStore {
         const runId = `${selected.execution_run_id}-report`;
         const toolActivity = workflowFollowThroughToolActivity(selected.activity_progress, runId);
         const entry=buildSessionEntry({sessionId:selected.session_id,type:'message',role:'assistant',content:answer,runId,clock:()=>now,metadata:{source:'workflow-follow-through',workflowFollowThrough:{waitId:selected.id,originRunId:selected.source?.runId,completion:selected.mod_return_id ? { modId:selected.completion?.modId,receiptId:selected.mod_return_id } : selected.completion,isolatedExecutionSessionId:selected.execution_session_id,isolatedExecutionRunId:selected.execution_run_id}}});
+        const subagents = followThroughSubagentsFromProgress(selected.activity_progress);
+        if (subagents.length) entry.metadata.workflowFollowThrough.subagents = subagents;
         // The progress projection holds up to 60 items. Redact it separately
         // so the generic metadata array limit cannot insert a non-item marker.
         if (toolActivity) entry.metadata.toolActivity = boundedRedactedValue(toolActivity, { maxItems: toolActivity.items.length });

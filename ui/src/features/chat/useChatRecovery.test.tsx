@@ -591,3 +591,39 @@ it('keeps passive actions across unrelated foreground polls and until terminal r
   await tick();
   expect(opts.onRefresh).toHaveBeenCalledTimes(3);
 });
+
+it('retries changed background stages until reconciliation applies, without reloading an unchanged wait', async () => {
+  const wait = {
+    id: 'durable-row',
+    stageId: 'auditor-stage',
+    agentId: 'a',
+    sessionId: 's',
+    kind: 'mod',
+    modId: 'burrow-auditor',
+    status: 'waiting',
+  } as const;
+  let active: ActiveChatRunsResponse = { ok: true, runs: [], backgroundFollowThrough: [wait] };
+  apiMock.mockImplementation(async () => active);
+  const opts = options();
+  opts.onRefresh.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('not ready'));
+  const { result } = renderHook(() => useChatRecovery(opts));
+  const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  await advance(2000);
+  expect(opts.onRefresh).not.toHaveBeenCalled();
+
+  active = {
+    ...active,
+    backgroundFollowThrough: [{ ...wait, stageId: 'github-stage', kind: 'github' }],
+  };
+  await advance(1000);
+  expect(result.current.backgroundActivities[0]).toMatchObject({
+    id: wait.id,
+    stageId: 'github-stage',
+    waiting: true,
+  });
+  expect(opts.onRefresh).toHaveBeenCalledTimes(1);
+  await advance(2000);
+  expect(opts.onRefresh).toHaveBeenCalledTimes(3);
+  await advance(3000);
+  expect(opts.onRefresh).toHaveBeenCalledTimes(3);
+});

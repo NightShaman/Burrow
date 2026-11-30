@@ -1,5 +1,7 @@
 import { chatTurnResultProjection } from './chat-result-metadata.mjs';
 import { compactDelegationMetadata } from './compact-delegation-metadata.mjs';
+import { publicFollowThroughSubagent } from './workflow-follow-through-progress.mjs';
+import { redactText } from './redaction.mjs';
 
 function compactAttachmentMetadata(attachment = {}, index = 0) {
   if (!attachment || typeof attachment !== 'object') return null;
@@ -21,6 +23,19 @@ export function compactChatTurn(turn = {}) {
   const result = chatTurnResultProjection(turn);
   const metadata = { ...compactDelegationMetadata(turn.metadata), ...result.metadata };
   if (turn.metadata?.toolActivity) metadata.toolActivity = turn.metadata.toolActivity;
+  const followThrough = turn.metadata?.workflowFollowThrough;
+  if (followThrough && typeof followThrough === 'object' && !Array.isArray(followThrough)) {
+    // Keep runtime attribution and the existing public child projection, not
+    // the receipt completion, checkpoint or execution's private metadata.
+    const projected = {};
+    for (const key of ['waitId', 'originRunId', 'isolatedExecutionSessionId', 'isolatedExecutionRunId']) {
+      const value = followThrough[key];
+      if (typeof value === 'string' && redactText(value) === value) projected[key] = value;
+    }
+    if (followThrough.commentary === true) projected.commentary = true;
+    if (Array.isArray(followThrough.subagents)) projected.subagents = followThrough.subagents.map(publicFollowThroughSubagent).filter(Boolean);
+    if (Object.keys(projected).length) metadata.workflowFollowThrough = projected;
+  }
   if (Array.isArray(turn.metadata?.attachments)) {
     const attachments = turn.metadata.attachments.map(compactAttachmentMetadata).filter(Boolean);
     if (attachments.length) metadata.attachments = attachments;

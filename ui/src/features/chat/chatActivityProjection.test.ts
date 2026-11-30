@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { ActiveChatRunsResponse } from '../../app/api';
+import type { ActiveBackgroundFollowThrough, ActiveChatRunsResponse } from '../../app/api';
 import { projectChatActivity } from './chatActivityProjection';
 const selection = {
   agentId: 'a',
@@ -469,7 +469,7 @@ it('projects passive follow-through only for its originating chat, outside the f
       id: 'durable-wait',
       waiting: false,
       activity: {
-        liveLabel: 'Following up on GitHub',
+        liveLabel: 'verify outcome',
         items: [
           { id: 'accepted', status: 'ok' },
           { id: 'verify', status: 'pending' },
@@ -501,7 +501,7 @@ it.each([
         id: 'receipt',
         waiting: status === 'waiting',
         activity: {
-          liveLabel: `${status === 'waiting' ? 'Waiting for' : 'Following up on'} ${subject}`,
+          liveLabel: status === 'waiting' ? `Waiting for ${subject}` : 'Resuming background work…',
         },
       },
     ]);
@@ -556,7 +556,7 @@ it('distinguishes recovery trouble from ordinary waits and does not infer cancel
     'Waiting for GitHub',
     'Could not check GitHub workflow',
     'Could not check GitHub workflow',
-    'Following up on GitHub',
+    'Resuming background work…',
     'Waiting for mod result',
   ]);
   expect(rows.map(({ cancelTarget }) => cancelTarget)).toEqual([
@@ -570,3 +570,156 @@ it('distinguishes recovery trouble from ordinary waits and does not infer cancel
   expect(rows[3].recovery).toBeUndefined();
   expect(rows[4].recovery).toBeUndefined();
 });
+
+it('shows scoped live and settled Minions, prefers meaningful work, and keeps source as context', () => {
+  const executionRunId = 'isolated-run';
+  const executionSessionId = 'isolated-session';
+  const row: ActiveBackgroundFollowThrough & {
+    progress: NonNullable<ActiveBackgroundFollowThrough['progress']>;
+    subagents: NonNullable<ActiveBackgroundFollowThrough['subagents']>;
+  } = {
+    id: 'durable-root',
+    stageId: 'stage',
+    agentId: 'a',
+    sessionId: 'parent',
+    kind: 'mod' as const,
+    modId: 'burrow-auditor',
+    status: 'running' as const,
+    executionRunId,
+    executionSessionId,
+    progress: [
+      { type: 'model.completed', runId: executionRunId, sessionId: executionSessionId },
+      {
+        type: 'tool.started',
+        runId: executionRunId,
+        sessionId: executionSessionId,
+        data: { tool: 'spawn_subagent', activityId: 'spawn' },
+      },
+      {
+        type: 'tool.started',
+        runId: executionRunId,
+        sessionId: 'parent',
+        data: { tool: 'wrong_session' },
+      },
+      {
+        type: 'tool.started',
+        runId: 'wrong-run',
+        sessionId: executionSessionId,
+        data: { tool: 'wrong_run' },
+      },
+      { type: 'assistant.thought', data: { delta: 'private provider thought' } },
+      { type: 'assistant.delta', data: { delta: 'not a commentary event' } },
+    ],
+    subagents: [
+      {
+        id: 'fix',
+        sessionId: 'fix-chat',
+        agentId: 'a',
+        label: 'Repair regression',
+        status: 'running',
+        activity: { label: 'Running targeted tests' },
+      },
+      {
+        id: 'review',
+        sessionId: 'review-chat',
+        agentId: 'a',
+        label: 'Independent review',
+        status: 'succeeded',
+        final: true,
+        result: { ok: true, summary: 'Reviewed the change.' },
+      },
+      {
+        id: 'build',
+        agentId: 'a',
+        label: 'Build check',
+        status: 'incomplete',
+        final: true,
+        result: { ok: false, summary: 'Build was not available.' },
+      },
+      { id: 'foreign', agentId: 'b', label: 'wrong agent', status: 'running' },
+    ],
+  };
+  const project = (activity = row) =>
+    projectChatActivity({ ok: true, runs: [], backgroundFollowThrough: [activity] }, selection);
+  const projected = project();
+  expect(projected.runtimeRun).toBeNull();
+  expect(projected.childActivities).toEqual([]);
+  expect(projected.backgroundActivities).toMatchObject([
+    {
+      id: 'durable-root',
+      sourceLabel: 'Auditor follow-up',
+      activity: {
+        runId: 'durable-root',
+        liveLabel: 'Repair regression: Running targeted tests',
+        items: [{ id: 'spawn', status: 'pending' }],
+      },
+      minions: [
+        {
+          id: 'fix',
+          sessionId: 'fix-chat',
+          status: 'Running',
+          tone: 'pending',
+          currentWork: 'Running targeted tests',
+        },
+        { id: 'review', status: 'Finished', tone: 'ok', result: 'Reviewed the change.' },
+        { id: 'build', status: 'Incomplete', tone: 'error', result: 'Build was not available.' },
+      ],
+    },
+  ]);
+  expect(JSON.stringify(projected)).not.toMatch(/private provider thought|not a commentary event/);
+  expect(
+    project({ ...row, subagents: row.subagents.slice(1), progress: [row.progress[0]] })
+      .backgroundActivities[0].activity.liveLabel,
+  ).toBe('Model response received; continuing…');
+  expect(
+    project({
+      ...row,
+      progress: [
+        ...row.progress,
+        {
+          type: 'tool.started',
+          runId: executionRunId,
+          sessionId: executionSessionId,
+          data: { tool: 'verify_outcome', activityId: 'verify', label: 'Verifying release' },
+        },
+      ],
+    }).backgroundActivities[0].activity.liveLabel,
+  ).toBe('Verifying release');
+});
+
+it.each([
+  { kind: 'mod', modId: 'burrow-auditor', headline: 'Waiting for Auditor' },
+  { kind: 'github', headline: 'Waiting for GitHub' },
+] as const)(
+  'keeps settled Minions under $headline without refreshing an idle transcript',
+  ({ headline, ...source }) => {
+    const row = {
+      ...source,
+      id: 'chain',
+      status: 'waiting',
+      agentId: 'a',
+      sessionId: 'parent',
+      subagents: [
+        {
+          id: 'review',
+          label: 'Independent review',
+          status: 'completed',
+          result: { ok: true, summary: 'Reviewed.' },
+        },
+        { id: 'unrelated', agentId: 'other', status: 'completed' },
+      ],
+    } as const;
+    const projected = projectChatActivity(
+      { ok: true, runs: [], backgroundFollowThrough: [{ ...row, subagents: [...row.subagents] }] },
+      selection,
+    );
+    expect(projected).toMatchObject({ runtimeRun: null, shouldRefresh: false, hadRuns: false });
+    expect(projected.backgroundActivities).toMatchObject([
+      {
+        waiting: true,
+        activity: { liveLabel: headline },
+        minions: [{ id: 'review', status: 'Finished', result: 'Reviewed.' }],
+      },
+    ]);
+  },
+);

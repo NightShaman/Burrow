@@ -13413,7 +13413,28 @@
                     "type": "object",
                     "additionalProperties": true
                   },
-                  "description": "Bounded tool activity identities and status; no checkpoint or raw tool payloads."
+                  "description": "Public tool identities/status, explicit Minion labels/outcomes and actual runtime stages; excludes checkpoint, raw tool arguments/output, provider thoughts and partial model text."
+                },
+                "executionRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Exact current isolated continuation identity; null before claim. Does not make this a foreground run."
+                },
+                "executionSessionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Exact current isolated continuation identity; null before claim. Does not make this a foreground run."
+                },
+                "subagents": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubagentTreeEntry"
+                  },
+                  "description": "Exact execution-chain Minions, including terminal outcomes and nested descendants, scoped to the requested origin generation. Recorded lineage is not reparented."
                 }
               },
               "additionalProperties": false

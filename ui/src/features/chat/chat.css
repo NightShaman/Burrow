@@ -666,6 +666,22 @@
   color: var(--text);
   font-weight: 700;
 }
+.tool-activity-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+.tool-activity-heading small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.tool-activity summary > .tool-activity-spinner {
+  flex: 0 0 16px;
+}
 .tool-activity-check,
 .tool-activity-warning,
 .tool-activity-wait {
@@ -767,6 +783,60 @@
   padding: 5px 0;
   color: var(--muted);
   font-size: 11px;
+}
+.background-minions {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
+}
+.background-minion {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.background-minions:has(+ .tool-activity-item) {
+  border-bottom: 1px solid var(--line-soft);
+}
+.background-minion-dot {
+  width: 7px;
+  height: 7px;
+  margin: 7px 2px 0;
+  border-radius: 50%;
+  background: #66bf8c;
+}
+.background-minion-dot.pending {
+  background: #e0bd5d;
+}
+.background-minion-dot.error {
+  background: var(--danger);
+}
+.tool-activity-chevron:is(svg) {
+  flex-shrink: 0;
+}
+.background-minion-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.background-minion-heading strong {
+  color: var(--text);
+}
+.background-minion-heading button {
+  max-width: 100%;
+  padding: 3px 7px;
+  text-align: start;
+  font-size: inherit;
+}
+.background-minion p {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
 }
 .background-wait-details {
   display: grid;

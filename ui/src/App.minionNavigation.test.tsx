@@ -1,7 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { api, type AgentStatus, type RuntimeAgent } from './app/api';
+import {
+  api,
+  type AgentStatus,
+  type ActiveSubagent,
+  type RuntimeAgent,
+  type SessionTurn,
+} from './app/api';
 import { ConfirmProvider } from './app/ConfirmDialog';
 
 // Keep App, both selection/session hooks, runtime hydration, the rail, session
@@ -90,6 +96,19 @@ const descendants: Record<string, AgentStatus[]> = {
   ],
 };
 let missingSelectedChild = false;
+let backgroundStage: 'none' | 'auditor-wait' | 'running' | 'commentary' | 'waiting' | 'settled';
+const repair: ActiveSubagent = {
+  id: 'repair',
+  sessionId: 'isolated-repair',
+  agentId: 'hatchet',
+  label: 'Repair chat',
+};
+const repairResult: ActiveSubagent = {
+  ...repair,
+  final: true,
+  status: 'completed',
+  result: { ok: true, summary: 'Isolated repair checks passed.' },
+};
 let unexpectedPaths: string[];
 
 beforeEach(() => {
@@ -97,6 +116,7 @@ beforeEach(() => {
   localStorage.setItem('hc.selectedAgentId', 'hatchet');
   vi.useFakeTimers();
   missingSelectedChild = false;
+  backgroundStage = 'none';
   unexpectedPaths = [];
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(async (path, options) => {
@@ -142,16 +162,70 @@ beforeEach(() => {
     }
     if (url.pathname.startsWith('/api/sessions/')) {
       const sessionId = decodeURIComponent(url.pathname.slice('/api/sessions/'.length));
+      const turns: SessionTurn[] = [
+        { type: 'message', role: 'assistant', content: `${agentId}/${sessionId} transcript` },
+      ];
+      if (agentId === 'hatchet' && sessionId === 'another-chat') {
+        if (['commentary', 'waiting', 'settled'].includes(backgroundStage))
+          turns.push({
+            id: 'commentary',
+            type: 'message',
+            role: 'assistant',
+            runId: 'isolated-run',
+            content: 'I’m checking the reported regression.',
+          });
+        if (backgroundStage === 'settled')
+          turns.push({
+            id: 'final',
+            type: 'message',
+            role: 'assistant',
+            runId: 'isolated-run',
+            content: 'Follow-through finished.',
+            metadata: {
+              toolActivity: { items: [{ id: 'verify', label: 'Verify repair', status: 'ok' }] },
+              workflowFollowThrough: { subagents: [repairResult] },
+            },
+          });
+      }
+      return { session: { id: sessionId, turns } };
+    }
+    if (url.pathname === '/api/chat/runs/active') {
+      const sessionId = url.searchParams.get('sessionId');
+      const waitingForAuditor = backgroundStage === 'auditor-wait';
+      const waitingForGitHub = backgroundStage === 'waiting';
       return {
-        session: {
-          id: sessionId,
-          turns: [
-            { type: 'message', role: 'assistant', content: `${agentId}/${sessionId} transcript` },
-          ],
-        },
+        runs: [],
+        subagents: [],
+        backgroundFollowThrough:
+          ['auditor-wait', 'running', 'commentary', 'waiting'].includes(backgroundStage) &&
+          agentId === 'hatchet' &&
+          sessionId === 'another-chat'
+            ? [
+                {
+                  id: 'audit-follow-through',
+                  agentId,
+                  sessionId,
+                  stageId: waitingForGitHub ? 'github-wait' : 'auditor-stage',
+                  kind: waitingForGitHub ? 'github' : 'mod',
+                  modId: 'burrow-auditor',
+                  status: waitingForAuditor || waitingForGitHub ? 'waiting' : 'running',
+                  ...(!waitingForAuditor &&
+                    !waitingForGitHub && {
+                      executionSessionId: 'isolated-follow-up',
+                      executionRunId: 'isolated-run',
+                    }),
+                  subagents: waitingForAuditor
+                    ? []
+                    : [
+                        waitingForGitHub
+                          ? repairResult
+                          : { ...repair, status: 'running', activity: { label: 'Running checks' } },
+                      ],
+                },
+              ]
+            : [],
       };
     }
-    if (url.pathname === '/api/chat/runs/active') return { runs: [], subagents: [] };
     if (url.pathname === '/api/chat/inputs') return { generation: 1, inputs: [] };
     if (url.pathname === '/api/task-board/conversation-project') return { ok: true, project: null };
     if (url.pathname === '/api/task-board/projects') return { projects: [] };
@@ -315,6 +389,90 @@ describe('App minion navigation integration', () => {
     await pollOverview();
     expect(latestOverviewSessions().hatchet).toBe('another-chat');
     expectTranscript('hatchet', 'another-chat');
+  });
+
+  it('opens the scoped background Minion before the rail knows it and returns to the originating chat', async () => {
+    backgroundStage = 'running';
+    await renderApp();
+    await act(async () => {
+      fireEvent.change(sessionSelector(), { target: { value: 'another-chat' } });
+    });
+    expectTranscript('hatchet', 'another-chat');
+    const details = screen.getByText('Repair chat: Running checks').closest('details')!;
+    details.open = true;
+    await click('Repair chat');
+    expectTranscript('hatchet', 'isolated-repair');
+    expect(screen.getByText('Minion stream')).toBeTruthy();
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/api/sessions/isolated-repair?agentId=hatchet');
+    await pollOverview();
+    expectTranscript('hatchet', 'isolated-repair');
+    expect(latestOverviewSessions().hatchet).toBe('another-chat');
+    await click('Select Hatchet');
+    expectTranscript('hatchet', 'another-chat');
+  });
+
+  it('shows commentary from a continuation that moves from Auditor to GitHub between activity polls', async () => {
+    backgroundStage = 'auditor-wait';
+    await renderApp();
+    await act(async () => {
+      fireEvent.change(sessionSelector(), { target: { value: 'another-chat' } });
+    });
+    const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    const commentary = 'I’m checking the reported regression.';
+    expect(screen.getByText('Waiting for Auditor')).toBeTruthy();
+    expect(screen.queryByText(commentary)).toBeNull();
+
+    // The continuation has already posted commentary and parked on GitHub;
+    // the client never sees a running snapshot.
+    backgroundStage = 'waiting';
+    await advance(1000);
+    expect(screen.queryByText('Waiting for Auditor')).toBeNull();
+    expect(screen.getByText('Waiting for GitHub')).toBeTruthy();
+    expect(screen.getByText(commentary)).toBeTruthy();
+    expect(screen.queryByText('Follow-through finished.')).toBeNull();
+  });
+
+  it('shows persisted commentary before the background row retires and links Minion results after it does', async () => {
+    backgroundStage = 'running';
+    await renderApp();
+    await act(async () => {
+      fireEvent.change(sessionSelector(), { target: { value: 'another-chat' } });
+    });
+    const tick = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    const commentary = 'I’m checking the reported regression.';
+    expect(screen.getByText('Repair chat: Running checks')).toBeTruthy();
+    expect(screen.queryByText(commentary)).toBeNull();
+
+    backgroundStage = 'commentary'; // Transcript changes while the active payload remains identical.
+    await tick();
+    expect(screen.getByText(commentary)).toBeTruthy();
+    expect(screen.getByText('Repair chat: Running checks')).toBeTruthy();
+    expect(screen.queryByText('Follow-through finished.')).toBeNull();
+
+    backgroundStage = 'waiting';
+    await tick();
+    const wait = screen.getByText('Waiting for GitHub').closest('details')!;
+    wait.open = true;
+    expect(within(wait).getByText('Isolated repair checks passed.')).toBeTruthy();
+    expect(within(wait).getByRole('button', { name: 'Repair chat' })).toBeTruthy();
+
+    backgroundStage = 'settled';
+    await tick();
+    expect(screen.queryByLabelText('Background runtime actions')).toBeNull();
+    expect(screen.getAllByText(commentary)).toHaveLength(1);
+    expect(screen.getByText('Follow-through finished.')).toBeTruthy();
+    const receipt = screen.getByText('1 runtime action · 1 Minion result').closest('details')!;
+    receipt.open = true;
+    expect(within(receipt).getByText('Verify repair')).toBeTruthy();
+    expect(within(receipt).getByText('Isolated repair checks passed.')).toBeTruthy();
+    await click('Repair chat');
+    expectTranscript('hatchet', 'isolated-repair');
+    await click('Select Hatchet');
+    expectTranscript('hatchet', 'another-chat');
+    expect(screen.getByText('1 runtime action · 1 Minion result')).toBeTruthy();
   });
 
   it('preserves a missing selected child’s transcript and selection, shows Last seen, and clears it when the child reappears', async () => {

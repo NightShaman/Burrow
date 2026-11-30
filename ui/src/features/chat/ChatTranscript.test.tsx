@@ -1910,3 +1910,46 @@ it('waits for the matching visible local submission before showing the live repl
   rerender(<ChatTranscript {...props} turns={[]} submittedMessage={undefined} />);
   expect(screen.getByRole('status')).toBeTruthy();
 });
+
+it('keeps saved follow-through outcomes visible without an answer or a tool receipt', () => {
+  const { container } = show(
+    [
+      {
+        type: 'message',
+        role: 'assistant',
+        metadata: {
+          workflowFollowThrough: {
+            subagents: [
+              {
+                id: 'check',
+                agentId: parent.id,
+                status: 'incomplete',
+                label: 'Check package',
+                result: { ok: false, summary: 'Runner unavailable.' },
+              },
+              {
+                id: 'unfinished',
+                agentId: parent.id,
+                status: 'running',
+                label: 'Not a recorded outcome',
+              },
+              { id: 'foreign', agentId: 'other', status: 'completed', label: 'Other agent' },
+            ],
+          },
+        },
+      },
+    ],
+    parent,
+  );
+  const details = container.querySelector<HTMLDetailsElement>('details.tool-activity')!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector('summary')?.textContent).toContain('1 Minion result');
+  expect(details.textContent).not.toMatch(/0 runtime actions|Waiting for the first tool call/);
+  details.open = true;
+  expect(screen.getByRole('list', { name: 'Follow-up Minions' })).toBeTruthy();
+  expect(screen.getByText('Check package')).toBeTruthy();
+  expect(screen.getByText('Incomplete')).toBeTruthy();
+  expect(screen.getByText('Runner unavailable.')).toBeTruthy();
+  expect(screen.queryByText('Not a recorded outcome')).toBeNull();
+  expect(screen.queryByText('Other agent')).toBeNull();
+});

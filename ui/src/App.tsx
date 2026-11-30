@@ -27,7 +27,7 @@ import { useAgentRailPreferences } from './app/useAgentRailPreferences';
 import { useAppTabs } from './app/useAppTabs';
 import { useRuntimeDashboard } from './app/useRuntimeDashboard';
 import { formatAgentActivity, useRuntimeAgents } from './app/useRuntimeAgents';
-import { useRuntimeSelection } from './app/useRuntimeSelection';
+import { childStreamId, useRuntimeSelection } from './app/useRuntimeSelection';
 import {
   AgentsPanel,
   SystemPanel,
@@ -37,6 +37,7 @@ import {
 import { RightRail } from './features/panels/RightRail';
 import { AccountStatus } from './features/panels/AccountStatus';
 import { Chat } from './features/chat/ChatPage';
+import type { BackgroundMinion } from './features/chat/chatActivityProjection';
 import { ChatModelSelector } from './features/chat/ChatModelSelector';
 import { Editor } from './features/chat/WorkspaceEditor';
 import { useChatRun } from './features/chat/useChatRun';
@@ -319,6 +320,43 @@ function AppContent() {
     // rail identity is namespaced by agent, but runtime conversation APIs own
     // the raw session resource ID.
     selectChildSession(agentId, childSessionId, subagent.rootSessionId);
+    setActiveTabId('chat');
+  };
+  const openBackgroundMinion = (child: BackgroundMinion) => {
+    const agentId = selected.id;
+    const childSessionId = child.sessionId;
+    if (!agentId || !childSessionId || childSessionId === sessionId) return;
+    const stream = childStreamId(agentId, childSessionId);
+    // Scoped chat polling can discover the child before the bulk rail poll.
+    // Seed the same stream identity; the rail's next authoritative load hydrates it.
+    if (!selected.subagents.some((item) => item.id === stream)) {
+      setAgents((all) =>
+        all.map((agent) =>
+          agent.id !== agentId || agent.subagents.some((item) => item.id === stream)
+            ? agent
+            : {
+                ...agent,
+                subagents: [
+                  ...agent.subagents,
+                  {
+                    id: stream,
+                    stream,
+                    resourceId: childSessionId,
+                    agentId,
+                    subagentId: child.id,
+                    name: child.label,
+                    avatar: '↳',
+                    harness: child.harness,
+                    activity: child.status,
+                    context: null,
+                  },
+                ],
+              },
+        ),
+      );
+    }
+    selectChildStream(agentId, childSessionId);
+    selectChildSession(agentId, childSessionId, sessionId);
     setActiveTabId('chat');
   };
   const [pendingModelOwners, setPendingModelOwners] = useState<Set<string>>(new Set());
@@ -823,6 +861,7 @@ function AppContent() {
                   }
                   runtimeChildActivities={runtimeChildActivities}
                   backgroundActivities={backgroundActivities}
+                  onOpenBackgroundMinion={openBackgroundMinion}
                   liveProgress={activeRunForSelection ? liveProgress : (runtimeRun?.progress ?? [])}
                   liveStage={activeRunForSelection ? liveStage : runtimeRun?.stage}
                   liveAnswer={activeRunForSelection ? liveAnswer : (runtimeRun?.answerText ?? '')}

@@ -1,4 +1,6 @@
 import { chatValuesEqual } from './chatValueEquality';
+import { BackgroundMinionList } from './BackgroundMinionList';
+import type { BackgroundMinion } from './chatActivityProjection';
 import { type ContextReport } from './contextReport';
 import {
   chatInputLabel,
@@ -578,6 +580,8 @@ export const ChatMessage = memo(function ChatMessage({
   time,
   text,
   activity,
+  followThroughMinions,
+  onOpenBackgroundMinion,
   progress,
   streamedAnswer,
   report,
@@ -603,6 +607,8 @@ export const ChatMessage = memo(function ChatMessage({
   time: string;
   text: string;
   activity?: ToolActivity;
+  followThroughMinions?: BackgroundMinion[];
+  onOpenBackgroundMinion?: (child: BackgroundMinion) => void;
   progress?: RunProgress;
   streamedAnswer?: string;
   report?: ContextReport;
@@ -627,6 +633,7 @@ export const ChatMessage = memo(function ChatMessage({
     window.setTimeout(() => setCopyState('idle'), 1500);
   };
   const copyLabel = copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : '';
+  const resultCount = followThroughMinions?.length ?? 0;
   return (
     <article className={`message ${side}${hasTerminalError ? ' model-error-message' : ''}`}>
       <div className="message-avatar" aria-label={`${name} avatar`}>
@@ -666,7 +673,24 @@ export const ChatMessage = memo(function ChatMessage({
           </section>
         ) : null}
         {streamedAnswer ? <StreamedAnswerCard text={streamedAnswer} /> : null}
-        {activity && <ToolActivityCard activity={activity} live={activityLive} />}
+        {(activity || resultCount > 0) && (
+          <ToolActivityCard
+            activity={activity ?? {}}
+            live={activityLive}
+            settledDetailLabel={
+              resultCount
+                ? `${resultCount} Minion ${resultCount === 1 ? 'result' : 'results'}`
+                : undefined
+            }
+          >
+            {followThroughMinions?.length ? (
+              <BackgroundMinionList
+                minions={followThroughMinions}
+                onOpenMinion={onOpenBackgroundMinion}
+              />
+            ) : null}
+          </ToolActivityCard>
+        )}
         {progress?.items?.length ? (
           <ProgressCard items={progress.items} status={progress.status} />
         ) : null}
@@ -824,12 +848,16 @@ export function ToolActivityCard({
   live,
   waiting,
   warning,
+  summaryContext,
+  settledDetailLabel,
   children,
 }: {
   activity: ToolActivity;
   live?: boolean;
   waiting?: boolean;
   warning?: boolean;
+  summaryContext?: string;
+  settledDetailLabel?: string;
   children?: ReactNode;
 }) {
   // Render a friendly label only; activity items remain the raw stored receipt.
@@ -838,10 +866,15 @@ export function ToolActivityCard({
     label: toolDisplayName(item.label),
   }));
   const activeItem = [...items].reverse().find((item) => item.status === 'pending') ?? items.at(-1);
+  const actionCount = `${items.length} runtime ${items.length === 1 ? 'action' : 'actions'}`;
   const label =
     live || waiting
       ? (activity.liveLabel ?? activeItem?.label ?? 'Working through it')
-      : `${items.length} runtime ${items.length === 1 ? 'action' : 'actions'}`;
+      : settledDetailLabel
+        ? items.length
+          ? `${actionCount} · ${settledDetailLabel}`
+          : settledDetailLabel
+        : actionCount;
   const keepExpandedCardInView = (event: SyntheticEvent<HTMLDetailsElement>) => {
     const card = event.currentTarget;
     if (!card.open) return;
@@ -852,72 +885,69 @@ export function ToolActivityCard({
       if (overflow > 0) chat.scrollBy({ top: overflow, behavior: 'smooth' });
     });
   };
-  if (live)
-    return (
-      <details className="tool-activity live" onToggle={keepExpandedCardInView}>
-        <summary>
-          <span className="tool-activity-spinner" aria-hidden="true" />
-          <strong>{label}</strong>
-          <span className="tool-activity-chevron" aria-hidden="true">
-            ⌄
+  return (
+    <details className={`tool-activity${live ? ' live' : ''}`} onToggle={keepExpandedCardInView}>
+      <summary>
+        <span
+          className={
+            live
+              ? 'tool-activity-spinner'
+              : warning
+                ? 'tool-activity-warning'
+                : waiting
+                  ? 'tool-activity-wait'
+                  : 'tool-activity-check'
+          }
+          aria-hidden="true"
+        >
+          {!live && (warning ? '!' : waiting ? null : '✓')}
+        </span>
+        {summaryContext ? (
+          <span className="tool-activity-heading">
+            <strong>{label}</strong>
+            <small>{summaryContext}</small>
           </span>
-        </summary>
-        <div className="tool-activity-list">
-          {items.length ? (
-            items.map((item, index) => (
+        ) : (
+          <strong>{label}</strong>
+        )}
+        <svg
+          className="tool-activity-chevron"
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          aria-hidden="true"
+        >
+          <path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </summary>
+      <div className="tool-activity-list">
+        {children}
+        {items.length
+          ? items.map((item, index) => (
               <div className="tool-activity-item" key={item.id || `${item.label}-${index}`}>
                 <span className={`tool-dot ${item.status ?? 'pending'}`} aria-hidden="true">
                   {item.status === 'error' ? '!' : item.status === 'pending' ? '·' : '✓'}
                 </span>
-                <strong>{item.label}</strong>
+                {live ? (
+                  <strong>{item.label}</strong>
+                ) : (
+                  <div>
+                    <strong>{item.label}</strong>
+                    {item.detail && <small title={item.detail}>{item.detail}</small>}
+                    {item.errorDetail && <small title={item.errorDetail}>{item.errorDetail}</small>}
+                  </div>
+                )}
               </div>
             ))
-          ) : (
-            <div className="tool-activity-empty">{label}</div>
-          )}
-        </div>
-      </details>
-    );
-  return (
-    <details className="tool-activity" onToggle={keepExpandedCardInView}>
-      <summary>
-        <span
-          className={
-            warning
-              ? 'tool-activity-warning'
-              : waiting
-                ? 'tool-activity-wait'
-                : 'tool-activity-check'
-          }
-          aria-hidden="true"
-        >
-          {warning ? '!' : waiting ? null : '✓'}
-        </span>
-        <strong>{label}</strong>
-        <span className="tool-activity-chevron" aria-hidden="true">
-          ⌄
-        </span>
-      </summary>
-      <div className="tool-activity-list">
-        {children}
-        {items.length ? (
-          items.map((item, index) => (
-            <div className="tool-activity-item" key={item.id || `${item.label}-${index}`}>
-              <span className={`tool-dot ${item.status ?? 'pending'}`} aria-hidden="true">
-                {item.status === 'error' ? '!' : item.status === 'pending' ? '·' : '✓'}
-              </span>
-              <div>
-                <strong>{item.label}</strong>
-                {item.detail && <small title={item.detail}>{item.detail}</small>}
-                {item.errorDetail && <small title={item.errorDetail}>{item.errorDetail}</small>}
+          : !children && (
+              <div className="tool-activity-empty">
+                {live && !summaryContext
+                  ? label
+                  : waiting || summaryContext
+                    ? 'No runtime actions recorded yet.'
+                    : 'Waiting for the first tool call…'}
               </div>
-            </div>
-          ))
-        ) : (
-          <div className="tool-activity-empty">
-            {waiting ? 'No runtime actions recorded yet.' : 'Waiting for the first tool call…'}
-          </div>
-        )}
+            )}
       </div>
     </details>
   );

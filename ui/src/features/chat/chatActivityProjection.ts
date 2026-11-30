@@ -1,8 +1,15 @@
 import { chatToolIdentity } from './chatToolIdentity';
 import { minionOutcome } from '../../app/minionOutcome';
-import { projectLiveStage, type LiveStageProjection, type ChatLiveStage } from './chatLiveStage';
+import { toolDisplayName } from '../../app/toolDisplayName';
+import {
+  chatLiveStageLabel,
+  projectLiveStage,
+  type LiveStageProjection,
+  type ChatLiveStage,
+} from './chatLiveStage';
 import type {
   ActiveA2AActivity,
+  ActiveBackgroundFollowThrough,
   ActiveChatRun,
   ActiveChatRunsResponse,
   ActiveSubagent,
@@ -14,10 +21,23 @@ import type {
 } from '../../app/api';
 import { thoughtProgressFromEvents } from './chatThoughtProgress';
 
+export type BackgroundMinion = {
+  id: string;
+  sessionId?: string;
+  harness?: ActiveSubagent['harness'];
+  label: string;
+  status: string;
+  tone: 'pending' | 'ok' | 'error';
+  currentWork?: string;
+  result?: string;
+};
+
 export type BackgroundRuntimeActivity = {
   id: string;
   originRunId?: string;
   waiting: boolean;
+  sourceLabel?: string;
+  minions?: BackgroundMinion[];
   stageId?: string;
   cancelTarget?: { runId: string; agentId: string };
   recovery?: Omit<WorkflowWaitRecovery, 'elapsedMs'> & { elapsedMinutes: number };
@@ -245,6 +265,104 @@ function runtimeRunForSubagent(
   };
 }
 
+function backgroundMinion(child: ActiveSubagent): BackgroundMinion {
+  const status = (child.status || child.activity?.status || '').toLowerCase();
+  const outcome = minionOutcome(status, child.result);
+  const terminal =
+    child.final ||
+    [
+      'completed',
+      'succeeded',
+      'failed',
+      'cancelled',
+      'incomplete',
+      'timed_out',
+      'superseded',
+    ].includes(status);
+  const failed = outcome.label || (terminal && (status === 'failed' || child.result?.ok === false));
+  const phase = child.activity?.phase || child.phase;
+  const currentWork = terminal
+    ? undefined
+    : phase === 'verifying'
+      ? 'Verifying results'
+      : child.activity?.label?.trim() || (phase === 'streaming' ? 'Responding' : undefined);
+  return {
+    id: child.id,
+    sessionId:
+      child.sessionId ||
+      (typeof child.trace?.childSessionId === 'string' ? child.trace.childSessionId : undefined),
+    harness: child.harness,
+    label: child.label?.trim() || 'Minion',
+    status:
+      status === 'timed_out'
+        ? 'Timed out'
+        : status === 'cancelled'
+          ? 'Cancelled'
+          : status === 'superseded'
+            ? 'Superseded'
+            : outcome.label === 'Incomplete'
+              ? 'Incomplete'
+              : failed
+                ? 'Failed'
+                : terminal
+                  ? 'Finished'
+                  : status === 'queued'
+                    ? 'Queued'
+                    : 'Running',
+    tone: !terminal
+      ? 'pending'
+      : failed || ['cancelled', 'superseded'].includes(status)
+        ? 'error'
+        : 'ok',
+    currentWork,
+    result: terminal ? outcome.reason : undefined,
+  };
+}
+
+export function projectBackgroundMinions(children: ActiveSubagent[] | undefined, agentId: string) {
+  // The payload is already scoped to a continuation chain, not the global rail.
+  const unique = new Map<string, ActiveSubagent>();
+  for (const child of Array.isArray(children) ? children : []) {
+    if (child?.id && (!child.agentId || child.agentId === agentId)) unique.set(child.id, child);
+  }
+  return [...unique.values()].map(backgroundMinion);
+}
+
+function backgroundWork(row: ActiveBackgroundFollowThrough) {
+  const waiting = row.status === 'waiting';
+  const runId = row.executionRunId || row.id;
+  const sessionId = row.executionSessionId || row.sessionId;
+  const progress = (row.progress ?? []).filter(
+    (event) =>
+      (event.runId === undefined || event.runId === runId) &&
+      (event.sessionId === undefined || event.sessionId === sessionId),
+  );
+  const tools = runtimeToolActivity({ runId, sessionId, progress });
+  const minions = projectBackgroundMinions(row.subagents, row.agentId);
+  if (waiting) return { tools, minions };
+  const activeMinions = minions.filter((child) => child.tone === 'pending');
+  const tool = tools?.items?.filter((item) => item.status === 'pending').at(-1);
+  const toolLabel = tool ? toolDisplayName(tool.label) : undefined;
+  const activeMinion = activeMinions[0];
+  const minionLabel =
+    activeMinions.length > 1
+      ? `${activeMinions.length} Minions running`
+      : activeMinion
+        ? `${activeMinion.label}: ${activeMinion.currentWork || activeMinion.status}`
+        : undefined;
+  const stage = progress.reduce<LiveStageProjection>(
+    (state, event) => projectLiveStage(state, event),
+    {},
+  ).stage;
+  return {
+    tools,
+    minions,
+    workLabel:
+      (toolLabel === 'Spawn Minion' ? (minionLabel ?? toolLabel) : (toolLabel ?? minionLabel)) ??
+      (stage ? chatLiveStageLabel(stage) : 'Resuming background work…'),
+  };
+}
+
 /** Pure active-run projection. Selection and clock are inputs, never global state. */
 export function projectChatActivity(
   response: ActiveChatRunsResponse,
@@ -332,12 +450,16 @@ export function projectChatActivity(
       row.kind === 'github' ? 'GitHub' : row.modId === 'burrow-auditor' ? 'Auditor' : 'mod result';
     const recovery = waiting && row.kind === 'github' ? row.recovery : null;
     const hasRecoveryIssue = Boolean(recovery?.diagnostic || recovery?.unresolvedSince);
-    const tools = runtimeToolActivity({ runId: row.id, sessionId, progress: row.progress });
+    const { tools, minions, workLabel } = backgroundWork(row);
     return [
       {
         id: row.id,
         originRunId: row.originRunId,
         waiting,
+        sourceLabel: waiting
+          ? undefined
+          : `${subject === 'mod result' ? 'Mod' : subject} follow-up`,
+        minions,
         stageId: row.stageId,
         cancelTarget: waiting && row.cancelRunId ? { runId: row.cancelRunId, agentId } : undefined,
         recovery: recovery
@@ -358,14 +480,21 @@ export function projectChatActivity(
             ? 'Could not check GitHub workflow'
             : waiting
               ? `Waiting for ${subject}`
-              : `Following up on ${subject}`,
+              : workLabel,
         },
       },
     ];
   });
   const hasLiveSubagents = Boolean(matchingLiveSubagents.length);
   const hasPendingForgeDeliveries = (response.pendingForgeDeliveries ?? 0) > 0;
-  const hasActivity = Boolean(liveRuns.length) || hasLiveSubagents || hasPendingForgeDeliveries;
+  // Running continuations can write ordinary assistant turns to this session.
+  // Refresh those while work is happening, but not on every idle wait poll.
+  const hasRunningBackground = backgroundActivities.some((row) => !row.waiting);
+  const hasActivity =
+    Boolean(liveRuns.length) ||
+    hasLiveSubagents ||
+    hasPendingForgeDeliveries ||
+    hasRunningBackground;
   // Retained terminal summaries need reconciliation, but are not live activity.
   // The polling owner acknowledges an unchanged settled summary after success.
   const shouldRefresh = isChildSession || hasActivity || hadRuns || Boolean(response.runs?.length);

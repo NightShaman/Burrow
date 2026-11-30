@@ -3,6 +3,7 @@ import { buildConversationContext, isPromptChatMessage } from './conversation-co
 import { conversationProviderMessages } from './provider-messages.mjs';
 import { workflowOrigin } from './workflow-follow-through-tools.mjs';
 import { buildSessionEntry } from './session-entry.mjs';
+import { redactText } from './redaction.mjs';
 
 // Copy conversational context into the private execution namespace, never the
 // reverse. Existing context budgeting/compaction owns the imported history.
@@ -26,6 +27,8 @@ export function createFollowThroughConversation({ stores, wait, signal }) {
       signal?.throwIfAborted();
       if (entry.sequence != null) after = entry.sequence;
       if (seen.has(entry.id)) continue;
+      if (entry.metadata?.workflowFollowThrough?.isolatedExecutionRunId === wait.executionRunId
+        && entry.metadata?.workflowFollowThrough?.commentary === true) { seen.add(entry.id); continue; }
       seen.add(entry.id);
       const retained = isPromptChatMessage(entry) || entry.type === 'provider_history'
         || (initial && (entry.type === 'context_state' || entry.metadata?.compressionSummary));
@@ -54,7 +57,9 @@ export function createFollowThroughConversation({ stores, wait, signal }) {
         : { entries: await store.read({ ...originScope, after, limit: 256, signal }) };
       const entries = page.entries || [];
       const previous = after;
-      fresh.push(...entries.filter(entry => !seen.has(entry.id)));
+      fresh.push(...entries.filter(entry => !seen.has(entry.id)
+        && !(entry.metadata?.workflowFollowThrough?.isolatedExecutionRunId === wait.executionRunId
+          && entry.metadata?.workflowFollowThrough?.commentary === true)));
       if (entries.at(-1)?.sequence != null) after = entries.at(-1).sequence;
       if (typeof store.page === 'function' ? !page.hasMore : !entries.length) break;
       if (!entries.length || String(after) === String(previous)) throw new Error('conversation_store_paging_invalid');
@@ -90,5 +95,26 @@ export function createFollowThroughConversation({ stores, wait, signal }) {
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  return { initialize, stores: { ...stores, ...(steering ? { steering } : {}) } };
+  async function publishCommentary({ text, iteration }) {
+    if (typeof text !== 'string' || !text.trim() || !Number.isSafeInteger(iteration) || iteration < 1) return;
+    signal?.throwIfAborted();
+    if (typeof conversations.withSessionLock !== 'function') throw new Error('conversation_store_session_lock_required');
+    // Append only a completed assistant message accompanying actual tool calls.
+    // Never expose provider thoughts, raw deltas or a withheld terminal answer.
+    return conversations.withSessionLock({ ...originScope, signal }, async (locked, transaction) => {
+      const metadata = await authority(locked).metadata(wait.sessionId, { signal });
+      assertOrigin(metadata);
+      signal?.throwIfAborted();
+      const now = new Date(Math.max(Date.now(), new Date(metadata.updatedAt || 0).getTime() + 1)).toISOString();
+      const entry = buildSessionEntry({ sessionId: wait.sessionId, role: 'assistant', content: redactText(text),
+          runId: `${wait.executionRunId}-commentary-${iteration}`, clock: () => now,
+          metadata: { source: 'workflow-follow-through', workflowFollowThrough: { waitId: wait.id,
+            originRunId: wait.source?.runId, isolatedExecutionSessionId: wait.executionSessionId,
+            isolatedExecutionRunId: wait.executionRunId, commentary: true } } });
+      const idempotencyKey = `workflow-follow-through-commentary:${wait.id}:${iteration}`;
+      return transaction ? locked.appendLocked(transaction, { agentId: wait.agentId, sid: wait.sessionId, entry, idempotencyKey, now })
+        : locked.appendIfAbsent({ ...originScope, entry, idempotencyKey });
+    });
+  }
+  return { initialize, publishCommentary, stores: { ...stores, ...(steering ? { steering } : {}) } };
 }

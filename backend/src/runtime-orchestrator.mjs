@@ -462,6 +462,9 @@ export async function runPlainModelTurn({
       // the adapter has serialized the paired provider continuation.
       await beforeModelAttempt?.();
       abortSignal?.throwIfAborted();
+      // This is complete user-facing assistant text, not provider reasoning or
+      // streamed answer fragments. The trusted continuation owns its return route.
+      await executionContext?.workflowFollowThrough?.onAssistantCommentary?.({ text: model.choice.text, iteration });
       let executed = await executeChatToolCalls({ model, workspaceRoot, rootDir, dataRoot, sessionId, conversationId, iteration, traceLogger, executionPolicy, modelConfig, executionContext, abortSignal });
       let rawToolResults = executed.callResults || [];
       const nativeToolCalls = executed.toolCalls;

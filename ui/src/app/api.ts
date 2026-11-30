@@ -447,6 +447,10 @@ export type ActiveBackgroundFollowThrough = {
   modId?: string;
   status: 'waiting' | 'running';
   progress?: ActiveChatRun['progress'];
+  executionRunId?: string | null;
+  executionSessionId?: string | null;
+  /** Minions linked by Core to this exact continuation, including settled results. */
+  subagents?: ActiveSubagent[];
 };
 
 export type ActiveChatRunsResponse = {
@@ -498,6 +502,7 @@ export type SessionTurn = {
     chatInput?: import('../features/chat/chatInputs').ChatInputMetadata;
     steering?: { id: string; status: string; createdAt?: string };
     toolActivity?: ToolActivity;
+    workflowFollowThrough?: { subagents?: ActiveSubagent[] };
     attachments?: SessionAttachment[];
     outputArtifacts?: GeneratedArtifact[];
     progress?: RunProgress;

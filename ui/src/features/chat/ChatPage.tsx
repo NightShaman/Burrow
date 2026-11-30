@@ -1,4 +1,4 @@
-import type { BackgroundRuntimeActivity } from './chatActivityProjection';
+import type { BackgroundMinion, BackgroundRuntimeActivity } from './chatActivityProjection';
 import {
   loadSwitchboardSessionLabels,
   type SwitchboardSessionLabel,
@@ -45,6 +45,7 @@ export function Chat({
   activeToolActivity,
   runtimeChildActivities,
   backgroundActivities,
+  onOpenBackgroundMinion,
   liveProgress,
   liveAnswer,
   liveStage,
@@ -80,6 +81,7 @@ export function Chat({
   activeToolActivity?: ToolActivity;
   runtimeChildActivities?: ToolActivity[];
   backgroundActivities?: BackgroundRuntimeActivity[];
+  onOpenBackgroundMinion?: (child: BackgroundMinion) => void;
   liveProgress: ProgressEntry[];
   liveAnswer: string;
   liveStage?: ChatLiveStage;
@@ -372,6 +374,7 @@ export function Chat({
         runtimeUserMessageMetadata={runtimeUserMessageMetadata}
         runtimeChildActivities={runtimeChildActivities}
         backgroundActivities={backgroundActivities}
+        onOpenBackgroundMinion={onOpenBackgroundMinion}
         attachmentAgentId={resourceAgentId ?? selected.id}
         chatInputs={inputs.inputs}
         onPromote={promote}
