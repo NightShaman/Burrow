@@ -292,7 +292,7 @@
         ],
         "summary": "List current-generation chat inputs",
         "operationId": "listChatInputs",
-        "description": "Returns all durable inputs in accepted order for the selected agent/session and the current reset generation. Only side snapshot metadata is public; captured transcript and profile content are not returned. See docs/busy-chat-inputs.md.",
+        "description": "Returns all durable inputs in accepted order for the selected agent/session and the current reset generation. Only side snapshot metadata is public; captured transcript and profile content are not returned. See docs/busy-chat-inputs.md. Includes holdMain even when there are no inputs.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AgentId"
@@ -359,6 +359,49 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/chat/inputs/resume": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Resume a session main queue",
+        "operationId": "resumeChatQueue",
+        "description": "Clears the current-generation session hold even with no held input. Requeues all held main inputs in FIFO order without restarting cancelled work. Returns a fresh list and hold state.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatQueueResumeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ChatInputListResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -19831,6 +19874,7 @@
         "required": [
           "ok",
           "generation",
+          "holdMain",
           "inputs"
         ],
         "properties": {
@@ -19846,6 +19890,10 @@
             "items": {
               "$ref": "#/components/schemas/ChatInput"
             }
+          },
+          "holdMain": {
+            "type": "boolean",
+            "description": "Current-generation main queue hold, independent of whether any inputs exist. Stop sets it; an explicitly resumed queue or an admitted ordinary foreground turn with no pending main inputs clears it."
           }
         },
         "additionalProperties": false
@@ -25012,6 +25060,29 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChatQueueResumeRequest": {
+        "type": "object",
+        "description": "Explicitly resume the selected session main queue, including an empty hold. Requires the current generation returned by GET to fence reset races.",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "default": "default"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current session reset generation; required for session-level resume."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "generation"
+        ]
       }
     },
     "securitySchemes": {

@@ -262,11 +262,12 @@ export class PostgresChatInputStore {
   async list(args = {}) {
     const ids = scope(args);
     // One statement ensures list and generation represent the same snapshot.
-    const { rows } = await this.pool.query(`SELECT s.generation AS current_generation,i.* FROM
+    const { rows } = await this.pool.query(`SELECT s.generation AS current_generation,COALESCE(h.held,FALSE) AS hold_main,i.* FROM
       (SELECT COALESCE((SELECT (metadata->>'resetGeneration')::bigint FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2),0) AS generation) s
+      LEFT JOIN chat_input_sessions h ON h.agent_id=$1 AND h.session_id=$2 AND h.generation=s.generation
       LEFT JOIN chat_inputs i ON i.agent_id=$1 AND i.session_id=$2 AND i.generation=s.generation ORDER BY i.ordinal`, ids);
     const generation = Number(rows[0].current_generation); let position = 0;
-    return { generation, inputs: rows.filter(row => row.id).map(row => publicRow(row,
+    return { generation, holdMain: rows[0].hold_main, inputs: rows.filter(row => row.id).map(row => publicRow(row,
       row.intent === 'queue_next' && ['queued', 'held'].includes(row.status) ? ++position : null)) };
   }
   async read(args = {}) { return this.list(args); }

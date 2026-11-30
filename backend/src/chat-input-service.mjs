@@ -39,6 +39,16 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
     const runtime = await resolveAgentRuntime(body.agentId);
     return { ok: true, ...await stores.chatInputs.list({ agentId: runtime.agentId, sessionId: String(body.sessionId || 'default') }) };
   }
+  async function resume(body) {
+    const runtime = await resolveAgentRuntime(body.agentId);
+    if (!Number.isSafeInteger(body.generation) || body.generation < 0) fail('chat_input_invalid_generation', 400);
+    const scope = { agentId: runtime.agentId, sessionId: String(body.sessionId || 'default'), generation: body.generation };
+    // A session hold exists independently of any held input. Require the
+    // current generation so a stale composer cannot release a newer Stop.
+    await stores.chatInputs.resume(scope);
+    void runner.wake().catch(() => {});
+    return { ok: true, ...await stores.chatInputs.list(scope) };
+  }
   async function action(id, action, body) {
     const runtime = await resolveAgentRuntime(body.agentId);
     const scope = { agentId: runtime.agentId, sessionId: String(body.sessionId || 'default'), id };
@@ -58,5 +68,5 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
     void runner.wake().catch(() => {});
     return { ok: true, input: await stores.chatInputs.get(scope), inputs };
   }
-  return { submit, list, action };
+  return { submit, list, action, resume };
 }

@@ -63,7 +63,8 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
   },
   async read({sessionId}) {return (await state.read(sessionId))?.continuityHead || null;},
   async current(args) {await owner.ready();return matches(await this.read(args),args);},
-  async claim({sessionId,runId,objective=null,expectedResetGeneration,expectedFollowThroughOrigin,chatInputId,recoveryPolicy=null,requireRecoveryClaim=false}) {
+  async claim({sessionId,runId,objective=null,expectedResetGeneration,expectedFollowThroughOrigin,chatInputId,recoveryPolicy=null,requireRecoveryClaim=false,foregroundChat=false,signal=null}) {
+   signal?.throwIfAborted();
    await this.reconcile({sessionId});
    let result;
    await updateMetadata({...scope(sessionId),update:async (metadata,client)=>{
@@ -86,6 +87,20 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
     if(requireRecoveryClaim && (!ownsCurrentRecovery || metadata.interruptedRun?.status!=='interrupted')) throw new Error('recovery_manifest_required');
     const uncertain=recoveryBusy || prior?.state==='finalizing' || (prior?.state==='running' && prior.ownerId!==ownerId);
     if(uncertain){result={...prior,current:false,reason:'active_or_abandoned_owner_requires_reconciliation'};return metadata;}
+    if(foregroundChat && !chatInputId){
+     signal?.throwIfAborted();
+     // An explicit new foreground turn ends an empty Stop hold. Do this under
+     // the same session lock as submissions, Stop, reset and the new run head:
+     // existing queued/held/running work must never be resumed or overtaken.
+     const pending=await client.query(`SELECT 1 FROM chat_inputs WHERE agent_id=$1 AND session_id=$2
+      AND generation=$3 AND intent='queue_next' AND status IN ('queued','held','running') LIMIT 1`,
+     [agentId,sessionId,Number(metadata.resetGeneration||0)]);
+     if(pending.rowCount) throw Object.assign(new Error('chat_session_busy_use_explicit_intent'),{statusCode:409});
+     signal?.throwIfAborted();
+     await client.query('UPDATE chat_input_sessions SET held=FALSE WHERE agent_id=$1 AND session_id=$2 AND generation=$3 AND held',
+      [agentId,sessionId,Number(metadata.resetGeneration||0)]);
+     signal?.throwIfAborted();
+    }
     const head={version:1,sessionId,ownerId,ownershipProtocol:'postgres-session-lock-v1',objective,...(['scheduled-task','mod-follow-through','workflow-follow-through'].includes(recoveryPolicy)?{recoveryPolicy}:{}),processId:process.pid,generation:Number(prior?.generation||0)+1,runId:String(runId),latestRunId:prior?.latestRunId||metadata.lastRunId||null,state:'running',claimedAt:clock(),completedAt:null};
     const recoveryManifest=metadata.interruptedRun?.status==='interrupted' && (recovery?.status==='pending' || ownsCurrentRecovery)
      ? metadata.interruptedRun : null;

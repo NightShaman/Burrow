@@ -7,6 +7,11 @@ export function createChatRoutes({ handleChat, readJsonBody, sendJson, selectedA
       } catch(error) { sendJson(res, error.statusCode || 500, { ok:false, error:String(error.message || error) }); }
       return true;
     }
+    if (chatInputs && url.pathname === '/api/chat/inputs/resume' && req.method === 'POST') {
+      try { sendJson(res, 200, await chatInputs.resume(await readJsonBody(req))); }
+      catch(error) { sendJson(res, error.statusCode || 500, { ok:false, error:String(error.message || error) }); }
+      return true;
+    }
     const inputAction = url.pathname.match(/^\/api\/chat\/inputs\/([^/]+)\/(cancel|resume)$/);
     if (chatInputs && inputAction && req.method === 'POST') {
       try { sendJson(res, 200, await chatInputs.action(decodeURIComponent(inputAction[1]), inputAction[2], await readJsonBody(req))); }
