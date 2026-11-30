@@ -1518,3 +1518,81 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* Code editing is part of the composer, never a separate dialog or panel. */
+.composer-editor,
+.composer-text-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.composer:has(.composer-editor-blocks) {
+  flex-basis: auto;
+  gap: 8px;
+}
+.composer-editor-blocks {
+  flex: 0 1 auto;
+  gap: 8px;
+  max-height: min(50vh, 440px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.composer-editor-blocks .composer-text-block {
+  flex: 0 0 auto;
+}
+.composer-editor-blocks .composer-text-input {
+  flex: none;
+  min-height: 1.5em;
+}
+.composer-code-block {
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-sunken);
+}
+.composer-code-block:focus-within {
+  border-color: var(--accent-border);
+}
+.composer-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+.composer-code-header button {
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.composer-code-header button:hover {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+}
+.composer .composer-code-input {
+  flex: none;
+  min-height: 4.5em;
+  max-height: 260px;
+  padding: 8px;
+  overflow: auto;
+  color: var(--text);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 14px;
+  tab-size: 2;
+}
+.composer-editor-blocks textarea:focus-visible {
+  outline: 1px solid var(--accent-border);
+  outline-offset: -1px;
+}

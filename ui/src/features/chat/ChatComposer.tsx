@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { api, textFromChatValue, type ChatAttachment, type SessionTurn } from '../../app/api';
 const EmojiPicker = lazy(() =>
@@ -6,6 +6,8 @@ const EmojiPicker = lazy(() =>
 );
 
 import { intentLabels, type BusyIntent } from './chatInputs';
+import { ComposerInput, type ComposerInputHandle } from './ComposerInput';
+import { composerHasContent } from './composerBlocks';
 
 type ProjectOption = { id: string; name: string; description?: string };
 
@@ -91,10 +93,12 @@ export function ChatComposer({
   operatorName = 'You',
   agentNames = new Map(),
 }: ChatComposerProps) {
+  const [composing, setComposing] = useState(false);
   const sendLabel = showIntent ? intentLabels[busyIntent] : 'Send';
   const canSend =
-    Boolean(draft.trim() || attached.length) &&
+    Boolean(composerHasContent(draft) || attached.length) &&
     !disabled &&
+    !composing &&
     !sendDisabled &&
     !(attachmentDisabledReason && attached.length);
   const [projectContext, setProjectContext] = useState<ProjectOption | null>(null);
@@ -103,15 +107,7 @@ export function ChatComposer({
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiArea = useRef<HTMLDivElement>(null);
-  const messageInput = useRef<HTMLTextAreaElement>(null);
-  const selection = useRef({ start: 0, end: 0 });
-  const pendingCaret = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (pendingCaret.current === null) return;
-    messageInput.current?.focus();
-    messageInput.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
-    pendingCaret.current = null;
-  }, [draft]);
+  const messageInput = useRef<ComposerInputHandle>(null);
   useEffect(() => {
     if (!emojiOpen) return;
     const outside = (event: PointerEvent) => {
@@ -121,17 +117,10 @@ export function ChatComposer({
     return () => document.removeEventListener('pointerdown', outside);
   }, [emojiOpen]);
   const chooseEmoji = (emoji: string) => {
-    const { start, end } = selection.current;
-    const caret = start + emoji.length;
-    pendingCaret.current = caret;
-    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
-    selection.current = { start: caret, end: caret };
+    messageInput.current?.insertText(emoji);
     setEmojiOpen(false);
   };
-  const rememberSelection = () => {
-    const input = messageInput.current;
-    if (input) selection.current = { start: input.selectionStart, end: input.selectionEnd };
-  };
+  const rememberSelection = () => messageInput.current?.rememberSelection();
   const closeEmojiOnEscape = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
@@ -370,22 +359,15 @@ export function ChatComposer({
         </div>
       )}
       <div className="composer">
-        <textarea
+        <ComposerInput
+          scopeKey={`${selectedAgentId}:${sessionId}`}
           ref={messageInput}
-          onSelect={rememberSelection}
-          onClick={rememberSelection}
-          id="chat-message"
-          name="message"
-          aria-label="Message"
-          aria-haspopup="listbox"
-          aria-controls={menuOpen ? 'composer-options' : undefined}
-          aria-expanded={menuOpen}
-          aria-activedescendant={menuOpen ? `composer-option-${activeOption}` : undefined}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={setDraft}
+          onCompositionChange={setComposing}
           onPaste={pasteImages}
+          onSend={submit}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (menuKey(event)) return;
             onKeyDown?.(event);
             if (event.defaultPrevented) return;
@@ -395,6 +377,8 @@ export function ChatComposer({
             }
           }}
           placeholder={placeholder}
+          menuOpen={menuOpen}
+          activeOption={activeOption}
         />
         <div className="compose-footer">
           {onResumeQueue && (

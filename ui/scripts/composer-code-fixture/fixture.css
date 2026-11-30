@@ -1,0 +1,62 @@
+.fixture-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--surface);
+  color: var(--text);
+}
+.fixture-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fixture-header span {
+  margin-right: auto;
+  color: var(--muted);
+}
+.fixture-header button,
+.fixture-header select {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+}
+.fixture-header label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fixture-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: calc(100% - 32px);
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 0;
+}
+.fixture-wire {
+  padding: 0 16px 8px;
+  max-height: 160px;
+  overflow: auto;
+}
+.fixture-wire pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fixture-status {
+  padding: 6px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+/* The real workspace grid stretches Chat; mirror that host sizing here. */
+.fixture-chat > .chat-view {
+  flex: 1;
+}
