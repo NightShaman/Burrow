@@ -844,6 +844,7 @@ describe('coverage evidence and anchor fencing', () => {
     const { result } = renderRuntimeAgents('smatchet');
     await waitFor(() => expect(result.current.registryState).toBe('ready'));
     expect(result.current.agents[0]).toMatchObject({
+      activity: 'Unknown',
       minionCoverage: 'unavailable',
       minionScope: 'session',
       subagents: [],
@@ -1516,6 +1517,99 @@ describe('agent-wide display activity', () => {
     view.unmount();
     const reloaded = renderRuntimeAgents('smatchet');
     await waitFor(() => expect(reloaded.result.current.agents[0]?.activity).toBe('Waiting'));
+  });
+
+  it.each(['working', 'waiting', 'idle'])(
+    'shows Unknown rather than inferring Idle after %s fails, including reload, then recovers',
+    async (activity) => {
+      let failed = false;
+      const healthy = { id: 'hatchet', name: 'Hatchet', enabled: true };
+      apiMock.mockImplementation(async (path) => {
+        if (path === '/api/agents') return { agents: [agent, healthy] };
+        if (path === '/api/agents/overview')
+          return {
+            agents: [
+              failed
+                ? {
+                    ...overview().agents[0],
+                    error: 'Agent status/context unavailable',
+                    status: { agents: [] },
+                  }
+                : overview(activity).agents[0],
+              { ...overview(failed ? 'working' : 'idle').agents[0], agent: healthy },
+            ],
+          };
+        throw Error(`Unexpected path: ${path}`);
+      });
+      const view = renderRuntimeAgents('smatchet');
+      await waitFor(() => expect(view.result.current.registryState).toBe('ready'));
+      expect(view.result.current.agents.map((item) => item.activity)).toEqual([
+        activity[0].toUpperCase() + activity.slice(1),
+        'Idle',
+      ]);
+
+      failed = true;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await act(async () => {
+          await view.result.current.refreshAgents();
+        });
+        expect(view.result.current.agents.map((item) => item.activity)).toEqual([
+          'Unknown',
+          'Working',
+        ]);
+      }
+      view.unmount();
+      const reloaded = renderRuntimeAgents('smatchet');
+      await waitFor(() => expect(reloaded.result.current.registryState).toBe('ready'));
+      expect(reloaded.result.current.agents[0].activity).toBe('Unknown');
+
+      failed = false;
+      await act(async () => {
+        await reloaded.result.current.refreshAgents();
+      });
+      expect(reloaded.result.current.agents[0].activity.toLowerCase()).toBe(activity);
+      reloaded.unmount();
+    },
+  );
+
+  it.each(['ordinary', 'mod', 'changed anchor', 'disabled'])(
+    'does not trust activity included alongside an explicit %s entry error',
+    async (kind) => {
+      apiMock.mockImplementation(async (path) => {
+        if (path === '/api/agents') return { agents: [agent] };
+        if (path === '/api/agents/overview')
+          return {
+            agents: [
+              {
+                ...overview('working', 'THINKING', kind !== 'disabled').agents[0],
+                agent: {
+                  ...agent,
+                  enabled: kind !== 'disabled',
+                  ...(kind === 'mod' ? { modAgent: { ownerModId: 'example' } } : {}),
+                },
+                sessionId: kind === 'changed anchor' ? 'old-session' : 'default',
+                error: 'Partial overview failed',
+              },
+            ],
+          };
+        throw Error(`Unexpected path: ${path}`);
+      });
+      const { result } = renderRuntimeAgents('smatchet');
+      await waitFor(() => expect(result.current.registryState).toBe('ready'));
+      expect(result.current.agents[0].activity).toBe(kind === 'disabled' ? 'Disabled' : 'Unknown');
+    },
+  );
+
+  it('keeps successful legacy responses without aggregate activity distinct from entry errors', async () => {
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/api/agents') return { agents: [agent] };
+      if (path === '/api/agents/overview')
+        return { agents: [{ ...overview().agents[0], status: { agents: [] } }] };
+      throw Error(`Unexpected path: ${path}`);
+    });
+    const { result } = renderRuntimeAgents('smatchet');
+    await waitFor(() => expect(result.current.registryState).toBe('ready'));
+    expect(result.current.agents[0].activity).toBe('Idle');
   });
 
   it('keeps a disabled identity disabled even when an activity is present', async () => {

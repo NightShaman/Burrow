@@ -65,7 +65,7 @@ const asAgent = (entry: AgentOverviewEntry): Agent => ({
   targetName: entry.agent.modAgent ? undefined : 'Local',
   name: entry.identity?.name || entry.agent.name,
   avatar: entry.identity?.avatar || avatarFor(entry.agent),
-  activity: entry.agent.enabled ? formatAgentActivity(entry.status.activity) : 'Disabled',
+  activity: overviewActivity(entry),
   context: null,
   contextConfig: entry.agent.contextConfig,
   provider: '',
@@ -88,6 +88,14 @@ export function formatAgentActivity(status?: string) {
     .replace(/[-_]+/g, ' ')
     .toLowerCase()
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function overviewActivity(entry: AgentOverviewEntry, fallback?: string) {
+  if (!entry.agent.enabled) return 'Disabled';
+  // A failed entry is not a successful legacy response without activity. Its
+  // empty status list (or partial status data) cannot establish current activity.
+  if (entry.error) return 'Unknown';
+  return formatAgentActivity(entry.status.activity ?? fallback);
 }
 
 function contextDetails(status: ContextStatus): ContextDetails {
@@ -262,11 +270,7 @@ export function useRuntimeAgents({
           if (anchorChangedInFlight)
             return {
               ...(oldAgent ?? asAgent(entry)),
-              activity: entry.agent.enabled
-                ? entry.status.activity
-                  ? formatAgentActivity(entry.status.activity)
-                  : 'Unknown'
-                : 'Disabled',
+              activity: overviewActivity(entry, 'unknown'),
               context: null,
               contextDetails: undefined,
               minionScope: 'session',
@@ -373,9 +377,7 @@ export function useRuntimeAgents({
             : 'current';
           return {
             ...configured,
-            activity: entry.agent.enabled
-              ? formatAgentActivity(entry.status.activity ?? parentStatus?.status)
-              : 'Disabled',
+            activity: overviewActivity(entry, parentStatus?.status),
             context: contextPercent(parentContext),
             contextDetails: contextDetails(parentContext),
             minionScope: !entry.error && entry.status.minionScope === 'agent' ? 'agent' : 'session',

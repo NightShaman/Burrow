@@ -1221,7 +1221,7 @@ it.each([false, true])('cancels only the expanded wait stage (claim race: %s)', 
 });
 
 describe('agent-bar activity is not a composer lock', () => {
-  it.each(['Working', 'Waiting'])(
+  it.each(['Working', 'Waiting', 'Unknown'])(
     'keeps normal sending available while the agent is %s elsewhere',
     (activity) => {
       const backgroundAgent = { ...agent, activity };

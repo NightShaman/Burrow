@@ -693,7 +693,7 @@ it.each(['regular', 'compact'] as const)(
 );
 
 describe.each(['regular', 'compact'] as const)('agent status in %s view', (view) => {
-  it.each(['Working', 'Waiting', 'Idle'])(
+  it.each(['Working', 'Waiting', 'Idle', 'Unknown'])(
     'keeps %s in the existing selectable card',
     (activity) => {
       const onSelectAgent = vi.fn();
