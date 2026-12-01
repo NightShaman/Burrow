@@ -5,7 +5,7 @@ import { api } from '../../app/api';
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type ProfileDocument = {
-  kind: 'SOUL' | 'RULES' | 'ORIENTATION' | 'PREFERENCES' | 'TOOLS' | 'DREAM_MEMORY';
+  kind: 'SOUL' | 'RULES' | 'ORIENTATION' | 'PREFERENCES' | 'TOOLS';
   markdown: string;
 };
 type GlobalProfile = { useGlobalRules: boolean; useGlobalOrientation: boolean };
@@ -15,7 +15,6 @@ const profileDocumentKinds: ProfileDocument['kind'][] = [
   'ORIENTATION',
   'PREFERENCES',
   'TOOLS',
-  'DREAM_MEMORY',
 ];
 const profileDocumentLabels: Record<ProfileDocument['kind'], string> = {
   SOUL: 'SOUL.md',
@@ -23,7 +22,6 @@ const profileDocumentLabels: Record<ProfileDocument['kind'], string> = {
   ORIENTATION: 'ORIENTATION.md',
   PREFERENCES: 'PREFERENCES.md',
   TOOLS: 'TOOLS.md',
-  DREAM_MEMORY: 'DreamMemory.md',
 };
 const emptyDocuments = () => profileDocumentKinds.map((kind) => ({ kind, markdown: '' }));
 const emptyGlobalProfile = (): GlobalProfile => ({

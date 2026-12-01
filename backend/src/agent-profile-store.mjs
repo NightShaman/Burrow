@@ -1,6 +1,6 @@
 
-export const AGENT_PROFILE_KINDS = Object.freeze(['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS', 'DREAM_MEMORY']);
-const PROFILE_KIND_NAMES = Object.freeze({ DREAMMEMORY: 'DREAM_MEMORY', PREFERENCESMD: 'PREFERENCES' });
+export const AGENT_PROFILE_KINDS = Object.freeze(['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS']);
+const PROFILE_KIND_NAMES = Object.freeze({ PREFERENCESMD: 'PREFERENCES' });
 const MAX_DOCUMENT_CHARS = 48_000;
 const text = (value) => String(value ?? '').trim();
 function agentId(value) {
@@ -31,7 +31,7 @@ export function profileFilesFromDocuments(documents = [], { agentId: owningAgent
   documents = documents.map(item => ({ ...item, markdown: ((item.kind === 'RULES' && globalProfile.useGlobalRules) || (item.kind === 'ORIENTATION' && globalProfile.useGlobalOrientation)) ? [globals.get(item.kind), item.markdown].filter(Boolean).join('\n\n') : item.markdown }));
   const byKind = new Map((Array.isArray(documents) ? documents : []).map((item) => [item.kind, item]));
   const files = AGENT_PROFILE_KINDS.map((documentKind) => byKind.get(documentKind)).filter(Boolean).map((item) => {
-    const displayName = item.kind === 'DREAM_MEMORY' ? 'DreamMemory' : item.kind === 'PREFERENCES' ? 'PREFERENCES' : item.kind;
+    const displayName = item.kind;
     return { id: displayName.toLowerCase(), name: `${displayName}.md`, path: `postgres:agent_profile_documents/${owningAgentId || 'agent'}/${item.kind}`, content: item.markdown, chars: item.markdown.length };
   });
   return { profileDir: 'postgres:agent_profile_documents', files, chars: files.reduce((total, file) => total + file.chars, 0) };

@@ -153,17 +153,6 @@ export class PostgresAlbdruckStore {
         WHERE table_name = ANY($3::text[])
           AND row_identity->>'agent_id'=$1 AND row_identity->>'session_id'=$2`,
         [agentId, sessionId, ['conversation_sessions', 'conversation_entries', 'conversation_archives', 'conversation_archive_entries', 'conversation_original_rows']])).rowCount;
-      // Generated DreamMemory bullets carry citations; remove solely dependent
-      // bullets, retain independently cited or citation-free human text.
-      const profiles = await client.query("SELECT markdown FROM agent_profile_documents WHERE agent_id=$1 AND kind='DREAM_MEMORY' FOR UPDATE",[agentId]);
-      if (profiles.rows[0]) {
-        const original=profiles.rows[0].markdown;
-        const cleaned=original.split('\n').filter(line=>{
-          const refs=line.match(/session:[^\s,]+/g) || [];
-          return !refs.length || !refs.some(ref=>ref.startsWith(prefix)) || refs.some(ref=>!ref.startsWith(prefix));
-        }).join('\n');
-        if(cleaned!==original) await client.query("UPDATE agent_profile_documents SET markdown=$2,updated_at=now() WHERE agent_id=$1 AND kind='DREAM_MEMORY'",[agentId,cleaned]);
-      }
       // Preference provenance is derived evidence; the operator's PREFERENCES
       // document is intentionally not rewritten. Match the metadata store and
       // atomic preference writer's advisory-lock protocol, including first writes.

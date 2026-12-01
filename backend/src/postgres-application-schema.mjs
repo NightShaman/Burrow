@@ -448,4 +448,12 @@ UPDATE workflow_follow_through_waits SET github_unresolved_since=now() WHERE sta
 CREATE INDEX agent_run_completions_completed_at_idx ON agent_run_completions (completed_at);
 ` },
   { version: 120, name: 'generic-model-usage', sql: POSTGRES_MODEL_USAGE_SQL },
+  // Retire the unused profile document without migrating its contents into Brains.
+  // Existing profile documents, setup replay receipts and memory stores are unchanged.
+  { version: 121, name: 'retire-legacy-dream-memory-profile', sql: `
+DELETE FROM agent_profile_documents WHERE kind='DREAM_MEMORY';
+ALTER TABLE agent_profile_documents DROP CONSTRAINT agent_profile_documents_kind_check;
+ALTER TABLE agent_profile_documents ADD CONSTRAINT agent_profile_documents_kind_check
+ CHECK (kind IN ('SOUL','RULES','ORIENTATION','PREFERENCES','TOOLS'));
+` },
 ]);

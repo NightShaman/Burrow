@@ -1074,7 +1074,7 @@ try {
         await evaluate(
           "document.querySelector('.profile-document-selector button:last-child').scrollIntoView({block:'nearest',inline:'end'})",
         );
-        await click('DreamMemory.md', '.profile-document-selector button');
+        await click('TOOLS.md', '.profile-document-selector button');
         await evaluate(
           "document.querySelector('.profile-document-overflow textarea').scrollTop=100000",
         );

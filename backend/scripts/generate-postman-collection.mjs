@@ -118,7 +118,6 @@ const collection = {
       req('Update dream settings', 'PUT', '/api/agents/{{agentId}}/dream-settings', { body: { enabled: true, timezone: 'America/Chicago', schedule: '0 4 * * *', prompt: 'Write one short dream diary entry.' } }),
       req('List dream diary', 'GET', '/api/agents/{{agentId}}/dream-diary', { query: [['date', ''], ['limit', '30'], ['phase', 'rem'], ['format', 'narrative']] }),
       req('Append dream diary entry', 'POST', '/api/agents/{{agentId}}/dream-diary', { body: { date: '2026-08-09', phase: 'REM', narrative: 'A short operator-facing dream entry.', sourceRefs: [] } }),
-      req('Consolidate DreamMemory', 'POST', '/api/agents/{{agentId}}/dream-memory/consolidate', { body: { limit: 20 } }),
       req('Recent dream cycles', 'GET', '/api/agents/{{agentId}}/dream-cycle', { query: [['limit', '10']] }),
       req('Run dream cycle', 'POST', '/api/agents/{{agentId}}/dream-cycle', { body: { phase: 'manual' } }),
     ]),

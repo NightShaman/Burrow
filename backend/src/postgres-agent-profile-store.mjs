@@ -11,6 +11,7 @@ import {
 export { AGENT_PROFILE_KINDS, profileFilesFromDocuments };
 
 export const GLOBAL_PROFILE_KINDS = Object.freeze(['RULES', 'ORIENTATION']);
+// Published v1 SQL is immutable; migration 121 retires the legacy document kind.
 export const POSTGRES_AGENT_PROFILE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS agent_profile_documents (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
@@ -22,7 +23,7 @@ CREATE TABLE IF NOT EXISTS agent_profile_documents (
 );
 `;
 export const AGENT_PROFILE_SCHEMA_SQL = POSTGRES_AGENT_PROFILE_SCHEMA_SQL;
-const order = "CASE kind WHEN 'SOUL' THEN 0 WHEN 'RULES' THEN 1 WHEN 'ORIENTATION' THEN 2 WHEN 'PREFERENCES' THEN 3 WHEN 'TOOLS' THEN 4 WHEN 'DREAM_MEMORY' THEN 5 END";
+const order = "CASE kind WHEN 'SOUL' THEN 0 WHEN 'RULES' THEN 1 WHEN 'ORIENTATION' THEN 2 WHEN 'PREFERENCES' THEN 3 WHEN 'TOOLS' THEN 4 END";
 const now = () => new Date().toISOString();
 const globalProfile = row => ({ useGlobalRules: Boolean(row?.use_global_rules), useGlobalOrientation: Boolean(row?.use_global_orientation) });
 function document(row) { return row && { kind: row.kind, markdown: row.markdown, format: 'markdown', createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at, updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at }; }
@@ -222,7 +223,6 @@ export class PostgresAgentProfileStore {
   }
   async replacePreferences(agent, value) { return this.replaceSingle(agent, 'PREFERENCES', value); }
   async replaceTools(agent, value) { return this.replaceSingle(agent, 'TOOLS', value); }
-  async replaceDreamMemory(agent, value) { return this.replaceSingle(agent, 'DREAM_MEMORY', value); }
   async replaceSingle(agent, documentKind, value) {
     const id = agentId(agent), normalizedKind = kind(documentKind), content = markdown(value);
     return withPostgresTransaction(this.pool, async (client) => {

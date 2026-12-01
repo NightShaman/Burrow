@@ -66,7 +66,6 @@ const agentDocuments = [
   { kind: 'ORIENTATION', markdown: 'Local orientation' },
   { kind: 'PREFERENCES', markdown: '' },
   { kind: 'TOOLS', markdown: '' },
-  { kind: 'DREAM_MEMORY', markdown: '' },
 ] as const;
 
 it('immediately persists each include-global control with the complete profile payload', async () => {
@@ -141,3 +140,66 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
     overflow.remove();
   }
 });
+
+it.each([false, true])(
+  'omits retired profile documents on load and save with overflow=%s while preserving Preferences',
+  async (withOverflow) => {
+    apiMock.mockImplementation(async (_path, init) =>
+      init?.method === 'PUT'
+        ? {}
+        : {
+            documents: [
+              ...agentDocuments.map((document) =>
+                document.kind === 'PREFERENCES'
+                  ? { ...document, markdown: 'Keep current preference learning' }
+                  : document,
+              ),
+              { kind: 'DREAM_MEMORY', markdown: 'Obsolete filing cabinet' },
+            ],
+            globalProfile: { useGlobalRules: true, useGlobalOrientation: false },
+          },
+    );
+    const overflow = withOverflow ? document.createElement('div') : null;
+    if (overflow) document.body.append(overflow);
+    try {
+      render(<AgentProfileDocuments agentId="node::agent/name" overflowTarget={overflow} />);
+      await screen.findByRole('checkbox', { name: /Include Global Rules/ });
+      expect(screen.queryByRole('button', { name: 'DreamMemory.md' })).toBeNull();
+      expect(screen.queryByLabelText('DreamMemory.md')).toBeNull();
+      expect(screen.queryByDisplayValue('Obsolete filing cabinet')).toBeNull();
+      if (withOverflow) {
+        expect(
+          [...document.querySelectorAll('.profile-document-selector button')].map(
+            (button) => button.textContent,
+          ),
+        ).toEqual(['SOUL.md', 'RULES.md', 'ORIENTATION.md', 'PREFERENCES.md', 'TOOLS.md']);
+        fireEvent.click(screen.getByRole('button', { name: 'PREFERENCES.md' }));
+      } else {
+        fireEvent.click(screen.getByText('Show local profile documents'));
+      }
+      const editor = screen.getByLabelText(withOverflow ? 'Markdown' : 'PREFERENCES.md');
+      expect(editor).toHaveProperty('value', 'Keep current preference learning');
+      fireEvent.change(editor, { target: { value: 'Updated preferences' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save profile documents' }));
+      await waitFor(() =>
+        expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1),
+      );
+      const [path, init] = apiMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;
+      expect(path).toBe('/api/agents/agent%2Fname/profile-documents');
+      expect(JSON.parse(init?.body as string)).toEqual({
+        documents: agentDocuments.map((document) =>
+          document.kind === 'PREFERENCES'
+            ? { ...document, markdown: 'Updated preferences' }
+            : document,
+        ),
+        globalProfile: { useGlobalRules: true, useGlobalOrientation: false },
+      });
+      expect(apiMock.mock.calls.every(([request]) => request.endsWith('/profile-documents'))).toBe(
+        true,
+      );
+    } finally {
+      cleanup();
+      overflow?.remove();
+    }
+  },
+);

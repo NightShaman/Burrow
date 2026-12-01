@@ -111,7 +111,6 @@ import { CODEX_CLIENT_VERSION_CACHE_TTL_MS, refreshCodexClientVersionCache } fro
 import { curatorRoot, curatorRuntimeStatus, saveCuratorSelection } from '../src/curator-runtime.mjs';
 import { agentRuntimeContext, ensureAgentRoots } from '../src/agent-registry.mjs';
 
-import { consolidateDreamMemoryAsync } from '../src/dream-memory-consolidator.mjs';
 import { createDreamCycleScheduler, runDreamCycle } from '../src/dream-cycle-runner.mjs';
 import { createTiddleScheduler, listTiddleCards, tiddleHistory, tiddleStatus } from '../src/tiddle-continuity.mjs';
 import { cleanupAgentAttachments, deleteAttachmentArtifact, listSessionAttachments, resolveAttachmentArtifact } from '../src/attachment-store.mjs';
@@ -701,15 +700,6 @@ async function agentDreamMemoryPreview(agentId, body = {}) {
     memoryPreviewService ||= createDreamMemoryPreviewService({ stores: postgresApplication.stores,
       traceRoot: agentId => resolveRuntimeTraceRoot(projectRoot, { agent_id: agentId }) });
     return await memoryPreviewService(agentId, body);
-  } catch (error) {
-    const message = String(error?.message || error);
-    return { ok: false, status: message === 'agent_not_found' ? 404 : 400, error: message };
-  }
-}
-
-async function agentDreamMemoryConsolidate(agentId, body = {}) {
-  try {
-    return await consolidateDreamMemoryAsync({ agentId, workingMemoryStore: postgresApplication.stores.workingMemory, profileStore: postgresApplication.stores.profiles, limit: body.limit, generatedAt: body.generatedAt });
   } catch (error) {
     const message = String(error?.message || error);
     return { ok: false, status: message === 'agent_not_found' ? 404 : 400, error: message };
@@ -1654,7 +1644,7 @@ const workbenchRoute = createWorkbenchRoutes({ readJsonBody, sendJson, selectedA
 const forgeStoreFactory = () => postgresApplication.stores.forge;
 configureForgeStoreFactory(forgeStoreFactory);
 const forgeRoute = createForgeRoutes({ store: forgeStoreFactory, readJsonBody, sendJson, sendStaticFile });
-const dreamRoute = createDreamRoutes({ readJsonBody, sendJson, agentDreamSettings, agentDreamDiary, agentDreamMemoryConsolidate, agentDreamMemoryPreview, agentDreamCycle });
+const dreamRoute = createDreamRoutes({ readJsonBody, sendJson, agentDreamSettings, agentDreamDiary, agentDreamMemoryPreview, agentDreamCycle });
 const skillGitSync = new SkillGitSync({ pool: postgresApplication.pool, skills: postgresApplication.stores.skills, sources: postgresApplication.stores.skillSources, packageRoot: path.join(runtimeRoot,'skill-packages'), logger: serverLogger });
 const skillSourceRoute = createSkillSourceRoutes({ sources: postgresApplication.stores.skillSources, skills: postgresApplication.stores.skills, sync: skillGitSync, pool: postgresApplication.pool, readJsonBody, sendJson });
 const skillStoreCall = async (operation) => operation(postgresApplication.stores.skills);

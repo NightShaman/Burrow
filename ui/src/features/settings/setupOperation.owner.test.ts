@@ -16,20 +16,58 @@ describe('setupOperation retained submission', () => {
     const first = setupOperation(form);
     const retry = setupOperation({ ...form, name: 'Different', soul: 'changed', model: 'other' });
     expect(first.operationId).toBeTruthy();
+    expect(first.documents.map(({ kind }) => kind)).toEqual([
+      'SOUL',
+      'RULES',
+      'ORIENTATION',
+      'PREFERENCES',
+      'TOOLS',
+    ]);
     expect(retry.operationId).toBe(first.operationId);
     expect(JSON.stringify(retry)).toBe(JSON.stringify(first));
     expect(localStorage.getItem('hc.setupOperation')).toBe(JSON.stringify(first));
   });
   it('repairs only the legacy five-document payload while retaining its ID and content', () => {
     const first = setupOperation(form);
-    const legacy = { ...first, documents: first.documents.filter((d) => d.kind !== 'PREFERENCES') };
+    const retired = { kind: 'DREAM_MEMORY', markdown: 'Retained legacy content' };
+    const legacy = {
+      ...first,
+      documents: [...first.documents.filter((d) => d.kind !== 'PREFERENCES'), retired],
+    };
     localStorage.setItem('hc.setupOperation', JSON.stringify(legacy));
     const repaired = setupOperation({ ...form, soul: 'changed' });
     expect(repaired.operationId).toBe(first.operationId);
-    expect(repaired.documents).toEqual(first.documents);
+    expect(repaired.documents).toEqual([...first.documents, retired]);
     expect(localStorage.getItem('hc.setupOperation')).toBe(JSON.stringify(repaired));
     expect(JSON.stringify(setupOperation({ ...form, name: 'other' }))).toBe(
       JSON.stringify(repaired),
     );
+  });
+  it('replays a complete old six-kind submission unchanged, even with new form edits', () => {
+    const original = {
+      ...setupOperation(form),
+      documents: [
+        ...setupOperation(form).documents,
+        { kind: 'DREAM_MEMORY', markdown: 'Original retired content' },
+      ],
+    };
+    const bytes = JSON.stringify(original);
+    localStorage.setItem('hc.setupOperation', bytes);
+    expect(JSON.stringify(setupOperation({ ...form, name: 'Different', soul: 'changed' }))).toBe(
+      bytes,
+    );
+    expect(localStorage.getItem('hc.setupOperation')).toBe(bytes);
+  });
+  it('does not rewrite other incomplete retained submissions or duplicate kinds', () => {
+    const first = setupOperation(form);
+    for (const documents of [
+      first.documents.filter(({ kind }) => kind !== 'PREFERENCES'),
+      [...first.documents.filter(({ kind }) => kind !== 'PREFERENCES'), first.documents[0]],
+    ]) {
+      const bytes = JSON.stringify({ ...first, documents });
+      localStorage.setItem('hc.setupOperation', bytes);
+      expect(JSON.stringify(setupOperation(form))).toBe(bytes);
+      expect(localStorage.getItem('hc.setupOperation')).toBe(bytes);
+    }
   });
 });

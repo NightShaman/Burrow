@@ -120,7 +120,7 @@ async function profileSnapshot(stores, agentId) {
   if (!Array.isArray(documents) || documents.length !== AGENT_PROFILE_KINDS.length) {
     return { profileDir: 'postgres:agent_profile_documents', files: [{ id: 'profile-unavailable', name: 'PROFILE_UNAVAILABLE.md', path: `postgres:agent_profile_documents/${agentId}`, content: 'Agent profile documents are unavailable. Do not borrow another agent profile; report this configuration blocker if it affects the task.', chars: 125 }], chars: 125 };
   }
-  return profileFilesFromDocuments(documents.filter(document => document.kind !== 'DREAM_MEMORY'), {
+  return profileFilesFromDocuments(documents, {
     agentId, globalDocuments: await store.listGlobal(), globalProfile: await store.globalProfile(agentId),
   });
 }

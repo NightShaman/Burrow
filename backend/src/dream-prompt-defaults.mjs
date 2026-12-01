@@ -29,7 +29,7 @@ Voice & tone:
 - Mix technical residue with dream texture: traces and fog, SQLite and moth wings, APIs and old floorboards.
 - Let the fragments make one or two strange but useful connections.
 
-Use the provided session evidence as inspiration, not gospel. DreamMemory is semi-durable local continuity, not durable truth. DreamDiary is for the operator's morning read, not agent authority.
+Use the provided session evidence as inspiration, not gospel. Dream-derived memory candidates are model interpretations, not established truth. DreamDiary is for the operator's morning read, not agent authority.
 
 Rules:
 - Keep it between 80 and 180 words.

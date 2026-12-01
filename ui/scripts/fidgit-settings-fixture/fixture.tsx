@@ -346,12 +346,10 @@ const telemetryDestinations = Array.from({ length: 3 }, (_, i) => ({
   credentialsConfigured: false,
   credentialFields: [],
 }));
-const documents = ['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS', 'DREAM_MEMORY'].map(
-  (kind) => ({
-    kind,
-    markdown: `# ${kind}\n\nThis is a synthetic profile document.\n\n- Use clear evidence.\n- Preserve operator intent.\n- Keep work scoped.\n${Array.from({ length: 60 }, (_, i) => `\nSynthetic document paragraph ${i + 1}: preserve evidence and operator intent.\n`).join('')}`,
-  }),
-);
+const documents = ['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS'].map((kind) => ({
+  kind,
+  markdown: `# ${kind}\n\nThis is a synthetic profile document.\n\n- Use clear evidence.\n- Preserve operator intent.\n- Keep work scoped.\n${Array.from({ length: 60 }, (_, i) => `\nSynthetic document paragraph ${i + 1}: preserve evidence and operator intent.\n`).join('')}`,
+}));
 // Synthetic reference photo, independent from avatars and agent photos.
 const referencePng =
   'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABF0lEQVR4nO2auw3CQBBEbUQDVOEGoAQCEioipCISAkqgArohtYSA/d7caeelyLvzPDYgzLzs9tPIbNABvFAADQXQUADNNmPo7fD49tL5eYzdNQd+kP3I/UmUSYyAKvoav4ZXwBx9jUfDdROHpHfOsQtEpXdOMwrEpvfMtAhkpDdPVgvkpbfN1wlkpzdsGf6rhEKgzenX7irTQMvTr9pYpoFuEQm0v37ke2s00DMUQEMBNBRAIxII/zVKiGRvjQZ6RirQ/ioSbizTwNS2BPmuSg1MrUpQbVE3kO2gnW+5hPIcDJON90CGg22m8QHH6341HPWX5XTRHlLsXahDKICGAmgogIYCaCiAhgJoKIAm8j9zEIZvYHiBN/IVQo3hfIgTAAAAAElFTkSuQmCC';

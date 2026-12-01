@@ -1,6 +1,7 @@
 import { withPostgresTransaction, postgresTransactionContext } from './postgres-foundation.mjs';
 import { PostgresAgentRegistryStore } from './postgres-agent-registry.mjs';
 import { PostgresAgentProfileStore } from './postgres-agent-profile-store.mjs';
+import { AGENT_PROFILE_KINDS, markdown } from './agent-profile-store.mjs';
 import { PostgresModelSettingsStore } from './postgres-model-settings-store.mjs';
 import { PostgresDreamSettingsStore } from './postgres-dream-settings-store.mjs';
 import { PostgresSessionStore } from './postgres-session-store.mjs';
@@ -29,7 +30,15 @@ export async function completeSetupOperation({ pool, encryptionKey, body, afterS
     await models.saveIdentity({ ...input.operator, kind: 'operator', id: 'default' }); await afterStage('operator');
     const agent = await new PostgresAgentRegistryStore(common).create(input.agent); await afterStage('agent');
     await models.saveIdentity({ ...input.agentIdentity, kind: 'agent', id: agent.id, name: input.agent.name }); await afterStage('identity');
-    await new PostgresAgentProfileStore(common).replace(agent.id, input.documents); await afterStage('profiles');
+    // Retained setup submissions may still contain the retired sixth document.
+    // Fingerprint/replay stays byte-for-byte based on the original input above;
+    // normalize only new writes, and only the complete former six-kind shape.
+    let documents = input.documents;
+    if (Array.isArray(documents) && documents.length === AGENT_PROFILE_KINDS.length + 1 && documents.filter(item => item?.kind === 'DREAM_MEMORY').length === 1) {
+      markdown(documents.find(item => item?.kind === 'DREAM_MEMORY').markdown);
+      documents = documents.filter(item => item?.kind !== 'DREAM_MEMORY');
+    }
+    await new PostgresAgentProfileStore(common).replace(agent.id, documents); await afterStage('profiles');
     if (input.modelSelection) await models.saveModelSelection({ ...input.modelSelection, agentId: agent.id }); await afterStage('model');
     await new PostgresDreamSettingsStore(common).save(agent.id, { enabled: true });
     await new PostgresSessionStore(common).updateMetadata({ agentId: agent.id, sessionId: 'default', update: value => value }); await afterStage('defaults');

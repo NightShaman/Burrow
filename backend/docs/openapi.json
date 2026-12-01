@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Burrow API",
-    "version": "2026.08.25",
-    "description": "Initial contract for the stable Burrow REST surface. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
+    "version": "2026.12.01",
+    "description": "Stable Burrow REST surface, contract 2026.12.01. Breaking DreamMemory retirement and client migration are documented in docs/api.md (Contract migration: 2026.08.25 to 2026.12.01). This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
   },
   "servers": [
     {
@@ -6427,54 +6427,6 @@
         }
       }
     },
-    "/api/agents/{agentId}/dream-memory/consolidate": {
-      "post": {
-        "operationId": "consolidateAgentDreamMemory",
-        "tags": [
-          "Dream"
-        ],
-        "summary": "consolidateAgentDreamMemory",
-        "parameters": [
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JsonObject"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request"
-          },
-          "404": {
-            "description": "Agent not found"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/agents/{agentId}/dream-cycle": {
       "get": {
         "operationId": "listAgentDreamCycles",
@@ -8654,7 +8606,7 @@
         "tags": [
           "Dream"
         ],
-        "summary": "Preview final DreamMemory synthesis without persistence",
+        "summary": "Preview final Dream-derived Brain synthesis without persistence",
         "description": "Explicit POST only. Uses recent validated extracted candidates from existing Dream extraction checkpoints, revalidated against current eligible REM-window source identities; not all history and not new extraction. No writes to memories, settings, preferences, extraction coverage, diary entries, or cycles. Empty candidates return empty memories without a model call. The bounded server-side source snapshot is agent-bound, expires after 15 minutes, and is invalidated by restart. Repeating a sourceToken preserves candidate sources, but model output can vary. Citation validation, model resolution, and prompt budgeting reuse final synthesis.",
         "parameters": [
           {
@@ -18584,7 +18536,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Dream diary prompt, independent of final DreamMemory synthesis controls."
+            "description": "Dream diary prompt, independent of final Dream-derived Brain synthesis controls."
           },
           "modelConnectionId": {
             "type": [
@@ -18605,7 +18557,7 @@
             "minimum": 0,
             "maximum": 100,
             "default": 50,
-            "description": "Final DreamMemory synthesis emphasis. This does not change raw extraction or diary generation."
+            "description": "Final Dream-derived Brain synthesis emphasis. This does not change raw extraction or diary generation."
           },
           "memoryPromptOverride": {
             "type": [
@@ -18614,7 +18566,7 @@
             ],
             "maxLength": 20000,
             "default": null,
-            "description": "Optional final DreamMemory synthesis prompt override; null selects the built-in default. Independent of the diary prompt."
+            "description": "Optional final Dream-derived Brain synthesis prompt override; null selects the built-in default. Independent of the diary prompt."
           }
         },
         "additionalProperties": true
@@ -18666,7 +18618,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
-            "description": "Dream diary prompt, independent of final DreamMemory synthesis controls."
+            "description": "Dream diary prompt, independent of final Dream-derived Brain synthesis controls."
           },
           "modelConnectionId": {
             "type": [
@@ -18687,7 +18639,7 @@
             "minimum": 0,
             "maximum": 100,
             "default": 50,
-            "description": "Final DreamMemory synthesis emphasis. This does not change raw extraction or diary generation."
+            "description": "Final Dream-derived Brain synthesis emphasis. This does not change raw extraction or diary generation."
           },
           "memoryPromptOverride": {
             "type": [
@@ -18696,12 +18648,12 @@
             ],
             "maxLength": 20000,
             "default": null,
-            "description": "Optional final DreamMemory synthesis prompt override; null selects the built-in default. Independent of the diary prompt."
+            "description": "Optional final Dream-derived Brain synthesis prompt override; null selects the built-in default. Independent of the diary prompt."
           },
           "defaultMemoryPrompt": {
             "type": "string",
             "readOnly": true,
-            "description": "Built-in final DreamMemory synthesis prompt."
+            "description": "Built-in final Dream-derived Brain synthesis prompt."
           },
           "effectiveMemoryPrompt": {
             "type": "string",

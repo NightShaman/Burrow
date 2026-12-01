@@ -1,14 +1,7 @@
 import { secureUuid } from '../../app/secureUuid';
 import { retainedOperation } from '../../app/durableOperation';
 
-const profileDocumentKinds = [
-  'SOUL',
-  'RULES',
-  'ORIENTATION',
-  'PREFERENCES',
-  'TOOLS',
-  'DREAM_MEMORY',
-] as const;
+const profileDocumentKinds = ['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS'] as const;
 
 export const agentIdFromName = (name: string) =>
   name
@@ -45,10 +38,11 @@ export function setupOperation({
     })),
     ...(connectionId && model ? { modelSelection: { connectionId, model } } : {}),
   }));
-  // Only repair the known pre-fix five-kind submission. The backend rejects it
-  // transactionally before recording an operation, so its durable ID is reusable.
-  // Complete submissions (including lost responses) must remain byte-for-byte intact.
-  const legacyKinds = profileDocumentKinds.filter((kind) => kind !== 'PREFERENCES');
+  // Only repair the known pre-PREFERENCES submission, including its retired
+  // DREAM_MEMORY document. It never committed, so its durable ID is reusable.
+  // Complete retained submissions, including old six-kind lost-response retries,
+  // stay intact: the backend owns replay and retired-document normalization.
+  const legacyKinds = ['SOUL', 'RULES', 'ORIENTATION', 'TOOLS', 'DREAM_MEMORY'];
   if (
     Array.isArray(payload.documents) &&
     payload.documents.length === legacyKinds.length &&
