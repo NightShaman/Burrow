@@ -582,6 +582,7 @@ describe('agent-wide overview polling and per-agent errors', () => {
       expect(JSON.parse(String(options?.body))).toEqual({
         sessions: anchors,
         minionScope: 'agent',
+        ...(call === 1 && { includeSubagents: false }),
       });
     };
     try {

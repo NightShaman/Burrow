@@ -558,7 +558,12 @@ function AppContent() {
           order={agentRailPreferences.order}
           selectedStreamId={selectedStreamId}
           expandedAgents={expandedAgents}
-          onToggleAgent={toggleAgentExpanded}
+          onToggleAgent={(agentId) => {
+            toggleAgentExpanded(agentId);
+            // The first overview deliberately skips Minion history. Hydrate it
+            // on demand instead of making the rail wait for the next poll.
+            if (!expandedAgents.has(agentId)) void refreshAgents();
+          }}
           onSelectAgent={selectAgent}
           onSelectSubagent={selectSubagent}
         />

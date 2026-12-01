@@ -400,13 +400,15 @@ function AgentMinions({
       return next;
     });
   const coverageNotice =
-    agent.minionCoverage === 'stale'
-      ? 'Minion status unavailable · showing last seen'
-      : agent.minionCoverage === 'unavailable'
-        ? 'Minion status unavailable'
-        : agent.minionScope === 'session'
-          ? 'Minions for the requested session only'
-          : '';
+    agent.minionCoverage === 'deferred'
+      ? 'Loading minions…'
+      : agent.minionCoverage === 'stale'
+        ? 'Minion status unavailable · showing last seen'
+        : agent.minionCoverage === 'unavailable'
+          ? 'Minion status unavailable'
+          : agent.minionScope === 'session'
+            ? 'Minions for the requested session only'
+            : '';
   return (
     <>
       {coverageNotice && <div className="minion-scope-notice">{coverageNotice}</div>}

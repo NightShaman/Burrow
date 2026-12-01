@@ -95,6 +95,7 @@ const descendants: Record<string, AgentStatus[]> = {
     },
   ],
 };
+let minionOverviewGate: Promise<void> | undefined;
 let missingSelectedChild = false;
 let backgroundStage: 'none' | 'auditor-wait' | 'running' | 'commentary' | 'waiting' | 'settled';
 const repair: ActiveSubagent = {
@@ -115,6 +116,7 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('hc.selectedAgentId', 'hatchet');
   vi.useFakeTimers();
+  minionOverviewGate = undefined;
   missingSelectedChild = false;
   backgroundStage = 'none';
   unexpectedPaths = [];
@@ -128,9 +130,11 @@ beforeEach(() => {
     if (path === '/api/setup/status') return { wizardStep: 'ready', configured: true };
     if (path === '/api/agents') return { agents: runtimeAgents };
     if (path === '/api/agents/overview') {
-      const { sessions } = JSON.parse(String(options?.body)) as {
+      const { sessions, includeSubagents } = JSON.parse(String(options?.body)) as {
         sessions: Record<string, string>;
+        includeSubagents?: boolean;
       };
+      if (includeSubagents !== false) await minionOverviewGate;
       return {
         agents: runtimeAgents.map((agent) => ({
           agent,
@@ -138,12 +142,16 @@ beforeEach(() => {
           selection: null,
           contexts: {},
           status: {
-            minionScope: 'agent',
+            ...(includeSubagents === false
+              ? { subagentsIncluded: false }
+              : { minionScope: 'agent' }),
             agents: [
               { sessionId: sessions[agent.id], status: 'idle' },
-              ...descendants[agent.id].filter(
-                (child) => !missingSelectedChild || child.sessionId !== 'nested-child',
-              ),
+              ...(includeSubagents === false
+                ? []
+                : descendants[agent.id].filter(
+                    (child) => !missingSelectedChild || child.sessionId !== 'nested-child',
+                  )),
             ],
           },
         })),
@@ -285,6 +293,40 @@ function latestOverviewSessions() {
 }
 
 describe('App minion navigation integration', () => {
+  it('opens the chat without Minions and loads their tree on expansion without blocking the cockpit', async () => {
+    let release!: () => void;
+    minionOverviewGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await renderApp();
+    const overviews = () =>
+      vi.mocked(api).mock.calls.filter(([path]) => path === '/api/agents/overview');
+    expect(overviews()).toHaveLength(1);
+    expect(JSON.parse(String(overviews()[0][1]?.body))).toMatchObject({
+      includeSubagents: false,
+    });
+    expect(screen.queryByText('Loading Burrow agents…')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Select Named child' })).toBeNull();
+
+    await click('Expand Hatchet');
+    expect(overviews()).toHaveLength(2);
+    expect(JSON.parse(String(overviews()[1][1]?.body)).includeSubagents).not.toBe(false);
+    expect(screen.getByText('Loading minions…')).toBeTruthy();
+    expect(screen.queryByText('Minion status unavailable')).toBeNull();
+    expectTranscript('hatchet', 'default');
+    expect(screen.queryByText('Loading Burrow agents…')).toBeNull();
+
+    await act(async () => release());
+    expect(screen.queryByText('Loading minions…')).toBeNull();
+    await click('Select Named child');
+    expectTranscript('hatchet', 'named-child');
+    await click('Select Hatchet');
+    expectTranscript('hatchet', 'named-root');
+    const count = overviews().length;
+    await click('Collapse Hatchet');
+    expect(overviews()).toHaveLength(count);
+  });
+
   it.each([
     ['Named child', 'named-child'],
     ['Nested child', 'nested-child'],

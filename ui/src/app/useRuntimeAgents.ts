@@ -38,7 +38,12 @@ type AgentOverviewEntry = {
   identity?: AgentIdentity | null;
   sessionId: string;
   selection: ModelSelection;
-  status: { agents: AgentStatus[]; minionScope?: 'agent' | 'session'; activity?: AgentActivity };
+  status: {
+    agents: AgentStatus[];
+    minionScope?: 'agent' | 'session';
+    subagentsIncluded?: boolean;
+    activity?: AgentActivity;
+  };
   contexts: Record<string, ContextStatus>;
   error?: string;
 };
@@ -245,6 +250,9 @@ export function useRuntimeAgents({
         const sessions = Object.fromEntries(
           registeredAgents.map((agent) => [agent.id, parentSessionIdForAgent(agent.id)]),
         );
+        // Finished Minion history must not gate the first usable cockpit.
+        // Normal polls (and an explicit rail expansion) hydrate it after startup.
+        const includeSubagents = agentsRef.current.length > 0;
         let entries: AgentOverviewEntry[];
         try {
           entries = (
@@ -252,7 +260,11 @@ export function useRuntimeAgents({
               signal,
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ sessions, minionScope: 'agent' }),
+              body: JSON.stringify({
+                sessions,
+                minionScope: 'agent',
+                ...(!includeSubagents && { includeSubagents: false }),
+              }),
             })
           ).agents;
         } catch (error) {
@@ -367,20 +379,28 @@ export function useRuntimeAgents({
               })();
           // An agent-level failure is not an authoritative empty minion list or
           // proof of agent-wide coverage. Keep every known child until a good load.
-          const knownChildren = entry.error
-            ? oldAgent?.subagents.map((child) => ({ ...child, retained: true }))
-            : undefined;
-          const minionCoverage = entry.error
-            ? knownChildren
-              ? 'stale'
-              : 'unavailable'
-            : 'current';
+          const minionsDeferred = entry.status.subagentsIncluded === false;
+          const knownChildren =
+            entry.error || minionsDeferred
+              ? oldAgent?.subagents.map((child) => ({ ...child, retained: true }))
+              : undefined;
+          const minionCoverage =
+            minionsDeferred && !entry.error
+              ? 'deferred'
+              : entry.error
+                ? knownChildren
+                  ? 'stale'
+                  : 'unavailable'
+                : 'current';
           return {
             ...configured,
             activity: overviewActivity(entry, parentStatus?.status),
             context: contextPercent(parentContext),
             contextDetails: contextDetails(parentContext),
-            minionScope: !entry.error && entry.status.minionScope === 'agent' ? 'agent' : 'session',
+            minionScope:
+              !minionsDeferred && !entry.error && entry.status.minionScope === 'agent'
+                ? 'agent'
+                : 'session',
             minionCoverage,
             subagents: knownChildren ?? subagents,
           };
@@ -391,6 +411,13 @@ export function useRuntimeAgents({
       if (isCancelled() || sequence !== refreshSequence.current) return;
       if (loadError) {
         if (agentsRef.current.length > 0) {
+          setAgents((current) =>
+            current.map((agent) =>
+              agent.minionCoverage === 'deferred'
+                ? { ...agent, minionCoverage: 'unavailable' }
+                : agent,
+            ),
+          );
           setRegistryStale(true);
           setRegistryError(loadError.message);
           return;

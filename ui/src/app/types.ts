@@ -110,7 +110,7 @@ export type Agent = AgentExecutionConfiguration & {
   files: FileNode[];
   subagents: Subagent[];
   minionScope?: 'agent' | 'session';
-  minionCoverage?: 'current' | 'stale' | 'unavailable';
+  minionCoverage?: 'current' | 'stale' | 'unavailable' | 'deferred';
   targetId?: string;
   resourceId?: string;
   targetName?: string;
