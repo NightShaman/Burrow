@@ -24,10 +24,16 @@ function readFields(result = {}) {
   };
 }
 
+function projectReference(project) {
+  return project && typeof project === 'object' ? { id: project.id || null, name: project.name || null, updatedAt: project.updatedAt || null } : null;
+}
+
 function receiptFields(result = {}) {
   return {
     tool: result.tool || 'unknown',
     ok: result.ok ?? null,
+    ...(result.tool === 'projects_list' ? { projects: (result.projects || []).map(projectReference).filter(Boolean), resultCount: result.resultCount ?? null, retentionOmissions: result.retentionOmissions || null } : {}),
+    ...(['projects_read', 'projects_create', 'projects_update', 'projects_delete'].includes(result.tool) ? { project: projectReference(result.project) } : {}),
     ...(result.tool === 'files_read' ? readFields(result) : {}),
     ...(result.tool === 'shell_exec' ? { command: result.command || null, exitCode: result.exitCode ?? null, durationMs: result.durationMs ?? null, stdoutBytes: Buffer.byteLength(text(result.stdout)), stderrBytes: Buffer.byteLength(text(result.stderr)), artifacts: result.artifacts || null } : {}),
     ...(isMutation(result) ? { filePath: result.filePath || null, touchedFiles: result.touchedFiles || result.changedFiles || [], failureClass: result.failureClass || null, artifacts: result.artifacts || null } : {}),
@@ -37,6 +43,8 @@ function receiptFields(result = {}) {
 }
 
 function rawFields(result = {}) {
+  if (result.tool === 'projects_list') return [{ label: 'projects_list projects', text: JSON.stringify(result.projects || []) }];
+  if (['projects_read', 'projects_create', 'projects_update', 'projects_delete'].includes(result.tool)) return [{ label: `${result.tool} project`, text: JSON.stringify(result.project || null) }];
   if (result.tool === 'files_read' && result.ok && typeof result.content === 'string') return [{ label: 'files_read content', text: result.content }];
   if (result.tool === 'shell_exec') return [
     ...(result.stderr ? [{ label: 'shell_exec stderr', text: result.stderr }] : []),

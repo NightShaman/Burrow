@@ -235,7 +235,10 @@ export function summarizeToolResults(toolResults = []) {
     // output remains with the producing tool's artifact/result file.
     content: typeof toolResult.content === 'string' ? compactText(toolResult.content, RECEIPT_TEXT_LIMITS.content) : undefined,
     query: typeof toolResult.query === 'string' ? compactText(toolResult.query, 1_000) : undefined,
-    project: typeof toolResult.project === 'string' ? compactText(toolResult.project, 500) : undefined,
+    project: typeof toolResult.project === 'string' ? compactText(toolResult.project, 500)
+      : toolResult.project && typeof toolResult.project === 'object'
+        ? { id: toolResult.project.id || null, name: compactText(toolResult.project.name, 500), updatedAt: toolResult.project.updatedAt || null } : undefined,
+    projects: Array.isArray(toolResult.projects) ? toolResult.projects.slice(0, RECEIPT_TEXT_LIMITS.list).map(project => ({ id: project.id, name: compactText(project.name, 500), updatedAt: project.updatedAt || null })) : undefined,
     requestedProject: typeof toolResult.requestedProject === 'string' ? compactText(toolResult.requestedProject, 500) : undefined,
     entersPrompt: toolResult.entersPrompt === false ? false : undefined,
     resultCount: Number.isSafeInteger(toolResult.resultCount) ? toolResult.resultCount : undefined,

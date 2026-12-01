@@ -322,6 +322,11 @@ function nativeToolReceipt(result = {}) {
   // policy. prepareNativeToolContinuation owns the actual provider budget.
   const nativeFields = {
     verify_outcome: ['outcomeCheck', 'message'],
+    projects_list: ['projects', 'resultCount'],
+    projects_read: ['project'],
+    projects_create: ['project'],
+    projects_update: ['project'],
+    projects_delete: ['project'],
     tasks_wait_for_workflow: ['wait'],
     workflow_wait: ['wait'],
     mod_wait: ['wait'],

@@ -7,6 +7,7 @@ import { createNativeToolExecutor } from './native-tool-executor.mjs';
 import { REFERENCE_IMAGE_ATTACHMENT_PREFIX, OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX } from './postgres-agent-reference-image-store.mjs';
 import { searchAgentRunEvidence } from './run-evidence.mjs';
 import { executeOutcomeTool } from './outcome-tools.mjs';
+import { PROJECT_TOOLS, executeProjectTool } from './project-tools.mjs';
 import { executeBrainTool } from './brain-tool-executor.mjs';
 import { executeSpawnSubagentTool } from './subagent-spawn-execution.mjs';
 import { listAgentPeers } from './agent-directory-tool.mjs';
@@ -420,6 +421,16 @@ export async function executeReviewedProposalActions({ conversationStore = null,
         receiverSettings: executionContext?.stores?.completionEventSettings ? createCompletionEventSettings({store:executionContext.stores.completionEventSettings}) : null });
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({tool:action.tool, toolCallId:action.toolCallId || null, ...(started?.payload?.activityId ? {activityId:started.payload.activityId} : {}),ok:result.ok,waitId:result.wait?.id || null,error:result.error || null});
+      continue;
+    }
+
+    if (PROJECT_TOOLS.includes(action.tool)) {
+      const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null, projectId: action.projectArguments?.projectId || null });
+      const result = await executeProjectTool({ tool: action.tool, arguments: action.projectArguments, store: executionContext?.stores?.tasks });
+      toolResults.push(result);
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: action.tool, toolCallId: action.toolCallId || null,
+        ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok,
+        ...(result.project ? { project: result.project } : {}), ...(result.resultCount !== undefined ? { resultCount: result.resultCount } : {}), error: result.error || null });
       continue;
     }
 

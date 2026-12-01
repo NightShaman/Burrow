@@ -1,6 +1,6 @@
 ---
 name: burrow-runtime
-version: 2026.11.29
+version: 2026.12.01
 description: "Burrow usage reference: context, tool discovery, execution, tasks, schedules, continuations, memory, skills, media, and agent communication."
 ---
 
@@ -47,6 +47,10 @@ Credential-store discovery and use are documented in that integration's companio
 
 `tasks_list`, `tasks_create`, `tasks_update`, `tasks_assign`, and `tasks_delete` operate on the Task Board. Listing supports project, status, priority, and assignee filters. Project arguments accept existing IDs or exact names where the schema specifies. Assignment changes ownership; it does not dispatch execution. Updating a task's status does not itself run it.
 
+When exposed by the runtime, `projects_list`, `projects_read`, `projects_create`, `projects_update`, and `projects_delete` manage project records directly, without Backdoor. List/read return descriptions, notes, and annotated paths. Read/update/delete accept an existing project ID or an exact case-insensitive name; ambiguous names fail rather than choosing a project. Creating a project does not select it in chat, create filesystem directories, create tasks, or dispatch work.
+
+Project updates preserve omitted fields. Empty description/notes clear those fields; `pathEntries` replaces the complete path list, and `[]` clears it. Path entries require `label` and `path`, with optional `id`, `note`, and integer `sortOrder`. Project deletion is permanent and cascades to its tasks, annotated paths, and conversation project bindings; it is not archival.
+
 Statuses include Backlog, To Do, In Progress, Review, Done, Cancelled, and Parked on current versions. The tools expose status changes; they do not prescribe an acceptance workflow. Parked tasks remain stored but cannot be executed or scheduled while parked.
 
 Projects can contain a description, notes, and annotated `pathEntries`:
@@ -54,7 +58,7 @@ Projects can contain a description, notes, and annotated `pathEntries`:
 - A selected chat project appears under **Conversation active project** in Working Context, refreshed from its Task Board record.
 - Task Board Execute and scheduled task runs include the task's project and available description, notes, and paths. That project applies to the task run; it does not change the conversation's selected project.
 - `tasks_list` returns task records with `projectId`, not the project's notes or paths.
-- With available, authorized Backdoor full Core API access, `burrow_api_request` with `{"method":"GET","path":"/api/task-board/projects"}` returns `body.projects`. Each project record includes its ID, name, description, notes, and path entries. This does not require selecting the project in chat.
+- On older runtimes without native project tools, with available, authorized Backdoor full Core API access, `burrow_api_request` with `{"method":"GET","path":"/api/task-board/projects"}` returns `body.projects`. Each project record includes its ID, name, description, notes, and path entries. This does not require selecting the project in chat.
 
 Project paths are recorded references, not proof of filesystem existence or host selection. Creating cards, choosing transitions, and requiring acceptance are user/project workflow choices, not prerequisites for other Burrow tools.
 

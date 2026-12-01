@@ -44,6 +44,10 @@ function materialEvidenceKeys(results = []) {
       keys.push(`${result.tool}:${exactArgumentFingerprint([result.ok, result.error, result.folders, result.images, result.jobId, result.artifactId, result.folderId])}`);
       continue;
     }
+    if (['projects_list', 'projects_read', 'projects_create', 'projects_update', 'projects_delete'].includes(result.tool)) {
+      keys.push(`${result.tool}:${exactArgumentFingerprint([result.ok, result.error, result.project, result.projects])}`);
+      continue;
+    }
     if (result.tool === 'agents_list') {
       keys.push(`agents_list:${exactArgumentFingerprint([result.ok, result.error, result.agents, result.query, result.includeDisabled, result.totalCount, result.nextCursor])}`);
       continue;
@@ -215,7 +219,7 @@ function repeatedToolCallObservations(toolCalls = [], priorIterations = []) {
 function normalizedToolOutcome(result = {}) {
   return {
     // Hash full observed payload before any bounded display projection.
-    observedPayloadFingerprint: exactArgumentFingerprint(Object.fromEntries(['output', 'job', 'jobs', 'folders', 'images', 'jobId', 'artifactId', 'folderId', 'runs', 'handoff', 'attachment', 'entries', 'paths', 'matches', 'results', 'agents', 'totalCount', 'nextCursor', 'includeDisabled', 'reply', 'content', 'stdout', 'stderr'].filter(key => result[key] !== undefined).map(key => [key, result[key]]))),
+    observedPayloadFingerprint: exactArgumentFingerprint(Object.fromEntries(['project', 'projects', 'output', 'job', 'jobs', 'folders', 'images', 'jobId', 'artifactId', 'folderId', 'runs', 'handoff', 'attachment', 'entries', 'paths', 'matches', 'results', 'agents', 'totalCount', 'nextCursor', 'includeDisabled', 'reply', 'content', 'stdout', 'stderr'].filter(key => result[key] !== undefined).map(key => [key, result[key]]))),
     ok: Boolean(result.ok),
     tool: result.tool || null,
     filePath: result.filePath || null,
@@ -421,6 +425,8 @@ function compactPromptEvidenceResult(result = {}) {
   };
   // Retain only declared answer-bearing payloads, never arbitrary result graphs.
   const payloadFields = {
+    projects_list: ['projects'], projects_read: ['project'], projects_create: ['project'],
+    projects_update: ['project'], projects_delete: ['project'],
     runtime_context_inspect: ['environment', 'references'],
     mcp_call: ['output', 'protectedValues'], session_read_handoff: ['handoff'],
     forge_catalog: ['models', 'music', 'video', 'sourceAttachments', 'defaults'],
@@ -438,6 +444,10 @@ function compactPromptEvidenceResult(result = {}) {
   const omissions = {};
   for (const key of ['content', 'stdout', 'stderr', 'summary', 'entries', 'paths', 'matches', 'results', 'tasks', 'warnings']) {
     if (result[key]?.length > compact[key]?.length) omissions[key] = { observed: result[key].length, retained: compact[key].length, omitted: result[key].length - compact[key].length };
+  }
+  if (Array.isArray(result.projects)) {
+    const retained = (compact.projects || []).filter(project => project && typeof project === 'object').length;
+    if (result.projects.length > retained) omissions.projects = { observed: result.projects.length, retained, omitted: result.projects.length - retained };
   }
   for (const [collection, fields] of [['matches', ['text']], ['results', ['title', 'content']], ['tasks', ['title', 'description']]]) {
     let omittedChars = 0;

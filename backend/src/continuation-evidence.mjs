@@ -22,6 +22,11 @@ function projection(result = {}) {
   const base = { tool: result.tool || 'unknown', ok: result.ok ?? null, error: result.error || null, failureClass: result.failureClass || null, artifacts: result.artifacts || null, retentionOmissions: result.retentionOmissions || null };
   const scheduled = scheduledResultReceipt(result);
   if (scheduled) return { ...base, ...scheduled };
+  // Keep project identities in the deterministic receipt, and their retained
+  // descriptions/notes/paths in provider-budgeted evidence excerpts below.
+  const projectRef = project => project && typeof project === 'object' ? { id: project.id || null, name: project.name || null, updatedAt: project.updatedAt || null } : null;
+  if (result.tool === 'projects_list') return { ...base, projects: Array.isArray(result.projects) ? result.projects.map(projectRef).filter(Boolean) : [], resultCount: result.resultCount ?? null };
+  if (['projects_read', 'projects_create', 'projects_update', 'projects_delete'].includes(result.tool)) return { ...base, project: projectRef(result.project) };
   // Gallery's public cards carry the IDs needed for the next action. Keep them
   // in the receipt itself, even when the provider cannot admit raw excerpts.
   if (result.tool === 'forge_list_gallery_folders') return { ...base, folders: result.folders || [] };
@@ -63,6 +68,8 @@ function rawFields(result = {}) {
   if (result.tool === 'session_search' || result.tool === 'memory_working_search' || result.tool === 'memory_rolling_search') return jsonField(`${result.tool} results`, result.results);
   if (result.tool === 'spawn_subagent' && result.summary) return [{ label: 'subagent summary', text: result.summary }];
   const fields = {
+    projects_list: ['projects'], projects_read: ['project'], projects_create: ['project'],
+    projects_update: ['project'], projects_delete: ['project'],
     runtime_context_inspect: ['environment', 'references'],
     mcp_call: ['output', 'protectedValues'], session_read_handoff: ['handoff'],
     attachment_view: ['attachment'], forge_catalog: ['models', 'music', 'video', 'sourceAttachments', 'defaults', 'agentReferenceImage', 'agentReferenceImages', 'operatorReferenceImage'],
