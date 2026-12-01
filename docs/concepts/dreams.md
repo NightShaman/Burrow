@@ -36,7 +36,7 @@ The newer implementation reviewed on 21 October replaces that publication path:
 4. Save accepted results as individual Brains records with `origin: dreaming`, title, content, source references and revision/ownership metadata.
 5. Keep retrieval explicit. Agents search/read Brains when relevant; the normal turn path supplies neither a Dream preload nor the legacy DreamMemory profile.
 
-The Brains interface labels these records **Dream-generated**. Operator edits make records operator-owned, and ordinary agent mutation cannot overwrite those records. The old DreamMemory document can still be visible as legacy stored data; editing it does not restore automatic prompt injection in this newer path.
+The Brains interface labels these records **Dream-generated**. Operator edits make records operator-owned, and ordinary agent mutation cannot overwrite those records. The obsolete DreamMemory profile has been retired from storage and profile editing. Migration 121 deletes only `DREAM_MEMORY` profile rows and restricts profiles to the five current kinds; it does not convert old text into Brains or remove Dream diary, publication, expression or preview controls.
 
 Current final synthesis reconciles prior active Dream-origin records using `new`, `update`, `noop`, or `review`. A material improvement can update the same ID only when Dream ownership and the expected revision still match. Paraphrases can be no-ops; review is non-destructive. Operator-owned, explicit, stale, invalid, or conflicting targets are not overwritten. This is bounded reconciliation, not automatic deletion/splitting of every similar memory.
 

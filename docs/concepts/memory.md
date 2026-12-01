@@ -18,7 +18,7 @@ These contracts follow the inspected current implementation. Explicitly dated pu
 | Layer | Purpose | Scope and use |
 |---|---|---|
 | Original conversation history | Recover what was actually said | Agent/session originals, including retained archive generations |
-| Profile documents | Identity, behavior, preferences and legacy stored DreamMemory (not automatically injected) | Six PostgreSQL-backed documents per agent |
+| Profile documents | Identity, behavior and preferences | Five PostgreSQL-backed documents per agent |
 | Working memory | Decisions, findings, blockers, handoffs and tasks | Agent plus explicit continuity scope; explicit search/write tools |
 | Tiddle rolling cards | Recurring topics and cross-session continuity | Scoped cards; explicit rolling search |
 | Session handoff | Compact goal, outcome and evidence pointers | Agent/session-local recall metadata |
@@ -29,8 +29,8 @@ Originals remain the evidence authority. A memory record, excerpt or summary can
 
 ## Profiles and preferences
 
-Every agent has six profile kinds: `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, `TOOLS` and `DREAM_MEMORY`. Each stores Markdown in PostgreSQL and is bounded to 48,000 characters. References beginning `postgres:agent_profile_documents/` are virtual file-like references, not physical Markdown files to edit on disk. Complete profile replacement requires all six documents.
-`PREFERENCES` holds learned or operator-edited behavioral preferences. Accepted automatic changes commit the document, learning state and audit metadata atomically. `DREAM_MEMORY` is the compact, human-editable summary used by the public 2026.10.19 Dream path. In the newer reviewed Core, it remains legacy stored data and is excluded from ordinary prompt assembly; Dreaming publishes searchable Brains connections instead. Mutable facts still require current evidence. See [Dream cycles](dreams.md). Profile roles and prompt assembly are covered in [Agents and minions](agents-minions.md).
+Every agent has five profile kinds: `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. Each stores Markdown in PostgreSQL and is bounded to 48,000 characters. References beginning `postgres:agent_profile_documents/` are virtual file-like references, not physical Markdown files to edit on disk. Complete profile replacement requires all five documents.
+`PREFERENCES` holds learned or operator-edited behavioral preferences. Accepted automatic changes commit the document, learning state and audit metadata atomically. In Public 2026.10.19, `DREAM_MEMORY` was the compact, human-editable summary used by the Dream path. Current Core retires that profile: migration 121 deletes its rows without converting them into Brains. Imports ignore the legacy document. Dreaming publishes searchable Brains connections instead. Mutable facts still require current evidence. See [Dream cycles](dreams.md). Profile roles and prompt assembly are covered in [Agents and minions](agents-minions.md).
 
 ### Newer Core: shared Rules and Orientation
 

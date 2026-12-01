@@ -28,10 +28,6 @@ The public **2026.10.19** tree does not contain `backend/tests/`, although packa
 
 The Scalar explorer reads the packaged `backend/docs/openapi.json`. Its presence is not proof of current route/body/response parity; see the [API reference](../reference/api.md). The literal-route drift checker is not a complete method or schema comparison. Report blocked checks explicitly; an npm script's existence does not prove it is runnable.
 
-## Legacy Dream consolidation route
-
-The retained `POST /api/agents/{agentId}/dream-memory/consolidate` route does not implement the current Dream-to-Brains workflow. Current handler/helper signatures are incompatible: the handler omits the synthesized `items` array required by the helper and can return `400 dream_memory_synthesized_items_required`. Use the supported Dream cycle and inspect its terminal receipt for current Brain connections; do not repeatedly call the legacy route or treat its presence in a schema as success. See [memory API](../reference/api/memory.md). This is a documentation contract limitation, not a runtime repair.
-
 ## Installation, recovery, and retention
 
 ### Live retries are not crash replay or exactly-once billing
@@ -58,7 +54,7 @@ The `retention` CLI uses environment-derived policy, with default eligible-sessi
 
 ### First-run profile set mismatch
 
-The current first-run UI submits all six profile documents and repairs its known retained legacy five-kind payload by inserting empty `PREFERENCES` before retrying. It persists the repair before sending and preserves the durable operation ID and every other field. Complete retained submissions replay unchanged. The setup operation commits all stages transactionally; profile validation failures do not record the operation. The historical `2026.10.10.4` mismatch is not a current source limitation. Verify the installed release and see [initial setup](../getting-started/initial-setup.md) for recovery; do not clear retained submissions or assume older partial records are absent.
+The current first-run UI submits all five current profile documents and repairs its known retained legacy five-kind payload by inserting empty `PREFERENCES` before retrying. It persists the repair before sending and preserves the durable operation ID and every other field. Complete retained submissions, including historical six-kind input, replay unchanged; valid pending complete six-kind submissions discard the retired document only at the backend write boundary. The setup operation commits all stages transactionally; profile validation failures do not record the operation. The historical `2026.10.10.4` mismatch is not a current source limitation. Verify the installed release and see [initial setup](../getting-started/initial-setup.md) for recovery; do not clear retained submissions or assume older partial records are absent.
 
 ### Verify terminal execution on the installed deployment
 

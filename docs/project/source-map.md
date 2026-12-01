@@ -15,6 +15,12 @@ The **18 November** ordinary delta review reconciled recovery-message attributio
 
 The assembly's `SOURCE_VERSIONS` matches those Backend/UI pins. Private source links are intentionally not published. Older public commit links below remain historical evidence and are not silently repointed to claim current compatibility. Check your installed health/build identity before using a newer capability.
 
+## Targeted DreamMemory retirement follow-through
+
+DreamMemory retirement is implemented by Core `b1e6fe1f191decf6e6e605d58d516873b6fbed56` and UI `247f19d664ee74bea54f32305285b1ea60c0ef16`, paired in Development **2026.12.01.2**. This targeted update supersedes earlier current claims about six profile kinds, editable legacy DreamMemory and the mounted consolidation route. Current profiles are `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. Migration 121 removes only obsolete profile rows and tightens their constraint; imports ignore the legacy document. Setup retains original-fingerprint replay compatibility and normalizes valid pending legacy six-kind submissions only at the write boundary. Ordinary profile PUT rejects the retired kind (400); consolidation is removed (404).
+
+Dreaming to Brains, diary, promotion, expression and nonpersisting `/dream-memory/preview` remain active. Preference learning, merge and stale-evidence behavior are unchanged. This documentation-only follow-through passed the strict MkDocs build and rendered local-link, fragment and asset checks: 59 HTML pages and 8,290 references. It is not a full refresh of the older baseline table or intervening migration inventory, or proof of live installation or Public promotion. Explicit Public 2026.10.19 descriptions and immutable API snapshots remain historical.
+
 ## Historical public baseline
 
 - Repository: [GoblinKing-Burrow/Burrow](https://github.com/GoblinKing-Burrow/Burrow)

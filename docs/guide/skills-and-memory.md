@@ -57,7 +57,7 @@ Assignment makes the skill available for discovery. It does not inject the full 
 
 ## Edit an agent's profile documents
 
-Open **Settings → Agents**, choose the agent, then **Profile documents**. Select **SOUL.md**, **RULES.md**, **ORIENTATION.md**, **PREFERENCES.md**, **TOOLS.md**, or **DreamMemory.md**. Edit the Markdown and click **Save profile documents**.
+Open **Settings → Agents**, choose the agent, then **Profile documents**. Select **SOUL.md**, **RULES.md**, **ORIENTATION.md**, **PREFERENCES.md**, or **TOOLS.md**. Edit the Markdown and click **Save profile documents**.
 
 In current Core, **Settings → Agents → Global → Global documents** also provides Global Rules and Global Orientation. Each agent independently opts in through **Include Global Rules** and **Include Global Orientation**; included global text comes first, followed by that agent's local text. Both are off by default for existing agents.
 

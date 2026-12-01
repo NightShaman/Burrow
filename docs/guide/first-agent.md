@@ -74,7 +74,7 @@ The completion screen confirms setup finished; [send a first message](#send-the-
 
 Setup completion is based on persisted records: a nonempty operator name and at least one named agent. A model is optional for completing setup, but is needed for model-backed chat. Once completion is persisted, deleting the last agent does not automatically turn the installation back into a fresh setup.
 
-The current wizard submits all six profile kinds: `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, `TOOLS`, and `DREAM_MEMORY`. `/api/setup/operation` commits identity, agent, profiles, completion and its replay record together in one PostgreSQL transaction.
+The current wizard submits all five profile kinds: `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, and `TOOLS`. `/api/setup/operation` commits identity, agent, profiles, completion and its replay record together in one PostgreSQL transaction.
 
 
 
@@ -83,7 +83,7 @@ The current wizard submits all six profile kinds: `SOUL`, `RULES`, `ORIENTATION`
     That wizard omitted `PREFERENCES` and could fail with `agent_profile_documents_complete_set_required`. The current UI repairs its known retained five-document submission by adding empty `PREFERENCES` and saving the repaired payload in this browser before sending. It preserves the operation ID, existing text and all other input. Failed profile validation does not commit that operation. Older installations may have partial records; use the [targeted recovery procedure](../operations/troubleshooting.md#first-run-profile-error) rather than assuming an agent exists or changing its name repeatedly.
 
 
-For a lost response or transient error, retry in the same browser to recover the original submission. Complete six-document submissions are replayed unchanged: do not clear browser storage or change a committed operation's input. If saving the legacy repair to browser storage fails, no request is sent; restore storage access and retry. OAuth connections created separately are outside the setup transaction.
+For a lost response or transient error, retry in the same browser to recover the original submission. Complete retained submissions, including historical six-document input, are replayed unchanged: do not clear browser storage or change a committed operation's input. If saving the legacy repair to browser storage fails, no request is sent; restore storage access and retry. OAuth connections created separately are outside the setup transaction.
 
 ## Add or change a model connection
 
@@ -136,7 +136,7 @@ Reload the UI and confirm the conversation and selected provider/model remain co
 Under **Settings → Agents**, select the agent you intend to edit.
 
 - **Agent details** changes its displayed name, image, and enabled state. A valid name saves when you leave its field; avatar and enabled-state changes save immediately. Check the saved/error feedback and use **Retry saving agent** if a save fails.
-- **Profile documents** holds `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, `TOOLS`, and `DREAM_MEMORY`. These are PostgreSQL-backed records rendered as document-like context, not ordinary application-tree files. Keep credentials and private host-specific paths out of reusable prose. See [memory](../concepts/memory.md) for what persists and enters a request.
+- **Profile documents** holds `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, and `TOOLS`. These are PostgreSQL-backed records rendered as document-like context, not ordinary application-tree files. Keep credentials and private host-specific paths out of reusable prose. See [memory](../concepts/memory.md) for what persists and enters a request.
 - **Settings → Agents → Global → Minions** provides shared Burrow/native model defaults and maximum depth. The individual agent’s **Minions** section can enable **Override global minion settings** without erasing saved overrides when turned off. Use **Save minion defaults**. Depth 0 prevents children, 1 permits direct children, and 2 permits one further level; existing child trees cannot gain extra depth. See [Agents and Minions](../concepts/agents-minions.md).
 
 Add tools, schedules, and execution permissions deliberately as you begin using them; they are not needed to prove the first chat works.

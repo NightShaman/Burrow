@@ -10,7 +10,7 @@ BURROW stores operator-managed configuration in PostgreSQL. The service environm
 
 | Setting | Authoritative surface | Operator entry point |
 |---|---|---|
-| Agents, identities, six profile documents | PostgreSQL registry, identity and profile stores | Settings → Agents; General operator profile |
+| Agents, identities, five profile documents | PostgreSQL registry, identity and profile stores | Settings → Agents; General operator profile |
 | Model connections, credentials, enabled models, agent selection | PostgreSQL model settings | Settings → Connections → Models; Chat toolbar model selector |
 | MCP connections, discovered catalog and per-agent tool grants | PostgreSQL MCP settings | Settings → Connections → MCP servers; agent MCP tools |
 | UI authentication | PostgreSQL settings and secret store, with explicit environment overrides | Settings → Connections → Authentication |
@@ -91,13 +91,13 @@ See [Dreams](../concepts/dreams.md) · [Memory retention](../concepts/memory.md)
 
 ## Current shared profile documents
 
-Current Core implements shared `RULES` and `ORIENTATION` documents with per-agent opt-in flags, using `/api/settings/global-profile-documents`. Migrations 61–62 add the documents and timestamps. The six agent-owned documents remain; global prose precedes the corresponding local document only when opted in. This was absent from historical 2026.10.19. See [current source pins](../project/source-map.md).
+Current Core implements shared `RULES` and `ORIENTATION` documents with per-agent opt-in flags, using `/api/settings/global-profile-documents`. Migrations 61–62 add the documents and timestamps. The five current agent-owned documents remain; global prose precedes the corresponding local document only when opted in. This was absent from historical 2026.10.19. See [current source pins](../project/source-map.md).
 
 ## Portable agent context
 
 The `burrow.agent-context/v1` format carries descriptive context: personality, operator preferences, orientation, declared tool/skill identifiers and an optional HTTP(S) UI target. Each of the three context text fields is limited to 24,000 characters; tool/skill identifiers use `[a-zA-Z0-9._-]{1,96}`. UI-target URLs are limited to 2,000 characters, with a 240-character label.
 
-Unknown fields are discarded. This format does not define executable tools, grant permissions, select a model or establish memory-routing authority. Its text limits differ from the six profile-document limits. An advertised UI target is context, not an automatic browser launch.
+Unknown fields are discarded. This format does not define executable tools, grant permissions, select a model or establish memory-routing authority. Its text limits differ from the five profile-document limits. An advertised UI target is context, not an automatic browser launch.
 
 ## Targeted source review
 

@@ -5,7 +5,7 @@
 !!! note "Current source review"
     This page was reconciled against current development source on **2026-11-08**. Historical public-source links retain their original revisions and do not establish that a public mirror or installed runtime contains current behavior. This is static documentation/source review, not an application, provider, database or security test.
 
-This reference reviews application storage ownership and records the current migration ledger through **104**, checked against Core on **15 November 2026**. Current additions are listed explicitly below; historical table descriptions are not a complete column-by-column schema export. Use application stores or the [API](api.md), not direct SQL writes, so validation and lifecycle rules remain intact. See [source coverage](../project/source-map.md).
+This reference reviews application storage ownership and records the current migration ledger through **104**, checked against Core on **15 November 2026**. The targeted DreamMemory retirement review additionally covers migration **121**, `retire-legacy-dream-memory-profile`; it does not refresh the intervening migration inventory. Current additions are listed explicitly below; historical table descriptions are not a complete column-by-column schema export. Use application stores or the [API](api.md), not direct SQL writes, so validation and lifecycle rules remain intact. See [source coverage](../project/source-map.md).
 
 See [Persistence architecture](../architecture/persistence.md) for the data flow and [Backup and recovery](../operations/backup-recovery.md) for recovery scope.
 
@@ -94,7 +94,7 @@ Early schema constants intentionally remain immutable. Read them together with l
 | Table | Key / relationship | Stored data |
 |---|---|---|
 | `agents` | `id` | Name, enabled flag, available capabilities, context and execution-environment configuration |
-| `agent_profile_documents` | `(agent_id, kind)`; agent FK cascades | Markdown for `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, `TOOLS`, `DREAM_MEMORY` |
+| `agent_profile_documents` | `(agent_id, kind)`; agent FK cascades | Markdown for `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, `TOOLS` |
 | `chat_identities` | `(kind, id)`; kind is operator/agent | Display name and avatar; separate from the runtime agent registry |
 | `model_connections` | `id`; ASCII-case-insensitive unique provider label | API type, base URL, input capabilities and model catalog JSON text |
 | `model_connection_secrets` | `id`; unique `(connection_id, name)`; connection FK cascades | Ciphertext, nonce and authentication tag |
@@ -155,7 +155,7 @@ Migration 18 moves legacy rolling envelopes into relational scope/identity while
 | `dream_preload_entries` | `(key, position)`; envelope FK cascades | Ordered preload payload JSONB |
 | `dream_scope_review_entries` | `(key, position)`; envelope FK cascades | Ordered scope-review candidate JSONB |
 Migration 25 splits legacy Dream collections from `working_memory_meta` into envelope metadata and native rows, preserving array order and refusing malformed object/array envelopes. The write helper uses an advisory lock per key, merges metadata and appends or replaces entries transactionally. It removes legacy store-level count/reference truncation; generation callers can still select bounded subsets.
-Diary phase permits `light`, `deep`, `rem` and `manual`. Incremental batches are successful derived checkpoints, including empty candidate results; they are not another store of original transcripts. The legacy `DREAM_MEMORY` document remains in `agent_profile_documents`, not a dedicated table. Current ordinary context assembly excludes it from prompt injection; its presence is not proof that a current turn received it. See [Dream cycles](../concepts/dreams.md).
+Diary phase permits `light`, `deep`, `rem` and `manual`. Incremental batches are successful derived checkpoints, including empty candidate results; they are not another store of original transcripts. Migration 121 deletes the obsolete `DREAM_MEMORY` rows from `agent_profile_documents` and restricts its kind constraint to the five current profiles. It does not convert their contents into Brains or delete other memory stores. Published older SQL remains unchanged and must be read together with later migrations. See [Dream cycles](../concepts/dreams.md).
 
 ## Brains and optional embeddings
 

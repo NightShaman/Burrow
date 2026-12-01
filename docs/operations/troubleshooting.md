@@ -43,18 +43,18 @@ The managed database lives below the runtime root and uses a private socket. It 
 
 ## First-run profile error
 
-The historical `2026.10.10.4` wizard sent five profile kinds and could fail with `agent_profile_documents_complete_set_required`; the backend requires six, including `PREFERENCES`. The current UI creates all six and repairs only its known retained five-document submission before retrying. Complete retained submissions, including lost-response retries, remain unchanged.
+The historical `2026.10.10.4` wizard sent five profile kinds and could fail with `agent_profile_documents_complete_set_required`; that backend required six, including `PREFERENCES`. The current UI creates five current kinds and repairs only its known retained five-document submission before retrying. Complete retained submissions, including historical six-kind lost-response retries, remain unchanged. Current Core checks the original fingerprint for completed replay before validation; valid pending complete six-kind input discards the retired document only at the write boundary.
 
 1. Check `GET /api/setup/status` and `GET /api/agents` using your deployment's normal authentication.
 2. Reopen the corrected wizard in the same browser and retry the retained operation. It inserts empty `PREFERENCES` into the known legacy five-kind payload, persists the repair before sending, and keeps the operation ID and all other input. Do not clear its retained submission or change a committed operation's payload. A browser-storage failure blocks sending the repair; restore storage access and retry. Profile-validation failures roll back the setup writes, so do not assume there is an agent to repair. A separately created OAuth connection may remain.
-3. If an older install already has an agent, preserve its existing profile text. Use **Settings → Agents → Profile documents** when accessible, or the complete six-kind profile replacement API. Never replace existing documents with blank examples. Once the named operator, named agent and repaired profiles are present, finish with `POST /api/setup/complete`, check that setup status is ready, and reload.
-4. For a genuinely fresh installation, use the corrected six-document wizard. If an installed older release cannot be updated yet, its operator can submit a complete setup operation through the existing API as below. This remains a fallback for that older release, not a required recovery step in the current UI or an independently executed setup test.
+3. If an older install already has an agent, preserve its existing profile text. Use **Settings → Agents → Profile documents** when accessible, or the complete five-kind profile replacement API. Never replace existing documents with blank examples. Once the named operator, named agent and repaired profiles are present, finish with `POST /api/setup/complete`, check that setup status is ready, and reload.
+4. For a genuinely fresh installation, use the current five-document wizard. The example below targets current Core; an older release may still require its historical six-kind contract. This is not an independently executed setup test.
 
 ### Fresh-install API workaround
 
 Only use this example after confirming that the chosen agent ID does not exist and that you intend to set the operator identity. It creates an enabled agent and its default Dream settings; review background schedules before connecting a metered model. Do not run it against an already configured installation.
 
-Create a private `setup.json` file with this shape, replacing the fictional name and profile text. Include all six documents. `modelSelection` is deliberately omitted so you can configure a model afterward in Settings.
+Create a private `setup.json` file with this shape, replacing the fictional name and profile text. Include all five current documents. `modelSelection` is deliberately omitted so you can configure a model afterward in Settings.
 
 ```json
 {
@@ -67,8 +67,7 @@ Create a private `setup.json` file with this shape, replacing the fictional name
     { "kind": "RULES", "markdown": "" },
     { "kind": "ORIENTATION", "markdown": "" },
     { "kind": "PREFERENCES", "markdown": "" },
-    { "kind": "TOOLS", "markdown": "" },
-    { "kind": "DREAM_MEMORY", "markdown": "" }
+    { "kind": "TOOLS", "markdown": "" }
   ]
 }
 ```

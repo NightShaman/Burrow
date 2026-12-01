@@ -72,7 +72,6 @@ All these routes share the normal API authentication boundary. They are present 
 |---|---|---|
 | `GET`, `PUT` | `/api/agents/{agentId}/dream-settings` | Read/save settings, with effective model and resolution error |
 | `GET`, `POST` | `/api/agents/{agentId}/dream-diary` | List/render diary or append an entry |
-| `POST` | `/api/agents/{agentId}/dream-memory/consolidate` | Retained legacy route; current wiring returns the missing synthesized-items error described below |
 | `GET`, `POST` | `/api/agents/{agentId}/dream-cycle` | Read receipts or run a cycle |
 
 For mod-managed agents, Dream-settings GET/PUT and Dream-cycle POST return `409 agent_dream_managed_by_mod`; the owning mod controls that lifecycle. This restriction does not mean every diary or receipt read is unavailable.
@@ -81,7 +80,7 @@ Dream settings include `enabled`, `quietDayDreams`, `promoteToMemory`, `cron`, `
 
 Diary GET supports `date`, `phase`, `limit` (default 30) and `format`/`markdown`. Cycle receipt GET defaults to 20 entries. Cycle POST accepts `limit` and optional `generatedAt`; these are processing controls, not a separate scheduling API. Inspect the returned phase outcomes: current Dream cycles save individual Dream-generated Brain connections, not a mandatory DreamMemory preload.
 
-The legacy `/dream-memory/consolidate` route remains mounted, but its current handler supplies no synthesized `items` to a helper that requires them. Static source therefore shows a `400 dream_memory_synthesized_items_required` outcome, not a working standalone consolidation operation. Use the current Dream-cycle workflow; do not keep retrying this legacy route or treat its presence in OpenAPI as proof it works. No runtime fix or live call was performed in this documentation pass.
+`POST /api/agents/{agentId}/dream-memory/consolidate` has been removed and returns HTTP 404. Use the current Dream-cycle workflow for Dream-generated Brain connections. The separate `/dream-memory/preview` endpoint remains active and nonpersisting, as described below. Historical API snapshots can still list the retired route; they do not establish current route availability.
 ### Dream publication controls
 
 `GET`/`PUT /api/settings/brain-memory` reads/saves the global boolean `promoteDreamsToMemory` (default true). PUT requires a boolean and rejects invalid input with 400 `promote_dreams_to_memory_invalid`. Each agent also has `promoteToMemory` in Dream settings, default true; both controls must permit publication.

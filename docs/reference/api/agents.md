@@ -12,7 +12,7 @@ Setup status distinguishes `fresh`, `incomplete` and `ready`. `POST /api/setup/c
 
 Use the [initial setup guide](../../getting-started/initial-setup.md). The current wizard calls `POST /api/setup/operation` with an `operationId`, operator identity, agent, agent identity, a documents array and optional model selection. These durable stages share one transaction. A completed operation can be replayed with the same ID and identical input; changed input with that ID conflicts.
 
-The current wizard sends all six profile kinds. Before retrying its known retained legacy five-kind submission, it inserts empty `PREFERENCES` and persists that repair while preserving the operation ID and every other field. Complete retained submissions replay unchanged. Profile validation failures roll back the operation's writes and do not record a replay ID; a changed payload against an already committed ID conflicts. Separately created provider connections are outside the transaction. See the [recovery procedure](../../operations/troubleshooting.md#first-run-profile-error).
+The current wizard sends all five profile kinds. Before retrying its known retained legacy five-kind submission, it inserts empty `PREFERENCES` and persists that repair while preserving the operation ID and every other field. Complete retained submissions, including historical six-kind input, replay unchanged: the server checks the original input fingerprint and returns a matching completed result before profile validation. For a valid pending complete legacy six-kind submission, it validates the retired document and discards it only at the profile write boundary. Profile validation failures roll back the operation's writes and do not record a replay ID; a changed payload against an already committed ID conflicts. Separately created provider connections are outside the transaction. See the [recovery procedure](../../operations/troubleshooting.md#first-run-profile-error).
 ## Registry
 
 Create requires `name`; an optional `id` must be a string and pass registry validation. Update supported identity/configuration fields through PATCH; deleting an agent affects its related store records, so treat it as a destructive administrative action. Disabling an agent is separate from deletion.
@@ -26,7 +26,7 @@ Overview/status now retain root, immediate-parent and depth ancestry. Context hy
 
 ## Profile documents
 
-The six kinds are `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES`, `TOOLS` and `DREAM_MEMORY`. Each is at most 48,000 characters. GET returns the persisted documents; PUT replaces a complete set and requires all six, rather than merging an arbitrary one-document patch. Preserve the other current documents when preparing a replacement.
+The five kinds are `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. Each is at most 48,000 characters. GET returns the persisted documents; PUT replaces a complete set and requires all five, rather than merging an arbitrary one-document patch. Preserve the other current documents when preparing a replacement. Ordinary profile PUT rejects `DREAM_MEMORY` with HTTP 400; setup replay compatibility does not apply to profile replacement.
 
 These documents live in PostgreSQL, even when rendered with file-like names or `postgres:` references. Descriptive tool/profile text is not an MCP grant. Per-agent [model selection and MCP/skill assignments](settings.md) have separate endpoints; [Dream settings](memory.md#dream-controls) also have separate routes.
 ## Shared profiles
