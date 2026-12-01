@@ -1,4 +1,5 @@
 import { normalizePostgresPool } from './postgres-foundation.mjs';
+import { preferenceSupportOccurrences } from './preference-curation.mjs';
 import { isChatMessage } from './session-entry.mjs';
 import { resolveAlbdruckConfig } from './config.mjs';
 import { assertConversationDeletionAllowed } from './postgres-session-store.mjs';
@@ -206,7 +207,7 @@ export class PostgresAlbdruckStore {
       // removed signal (or a single-ID sourced audit) is still identifiable.
       // Never infer which member of a mixed multi-signal audit was erased.
       for (const entry of entries) {
-        if (references(entry?.sourceRefs) && Array.isArray(entry?.sourceSignalIds) && entry.sourceSignalIds.length === 1) addId(entry.sourceSignalIds[0]);
+        if (!Array.isArray(entry?.supportSignalIds) && references(entry?.sourceRefs) && Array.isArray(entry?.sourceSignalIds) && entry.sourceSignalIds.length === 1) addId(entry.sourceSignalIds[0]);
       }
       let previousSize;
       do {
@@ -242,7 +243,21 @@ export class PostgresAlbdruckStore {
       const writePreferenceMeta = (key, value) => client.query(`INSERT INTO settings_meta(key,value_json,updated_at) VALUES($1,$2,$3)
         ON CONFLICT(key) DO UPDATE SET value_json=EXCLUDED.value_json,updated_at=EXCLUDED.updated_at`, [key, JSON.stringify(value), stamp]);
       if (audit && keptEntries.length !== entries.length) await writePreferenceMeta(auditKey, { ...audit, entries: keptEntries });
-      if (state && keptReviewed.length !== reviewed.length) await writePreferenceMeta(stateKey, { ...state, reviewedSignalIds: keptReviewed });
+      if (state) {
+        const nextState = { ...state, reviewedSignalIds: keptReviewed,
+          ...(Array.isArray(state.heldSignalIds) ? { heldSignalIds: state.heldSignalIds.filter(id => !removedIds.has(id)) } : {}),
+          ...(Array.isArray(state.legacySupportSignalIds) ? { legacySupportSignalIds: state.legacySupportSignalIds.filter(id => !removedIds.has(id)) } : {}),
+          ...(Array.isArray(state.guidance) ? { guidance: state.guidance.map(function clean(item) {
+            const components = item.components?.map(clean);
+            if (!(item.signalIds || []).some(id => removedIds.has(id)) && !components) return item;
+            const signalIds = (item.signalIds || []).filter(id => !removedIds.has(id));
+            const dates = components ? components.map(part => part.lastReinforcedAt) : preferenceSupportOccurrences(keptSignals.filter(signal => signalIds.includes(signal.id))).map(entry => entry.at);
+            const lastReinforcedAt = dates.length && dates.every(Boolean) ? dates.sort()[components ? 0 : dates.length - 1] : null;
+            return { ...item, signalIds, lastReinforcedAt, ...(components ? { components } : {}) };
+          }) } : {}),
+        };
+        if (JSON.stringify(state) !== JSON.stringify(nextState)) await writePreferenceMeta(stateKey, nextState);
+      }
       if (!existingSignals || JSON.stringify(existingSignals) !== JSON.stringify(nextSignals)) await writePreferenceMeta(signalKey, nextSignals);
       const conversation = (await client.query('DELETE FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', [agentId, sessionId])).rowCount;
       return { agentId, sessionId, deleted: conversation === 1, removed: { evidence, knowledge, revisions, ...derived } };
