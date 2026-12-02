@@ -54,6 +54,7 @@ vi.mock('./features/chat/useChatRun', () => ({ useChatRun: () => ({}) }));
 vi.mock('./features/chat/useChatSession', () => ({
   useChatSession: () => ({
     sessionId: 'default',
+    parentSessionIdForAgent: () => 'default',
     sessions: [],
     attached: [],
     turns: [],

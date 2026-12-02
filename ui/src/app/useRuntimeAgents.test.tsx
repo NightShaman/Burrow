@@ -1648,3 +1648,114 @@ describe('agent-wide display activity', () => {
     expect(result.current.agents[0]).toMatchObject({ activity: 'Working', context: null });
   });
 });
+
+describe('working-session provenance hydration', () => {
+  const agent = { id: 'smatchet', name: 'Smatchet', enabled: true };
+  const status = {
+    activity: 'working',
+    workingSessionIds: ['a2a-hatchet', 'named-child'],
+    agents: [{ sessionId: 'default', status: 'IDLE' }],
+  };
+
+  it.each(['overview', 'legacy'])(
+    'preserves complete session IDs through the %s path',
+    async (pathKind) => {
+      apiMock.mockReset();
+      apiMock.mockImplementation(async (path) => {
+        if (path === '/api/agents') return { agents: [agent] };
+        if (path === '/api/agents/overview') {
+          if (pathKind === 'legacy')
+            throw Object.assign(new Error('Legacy runtime'), { status: 404 });
+          return { agents: [{ agent, sessionId: 'default', status, contexts: {} }] };
+        }
+        if (path === '/api/settings/identities') return { agents: [] };
+        if (path.startsWith('/api/agent-status?')) return status;
+        if (path.startsWith('/api/session/context-status?')) return { status: {} };
+        if (path.endsWith('/model-selection')) return { selection: null };
+        throw Error(`Unexpected path: ${path}`);
+      });
+      const { result, unmount } = renderRuntimeAgents('smatchet');
+      await waitFor(() => expect(result.current.registryState).toBe('ready'));
+      expect(result.current.agents[0]).toMatchObject({
+        activity: 'Working',
+        workingSessionIds: ['a2a-hatchet', 'named-child'],
+      });
+      unmount();
+    },
+  );
+
+  it('clears failed or omitted provenance rather than retaining an earlier working list', async () => {
+    apiMock.mockReset();
+    let phase = 'working';
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/api/agents') return { agents: [agent] };
+      if (path === '/api/agents/overview')
+        return {
+          agents: [
+            {
+              agent,
+              sessionId: 'default',
+              contexts: {},
+              status: phase === 'legacy' ? { ...status, workingSessionIds: undefined } : status,
+              ...(phase === 'failed' ? { error: 'Failed entry with partial data' } : {}),
+            },
+          ],
+        };
+      throw Error(`Unexpected path: ${path}`);
+    });
+    const { result, unmount } = renderRuntimeAgents('smatchet');
+    await waitFor(() =>
+      expect(result.current.agents[0]?.workingSessionIds).toEqual(status.workingSessionIds),
+    );
+    phase = 'failed';
+    await act(async () => {
+      await result.current.refreshAgents();
+    });
+    expect(result.current.agents[0].activity).toBe('Unknown');
+    expect(result.current.agents[0].workingSessionIds).toBeUndefined();
+    phase = 'working';
+    await act(async () => {
+      await result.current.refreshAgents();
+    });
+    expect(result.current.agents[0].workingSessionIds).toEqual(status.workingSessionIds);
+    phase = 'legacy';
+    await act(async () => {
+      await result.current.refreshAgents();
+    });
+    expect(result.current.agents[0].activity).toBe('Working');
+    expect(result.current.agents[0].workingSessionIds).toBeUndefined();
+    unmount();
+  });
+
+  it('keeps fresh agent-wide session IDs when the context anchor changes in flight', async () => {
+    apiMock.mockReset();
+    let anchor = 'default';
+    apiMock.mockImplementation(async (path) => {
+      if (path === '/api/agents') return { agents: [agent] };
+      if (path === '/api/agents/overview') {
+        anchor = 'named-root';
+        return { agents: [{ agent, sessionId: 'default', status, contexts: {} }] };
+      }
+      throw Error(`Unexpected path: ${path}`);
+    });
+    const { result, unmount } = renderHook(() =>
+      useRuntimeAgents({
+        selectedAgentId: agent.id,
+        selectedStreamId: agent.id,
+        setSelectedAgentId,
+        parentSessionIdForAgent: () => anchor,
+        runtimeProviders,
+        setSelectedStreamId,
+        onNoAgents,
+        reportError,
+      }),
+    );
+    await waitFor(() => expect(result.current.registryState).toBe('ready'));
+    expect(result.current.agents[0]).toMatchObject({
+      activity: 'Working',
+      workingSessionIds: status.workingSessionIds,
+      context: null,
+    });
+    unmount();
+  });
+});

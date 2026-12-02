@@ -27,6 +27,7 @@ import { useAgentRailPreferences } from './app/useAgentRailPreferences';
 import { useAppTabs } from './app/useAppTabs';
 import { useRuntimeDashboard } from './app/useRuntimeDashboard';
 import { useRuntimeAgents } from './app/useRuntimeAgents';
+import { agentRailActivity } from './app/agentRailActivity';
 import { childStreamId, useRuntimeSelection } from './app/useRuntimeSelection';
 import {
   AgentsPanel,
@@ -432,7 +433,7 @@ function AppContent() {
   };
   const {
     activeRunForSelection,
-    activeAgentIds = [],
+    activeRunSessions = [],
     activeRunId,
     sendMessage,
     cancelRun,
@@ -471,9 +472,14 @@ function AppContent() {
   });
   // A poll started before submission must not hide local execution behind
   // Waiting/Idle. Include runs in other sessions; this is only a rail label.
-  const railAgents = availableAgents.map((agent) =>
-    activeAgentIds.includes(agent.id) ? { ...agent, activity: 'Working' } : agent,
-  );
+  const railAgents = availableAgents.map((agent) => ({
+    ...agent,
+    activity: agentRailActivity(
+      agent,
+      agent.id === selectedAgentId ? sessionId : parentSessionIdForAgent(agent.id),
+      activeRunSessions,
+    ),
+  }));
   const displayedRun = activeRunForSelection ?? runtimeRun;
   const cancelDisplayedRun = activeRunForSelection
     ? cancelRun

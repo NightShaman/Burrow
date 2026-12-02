@@ -97,6 +97,7 @@ const descendants: Record<string, AgentStatus[]> = {
 };
 let minionOverviewGate: Promise<void> | undefined;
 let missingSelectedChild = false;
+let workingSessions: Record<string, string[] | undefined>;
 let backgroundStage: 'none' | 'auditor-wait' | 'running' | 'commentary' | 'waiting' | 'settled';
 const repair: ActiveSubagent = {
   id: 'repair',
@@ -119,6 +120,7 @@ beforeEach(() => {
   minionOverviewGate = undefined;
   missingSelectedChild = false;
   backgroundStage = 'none';
+  workingSessions = {};
   unexpectedPaths = [];
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(async (path, options) => {
@@ -142,6 +144,10 @@ beforeEach(() => {
           selection: null,
           contexts: {},
           status: {
+            ...(workingSessions[agent.id] && {
+              activity: 'working',
+              workingSessionIds: workingSessions[agent.id],
+            }),
             ...(includeSubagents === false
               ? { subagentsIncluded: false }
               : { minionScope: 'agent' }),
@@ -293,6 +299,46 @@ function latestOverviewSessions() {
 }
 
 describe('App minion navigation integration', () => {
+  const statusFor = (name: string) =>
+    screen.getByRole('button', { name: `Select ${name}` }).querySelector('.agent-status')!;
+
+  it('compares working sessions with the actual viewed child, not its parent anchor', async () => {
+    workingSessions.hatchet = ['named-child'];
+    await renderApp();
+    expect(statusFor('Hatchet').textContent).toBe('Working · Background');
+    await click('Expand Hatchet');
+    await click('Select Named child');
+    expectTranscript('hatchet', 'named-child');
+    expect(statusFor('Hatchet').textContent).toBe('Working');
+    await pollOverview();
+    expect(latestOverviewSessions().hatchet).toBe('named-root');
+    expect(statusFor('Hatchet').textContent).toBe('Working');
+    await click('Select Hatchet');
+    expect(statusFor('Hatchet').textContent).toBe('Working · Background');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
+  it('uses remembered parent sessions for other rows and gives mixed current work precedence', async () => {
+    workingSessions.hatchet = ['default', 'a2a-hatchet'];
+    workingSessions.other = ['other-root'];
+    await renderApp();
+    expect(statusFor('Hatchet').textContent).toBe('Working');
+    expect(statusFor('Other agent').textContent).toBe('Working · Background');
+    await click('Expand Other agent');
+    await click('Select Other child');
+    expect(statusFor('Other agent').textContent).toBe('Working · Background');
+    await click('Select Other agent');
+    expectTranscript('other', 'other-root');
+    expect(statusFor('Other agent').textContent).toBe('Working');
+    await click('Select Hatchet');
+    expect(statusFor('Other agent').textContent).toBe('Working');
+    await act(async () => {
+      fireEvent.change(sessionSelector(), { target: { value: 'another-chat' } });
+    });
+    expectTranscript('hatchet', 'another-chat');
+    expect(statusFor('Hatchet').textContent).toBe('Working · Background');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
   it('opens the chat without Minions and loads their tree on expansion without blocking the cockpit', async () => {
     let release!: () => void;
     minionOverviewGate = new Promise((resolve) => {

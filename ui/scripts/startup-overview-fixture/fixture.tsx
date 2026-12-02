@@ -11,11 +11,18 @@ const runtimeAgents = ['Hatchet', 'Smatchet', 'Necromancer', 'Archivist', 'Nexus
   enabled: true,
   avatar: name.slice(0, 1),
 }));
+const query = new URLSearchParams(location.search);
+const activityFixture = query.get('activity') === 'background';
 localStorage.clear();
 localStorage.setItem('hc.selectedAgentId', 'hatchet');
 localStorage.setItem('hc.rightCollapsed', 'true');
-const failHistory = new URLSearchParams(location.search).get('history') === 'error';
-let released = false;
+if (query.get('compact') === 'true')
+  localStorage.setItem(
+    'hc.agentRailPreferences',
+    JSON.stringify({ version: 1, value: { view: 'compact', order: [] } }),
+  );
+const failHistory = query.get('history') === 'error';
+let released = activityFixture;
 let parentRequests = 0;
 let minionRequests = 0;
 let unexpected = 0;
@@ -55,7 +62,20 @@ window.fetch = async (input, init) => {
         sessionId: sessions[agent.id],
         selection: { connectionId: 'fixture', model: 'fixture-model', reasoningEffort: 'high' },
         status: {
-          activity: agent.id === 'smatchet' ? 'working' : 'idle',
+          activity:
+            agent.id === 'smatchet' || (activityFixture && agent.id === 'hatchet')
+              ? 'working'
+              : activityFixture && agent.id === 'necromancer'
+                ? 'waiting'
+                : 'idle',
+          ...(activityFixture && {
+            workingSessionIds:
+              agent.id === 'hatchet'
+                ? ['default', 'a2a-test']
+                : agent.id === 'smatchet'
+                  ? ['named-root']
+                  : [],
+          }),
           ...(includeSubagents === false ? { subagentsIncluded: false } : { minionScope: 'agent' }),
           agents: [
             { sessionId: sessions[agent.id], status: 'IDLE' },
@@ -153,19 +173,21 @@ function Fixture() {
   return (
     <ConfirmProvider>
       <App />
-      <button
-        type="button"
-        style={{ position: 'fixed', right: 24, bottom: 32, zIndex: 9999 }}
-        disabled={done}
-        onClick={() => {
-          released = true;
-          waiters.splice(0).forEach((release) => release());
-          setDone(true);
-          evidence();
-        }}
-      >
-        {done ? 'Synthetic Minion history released' : 'Release synthetic Minion history'}
-      </button>
+      {!activityFixture && (
+        <button
+          type="button"
+          style={{ position: 'fixed', right: 24, bottom: 32, zIndex: 9999 }}
+          disabled={done}
+          onClick={() => {
+            released = true;
+            waiters.splice(0).forEach((release) => release());
+            setDone(true);
+            evidence();
+          }}
+        >
+          {done ? 'Synthetic Minion history released' : 'Release synthetic Minion history'}
+        </button>
+      )}
     </ConfirmProvider>
   );
 }

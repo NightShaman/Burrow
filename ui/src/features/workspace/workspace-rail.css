@@ -73,7 +73,7 @@
 }
 .agent-summary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   min-width: 0;
   width: 100%;
@@ -131,6 +131,7 @@
   white-space: nowrap;
 }
 .agent-status i {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -138,7 +139,8 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--muted) 16%, transparent);
 }
 .agent-status.thinking i,
-.agent-status.working i {
+.agent-status.working i,
+.agent-status.working-background i {
   background: var(--warn);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 18%, transparent);
   animation: agent-pulse 1.15s ease-in-out infinite;

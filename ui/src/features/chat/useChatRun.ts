@@ -641,6 +641,10 @@ export function useChatRun({
     liveStage: activeRunForSelection?.stage,
     activeRunForSelection,
     activeAgentIds: [...new Set(Object.values(activeRuns).map((run) => run.agentId))],
+    activeRunSessions: Object.values(activeRuns).map(({ agentId, sessionId }) => ({
+      agentId,
+      sessionId,
+    })),
     activeRunId: activeRunForSelection?.runId ?? '',
     sendMessage,
     cancelRun,

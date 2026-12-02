@@ -43,6 +43,7 @@ type AgentOverviewEntry = {
     minionScope?: 'agent' | 'session';
     subagentsIncluded?: boolean;
     activity?: AgentActivity;
+    workingSessionIds?: string[];
   };
   contexts: Record<string, ContextStatus>;
   error?: string;
@@ -71,6 +72,7 @@ const asAgent = (entry: AgentOverviewEntry): Agent => ({
   name: entry.identity?.name || entry.agent.name,
   avatar: entry.identity?.avatar || avatarFor(entry.agent),
   activity: overviewActivity(entry),
+  workingSessionIds: entry.error ? undefined : entry.status.workingSessionIds,
   context: null,
   contextConfig: entry.agent.contextConfig,
   provider: '',
@@ -155,7 +157,7 @@ async function loadLegacyOverview(
       const [statusResult, contextResult, selection] = await Promise.all([
         (agent.modAgent
           ? Promise.resolve({ agents: [] as AgentStatus[] })
-          : api<{ agents: AgentStatus[] }>(
+          : api<AgentOverviewEntry['status']>(
               `/api/agent-status?sessionId=${encodeURIComponent(sessionId)}&agentId=${encodeURIComponent(agent.id)}`,
               { signal },
             )
@@ -283,6 +285,7 @@ export function useRuntimeAgents({
             return {
               ...(oldAgent ?? asAgent(entry)),
               activity: overviewActivity(entry, 'unknown'),
+              workingSessionIds: entry.error ? undefined : entry.status.workingSessionIds,
               context: null,
               contextDetails: undefined,
               minionScope: 'session',

@@ -693,7 +693,7 @@ it.each(['regular', 'compact'] as const)(
 );
 
 describe.each(['regular', 'compact'] as const)('agent status in %s view', (view) => {
-  it.each(['Working', 'Waiting', 'Idle', 'Unknown'])(
+  it.each(['Working', 'Working · Background', 'Waiting', 'Idle', 'Unknown'])(
     'keeps %s in the existing selectable card',
     (activity) => {
       const onSelectAgent = vi.fn();
@@ -711,9 +711,12 @@ describe.each(['regular', 'compact'] as const)('agent status in %s view', (view)
       );
       const select = screen.getByRole('button', { name: 'Select Smatchet' });
       expect(within(select).getByText(activity).className).toBe(
-        `agent-status ${activity.toLowerCase()}`,
+        `agent-status ${activity.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       );
       expect(select.getAttribute('aria-pressed')).toBe('true');
+      expect(document.getElementById(select.getAttribute('aria-describedby')!)?.textContent).toBe(
+        activity,
+      );
       fireEvent.click(select);
       expect(onSelectAgent).toHaveBeenCalledWith(displayed);
     },

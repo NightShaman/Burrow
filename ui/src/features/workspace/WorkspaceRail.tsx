@@ -1,6 +1,6 @@
 import { contextUsageLabel } from './contextUsageLabel';
 import { agentRailMembers } from '../../app/agentCatalog';
-import { useEffect, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type PointerEvent, type ReactNode } from 'react';
 import type { Agent, FileNode, PanelId } from '../../app/types';
 import type { RailLayout } from '../../app/usePersistedLayout';
 import { api, type RuntimeHealth, type RuntimeMetrics } from '../../app/api';
@@ -325,6 +325,7 @@ function AgentCard({
   onSelect: () => void;
   onSelectSubagent: (id: string) => void;
 }) {
+  const statusId = useId();
   const selected = selectedStreamId === agent.id;
   const showMinions = agent.modAgent?.ownerModId !== 'burrow-menagerie';
   return (
@@ -335,6 +336,7 @@ function AgentCard({
           className="agent-select"
           onClick={onSelect}
           aria-label={`Select ${agent.name}`}
+          aria-describedby={statusId}
           aria-pressed={selected}
         >
           <span className="avatar">
@@ -351,7 +353,7 @@ function AgentCard({
                   <b>{agent.name}</b>
                 </span>
               </span>
-              <span className={`agent-status ${statusClass(agent.activity)}`}>
+              <span id={statusId} className={`agent-status ${statusClass(agent.activity)}`}>
                 <i />
                 {agent.activity}
               </span>

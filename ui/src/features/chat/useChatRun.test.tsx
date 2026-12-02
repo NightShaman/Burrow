@@ -1460,14 +1460,20 @@ it('reports locally active agents across sessions without changing selected-sess
     first = result.current.sendMessage();
   });
   expect(result.current.activeAgentIds).toEqual(['nigel']);
+  expect(result.current.activeRunSessions).toEqual([{ agentId: 'nigel', sessionId: 'session-1' }]);
   rerender({ sessionId: 'session-2' });
   expect(result.current.activeRunForSelection).toBeNull();
   expect(result.current.activeAgentIds).toEqual(['nigel']);
+  expect(result.current.activeRunSessions).toEqual([{ agentId: 'nigel', sessionId: 'session-1' }]);
   let second!: Promise<void>;
   act(() => {
     second = result.current.sendMessage();
   });
   expect(result.current.activeAgentIds).toEqual(['nigel']);
+  expect(result.current.activeRunSessions).toEqual([
+    { agentId: 'nigel', sessionId: 'session-1' },
+    { agentId: 'nigel', sessionId: 'session-2' },
+  ]);
   await act(async () => {
     completions[0]({
       terminalType: 'run.completed',
@@ -1476,9 +1482,11 @@ it('reports locally active agents across sessions without changing selected-sess
     await first;
   });
   expect(result.current.activeAgentIds).toEqual(['nigel']);
+  expect(result.current.activeRunSessions).toEqual([{ agentId: 'nigel', sessionId: 'session-2' }]);
   await act(async () => {
     completions[1]({ terminalType: 'run.failed', finalResult: { ok: false, answerText: '' } });
     await second;
   });
   expect(result.current.activeAgentIds).toEqual([]);
+  expect(result.current.activeRunSessions).toEqual([]);
 });

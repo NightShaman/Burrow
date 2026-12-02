@@ -97,6 +97,8 @@ export type Agent = AgentExecutionConfiguration & {
   name: string;
   avatar: string;
   activity: string;
+  /** Complete working-session provenance when supplied by the runtime. */
+  workingSessionIds?: string[];
   context: number | null;
   contextDetails?: ContextDetails;
   contextConfig?: { a2aInDefault?: boolean };
