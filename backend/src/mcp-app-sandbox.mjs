@@ -1,17 +1,10 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { MAX_MCP_APP_HTML_BYTES, MAX_MCP_APP_RESULT_BYTES } from './mcp-app-protocol.mjs';
-import { runMcpAppSandboxRelay } from './mcp-app-sandbox-relay.js';
+import { MAX_MCP_APP_HTML_BYTES } from './mcp-app-protocol.mjs';
 
-const RELAY_PATH = '/_burrow/mcp-app-sandbox';
-const TICKET_PREFIX = `${RELAY_PATH}?ticket=`;
-const TICKET_TTL_MS = 120_000;
-const MAX_TICKET_LENGTH = 4096;
 const MAX_ORIGIN_LENGTH = 270;
 const MAX_CSP_GROUP_LENGTH = 512;
 const CSP_GROUPS = ['connectDomains', 'resourceDomains', 'frameDomains', 'baseUriDomains'];
 const ORIGIN = /^(?:https?|wss):\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?\/?$/i;
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const APP_ID = /^[A-Za-z0-9_:-]+$/;
 const DENIED_FEATURES = [
   'accelerometer', 'autoplay', 'bluetooth', 'camera', 'clipboard-read', 'clipboard-write', 'display-capture',
   'encrypted-media', 'fullscreen', 'geolocation', 'gyroscope', 'hid', 'magnetometer', 'microphone', 'midi',
@@ -25,7 +18,6 @@ const HEADERS = {
   'permissions-policy': DENIED_FEATURES.map(feature => `${feature}=()`).join(', '),
   'origin-agent-cluster': '?1',
 };
-const INNER_ALLOW = DENIED_FEATURES.map(feature => `${feature} 'none'`).join('; ');
 
 function loopback(url) {
   return url.hostname === 'localhost' || url.hostname === '[::1]' || /^127(?:\.[0-9]{1,3}){3}$/.test(url.hostname);
@@ -44,16 +36,7 @@ function parseOrigin(value, { connect = false } = {}) {
   } catch { return null; }
 }
 
-function parentFor(value, sandbox) {
-  const parent = parseOrigin(value);
-  if (!parent || parent.host === sandbox.host || (parent.protocol === 'https:' && sandbox.protocol !== 'https:')) return null;
-  // A different port does not separate cookie namespaces. Outside local
-  // tests require a separate hostname, not merely a distinct TCP port.
-  if (parent.hostname === sandbox.hostname && !(loopback(parent) && loopback(sandbox))) return null;
-  return parent;
-}
-
-function boundCsp(csp, parent, sandbox) {
+function boundCsp(csp, parent) {
   const approved = {};
   for (const group of CSP_GROUPS) {
     if (!Array.isArray(csp?.[group])) continue;
@@ -61,7 +44,7 @@ function boundCsp(csp, parent, sandbox) {
     let length = 0;
     for (const value of csp[group].slice(0, 32)) {
       const url = parseOrigin(value, { connect: group === 'connectDomains' });
-      if (!url || url.hostname === parent.hostname || url.hostname === sandbox.hostname || sources.has(url.origin)) continue;
+      if (!url || url.hostname.replace(/\.$/, '') === parent.hostname.replace(/\.$/, '') || sources.has(url.origin)) continue;
       // Count the JSON string's quotes and separator as well as the source.
       if (length + url.origin.length + 3 > MAX_CSP_GROUP_LENGTH) continue;
       length += url.origin.length + 3;
@@ -72,13 +55,10 @@ function boundCsp(csp, parent, sandbox) {
   return approved;
 }
 
-function compileCsp(parentOrigin, csp) {
+function compileCsp(csp) {
   const sources = (group, ...prefix) => [...prefix, ...(csp[group] ?? [])].join(' ') || "'none'";
   return [
     "default-src 'none'",
-    `frame-ancestors ${parentOrigin}`,
-    // srcdoc inherits this response policy. Inline scripts and styles must
-    // work for the App, but the relay document contains only trusted markup.
     `script-src ${sources('resourceDomains', "'unsafe-inline'")}`,
     `style-src ${sources('resourceDomains', "'unsafe-inline'")}`,
     `img-src ${sources('resourceDomains', 'data:')}`,
@@ -86,110 +66,64 @@ function compileCsp(parentOrigin, csp) {
     `media-src ${sources('resourceDomains', 'data:')}`,
     `connect-src ${sources('connectDomains')}`,
     `frame-src ${sources('frameDomains')}`,
-    `base-uri ${csp.baseUriDomains?.join(' ') || "'self'"}`,
+    // SEP permits further restriction. WebKit treats 'self' permissively in
+    // this opaque nested topology; deny base overrides unless explicitly approved.
+    `base-uri ${csp.baseUriDomains?.join(' ') || "'none'"}`,
     "object-src 'none'",
     "form-action 'none'",
     "worker-src 'none'",
-    'sandbox allow-scripts allow-same-origin',
+    'sandbox allow-scripts',
   ].join('; ');
 }
 
-function relayHtml(parentOrigin) {
-  const args = JSON.stringify([parentOrigin, MAX_MCP_APP_HTML_BYTES, MAX_MCP_APP_RESULT_BYTES, INNER_ALLOW]).replaceAll('<', '\\u003c');
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>MCP App sandbox</title>
-<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
-</head><body><script>(${runMcpAppSandboxRelay})(...${args});</script></body></html>`;
+
+export function mcpAppDocumentPolicy({ parentOrigin, csp } = {}) {
+  // Checked Core authority may be any normal HTTP LAN/IP/localhost or HTTPS
+  // origin. Only optional external CSP sources use the stricter parseOrigin.
+  let parent;
+  try {
+    parent = new URL(parentOrigin);
+    if (!['http:', 'https:'].includes(parent.protocol) || parent.origin !== parentOrigin || parent.username || parent.password) throw new Error();
+  } catch { throw new Error('mcp_app_resource_invalid'); }
+  const approved = boundCsp(csp, parent);
+  return { csp: approved, policy: compileCsp(approved) };
 }
 
-function hostClaim(req, sandbox) {
-  // Match the HTTP Host actually received, never X-Forwarded-Host, Origin,
-  // Referer, or the request target. Ambiguous Host lists cannot serve a relay.
-  const hosts = req.headersDistinct?.host ?? [req.headers?.host];
-  const entries = hosts.flatMap(value => typeof value === 'string' ? value.split(',').map(host => host.trim()) : []);
-  const owns = entries.some(host => {
-    if (!host || host.length > MAX_ORIGIN_LENGTH || /[^\x21-\x7e]|[\/@?#\\]/u.test(host)) return false;
-    try {
-      // Also reserve DNS-equivalent spellings that may be normalized by Core
-      // or a proxy, but do not allow them to serve the relay.
-      const url = new URL(`${sandbox.protocol}//${host}`);
-      return url.hostname.replace(/\.$/, '') === sandbox.hostname && (!loopback(sandbox) || url.port === sandbox.port);
-    } catch { return false; }
-  });
-  if (!owns) return 'core';
-  const exact = hosts.length === 1 && entries.length === 1 && parseOrigin(`${sandbox.protocol}//${entries[0]}`)?.host === sandbox.host;
-  return exact ? 'relay' : 'reject';
+function namespace(req) {
+  // Claim the path before URL normalization/auth/static decoding. The query
+  // cannot hide an encoded namespace by containing malformed percent escapes.
+  // Decode ASCII escape bytes only for ownership (never for serving). Each
+  // substitution shortens the input, so repeated encoding terminates naturally.
+  let candidate = (req.url || '/').split(/[?#]/, 1)[0];
+  let previous;
+  do {
+    previous = candidate;
+    candidate = candidate.replace(/%([0-9a-f]{2})/gi, (_, byte) => String.fromCharCode(parseInt(byte, 16)));
+    if (candidate.includes('/mcp-app-document') || candidate.includes('/mcp-app-sandbox')) return true;
+  } while (candidate !== previous);
+  return false;
 }
 
-function notFound(req, res) {
-  res.writeHead(404, {
-    ...HEADERS,
-    'content-type': 'text/plain; charset=utf-8',
-    'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox",
-  });
-  res.end(req.method === 'HEAD' ? undefined : 'Not found\n');
+export function mcpAppDocumentFailure(req, res, status = 404) {
+  res.writeHead(status, { ...HEADERS, 'content-type': 'text/plain; charset=utf-8',
+    'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; sandbox" });
+  res.end(req.method === 'HEAD' ? undefined : 'App document unavailable\n');
   return true;
 }
 
-/** Install before Core authority, CORS or authentication, on the same listener. */
-export function createMcpAppSandbox({ sandboxOrigin = process.env.BURROW_MCP_APPS_SANDBOX_ORIGIN, signingKey } = {}) {
-  const sandbox = parseOrigin(sandboxOrigin);
-  const failIssue = () => { throw new Error('mcp_app_sandbox_unconfigured'); };
-  if (!sandbox) return { configured: false, issue: failIssue, handleRequest: async () => false };
-  if (signingKey !== undefined && (!Buffer.isBuffer(signingKey) || signingKey.length !== 32)) throw new TypeError('invalid_mcp_app_sandbox_signing_key');
-  // Separate this MAC from the settings key's other uses and bind it to the
-  // sandbox audience even when deployments share a configured root key.
-  const key = createHmac('sha256', signingKey ?? randomBytes(32)).update('burrow:mcp-app-sandbox:v1').digest();
-  const sign = payload => createHmac('sha256', key).update(`${sandbox.origin}\0${payload}`).digest();
-  const validId = value => typeof value === 'string' && value.length <= 128 && /^[\x21-\x7e]+$/u.test(value) && APP_ID.test(value);
-
-  function issue({ appId, parentOrigin, csp } = {}) {
-    const parent = parentFor(parentOrigin, sandbox);
-    if (!parent || !validId(appId)) return failIssue();
-    // Approval stays inside issuance; Core receives exactly the signed policy.
-    const approvedCsp = boundCsp(csp, parent, sandbox);
-    const payload = Buffer.from(JSON.stringify({
-      v: 1, appId, parentOrigin: parent.origin, expiresAt: Date.now() + TICKET_TTL_MS,
-      csp: approvedCsp,
-    })).toString('base64url');
-    const ticket = `${payload}.${sign(payload).toString('base64url')}`;
-    if (ticket.length > MAX_TICKET_LENGTH) return failIssue();
-    return { sandboxUrl: `${sandbox.origin}${TICKET_PREFIX}${ticket}`, csp: approvedCsp };
-  }
-
-  function verify(ticket) {
-    if (ticket.length > MAX_TICKET_LENGTH || /[^A-Za-z0-9_.-]/.test(ticket)) return null;
-    const pieces = ticket.split('.');
-    if (pieces.length !== 2 || !pieces[0] || pieces[1].length !== 43) return null;
-    const [payload, mac] = pieces;
-    const supplied = Buffer.from(mac, 'base64url');
-    if (supplied.toString('base64url') !== mac || !timingSafeEqual(supplied, sign(payload))) return null;
+/** Same listener, checked authority, before Core authentication/CORS/SPA. */
+export function createMcpAppDocuments({ service } = {}) {
+  async function handleRequest(req, res, { url, internal } = {}) {
+    if (!namespace(req)) return false;
+    const match = /^\/_burrow\/mcp-app-document\/([A-Za-z0-9_-]{43})$/.exec(req.url || '');
+    if (internal || !match || !['GET', 'HEAD'].includes(req.method)) return mcpAppDocumentFailure(req, res);
     try {
-      const bytes = Buffer.from(payload, 'base64url');
-      if (bytes.toString('base64url') !== payload) return null;
-      const claims = JSON.parse(bytes.toString('utf8'));
-      const parent = parentFor(claims.parentOrigin, sandbox);
-      const now = Date.now();
-      if (claims.v !== 1 || !validId(claims.appId) || !parent || claims.parentOrigin !== parent.origin
-        || !Number.isSafeInteger(claims.expiresAt) || claims.expiresAt <= now || claims.expiresAt > now + TICKET_TTL_MS) return null;
-      return { parentOrigin: parent.origin, csp: boundCsp(claims.csp, parent, sandbox) };
-    } catch { return null; }
+      const snapshot = await service.document(match[1], { parentOrigin: url.origin });
+      if (!snapshot || Buffer.byteLength(snapshot.html) > MAX_MCP_APP_HTML_BYTES) return mcpAppDocumentFailure(req, res);
+      res.writeHead(200, { ...HEADERS, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': snapshot.policy });
+      res.end(req.method === 'HEAD' ? undefined : snapshot.html);
+      return true;
+    } catch { return mcpAppDocumentFailure(req, res); }
   }
-
-  async function handleRequest(req, res) {
-    const claim = hostClaim(req, sandbox);
-    if (claim === 'core') return false;
-    if (claim !== 'relay' || !['GET', 'HEAD'].includes(req.method) || !req.url?.startsWith(TICKET_PREFIX)) return notFound(req, res);
-    const claims = verify(req.url.slice(TICKET_PREFIX.length));
-    if (!claims) return notFound(req, res);
-    res.writeHead(200, {
-      ...HEADERS,
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': compileCsp(claims.parentOrigin, claims.csp),
-    });
-    res.end(req.method === 'HEAD' ? undefined : relayHtml(claims.parentOrigin));
-    return true;
-  }
-
-  return { configured: true, issue, handleRequest };
+  return { handleRequest };
 }

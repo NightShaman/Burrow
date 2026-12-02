@@ -10653,7 +10653,7 @@
         ],
         "summary": "Load a chat MCP App resource",
         "operationId": "loadMcpAppResource",
-        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent’s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. If the sandbox is unavailable, returns 503 mcp_app_sandbox_unconfigured.",
+        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent’s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. Issues an immutable short-lived document-only snapshot URL on the same Core listener; no additional origin configuration is required.",
         "parameters": [
           {
             "name": "appId",
@@ -10704,9 +10704,6 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "502": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "503": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "504": {
@@ -25387,7 +25384,7 @@
             "type": "object",
             "required": [
               "mimeType",
-              "sandboxUrl",
+              "documentUrl",
               "html",
               "tool",
               "input",
@@ -25398,15 +25395,10 @@
                 "type": "string",
                 "const": "text/html;profile=mcp-app"
               },
-              "sandboxUrl": {
-                "type": "string",
-                "format": "uri",
-                "description": "Opaque Core-issued relay URL on a distinct sandbox origin."
-              },
               "html": {
                 "type": "string",
                 "maxLength": 2097152,
-                "description": "Raw UTF-8 App HTML. Never render on the Core origin."
+                "description": "Exact immutable UTF-8 HTML snapshot. Loaded only in the opaque sandboxed View with enforcing HTTP CSP."
               },
               "tool": {
                 "type": "object",
@@ -25443,6 +25435,11 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "documentUrl": {
+                "type": "string",
+                "pattern": "^/_burrow/mcp-app-document/[A-Za-z0-9_-]{43}$",
+                "description": "Expiring read-only document snapshot path on the existing Core origin. Not API or RPC authority."
               }
             },
             "additionalProperties": false
