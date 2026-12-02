@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { fetchGitSkill } from './git-skill-fetch.mjs';
 import { createBackgroundLifecycle } from './background-lifecycle.mjs';
 import { operationalEvent } from './operational-log.mjs';
+import { withManagedSkillSnapshot } from './managed-skill-publication.mjs';
 
 const SKILL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -51,7 +52,7 @@ async function writeTree(root, fetched, declaration) {
 
 export async function inspectManagedSkills({ root, declarations = [] } = {}) {
   const targetRoot = path.resolve(root);
-  return Promise.all(declarations.map(async declaration => {
+  return withManagedSkillSnapshot(targetRoot, () => Promise.all(declarations.map(async declaration => {
     try {
       const value = JSON.parse(await fs.readFile(path.join(targetRoot, declaration.id, MANAGED_METADATA), 'utf8'));
       return {
@@ -63,7 +64,7 @@ export async function inspectManagedSkills({ root, declarations = [] } = {}) {
       if (error?.code === 'ENOENT' || error instanceof SyntaxError) return { id: declaration.id, status: 'pending' };
       throw error;
     }
-  }));
+  })));
 }
 
 /** Synchronize the complete desired set. The dedicated root is merged into every
@@ -84,15 +85,44 @@ export async function reconcileManagedSkills({ root, declarations = [], fetchSki
       const fetched = await fetchSkill({ repository: declaration.repository, ref: declaration.ref || 'HEAD', path: declaration.path });
       await writeTree(path.join(stagingRoot, declaration.id), fetched, declaration);
     }
-    for (const entry of await fs.readdir(targetRoot, { withFileTypes: true })) {
-      if (entry.name.startsWith('.staging-')) continue;
-      if (!desired.has(entry.name)) await fs.rm(path.join(targetRoot, entry.name), { recursive: true, force: true });
-    }
-    for (const id of desired.keys()) {
-      const destination = path.join(targetRoot, id);
-      await fs.rm(destination, { recursive: true, force: true });
-      await fs.rename(path.join(stagingRoot, id), destination);
-    }
+    await withManagedSkillSnapshot(targetRoot, async () => {
+      // Retain the complete previous set until activation succeeds. Readers use
+      // the same gate, so neither removals nor a partially replaced set leak out.
+      const backupRoot = path.join(targetRoot, `.backup-${randomUUID()}`);
+      await fs.mkdir(backupRoot);
+      const previous = [], installed = [];
+      let preserveBackup = false;
+      try {
+        for (const entry of await fs.readdir(targetRoot, { withFileTypes: true })) {
+          if (entry.name.startsWith('.staging-') || entry.name.startsWith('.backup-')) continue;
+          await fs.rename(path.join(targetRoot, entry.name), path.join(backupRoot, entry.name));
+          previous.push(entry.name);
+        }
+        for (const id of desired.keys()) {
+          await fs.rename(path.join(stagingRoot, id), path.join(targetRoot, id));
+          installed.push(id);
+        }
+      } catch (error) {
+        const rollbackErrors = [];
+        for (const id of installed) {
+          try { await fs.rm(path.join(targetRoot, id), { recursive: true, force: true }); }
+          catch (failure) { rollbackErrors.push(failure); }
+        }
+        for (const id of previous) {
+          try { await fs.rename(path.join(backupRoot, id), path.join(targetRoot, id)); }
+          catch (failure) { rollbackErrors.push(failure); }
+        }
+        if (rollbackErrors.length) {
+          preserveBackup = true;
+          throw new AggregateError([error, ...rollbackErrors], `managed_skill_publication_rollback_failed:${backupRoot}`, { cause: error });
+        }
+        throw error;
+      } finally {
+        // If rollback itself failed, retain its recoverable files and report the
+        // failure rather than deleting the only remaining previous generation.
+        if (!preserveBackup) await fs.rm(backupRoot, { recursive: true, force: true });
+      }
+    });
   } finally {
     await fs.rm(stagingRoot, { recursive: true, force: true });
   }

@@ -1,4 +1,5 @@
 import { frontmatterMetadata } from './skill-frontmatter.mjs';
+import { withManagedSkillSnapshot } from './managed-skill-publication.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -127,7 +128,7 @@ export async function loadEffectiveSkillCatalog({ workspaceRoot, agentId, agentR
     : runtimeSkillsRoot || path.join(workspace, resolvedAgentId, 'skills');
   const [globalSkills, managedSkills, agentSkills] = await Promise.all([
     loadOwnedSkillRoot({ skillsRoot: globalRoot, owner: { scope: 'global', agentId: null }, overrides }),
-    loadOwnedSkillRoot({ skillsRoot: managedRoot, owner: { scope: 'managed', agentId: null, readOnly: true }, overrides }),
+    withManagedSkillSnapshot(managedRoot, () => loadOwnedSkillRoot({ skillsRoot: managedRoot, owner: { scope: 'managed', agentId: null, readOnly: true }, overrides })),
     loadOwnedSkillRoot({ skillsRoot: agentRoot, owner: { scope: 'agent', agentId: resolvedAgentId }, overrides }),
   ]);
   let databaseSkills = [];
@@ -259,7 +260,12 @@ export async function loadSelectedSkillText(rootDir, selected, { maxTotalChars =
   let remaining = Number.isFinite(maxTotalChars) ? Math.max(0, Number(maxTotalChars)) : Infinity;
   for (const item of asArray(selected)) {
     try {
-      const fullContent = item.source === 'postgres' ? String(item.skillContent ?? item.content ?? '') : await fs.readFile(item.absolutePath || path.resolve(rootDir, item.path || item.sourcePath || ''), 'utf8');
+      const sourcePath = item.absolutePath || path.resolve(rootDir, item.path || item.sourcePath || '');
+      const readBody = () => fs.readFile(sourcePath, 'utf8');
+      const fullContent = item.source === 'postgres' ? String(item.skillContent ?? item.content ?? '')
+        : item.owner?.scope === 'managed'
+          ? await withManagedSkillSnapshot(item.ownership?.skillsRoot || path.dirname(path.dirname(sourcePath)), readBody)
+          : await readBody();
       const sourceBytes = Buffer.byteLength(fullContent, 'utf8');
       const allowed = Math.min(fullContent.length, remaining, Number.isFinite(maxPerSkillChars) ? Math.max(0, Number(maxPerSkillChars)) : Infinity);
       const content = fullContent.slice(0, allowed);
