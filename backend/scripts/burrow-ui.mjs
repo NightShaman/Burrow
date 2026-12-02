@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { createMcpAppSandbox } from '../src/mcp-app-sandbox.mjs';
+import { createMcpAppService } from '../src/mcp-app-service.mjs';
+import { createMcpAppRoutes, isMcpAppPath } from './ui/mcp-app-routes.mjs';
 import { resolveForgeConfig } from '../src/forge-config.mjs';
 import { boundaryDiagnostic } from '../src/diagnostic-boundary.mjs';
 import { classifyModelFailure, withProviderErrorScope } from '../src/model-failure.mjs';
@@ -50,7 +53,7 @@ import { completeSetupOperation } from '../src/setup-operation.mjs';
 import { createGroupChannelMessageStarter } from '../src/group-channel-message.mjs';
 import { buildIdentity } from './build-identity.mjs';
 import { releaseProvenance } from './release-provenance.mjs';
-import { httpAuthorityConfig, hostAuthorityPolicy } from '../src/http-authority.mjs';
+import { httpAuthorityConfig, hostAuthorityPolicy, normalizeAuthority } from '../src/http-authority.mjs';
 import { browserOriginConfig, browserRequestPolicy } from '../src/browser-origin-policy.mjs';
 import { browserTabSettings, saveBrowserTabSettings } from '../src/browser-tab-settings.mjs';
 import { otelSettings, readOtelRuntimeConfig, saveOtelSettings } from '../src/otel-settings.mjs';
@@ -225,6 +228,9 @@ const TRACE_STATUS_CACHE_MS = 30_000;
 const OPENAI_OAUTH_USAGE_URL = process.env.BURROW_OPENAI_OAUTH_USAGE_URL || 'https://chatgpt.com/backend-api/wham/usage';
 const requestLifecycle = createBackgroundLifecycle({ name: 'runtime_request', logger: serverLogger });
 const runtimePostgresConfig = postgresConfig();
+const settingsEncryptionKey = settingsKeyFromEnvironment();
+const mcpAppSandbox = createMcpAppSandbox({ sandboxOrigin: process.env.BURROW_MCP_APPS_SANDBOX_ORIGIN, signingKey: settingsEncryptionKey });
+const mcpAppSandboxAuthority = mcpAppSandbox.configured ? normalizeAuthority(new URL(process.env.BURROW_MCP_APPS_SANDBOX_ORIGIN).host) : null;
 // Acquire before composition starts any producers, and before orphan repair.
 // Keep the dedicated session through shutdown and store teardown until exit.
 let runtimeOwnership;
@@ -233,7 +239,7 @@ catch (error) { await serverLogger.event('startup_ownership_failed', { reason: S
 const postgresApplication = await createPostgresApplication({
   poolConfig: runtimePostgresConfig,
   logger: serverLogger,
-  encryptionKey: settingsKeyFromEnvironment(),
+  encryptionKey: settingsEncryptionKey,
   runtimeRoot,
   resolveAgent: async (agentId) => resolveAgentRuntime(agentId),
   resolveOperator: async () => ({ operatorId: 'operator', agentWorkspaceRoot: runtimeRoot }),
@@ -277,6 +283,8 @@ const {
   mcpConnections, saveMcpConnection, removeMcpConnection, discoverMcpConnection,
   diagnoseMcpConnection, agentMcpTools, saveAgentMcpTools,
 } = createMcpConnectionService({ mcpStore, resolveAgentRuntime, logger: serverLogger });
+const mcpAppRoute = createMcpAppRoutes({ service: createMcpAppService({ stores: postgresApplication.stores,
+  sandbox: mcpAppSandbox, resolveAgentRuntime }), readJsonBody, sendJson });
 const chatSession = createChatSessionService({
   runtime: { projectRoot, postgresApplication, requestLifecycle, resolveAgentRuntime,
     resolveModelConnectionChatBody, runChatTurnFromBody, serializeSessionExecution,
@@ -409,7 +417,7 @@ function retentionPolicyScheduler() {
       const policy = await stores.albdruck.readRetention();
       await stores.workingMemory.pruneExpiredWorkingMemory();
       const globalRuntime = await runtimeConfig();
-      await runRetentionCleanup({ dataRoot: globalRuntime.runtimeState.agentDataRoot, traceRoot: path.join(globalRuntime.runtimeState.cacheRoot, 'traces'), retention: { traceMaxAgeDays: policy.operationalDays }, confirm: true });
+      await runRetentionCleanup({ mcpAppStore: stores.mcpApps, dataRoot: globalRuntime.runtimeState.agentDataRoot, traceRoot: path.join(globalRuntime.runtimeState.cacheRoot, 'traces'), retention: { traceMaxAgeDays: policy.operationalDays }, confirm: true });
       for (const agent of await stores.agents.list({ includeDisabled: true })) {
         const runtime = await resolveAgentContext(agent.id);
         if (!runtime) continue;
@@ -1329,7 +1337,7 @@ async function retentionCleanup(body = {}) {
   const policy = body.policy ? normalizeRetentionPolicy(body.policy, savedPolicy) : savedPolicy;
   if (body.confirm === true && !policy.enabled && body.requireEnabled !== false) return { ok: false, status: 409, error: 'retention_policy_disabled', policy };
   try {
-    const result = await runRetentionCleanup({ taskStore: postgresApplication.stores.tasks, conversationStore: postgresApplication.stores.conversations, agentId: runtime.runtimeState.agentId, dataRoot: runtime.runtimeState.agentDataRoot, traceRoot: path.join(runtime.runtimeState.cacheRoot, 'traces'), retention: policy, confirm: body.confirm === true });
+    const result = await runRetentionCleanup({ mcpAppStore: postgresApplication.stores.mcpApps, taskStore: postgresApplication.stores.tasks, conversationStore: postgresApplication.stores.conversations, agentId: runtime.runtimeState.agentId, dataRoot: runtime.runtimeState.agentDataRoot, traceRoot: path.join(runtime.runtimeState.cacheRoot, 'traces'), retention: policy, confirm: body.confirm === true });
     const attachments = body.confirm === true && body.includeAttachments === true ? await cleanupAgentAttachments({ agentStore: postgresApplication.stores.agents, retentionDays: (await postgresApplication.stores.albdruck.readRetention()).attachmentDays, resolveAgentWorkspaceRoot: async (agentId) => (await resolveAgentContext(agentId))?.agentWorkspaceRoot || null }) : null;
     const state = body.confirm === true ? await writeRetentionPolicyState(retentionPolicySuccessState({ policy, result, previous: await readRetentionPolicyState({ store: postgresApplication.stores.retentionSettings }) }), { store: postgresApplication.stores.retentionSettings }) : await readRetentionPolicyState({ store: postgresApplication.stores.retentionSettings });
     return { ok: true, policy, state, ...result, attachments };
@@ -1854,18 +1862,27 @@ const server = createServer((req, res) => {
 });
 async function handleRequest(req, res) {
   let diagnosticsAuthorized = false;
-  if (shuttingDown) return sendJson(res, 503, { ok: false, error: 'runtime_shutting_down' });
   try {
     const internal = coreApiCaller(req);
+    if (!internal && await mcpAppSandbox.handleRequest(req, res)) return;
+    if (shuttingDown) return sendJson(res, 503, { ok: false, error: 'runtime_shutting_down' });
     // Only Core-created request objects can take this path. No header/token/
     // cookie or mod-owned HTTP route can mint this trusted caller identity.
     const authority = internal ? { protocol: 'http:', authority: 'core-api.invalid' }
       : hostAuthorityPolicy(req, authorityConfig, authorityConfig.enabled ? (await runtimeConfig()).ui.authMode : 'none');
     if (authority.error) return sendJson(res, authority.status, { ok: false, error: authority.error });
+    // Fail closed on a proxy that forwards the sandbox authority but rewrites
+    // its raw Host; only the raw-Host relay branch can serve that authority.
+    if (mcpAppSandboxAuthority && authority.authority === mcpAppSandboxAuthority) return sendJson(res, 403, { ok: false, error: 'host_authority_not_allowed' });
     const url = new URL(req.url || '/', `${authority.protocol}//${authority.authority || `${host}:${port}`}`);
     // Absolute-form request targets cannot override the checked authority.
     if (authorityConfig.enabled && url.host !== authority.authority) return sendJson(res, 403, { ok: false, error: 'host_authority_not_allowed' });
     const origin = `${url.protocol}//${url.host}`;
+    if (isMcpAppPath(url.pathname)) {
+      res.setHeader('cache-control', 'private, no-store');
+      res.setHeader('x-content-type-options', 'nosniff');
+      if (!internal && authorityConfig.enabled && !authorityConfig.allowedHosts.includes(authority.authority)) return sendJson(res, 403, { ok: false, error: 'host_authority_not_allowed' });
+    }
     if (!internal && await applyApiCors(req, res, url)) return;
     if (internal && req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (url.pathname.startsWith('/api/reporting/') && await reportingRoute({ req, res, url, internal })) return;
@@ -1875,6 +1892,7 @@ async function handleRequest(req, res) {
     if (await completionEventRoute({ req, res, url, webhookOnly: true })) return;
     if (!internal && !(await authorizeRequest(req, res, url))) return;
     diagnosticsAuthorized = true;
+    if (await mcpAppRoute({ req, res, url, authority, internal })) return;
     // Reset inventory/activation are Boss UI actions, never Core-agent or scoped-token actions.
     if (url.pathname.startsWith('/api/models/anthropic/reset-') && (internal || req.burrowApiToken)) return sendJson(res, 403, {ok:false,error:'boss_authorization_required'});
     if (await completionEventRoute({ req, res, url })) return;

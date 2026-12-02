@@ -1,3 +1,4 @@
+import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { normalizeOutcomeCheck } from './outcome-verification.mjs';
 import { compactSearchMatch } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
@@ -126,6 +127,7 @@ export function summarizeToolResults(toolResults = []) {
     toolCallId: toolResult.toolCallId || null,
     ok: toolResult.ok ?? null,
     ...(toolResult.tool === 'mcp_call' ? {
+      ...(mcpAppDescriptor(toolResult[mcpAppActivity]) ? { [mcpAppActivity]: mcpAppDescriptor(toolResult[mcpAppActivity]) } : {}),
       attachments: Array.isArray(toolResult.attachments) ? toolResult.attachments.slice(0, RECEIPT_TEXT_LIMITS.list).map(({ id, artifactPath, name, type, size, storedAt }) => ({ id, artifactPath, name, type, size, storedAt })) : undefined,
       mcpToolName: toolResult.mcpToolName ? compactText(toolResult.mcpToolName, 240) : null,
       provider: toolResult.provider ? compactText(toolResult.provider, 120) : null,

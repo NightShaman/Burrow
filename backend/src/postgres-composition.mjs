@@ -25,6 +25,7 @@ import { createPostgresPool, closePostgresPool } from './postgres-foundation.mjs
 import { PostgresAgentRegistryStore } from './postgres-agent-registry.mjs';
 import { PostgresAgentProfileStore } from './postgres-agent-profile-store.mjs';
 import { PostgresModelSettingsStore } from './postgres-model-settings-store.mjs';
+import { PostgresMcpAppStore } from './postgres-mcp-app-store.mjs';
 import { PostgresMcpSettingsStore } from './postgres-mcp-settings-store.mjs';
 import { PostgresTaskBoardStore } from './postgres-task-board-store.mjs';
 import { PostgresScheduledJobStore } from './postgres-scheduled-job-store.mjs';
@@ -88,6 +89,7 @@ export async function createPostgresApplication({
     models: new PostgresModelSettingsStore({ ...common, key: encryptionKey, logger, ...(clock ? { clock } : {}), ...(bootstrapSampleIdentities !== undefined ? { bootstrapSampleIdentities } : {}) }),
     mcpProviderStates: new PostgresMcpProviderStateStore(common),
     mcp: new PostgresMcpSettingsStore({ ...common, key: encryptionKey }),
+    mcpApps: new PostgresMcpAppStore(common),
     tasks: new PostgresTaskBoardStore({ ...common, ...(clock ? { clock } : {}) }),
     generations: new PostgresModGenerationStore({ ...common, ...(clock ? { clock } : {}) }),
     minions: new PostgresModMinionStore({ ...common, ...(clock ? { clock } : {}) }),

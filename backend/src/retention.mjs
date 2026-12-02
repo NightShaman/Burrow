@@ -242,7 +242,7 @@ export async function acquireRetentionCleanupLease(traceRoot) {
   });
 }
 
-export async function runRetentionCleanup({ dataRoot, conversationStore, taskStore, agentId, traceRoot = null, retention = {}, confirm = false, now = new Date() } = {}) {
+export async function runRetentionCleanup({ dataRoot, conversationStore, mcpAppStore, taskStore, agentId, traceRoot = null, retention = {}, confirm = false, now = new Date() } = {}) {
   const resolvedTraceRoot = traceRoot || path.join(dataRoot, 'traces');
   if (!confirm) return planRetentionCleanup({ dataRoot, conversationStore, taskStore, agentId, traceRoot: resolvedTraceRoot, retention, now });
   const lease = await acquireRetentionCleanupLease(resolvedTraceRoot);
@@ -282,10 +282,12 @@ export async function runRetentionCleanup({ dataRoot, conversationStore, taskSto
         // same guard as its writer. Quota depends on all current retained bytes.
         if (traceAgeCutoff !== null && (await directoryUsage(entry.path, -Infinity)).latestMs < traceAgeCutoff) {
           deletedTraces.push(await rmDir(entry.path));
+          await mcpAppStore?.removeForTrace(entry.path);
         } else if (finitePositive(plan.retention.traceMaxBytes)) {
           const current = await listTraceRuns(plan.traceRoot);
           if (traceCandidates(current, { maxAgeDays: plan.retention.traceMaxAgeDays, maxBytes: plan.retention.traceMaxBytes, nowMs }).some(run => run.path === entry.path)) {
             deletedTraces.push(await rmDir(entry.path));
+            await mcpAppStore?.removeForTrace(entry.path);
           }
         }
       });

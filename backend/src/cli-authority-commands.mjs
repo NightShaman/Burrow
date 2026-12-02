@@ -23,6 +23,7 @@ export async function runCliRetention({ rootDir, args = {}, cleanup = runRetenti
     dataRoot: runtime.runtimeState.dataRoot,
     traceRoot: path.join(runtime.runtimeState.cacheRoot, 'traces'),
     taskStore: application.stores.tasks, conversationStore: application.stores.conversations, agentId: args.agent_id || 'hatchet',
+    mcpAppStore: application.stores.mcpApps,
     retention: resolveRetentionConfig(runtime.loaded.config), confirm: Boolean(args.confirm),
   }));
 }

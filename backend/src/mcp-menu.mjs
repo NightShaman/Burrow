@@ -1,3 +1,5 @@
+import { mcpVisibleTo } from './mcp-app-protocol.mjs';
+
 const text = (value) => String(value ?? '').trim();
 const bounded = (value, limit) => text(value).slice(0, limit);
 const keyFor = (connectionId, toolName) => `${connectionId}:${toolName}`;
@@ -35,7 +37,7 @@ export function mcpProvidersReceipt({ connections, grants, agentId } = {}) {
   const providers = [...connections.values()]
     .filter((connection) => connection?.enabled)
     .map((connection) => {
-      const catalog = Array.isArray(connection.tools) ? connection.tools : [];
+      const catalog = Array.isArray(connection.tools) ? connection.tools.filter(tool => mcpVisibleTo(tool, 'model')) : [];
       const grantedToolCount = catalog.filter((tool) => toolAvailable(connection, tool, grants)).length;
       return {
         id: connection.id,
@@ -55,7 +57,7 @@ export function mcpCapabilitiesReceipt({ connections, grants, provider, query = 
   const normalizedQuery = text(query).toLowerCase();
   const start = Math.max(0, Number.parseInt(cursor, 10) || 0);
   const pageSize = Math.max(1, Math.min(20, Number(limit) || 12));
-  const catalog = (Array.isArray(connection.tools) ? connection.tools : []).filter((tool) => {
+  const catalog = (Array.isArray(connection.tools) ? connection.tools.filter(tool => mcpVisibleTo(tool, 'model')) : []).filter((tool) => {
     if (!normalizedQuery) return true;
     return `${tool.name || ''}\n${tool.description || ''}`.toLowerCase().includes(normalizedQuery);
   });
@@ -69,13 +71,13 @@ export function mcpCapabilitiesReceipt({ connections, grants, provider, query = 
   return { tool: 'mcp_capabilities', ok: true, provider: { id: connection.id, name: connection.name }, query: normalizedQuery || null, tools, resultCount: tools.length, totalCount: catalog.length, nextCursor };
 }
 
-export function grantedMcpTool({ connections, grants, provider, toolName } = {}) {
+export function grantedMcpTool({ connections, grants, provider, toolName, surface = 'model' } = {}) {
   const connection = resolveMcpProvider(connections, provider);
   const name = text(toolName);
   if (!connection || !connection.enabled) return { error: 'mcp_provider_not_available', connection: null, tool: null };
   const tool = (connection.tools || []).find((item) => item.name === name) || null;
   if (!tool) return { error: 'mcp_tool_not_found', connection, tool: null };
-  if (!toolAvailable(connection, tool, grants)) return { error: 'mcp_tool_not_granted', connection, tool };
+  if (!mcpVisibleTo(tool, surface) || !toolAvailable(connection, tool, grants)) return { error: 'mcp_tool_not_granted', connection, tool };
   return { error: null, connection, tool };
 }
 

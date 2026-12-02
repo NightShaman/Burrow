@@ -46,6 +46,29 @@ export class PostgresMcpSettingsStore {
  async refreshTools(id,tools=[]){if(text(id).startsWith('mod.'))throw new Error('mcp_mod_connection_managed'); const cid=ident(id,'mcp_connection_id'); return withPostgresTransaction(this.pool,async c=>{const locked=(await c.query('SELECT m.*,m.args_json::text AS args_json,m.tools_json::text AS tools_json,s.id AS secret_id FROM mcp_connections m LEFT JOIN mcp_connection_secrets s ON s.connection_id=m.id AND s.name=\'apiKey\' WHERE m.id=$1 FOR UPDATE OF m',[cid])).rows[0]; if(!locked)throw new Error('mcp_connection_not_found'); const at=new Date().toISOString(); await c.query('UPDATE mcp_connections SET tools_json=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(normalizeMcpTools(tools)),at,cid]); const row=(await c.query("SELECT m.*,m.args_json::text AS args_json,m.tools_json::text AS tools_json,s.id AS secret_id FROM mcp_connections m LEFT JOIN mcp_connection_secrets s ON s.connection_id=m.id AND s.name='apiKey' WHERE m.id=$1",[cid])).rows[0]; return pub(row,await this.env(c,cid),await this.headerNames(c,cid));});}
  async remove(id){if(text(id).startsWith('mod.'))throw new Error('mcp_mod_connection_managed');return withPostgresTransaction(this.pool,async c=>(await c.query('DELETE FROM mcp_connections WHERE id=$1',[ident(id,'mcp_connection_id')])).rowCount>0);}
  async agentTools(agent,{availableOnly=false}={}){return withPostgresTransaction(this.pool,async c=>{const r=await c.query('SELECT g.connection_id,c.name AS connection_name,g.tool_name,g.enabled FROM agent_mcp_tools g JOIN mcp_connections c ON c.id=g.connection_id WHERE g.agent_id=$1 AND (NOT $2 OR EXISTS(SELECT 1 FROM mcp_tool_catalog t WHERE t.connection_id=g.connection_id AND t.tool_name=g.tool_name AND t.available)) ORDER BY c.name COLLATE "C",g.tool_name COLLATE "C"',[ident(agent,'agent_id'),availableOnly]);return r.rows.map(x=>({connectionId:x.connection_id,connectionName:x.connection_name,toolName:x.tool_name,enabled:Boolean(x.enabled)}));});}
+ // Current App authority uses one provider and a coherent grant/catalog/secret
+ // read. Take the same agent/connection lock order as setAgentTools; release
+ // it before external dispatch so a provider cannot block grant revocation.
+ async appAccess(agentId, connectionId) {
+   const agent = ident(agentId, 'agent_id'), id = ident(connectionId, 'mcp_connection_id');
+   return withPostgresTransaction(this.pool, async client => {
+     const owner = (await client.query('SELECT enabled FROM agents WHERE id=$1 FOR SHARE', [agent])).rows[0];
+     if (!owner) return { missing: true };
+     const row = (await client.query('SELECT m.*,m.args_json::text AS args_json,m.tools_json::text AS tools_json FROM mcp_connections m WHERE m.id=$1 FOR SHARE', [id])).rows[0];
+     if (!row) return { missing: true };
+     const connection = pub(row);
+     if (!owner.enabled || !connection.enabled || !['http', 'stdio'].includes(connection.transport)) return { denied: true };
+     const { rows } = await client.query(`SELECT g.tool_name FROM agent_mcp_tools g JOIN mcp_tool_catalog t
+       USING (connection_id,tool_name) WHERE g.agent_id=$1 AND g.connection_id=$2 AND g.enabled AND t.available`, [agent, id]);
+     const grants = new Map(rows.map(({ tool_name }) => [`${id}:${tool_name}`, true]));
+     if (!grants.size) return { denied: true };
+     const credentials = Object.fromEntries((await this.secrets(client, id)).map(secret => [secret.name, decryptMcpSecret(this.key, secret)]));
+     return { grants, connection: { ...connection, apiKey: credentials.apiKey || null,
+       headers: Object.fromEntries(Object.entries(credentials).filter(([key]) => key.startsWith('header:')).map(([key, value]) => [key.slice(7), value])),
+       environmentVariables: Object.fromEntries(Object.entries(credentials).filter(([key]) => key !== 'apiKey' && !key.startsWith('header:'))),
+     } };
+   });
+ }
  async setAgentTools(agent,entries=[]){const a=ident(agent,'agent_id'); return withPostgresTransaction(this.pool,async c=>{if(!(await c.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE',[a])).rows[0])throw new Error('agent_not_found');const n=(Array.isArray(entries)?entries:[]).map(x=>({connectionId:ident(x.connectionId,'mcp_connection_id'),toolName:text(x.toolName),enabled:x.enabled!==false})).filter(x=>x.toolName&&x.toolName.length<=240);for(const x of n)if(!(await c.query('SELECT id FROM mcp_connections WHERE id=$1 FOR SHARE',[x.connectionId])).rows[0])throw new Error('mcp_connection_not_found');// Replacement updates may retain an unchanged historical grant after discovery
 // stops advertising it. This is not permission to grant a new unavailable tool
 // or change its enabled state. Runtime availability is still checked separately.

@@ -1,4 +1,6 @@
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
+import { mcpObject, mcpUiToolMeta } from './mcp-app-protocol.mjs';
+import { redactProtectedText } from './redaction.mjs';
 
 const AAD_PREFIX = 'burrow-mcp-secret-v1';
 const text = (value) => String(value ?? '').trim();
@@ -23,7 +25,32 @@ export function decryptMcpSecret(key, row) {
   }
   throw lastError;
 }
-export function normalizeMcpTools(value) { const seen = new Set(); return (Array.isArray(value) ? value : []).map((item) => typeof item === 'string' ? { name: item } : item || {}).map((item) => ({ name: text(item.name), description: text(item.description) || null, inputSchema: item.inputSchema && typeof item.inputSchema === 'object' && !Array.isArray(item.inputSchema) ? item.inputSchema : { type: 'object', properties: {} } })).filter((item) => item.name && item.name.length <= 240 && !seen.has(item.name) && (seen.add(item.name), true)); }
+export function normalizeMcpTools(value, { credentials = [] } = {}) {
+  const seen = new Set();
+  const clean = value => redactProtectedText(value, credentials);
+  const safeSchema = value => JSON.parse(JSON.stringify(value), (key, entry) => {
+    if (key && clean(key) !== key) return undefined;
+    return typeof entry === 'string' ? clean(entry) : entry;
+  });
+  const tools = [];
+  for (const raw of Array.isArray(value) ? value : []) {
+    const item = typeof raw === 'string' ? { name: raw } : raw || {};
+    const name = text(item.name);
+    if (!name || name.length > 240 || seen.has(name) || name !== clean(name)) continue;
+    seen.add(name);
+    const ui = mcpUiToolMeta(item);
+    if (ui?.resourceUri && clean(ui.resourceUri) !== ui.resourceUri) delete ui.resourceUri;
+    const title = clean(text(item.title)).slice(0, 256);
+    tools.push({
+      name, description: clean(text(item.description)) || null,
+      inputSchema: mcpObject(item.inputSchema) ? safeSchema(item.inputSchema) : { type: 'object', properties: {} },
+      ...(title ? { title } : {}),
+      ...(mcpObject(item.outputSchema) ? { outputSchema: safeSchema(item.outputSchema) } : {}),
+      ...(ui && Object.keys(ui).length ? { _meta: { ui } } : {}),
+    });
+  }
+  return tools;
+}
 export function normalizeMcpEnvironmentVariables(value) {
   const seen = new Set();
   if (value.environmentVariables === undefined) return null;

@@ -1,6 +1,7 @@
 import { operationalEvent, infrastructureErrorCode, operationalId } from './operational-log.mjs';
 import { operationalTelemetry } from './operational-telemetry.mjs';
-import { normalizeMcpHeaders } from './mcp-settings-store.mjs';
+import { normalizeMcpHeaders, normalizeMcpTools } from './mcp-settings-store.mjs';
+import { mcpConnectionValues } from './mcp-app-protocol.mjs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -84,7 +85,7 @@ const boundedJson = (value, maxChars = 1_000) => { try { const rendered = typeof
 // classifications, never launcher stderr or remote server payloads.
 export function publicMcpError(error, fallback = 'mcp_runtime_failed') {
   const message = String(error?.message || error || '');
-  if (/^mcp_(?:connection_disabled|transport_invalid|tool_name_invalid|discovery_invalid_response|runtime_timeout|runtime_failed|tool_failed|response_too_large)$/.test(message)) return message;
+  if (/^mcp_(?:connection_disabled|transport_invalid|tool_name_invalid|discovery_invalid_response|runtime_timeout|runtime_failed|tool_failed|resource_invalid|response_too_large)$/.test(message)) return message;
   if (message.startsWith('mcp_tool_failed:')) return 'mcp_tool_failed';
   if (message.startsWith('mcp_runtime_failed:')) return 'mcp_runtime_failed';
   return fallback;
@@ -196,6 +197,8 @@ export function publicMcpDiscoveryFailure(error, connection, credentials) {
 function connectionEnvironment(connection) {
   const env = { ...process.env };
   delete env.BURROW_MCP_TLS_ORIGIN;
+  const appsPreload = new URL('./mcporter-apps-preload.mjs', import.meta.url).href;
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --import=${JSON.stringify(appsPreload)}`.trim();
   if (connection.transport === 'http' && connection.verifyTls === false) {
     const url = new URL(connection.baseUrl);
     if (url.protocol === 'https:') {
@@ -207,7 +210,7 @@ function connectionEnvironment(connection) {
   return env;
 }
 
-function run(command, args, { cwd, timeoutMs = 20_000, killAfterMs = 1_000, maxStreamCaptureBytes = DEFAULT_STREAM_CAPTURE_BYTES, protectedValues = [], signal = null, env = process.env } = {}) {
+function run(command, args, { cwd, timeoutMs = 20_000, killAfterMs = 1_000, maxStreamCaptureBytes = DEFAULT_STREAM_CAPTURE_BYTES, maxStdoutBytes = Infinity, protectedValues = [], signal = null, env = process.env } = {}) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
@@ -216,19 +219,21 @@ function run(command, args, { cwd, timeoutMs = 20_000, killAfterMs = 1_000, maxS
     const stderrState = { chunks: [], originalBytes: 0, capturedBytes: 0 };
     let settled = false;
     let timedOut = false;
+    let stdoutExceeded = false;
     let killTimer = null;
     const killGroup = (sig) => {
       try { if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, sig); else child.kill(sig); }
       catch (error) { if (error?.code !== 'ESRCH') throw error; }
     };
     const terminate = () => {
+      if (killTimer) return;
       killGroup('SIGTERM');
       killTimer = setTimeout(() => { try { killGroup('SIGKILL'); } catch {} }, Math.max(1, Number(killAfterMs) || 1_000));
       killTimer.unref?.();
     };
     const onAbort = () => terminate();
     signal?.addEventListener('abort', onAbort, { once: true });
-    const finish = (fn) => { if (settled) return; settled = true; signal?.removeEventListener('abort', onAbort); clearTimeout(timer); if (!signal?.aborted && !timedOut) clearTimeout(killTimer); fn(); };
+    const finish = (fn) => { if (settled) return; settled = true; signal?.removeEventListener('abort', onAbort); clearTimeout(timer); if (!signal?.aborted && !timedOut && !stdoutExceeded) clearTimeout(killTimer); fn(); };
     const timer = setTimeout(() => {
       timedOut = true;
       terminate();
@@ -237,6 +242,8 @@ function run(command, args, { cwd, timeoutMs = 20_000, killAfterMs = 1_000, maxS
     // stdout is protocol data, not a diagnostic tail. Preserve it in full for
     // discovery, ordinary tool JSON, and full-content results alike.
     child.stdout.on('data', (chunk) => {
+      if (stdoutExceeded) return;
+      if (stdoutState.originalBytes + chunk.length > maxStdoutBytes) { stdoutExceeded = true; terminate(); return; }
       stdoutState.chunks.push(chunk);
       stdoutState.originalBytes += chunk.length;
       stdoutState.capturedBytes += chunk.length;
@@ -247,6 +254,7 @@ function run(command, args, { cwd, timeoutMs = 20_000, killAfterMs = 1_000, maxS
       const stdout = renderedStream(stdoutState);
       const stderr = renderedStream(stderrState);
       if (signal?.aborted) reject(signal.reason || new Error('mcp_runtime_cancelled'));
+      else if (stdoutExceeded) reject(new Error('mcp_response_too_large'));
       else if (timedOut) reject(runtimeFailure('mcp_runtime_timeout', { stdout, stderr, protectedValues }));
       else code === 0 ? resolve(stdout) : reject(runtimeFailure('mcp_runtime_failed', { stdout, stderr, protectedValues }));
     }));
@@ -271,7 +279,9 @@ function configFor(connection, apiKey, environmentVariables = {}, headers = {}) 
     : { baseUrl: connection.baseUrl, headers: httpHeaders, ...lifecycle };
   // mcporter ignores this extension, but config identity/mtime must change
   // when certificate policy changes so an old daemon cannot retain opt-out.
-  return { mcpServers: { connection: definition }, ...(connection.transport === 'http' ? { burrowTls: { verifyTls: connection.verifyTls !== false } } : {}) };
+  // One config revision invalidates warm pre-Apps daemons using mcporter's
+  // existing stale-config restart, without changing their connection identity.
+  return { mcpServers: { connection: definition }, ...(connection.lifecycle === 'keep_alive' ? { burrowMcpApps: 1 } : {}), ...(connection.transport === 'http' ? { burrowTls: { verifyTls: connection.verifyTls !== false } } : {}) };
 }
 
 async function withConnectionConfig(connection, apiKey, environmentVariables, headers, operation, { runtimeRoot = null, binary = null, runCommand = run, signal = null } = {}) {
@@ -310,8 +320,9 @@ async function withConnectionConfig(connection, apiKey, environmentVariables, he
       await providerEvent(connection, 'ready', { runtimeRoot });
       return result;
     } catch (error) {
-      // A valid tool error proves the provider answered, not a dependency outage.
-      if (!signal?.aborted) await providerEvent(connection, publicMcpError(error) === 'mcp_tool_failed' ? 'ready' : 'unavailable', { runtimeRoot, ...(publicMcpError(error) === 'mcp_tool_failed' ? {} : { error }) });
+      // Typed negative application results also prove the provider answered.
+      const answered = ['mcp_tool_failed','mcp_resource_invalid'].includes(publicMcpError(error));
+      if (!signal?.aborted) await providerEvent(connection, answered ? 'ready' : 'unavailable', { runtimeRoot, ...(answered ? {} : { error }) });
       throw error;
     }
   }
@@ -366,12 +377,12 @@ export async function discoverMcpTools(connection, { apiKey, environmentVariable
       const output = await runCommand(runtime.binary, ['list', 'connection', '--config', configPath, '--json'], { cwd: runtime.runtimeRoot, env: runtime.env, protectedValues: [apiKey, ...Object.values(environmentVariables || {}), ...Object.values(headers || {})] });
       const parsed = JSON.parse(output);
       if (parsed?.status !== 'ok' || !Array.isArray(parsed.tools)) throw new Error('mcp_discovery_invalid_response');
-      return parsed.tools.map((tool) => ({ name: text(tool.name), description: text(tool.description) || null, inputSchema: tool.inputSchema && typeof tool.inputSchema === 'object' && !Array.isArray(tool.inputSchema) ? tool.inputSchema : { type: 'object', properties: {} } })).filter((tool) => tool.name);
+      return normalizeMcpTools(parsed.tools, { credentials: mcpConnectionValues({ ...connection, apiKey, headers, environmentVariables }) });
     }, { runtimeRoot, binary, runCommand });
   } catch (error) { if (error instanceof SyntaxError) throw new Error('mcp_discovery_invalid_response'); throw error; }
 }
 
-export async function invokeMcpTool(connection, { apiKey, environmentVariables = {}, headers = {}, toolName, arguments: toolArguments = {}, preserveContentResults = false, binary = null, runtimeRoot = null, runCommand = run, signal = null } = {}) {
+export async function invokeMcpTool(connection, { apiKey, environmentVariables = {}, headers = {}, toolName, arguments: toolArguments = {}, preserveContentResults = false, binary = null, runtimeRoot = null, runCommand = run, signal = null, maxStdoutBytes = Infinity } = {}) {
   signal?.throwIfAborted();
   if (!connection?.enabled) throw new Error('mcp_connection_disabled');
   if (!['http', 'stdio'].includes(connection.transport)) throw new Error('mcp_transport_invalid');
@@ -385,7 +396,7 @@ export async function invokeMcpTool(connection, { apiKey, environmentVariables =
         ? [fileURLToPath(new URL('./mcporter-content-launcher.mjs', import.meta.url)), runtime.binary, configPath, toolName, JSON.stringify(toolArguments), connection.lifecycle || 'ephemeral']
         : ['call', `connection.${toolName}`, '--config', configPath, '--args', JSON.stringify(toolArguments), '--output', 'json'];
       signal?.throwIfAborted();
-      output = await runCommand(command, args, { cwd: runtime.runtimeRoot, env: runtime.env, signal, timeoutMs: 30_000, protectedValues: [apiKey, ...Object.values(environmentVariables || {}), ...Object.values(headers || {})] });
+      output = await runCommand(command, args, { cwd: runtime.runtimeRoot, env: runtime.env, signal, timeoutMs: 30_000, maxStdoutBytes, protectedValues: [apiKey, ...Object.values(environmentVariables || {}), ...Object.values(headers || {})] });
     } catch (error) {
       // mcporter deliberately exits non-zero for a valid MCP `{ isError:
       // true }` result, while writing that result to stdout. Parse it before
@@ -403,7 +414,7 @@ export async function invokeMcpTool(connection, { apiKey, environmentVariables =
       const parsed = JSON.parse(output);
       const structuredFailure = parsed && typeof parsed === 'object' && !Array.isArray(parsed) && (parsed.isError === true || parsed.error || parsed.ok === false || parsed.success === false);
       if (launcherFailure && !structuredFailure) throw launcherFailure;
-      if (preserveContentResults && parsed?.isError === true && Array.isArray(parsed.content)) return parsed;
+      if (preserveContentResults && Array.isArray(parsed?.content) && (parsed.isError === true || !structuredFailure)) return parsed;
       if (structuredFailure) {
         const providerFailure = providerFailureDetail(parsed);
         throw runtimeFailure('mcp_tool_failed', { stdout: boundedJson(parsed), protectedValues: [apiKey, ...Object.values(environmentVariables || {}), ...Object.values(headers || {})], toolErrorCode: providerFailure.toolErrorCode, httpStatus: providerFailure.httpStatus, detail: providerFailure.detail });
@@ -414,6 +425,26 @@ export async function invokeMcpTool(connection, { apiKey, environmentVariables =
       if (String(error?.message || error) === 'mcp_tool_failed') throw error;
       return output.trim();
     }
+  }, { runtimeRoot, binary, runCommand, signal });
+}
+
+// Resource identifiers are passed as MCP data to the configured connection,
+// never interpreted as HTTP destinations or used to select another provider.
+export async function readMcpResource(connection, { uri, apiKey, environmentVariables = {}, headers = {}, binary = null, runtimeRoot = null, runCommand = run, signal = null } = {}) {
+  signal?.throwIfAborted();
+  if (!connection?.enabled) throw new Error('mcp_connection_disabled');
+  if (!['http', 'stdio'].includes(connection.transport)) throw new Error('mcp_transport_invalid');
+  if (typeof uri !== 'string' || !uri) throw new Error('mcp_resource_invalid');
+  return withConnectionConfig(connection, apiKey, environmentVariables, headers, async (configPath, runtime) => {
+    const output = await runCommand(process.execPath, [fileURLToPath(new URL('./mcporter-content-launcher.mjs', import.meta.url)), runtime.binary, configPath, uri, '{}', connection.lifecycle || 'ephemeral', 'resources/read'], {
+      cwd: runtime.runtimeRoot, env: runtime.env, signal, timeoutMs: 30_000, maxStdoutBytes: 8 * 1024 * 1024,
+      protectedValues: [apiKey, ...Object.values(environmentVariables || {}), ...Object.values(headers || {})],
+    });
+    signal?.throwIfAborted();
+    let result;
+    try { result = JSON.parse(output); } catch { throw new Error('mcp_resource_invalid'); }
+    if (!Array.isArray(result?.contents)) throw new Error('mcp_resource_invalid');
+    return result;
   }, { runtimeRoot, binary, runCommand, signal });
 }
 

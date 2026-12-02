@@ -60,6 +60,10 @@
     {
       "name": "Reporting",
       "description": "Read-only aggregate reports for Grafana and other HTTP clients."
+    },
+    {
+      "name": "MCP Apps",
+      "description": "Chat-hosted MCP App resources and bound RPC."
     }
   ],
   "paths": {
@@ -632,7 +636,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum display transcript turns per page (1\u2013500; default 200).",
+            "description": "Maximum display transcript turns per page (1–500; default 200).",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -1642,7 +1646,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "description": "List retained active/archived conversations and independent reset documents. Date and session-calendar discovery match retained visible message occurrence days (including compacted generations in the document\u2019s canonical generation window), plus catalog update/reset-creation dates. Unknown message clocks are not inferred. Date-filtered rows include matchedDate in the requested timezone; clients must retain these matches even when the catalog timestamp differs. Search matches identity, names, titles and human-facing summaries, not internal run evidence. Opaque cursors preserve exact catalog ordering and must keep filters unchanged."
+        "description": "List retained active/archived conversations and independent reset documents. Date and session-calendar discovery match retained visible message occurrence days (including compacted generations in the document’s canonical generation window), plus catalog update/reset-creation dates. Unknown message clocks are not inferred. Date-filtered rows include matchedDate in the requested timezone; clients must retain these matches even when the catalog timestamp differs. Search matches identity, names, titles and human-facing summaries, not internal run evidence. Opaque cursors preserve exact catalog ordering and must keep filters unchanged."
       }
     },
     "/api/archive/sessions/{agentId}/{sessionId}": {
@@ -1668,7 +1672,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Page size (clamped to 1\u2013500, default 100).",
+            "description": "Page size (clamped to 1–500, default 100).",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -3883,7 +3887,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum rows in this page (1\u2013500, default 100). Invalid or out-of-range values return 400 archive_limit_invalid.",
+            "description": "Maximum rows in this page (1–500, default 100). Invalid or out-of-range values return 400 archive_limit_invalid.",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -4364,7 +4368,7 @@
           "Agents"
         ],
         "summary": "Read bulk agent UI overview",
-        "description": "Return registered agents with identities, requested-session/descendant status, context usage, and model selections in one request. The optional sessions map selects each agent\u2019s session. Status uses the same runtime-owned ancestry as /api/agent-status, including metadata-only live descendants and honest orphans. Context inspection is bounded to the requested session plus 12 descendants per agent; contextHydration.truncated reports omitted contexts, not a truncated status tree. Opt in to agent-wide minions with minionScope: agent (session is the default). status.minionScope: agent confirms a successful all-origin scan for that agent; disabled/error entries do not claim coverage. The anchor session and its session-row status remain independent. The additive status.activity enum (working, waiting, idle) summarizes all live admitted execution and authorized durable continuations for that agent, regardless of anchor or minionScope. When working, status.workingSessionIds is the complete set of currently executing session IDs across authoritative live sources; it is omitted for waiting/idle or if a complete snapshot cannot be read. Working outranks waiting; terminal, fenced and unregistered passive waits do not contribute. Disabled agents can retain truthful activity without claiming minion-scope coverage. On a failed status read activity is omitted, not assumed idle. This summary is presentation-only and never changes composer eligibility, recovery or cancellation scope. Ordinary unrelated chats are not minions; requested child anchors retain depth and appear once. Depth-two orphans without root metadata keep unknown roots. Context hydration remains bounded to the anchor plus 12 distinct minion sessions; session recovery and cancellation stay scoped. Set includeSubagents: false for an anchor-only startup response: summary discovery, live descendant metadata reads, descendant projection and descendant context inspection are skipped entirely. Agent identity, model selection, anchor status/context and agent-wide status.activity are retained. An explicitly selected Minion anchor may read its single record by saved ID to retain durable status/label/run identity, without listing Minion history. Such entries carry status.subagentsIncluded: false and omit status.minionScope because no scan coverage is claimed; disabled and failed entries also report the opt-out without claiming coverage. The includeSubagents boolean defaults to true; omitted or true preserves the existing response shape and full discovery, and explicit/lazy Minion endpoints are unchanged.",
+        "description": "Return registered agents with identities, requested-session/descendant status, context usage, and model selections in one request. The optional sessions map selects each agent’s session. Status uses the same runtime-owned ancestry as /api/agent-status, including metadata-only live descendants and honest orphans. Context inspection is bounded to the requested session plus 12 descendants per agent; contextHydration.truncated reports omitted contexts, not a truncated status tree. Opt in to agent-wide minions with minionScope: agent (session is the default). status.minionScope: agent confirms a successful all-origin scan for that agent; disabled/error entries do not claim coverage. The anchor session and its session-row status remain independent. The additive status.activity enum (working, waiting, idle) summarizes all live admitted execution and authorized durable continuations for that agent, regardless of anchor or minionScope. When working, status.workingSessionIds is the complete set of currently executing session IDs across authoritative live sources; it is omitted for waiting/idle or if a complete snapshot cannot be read. Working outranks waiting; terminal, fenced and unregistered passive waits do not contribute. Disabled agents can retain truthful activity without claiming minion-scope coverage. On a failed status read activity is omitted, not assumed idle. This summary is presentation-only and never changes composer eligibility, recovery or cancellation scope. Ordinary unrelated chats are not minions; requested child anchors retain depth and appear once. Depth-two orphans without root metadata keep unknown roots. Context hydration remains bounded to the anchor plus 12 distinct minion sessions; session recovery and cancellation stay scoped. Set includeSubagents: false for an anchor-only startup response: summary discovery, live descendant metadata reads, descendant projection and descendant context inspection are skipped entirely. Agent identity, model selection, anchor status/context and agent-wide status.activity are retained. An explicitly selected Minion anchor may read its single record by saved ID to retain durable status/label/run identity, without listing Minion history. Such entries carry status.subagentsIncluded: false and omit status.minionScope because no scan coverage is claimed; disabled and failed entries also report the opt-out without claiming coverage. The includeSubagents boolean defaults to true; omitted or true preserves the existing response shape and full discovery, and explicit/lazy Minion endpoints are unchanged.",
         "operationId": "getAgentOverview",
         "requestBody": {
           "required": true,
@@ -9918,10 +9922,10 @@
           "409": {
             "$ref": "#/components/responses/AnthropicResetActivationResponse"
           },
-          "503": {
+          "502": {
             "$ref": "#/components/responses/AnthropicResetActivationResponse"
           },
-          "502": {
+          "503": {
             "$ref": "#/components/responses/AnthropicResetActivationResponse"
           }
         }
@@ -10638,6 +10642,157 @@
           },
           "503": {
             "$ref": "#/components/responses/ReportingUnavailable"
+          }
+        }
+      }
+    },
+    "/api/mcp/apps/{appId}/resource": {
+      "get": {
+        "tags": [
+          "MCP Apps"
+        ],
+        "summary": "Load a chat MCP App resource",
+        "operationId": "loadMcpAppResource",
+        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent’s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. If the sandbox is unavailable, returns 503 mcp_app_sandbox_unconfigured.",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Opaque invocation identity from chat activity, not a credential."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated App response. Never cache.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAppResourceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "502": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "504": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/mcp/apps/{appId}/rpc": {
+      "post": {
+        "tags": [
+          "MCP Apps"
+        ],
+        "summary": "Call a bound MCP App method",
+        "operationId": "callMcpAppRpc",
+        "description": "Requires the existing same-origin authenticated Core operator JSON mutation boundary. Proxies only tools/call and resources/read on the bound provider, enforcing current agent grants and App visibility. A valid MCP result with isError true returns 200. No scoped bearer or internal-agent caller is accepted.",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Opaque invocation identity from chat activity, not a credential."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAppRpcRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated App response. Never cache.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAppRpcResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "502": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "504": {
+            "$ref": "#/components/responses/ErrorResponse"
           }
         }
       }
@@ -13631,6 +13786,26 @@
             ],
             "readOnly": true,
             "description": "Mod-owned tools only. Ordinary MCP tools always require agent grants."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "outputSchema": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "_meta": {
+            "type": "object",
+            "required": [
+              "ui"
+            ],
+            "properties": {
+              "ui": {
+                "$ref": "#/components/schemas/McpUiToolMeta"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -15812,6 +15987,9 @@
           "count": {
             "type": "integer",
             "minimum": 1
+          },
+          "mcpApp": {
+            "$ref": "#/components/schemas/McpAppDescriptor"
           }
         },
         "additionalProperties": true
@@ -21840,7 +22018,7 @@
           "sessionId": {
             "type": "string",
             "default": "default",
-            "description": "Task jobs always use the assigned agent\u2019s default session; prompt jobs retain their selected session."
+            "description": "Task jobs always use the assigned agent’s default session; prompt jobs retain their selected session."
           },
           "enabled": {
             "type": "boolean"
@@ -21885,7 +22063,7 @@
           "extraInstructions": {
             "type": "string",
             "default": "",
-            "description": "Optional additional task instructions; task execution reuses the task\u2019s existing instructions and appends only these extras, never a replacement prompt."
+            "description": "Optional additional task instructions; task execution reuses the task’s existing instructions and appends only these extras, never a replacement prompt."
           },
           "scheduleKind": {
             "type": "string",
@@ -22035,7 +22213,7 @@
           },
           "sessionId": {
             "type": "string",
-            "description": "Task jobs always use the assigned agent\u2019s default session; prompt jobs retain their selected session."
+            "description": "Task jobs always use the assigned agent’s default session; prompt jobs retain their selected session."
           },
           "enabled": {
             "type": "boolean"
@@ -22077,7 +22255,7 @@
           },
           "extraInstructions": {
             "type": "string",
-            "description": "Optional additional task instructions; task execution reuses the task\u2019s existing instructions and appends only these extras, never a replacement prompt."
+            "description": "Optional additional task instructions; task execution reuses the task’s existing instructions and appends only these extras, never a replacement prompt."
           },
           "scheduleKind": {
             "type": "string",
@@ -23601,7 +23779,7 @@
           "body": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Present only for an available capture. Uses Burrow\u2019s existing redaction boundary; may contain private prompt content."
+            "description": "Present only for an available capture. Uses Burrow’s existing redaction boundary; may contain private prompt content."
           }
         }
       },
@@ -25057,6 +25235,308 @@
         "required": [
           "generation"
         ]
+      },
+      "McpUiToolMeta": {
+        "type": "object",
+        "properties": {
+          "resourceUri": {
+            "type": "string",
+            "pattern": "^ui://",
+            "maxLength": 2048
+          },
+          "visibility": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "model",
+                "app"
+              ]
+            },
+            "uniqueItems": true,
+            "description": "Defaults to model and app when omitted. Does not grant access."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppDescriptor": {
+        "type": "object",
+        "required": [
+          "appId",
+          "resourceUri"
+        ],
+        "properties": {
+          "appId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "resourceUri": {
+            "type": "string",
+            "pattern": "^ui://",
+            "maxLength": 2048
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppCsp": {
+        "type": "object",
+        "properties": {
+          "connectDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "description": "An exact declared origin accepted by the Core sandbox policy."
+            },
+            "maxItems": 32
+          },
+          "resourceDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "description": "An exact declared origin accepted by the Core sandbox policy."
+            },
+            "maxItems": 32
+          },
+          "frameDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "description": "An exact declared origin accepted by the Core sandbox policy."
+            },
+            "maxItems": 32
+          },
+          "baseUriDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "description": "An exact declared origin accepted by the Core sandbox policy."
+            },
+            "maxItems": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppCallToolResult": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "array",
+            "items": {}
+          },
+          "structuredContent": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "isError": {
+            "type": "boolean"
+          },
+          "_meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppReadResourceResult": {
+        "type": "object",
+        "required": [
+          "contents"
+        ],
+        "properties": {
+          "contents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "_meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "McpAppResourceResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "app"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "app": {
+            "type": "object",
+            "required": [
+              "mimeType",
+              "sandboxUrl",
+              "html",
+              "tool",
+              "input",
+              "result"
+            ],
+            "properties": {
+              "mimeType": {
+                "type": "string",
+                "const": "text/html;profile=mcp-app"
+              },
+              "sandboxUrl": {
+                "type": "string",
+                "format": "uri",
+                "description": "Opaque Core-issued relay URL on a distinct sandbox origin."
+              },
+              "html": {
+                "type": "string",
+                "maxLength": 2097152,
+                "description": "Raw UTF-8 App HTML. Never render on the Core origin."
+              },
+              "tool": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": [
+                  "name",
+                  "inputSchema"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "result": {
+                "$ref": "#/components/schemas/McpAppCallToolResult"
+              },
+              "ui": {
+                "type": "object",
+                "properties": {
+                  "csp": {
+                    "$ref": "#/components/schemas/McpAppCsp"
+                  },
+                  "prefersBorder": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppRpcRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "method",
+              "params"
+            ],
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "tools/call"
+              },
+              "params": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "method",
+              "params"
+            ],
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "resources/read"
+              },
+              "params": {
+                "type": "object",
+                "required": [
+                  "uri"
+                ],
+                "properties": {
+                  "uri": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "McpAppRpcResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "result"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAppCallToolResult"
+              },
+              {
+                "$ref": "#/components/schemas/McpAppReadResourceResult"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {

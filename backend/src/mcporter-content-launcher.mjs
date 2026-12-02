@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-const [binary, configPath, toolName, argumentsJson, lifecycle] = process.argv.slice(2);
+const [binary, configPath, target, argumentsJson, lifecycle, method = 'tools/call'] = process.argv.slice(2);
 let runtime;
 try {
   // Resolve the installed integration, not Burrow's development dependency.
@@ -20,17 +20,25 @@ try {
     // generated-runtime helper would copy credentials to a second config and
     // key a different daemon. This narrow daemon bridge mirrors CLI 0.13.x.
     const { DaemonClient } = await import(pathToFileURL(path.join(path.dirname(entry), 'daemon/client.js')).href);
-    result = await new DaemonClient({ configPath, configExplicit: true }).callTool({
-      server: 'connection', tool: toolName, args: JSON.parse(argumentsJson), timeoutMs: 30_000, disableOAuth: true,
-    });
+    const daemon = new DaemonClient({ configPath, configExplicit: true });
+    result = method === 'resources/read'
+      ? await daemon.readResource({ server: 'connection', uri: target, disableOAuth: true })
+      : await daemon.callTool({ server: 'connection', tool: target, args: JSON.parse(argumentsJson), timeoutMs: 30_000, disableOAuth: true });
   } else {
     runtime = await createRuntime({ configPath });
-    result = await runtime.callTool('connection', toolName, { args: JSON.parse(argumentsJson), timeoutMs: 30_000, disableOAuth: true });
+    result = method === 'resources/read'
+      ? await runtime.readResource('connection', target, { disableOAuth: true })
+      : await runtime.callTool('connection', target, { args: JSON.parse(argumentsJson), timeoutMs: 30_000, disableOAuth: true });
   }
   process.stdout.write(JSON.stringify(result));
 } catch (error) {
-  process.stderr.write(String(error?.message || error));
-  process.exitCode = 1;
+  if (method === 'resources/read' && [-32002, -32602, 'mcp_resource_invalid'].includes(error?.code)) {
+    // No remote text/data: this is the process's typed rejection class.
+    process.stdout.write(JSON.stringify({ invalidResource: true }));
+  } else {
+    process.stderr.write(String(error?.message || error));
+    process.exitCode = 1;
+  }
 } finally {
   await runtime?.close();
 }

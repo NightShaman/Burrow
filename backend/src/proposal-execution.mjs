@@ -42,7 +42,7 @@ function withExecutionProvenance(result, target, executionContext, toolCallId) {
   };
 }
 
-export async function executeReviewedProposalActions({ conversationStore = null, actions = [], reviews = [], workspaceRoot = null, rootDir = null, dataRoot = null, sessionId = null, conversationId = null, agentId = null, agentRuntime = null, resolveAgentRuntime = null, runAgentReply = null, workingMemoryStore = null, executionPolicy = null, modelConfig = null, traceLogger = null, artifactPrefix = null, observedToolResults = [], executionContext = null, abortSignal = null, invokeMcp = invokeMcpTool, childRunner = null, onToolProgress = null } = {}) {
+export async function executeReviewedProposalActions({ conversationStore = null, actions = [], reviews = [], workspaceRoot = null, rootDir = null, dataRoot = null, sessionId = null, conversationId = null, agentId = null, agentRuntime = null, resolveAgentRuntime = null, runAgentReply = null, workingMemoryStore = null, executionPolicy = null, modelConfig = null, traceLogger = null, artifactPrefix = null, observedToolResults = [], executionContext = null, abortSignal = null, invokeMcp = invokeMcpTool, childRunner = null, onToolProgress = null, mcpSurface = 'model', onMcpAppResult = null } = {}) {
   abortSignal = abortSignal || executionContext?.abortSignal || null;
   // The execution context is authoritative; model arguments or a separately
   // supplied runtime must never replace a mod identity for the safety recheck.
@@ -108,7 +108,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     // Recheck at the concrete executor boundary. Supplied allowed reviews are
     // useful receipts, but they are not trusted authority; a stale/forged
     // allowed review must not bypass operator hard blocks or parser errors.
-    const executionReview = (await reviewProposalActions({ actions: [action], workspaceRoot: executionRoot, executionContext, signal: abortSignal })).reviews[0];
+    const executionReview = (await reviewProposalActions({ actions: [action], workspaceRoot: executionRoot, executionContext, signal: abortSignal, mcpSurface })).reviews[0];
     if (abortSignal?.aborted) {
       skipped.push({ index: action.index, tool: action.tool, toolCallId: action.toolCallId || null, status: 'cancelled' });
       continue;
@@ -138,7 +138,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
         continue;
       }
       const currentReview = (await reviewProposalActions({ actions: [action], workspaceRoot: executionRoot,
-        executionContext: { ...executionContext, agentId: current.agentId, agentRuntime: current }, signal: abortSignal })).reviews[0];
+        executionContext: { ...executionContext, agentId: current.agentId, agentRuntime: current }, signal: abortSignal, mcpSurface })).reviews[0];
       if (currentReview?.status !== 'allowed') {
         skipped.push({ index: action.index, tool: action.tool, status: 'blocked', blockers: currentReview?.blockers || ['mod_agent_tool_not_allowed'] });
         continue;
@@ -287,9 +287,10 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     }
 
     if (['mcp_providers', 'mcp_capabilities', 'mcp_call'].includes(action.tool)) {
-      const { result, finishTrace } = await executeMcpTool({ action, executionContext, agentId, sessionId, conversationId, resolvedConversationId, workspaceRoot, rootDir, abortSignal, traceLogger, invokeMcp });
+      const { result, finishTrace, mcpAppResult } = await executeMcpTool({ action, executionContext, agentId, sessionId, conversationId, resolvedConversationId, workspaceRoot, rootDir, abortSignal, traceLogger, invokeMcp, surface: mcpSurface });
       toolResults.push(result);
       await finishTrace?.();
+      if (mcpAppResult) onMcpAppResult?.(mcpAppResult);
       continue;
     }
 

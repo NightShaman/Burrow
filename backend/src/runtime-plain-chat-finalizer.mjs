@@ -1,3 +1,4 @@
+import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { sanitizeProviderMessage } from './model-failure.mjs';
 import { chatResultMetadata } from './chat-result-metadata.mjs';
 import { toolActivityPresentation } from './tool-activity-labels.mjs';
@@ -105,7 +106,8 @@ export function chatToolActivity(loop = null, runId = null) {
         : ['mod_agent_tool', 'load_skill'].includes(result.tool) ? undefined
           : sanitizeProviderMessage(result.error);
     const status = result.ok === false ? 'error' : result.ok === true ? 'ok' : 'pending';
-    const key = activityGroupKey(result) || `${label}|${detail}`;
+    const mcpApp = mcpAppDescriptor(result[mcpAppActivity]);
+    const key = mcpApp ? `mcp-app:${mcpApp.appId}` : activityGroupKey(result) || `${label}|${detail}`;
     const existing = groups.get(key);
     if (existing) {
       existing.count += 1;
@@ -114,11 +116,12 @@ export function chatToolActivity(loop = null, runId = null) {
       if (!existing.detail && detail) existing.detail = detail;
       continue;
     }
-    groups.set(key, { label, detail, status, count: 1, errorDetail });
+    groups.set(key, { label, detail, status, count: 1, errorDetail, mcpApp });
   }
   const items = [...groups.values()].map((group, index) => ({
     id: `activity-${index + 1}`,
     label: group.label,
+    ...(group.mcpApp ? { mcpApp: group.mcpApp } : {}),
     ...(group.errorDetail ? {errorDetail:group.errorDetail} : {}),
     ...(groupedActivityDetail(group.detail, group.count) ? { detail: groupedActivityDetail(group.detail, group.count) } : {}),
     status: group.status,

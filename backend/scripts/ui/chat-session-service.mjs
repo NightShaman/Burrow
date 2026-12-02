@@ -1,3 +1,4 @@
+import { mcpAppDescriptor } from '../../src/mcp-app-protocol.mjs';
 import { workflowOrigin } from '../../src/workflow-follow-through-tools.mjs';
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 import { performance } from 'node:perf_hooks';
@@ -64,6 +65,7 @@ export function publicChatProgress(record = {}) {
         skillId: payload.skillId || null,
         skillName: payload.skillName || null,
         activityId: payload.activityId || null,
+        ...(payload.phase !== 'start' && mcpAppDescriptor(payload.mcpApp) ? { mcpApp: mcpAppDescriptor(payload.mcpApp) } : {}),
         ok: payload.ok ?? null,
         status: payload.status || null,
         childSessionId: payload.childSessionId || null,

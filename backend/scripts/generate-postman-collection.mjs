@@ -56,6 +56,7 @@ const collection = {
     { key: 'generation', value: '0' },
     { key: 'connectionId', value: 'model-connection-id' },
     { key: 'mcpConnectionId', value: 'mcp-connection-id' },
+    { key: 'mcpAppId', value: 'replace-with-chat-app-id' },
     { key: 'loginId', value: 'claude-login-id' },
     { key: 'taskId', value: 'task-id' },
     { key: 'projectId', value: 'project-id' },
@@ -173,6 +174,11 @@ const collection = {
       req('Save MCP connection', 'POST', '/api/settings/mcp-connections', { body: { name: 'Memory API', transport: 'http', baseUrl: 'http://127.0.0.1:8100/mcp', lifecycle: 'ephemeral', apiKey: '' } }),
       req('Discover MCP tools', 'POST', '/api/settings/mcp-connections/discover', { body: { connectionId: '{{mcpConnectionId}}' } }),
       req('Delete MCP connection', 'DELETE', '/api/settings/mcp-connections/{{mcpConnectionId}}'),
+    ]),
+    folder('MCP Apps', [
+      req('Load retained App', 'GET', '/api/mcp/apps/{{mcpAppId}}/resource', { description: 'Use the authenticated Core operator session. Returns private App HTML for the sandbox only.' }),
+      req('Read bound App resource', 'POST', '/api/mcp/apps/{{mcpAppId}}/rpc', { body: { method: 'resources/read', params: { uri: 'ui://provider/resource' } } }),
+      req('Call granted bound App tool', 'POST', '/api/mcp/apps/{{mcpAppId}}/rpc', { body: { method: 'tools/call', params: { name: 'replace_with_granted_tool', arguments: {} } }, description: 'May cause provider side effects. Review the tool and arguments before sending.' }),
     ]),
     folder('Chat', [
       req('Send chat', 'POST', '/api/chat', { body: { agentId: '{{agentId}}', sessionId: '{{sessionId}}', message: 'Hello from Postman', reasoningEffort: 'medium', temperature: 0.4 } }),

@@ -54,7 +54,7 @@ async function addBoundaryBlockers({ blockers, review, boundaries, operation, co
 // Review and execution must interpret exactly the same patch dialects/paths.
 const patchPaths = touchedFilesFromPatch;
 
-async function reviewAction(action = {}, { workspaceRoot = null, executionContext = null, signal = executionContext?.abortSignal, deadline = executionContext?.deadline, timeoutMs = executionContext?.boundaryEvaluationTimeoutMs } = {}) {
+async function reviewAction(action = {}, { workspaceRoot = null, executionContext = null, signal = executionContext?.abortSignal, deadline = executionContext?.deadline, timeoutMs = executionContext?.boundaryEvaluationTimeoutMs, mcpSurface = 'model' } = {}) {
   try {
     executionContext = selectOperationExecutionContext(executionContext, action.executionTarget);
     if (action.executionTarget !== undefined) workspaceRoot = executionContext?.target?.root || executionContext?.workspaceRoot;
@@ -142,7 +142,7 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
   }
 
   if (action.tool === 'mcp_call') {
-    const grant = grantedMcpTool({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, toolName: action.mcpToolName });
+    const grant = grantedMcpTool({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, toolName: action.mcpToolName, surface: mcpSurface });
     risk.push('external-mcp');
     if (grant.error) blockers.push(grant.error);
     return { index: action.index, tool: action.tool, status: blockers.length ? 'blocked' : 'allowed', risk, blockers: [...new Set(blockers)], warnings };
@@ -318,10 +318,10 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
   };
 }
 
-export async function reviewProposalActions({ actions = [], workspaceRoot = null, executionContext = null, signal = executionContext?.abortSignal, deadline = executionContext?.deadline, timeoutMs = executionContext?.boundaryEvaluationTimeoutMs } = {}) {
+export async function reviewProposalActions({ actions = [], workspaceRoot = null, executionContext = null, signal = executionContext?.abortSignal, deadline = executionContext?.deadline, timeoutMs = executionContext?.boundaryEvaluationTimeoutMs, mcpSurface = 'model' } = {}) {
   const reviews = [];
   // Sequential review avoids spawning one CPU worker per action in a large batch.
-  for (const action of actions) reviews.push(await reviewAction(action, { workspaceRoot, executionContext, signal, deadline, timeoutMs }));
+  for (const action of actions) reviews.push(await reviewAction(action, { workspaceRoot, executionContext, signal, deadline, timeoutMs, mcpSurface }));
   return {
     ok: reviews.every((review) => review.status === 'allowed'),
     reviews,

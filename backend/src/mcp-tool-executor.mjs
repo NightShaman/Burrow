@@ -1,18 +1,52 @@
+import { mcpAppActivity, mcpAppDescriptor, mcpCallToolResult, mcpConnectionValues, mcpObject, modelMcpOutput,
+  safeMcpAppJson, validMcpResourceUri, MAX_MCP_APP_ARGUMENT_BYTES, MAX_MCP_APP_RESULT_BYTES } from './mcp-app-protocol.mjs';
+import { mcpAppSourceName } from './postgres-mcp-app-store.mjs';
+import { redactProtectedText } from './redaction.mjs';
 import { persistMcpImages } from './mcp-image-content.mjs';
 import { invokeMcpTool, publicMcpError, publicMcpFailureDetail } from './mcporter-adapter.mjs';
 import { grantedMcpTool, mcpCapabilitiesReceipt, mcpProvidersReceipt } from './mcp-menu.mjs';
 import { activeModToolConnection } from './mod-agent-tools.mjs';
 import { credentialProducer, protectMcpOutput, protectToolOutput } from './protected-values.mjs';
 
+async function recordMcpApp({ action, selected, store, agentId, sessionId, conversationId, activityId, traceLogger, uiResult, credentialValues, abortSignal }) {
+  const resourceUri = selected.tool._meta?.ui?.resourceUri;
+  if (!store || !agentId || !sessionId || !activityId || !traceLogger?.artifact || !traceLogger.traceDir || !traceLogger.runId
+      || !validMcpResourceUri(resourceUri, { ui: true }) || redactProtectedText(resourceUri, credentialValues) !== resourceUri) return null;
+  const input = safeMcpAppJson(mcpObject(action.mcpArguments) ? action.mcpArguments : {}, credentialValues, MAX_MCP_APP_ARGUMENT_BYTES);
+  const { description, ...definition } = selected.tool;
+  const tool = safeMcpAppJson({ ...definition, ...(description ? { description } : {}) }, credentialValues, 256 * 1024);
+  if (!input || !tool || tool.name !== selected.tool.name || !mcpObject(tool.inputSchema) || tool._meta?.ui?.resourceUri !== resourceUri) return null;
+  let appId;
+  try {
+    abortSignal?.throwIfAborted();
+    appId = await store.create({ agentId, sessionId, conversationId: conversationId || sessionId,
+      runId: traceLogger.runId, activityId, toolCallId: action.toolCallId || null, traceDir: traceLogger.traceDir,
+      connectionId: selected.connection.id, toolName: selected.tool.name, resourceUri, tool, input, result: uiResult });
+    abortSignal?.throwIfAborted();
+    await traceLogger.artifact(mcpAppSourceName(appId), appId);
+    abortSignal?.throwIfAborted();
+    return mcpAppDescriptor({ appId, resourceUri, title: tool.title || tool.name, provider: redactProtectedText(selected.connection.name, credentialValues) });
+  } catch {
+    if (appId) await store.remove(appId).catch(() => {});
+    // Optional UI must not erase ordinary MCP output. Do not serialize the
+    // caught error: database diagnostics may contain provider payloads.
+    if (!abortSignal?.aborted) await traceLogger.event?.('mcp-app-persistence-failed', { activityId }).catch(() => {});
+    return null;
+  }
+}
+
 // Concrete MCP implementation. Dispatch authorization, cancellation and receipts
 // remain the caller's responsibility; grant and live mod checks are local here.
-export async function executeMcpTool({ action, executionContext = null, agentId = null, sessionId = null, conversationId = null, resolvedConversationId = null, workspaceRoot = null, rootDir = null, abortSignal = null, traceLogger = null, invokeMcp = invokeMcpTool } = {}) {
+export async function executeMcpTool({ action, executionContext = null, agentId = null, sessionId = null, conversationId = null, resolvedConversationId = null, workspaceRoot = null, rootDir = null, abortSignal = null, traceLogger = null, invokeMcp = invokeMcpTool, surface = 'model' } = {}) {
   if (action.tool === 'mcp_providers') return { result: mcpProvidersReceipt({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, agentId }) };
   if (action.tool === 'mcp_capabilities') return { result: mcpCapabilitiesReceipt({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, query: action.query, cursor: action.cursor, limit: action.limit }) };
   if (action.tool !== 'mcp_call') throw new Error('mcp_tool_unsupported');
-  const selected = grantedMcpTool({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, toolName: action.mcpToolName });
+  let selected = grantedMcpTool({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, toolName: action.mcpToolName, surface });
   const started = await traceLogger?.toolStart?.({ tool: 'mcp_call', toolCallId: action.toolCallId || null, provider: action.mcpProvider, mcpToolName: action.mcpToolName, connectionId: selected.connection?.id || null });
   let result;
+  let mcpAppResult = null;
+  let mcpApp = null;
+  let accessError = selected.error;
   try {
     if (selected.error) throw new Error(selected.error);
     if (selected.connection.transport === 'mod') {
@@ -25,11 +59,24 @@ export async function executeMcpTool({ action, executionContext = null, agentId 
       if (!liveMod || liveMod !== selected.connection.mod || !liveMod.tools.some((tool) => tool.name === action.mcpToolName) || !connection?.enabled) throw new Error('mcp_provider_not_available');
       const grants = await mcp.agentTools(agentId, {availableOnly:true});
       if (liveMod.tools.find((tool) => tool.name === action.mcpToolName)?.availability !== 'mod-authorized' && !grants.some((grant) => grant.connectionId === selected.connection.id && grant.toolName === action.mcpToolName && grant.enabled)) throw new Error('mcp_tool_not_granted');
+    } else if (agentId && executionContext?.stores?.mcp?.appAccess) {
+      // The turn snapshot constrains what can be used; a live recheck may
+      // revoke it but cannot add new authority. Visibility may change during
+      // discovery even if the same grant row and tool name still exist.
+      const live = await executionContext.stores.mcp.appAccess(agentId, selected.connection.id);
+      if (!live.connection) {
+        accessError = live.missing ? 'mcp_provider_not_available' : 'mcp_tool_not_granted';
+        throw new Error(accessError);
+      }
+      const current = grantedMcpTool({ connections: new Map([[selected.connection.id, live.connection]]),
+        grants: live.grants, provider: selected.connection.id, toolName: action.mcpToolName, surface });
+      if (current.error) { accessError = current.error; throw new Error(accessError); }
+      selected = current;
     }
     abortSignal?.throwIfAborted();
     const output = selected.connection.transport === 'mod'
       ? await selected.connection.invoke(action.mcpToolName, action.mcpArguments, { context: { agentId, sessionId, conversationId, runId: executionContext?.parentRunId || null, followThroughOrigin: executionContext?.followThroughOrigin || null }, abortSignal })
-      : await invokeMcp(selected.connection, { apiKey: selected.connection.apiKey, headers: selected.connection.headers, environmentVariables: selected.connection.environmentVariables, toolName: action.mcpToolName, arguments: action.mcpArguments, preserveContentResults: true, signal: abortSignal });
+      : await invokeMcp(selected.connection, { apiKey: selected.connection.apiKey, headers: selected.connection.headers, environmentVariables: selected.connection.environmentVariables, toolName: action.mcpToolName, arguments: action.mcpArguments, preserveContentResults: true, signal: abortSignal, ...(surface === 'app' ? { maxStdoutBytes: MAX_MCP_APP_RESULT_BYTES } : {}) });
     const protectedOutput = selected.connection.transport === 'mod'
       ? protectToolOutput(output, { registry: executionContext?.protectedValues,
         managedIssuer: (declaration) => {
@@ -42,7 +89,16 @@ export async function executeMcpTool({ action, executionContext = null, agentId 
         } })
       : protectMcpOutput(output, { provider: selected.connection.name, toolName: action.mcpToolName, mcpArguments: action.mcpArguments, registry: executionContext?.protectedValues });
     const withheld = protectedOutput.protection.status === 'withheld';
-    const imageResult = await persistMcpImages(protectedOutput.safeOutput, {
+    const appCandidate = selected.connection.transport !== 'mod' && (surface === 'app' || selected.tool._meta?.ui?.resourceUri);
+    let credentialValues = null;
+    if (appCandidate && !withheld) {
+      credentialValues = mcpConnectionValues(selected.connection, executionContext?.protectedValues);
+      const standard = mcpCallToolResult(protectedOutput.safeOutput, credentialValues);
+      if (standard) mcpAppResult = safeMcpAppJson(standard, credentialValues);
+    }
+    const modelOutput = selected.connection.transport === 'mod' ? protectedOutput.safeOutput : modelMcpOutput(protectedOutput.safeOutput, mcpConnectionValues(selected.connection));
+    const protectedValues = protectedOutput.protectedValues.filter(item => selected.connection.transport === 'mod' || !item.field.split('.').includes('_meta'));
+    const imageResult = await persistMcpImages(modelOutput, {
       agentWorkspaceRoot: executionContext?.agentWorkspaceRoot || workspaceRoot || rootDir,
       retentionDays: executionContext?.stores?.albdruck ? (await executionContext.stores.albdruck.readRetention()).attachmentDays : 30,
     });
@@ -54,18 +110,27 @@ export async function executeMcpTool({ action, executionContext = null, agentId 
       ...(isError ? { error: 'mcp_tool_failed' } : {}),
       protection: protectedOutput.protection,
       ...(withheld ? { error: 'mcp_sensitive_response_withheld' } : {}),
-      ...(protectedOutput.protectedValues.length ? { protectedValues: protectedOutput.protectedValues } : {}),
+      ...(protectedValues.length ? { protectedValues } : {}),
     };
+    // A model-only tool may still attach its view. App visibility controls
+    // calls *from* the View, not this already-completed model invocation.
+    if (mcpAppResult && surface === 'model') {
+      mcpApp = await recordMcpApp({ action, selected, store: executionContext?.stores?.mcpApps,
+        agentId, sessionId: sessionId || executionContext?.sessionId, conversationId: resolvedConversationId || traceLogger?.conversationId,
+        activityId: started?.payload?.activityId, traceLogger, uiResult: mcpAppResult, credentialValues, abortSignal });
+      mcpAppResult = null;
+      if (mcpApp) result[mcpAppActivity] = mcpApp;
+    }
   } catch (error) {
     const sensitiveProducer = credentialProducer({ provider: selected.connection?.name || action.mcpProvider, toolName: action.mcpToolName, mcpArguments: action.mcpArguments });
     result = {
       tool: 'mcp_call', ok: false, provider: action.mcpProvider, mcpToolName: action.mcpToolName, connectionId: selected.connection?.id || null,
-      error: selected.connection?.transport === 'mod' ? (error?.message === 'mcp_tool_not_granted' ? 'mcp_tool_not_granted' : 'mcp_tool_failed') : publicMcpError(error, 'mcp_tool_failed'),
+      error: accessError || (selected.connection?.transport === 'mod' ? (error?.message === 'mcp_tool_not_granted' ? 'mcp_tool_not_granted' : 'mcp_tool_failed') : publicMcpError(error, 'mcp_tool_failed')),
       // Credential providers may place retrieved values in an isError text
       // payload. That payload has not crossed the protection adapter, so do
       // not project free-form diagnostics from it into model-visible state.
-      ...(selected.connection?.transport === 'mod' || sensitiveProducer ? {} : publicMcpFailureDetail(error, [selected.connection?.apiKey, ...Object.values(selected.connection?.environmentVariables || {}), ...Object.values(selected.connection?.headers || {})])),
+      ...(surface === 'app' || selected.connection?.transport === 'mod' || sensitiveProducer || selected.tool?._meta?.ui?.resourceUri ? {} : publicMcpFailureDetail(error, mcpConnectionValues(selected.connection))),
     };
   }
-  return { result, finishTrace: () => (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'mcp_call', toolCallId: action.toolCallId || null, ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, provider: result.provider, mcpToolName: result.mcpToolName, connectionId: result.connectionId, error: result.error || null }) };
+  return { result, ...(surface === 'app' && mcpAppResult && result.output !== undefined ? { mcpAppResult } : {}), finishTrace: () => (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'mcp_call', toolCallId: action.toolCallId || null, ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, provider: result.provider, mcpToolName: result.mcpToolName, connectionId: result.connectionId, error: result.error || null, ...(mcpApp ? { mcpApp } : {}) }) };
 }

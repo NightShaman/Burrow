@@ -1,3 +1,4 @@
+import { mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { archiveReadCheckpoint, archiveReadTasks } from './archive-read-scope.mjs';
 import { existsSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
@@ -153,6 +154,7 @@ function toolActivityFromTimeline(timeline = []) {
     const prior = byActivityId.get(activityId);
     byActivityId.set(activityId, {
       id: activityId,
+      ...(payload.phase !== 'start' && mcpAppDescriptor(payload.mcpApp) ? { mcpApp: mcpAppDescriptor(payload.mcpApp) } : {}),
       tool: payload.tool || prior?.tool || null,
       phase: payload.phase || 'result',
       status: card.status,
@@ -505,6 +507,7 @@ export async function summarizeProofTrace({ rootDir, runId, signal, deadline, on
       const prior = byActivityId.get(activityId);
       byActivityId.set(activityId, {
         id: activityId,
+        ...(payload.phase !== 'start' && mcpAppDescriptor(payload.mcpApp) ? { mcpApp: mcpAppDescriptor(payload.mcpApp) } : {}),
         tool: payload.tool || prior?.tool || null,
         phase: payload.phase || 'result',
         status: card.status,
