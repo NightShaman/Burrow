@@ -16,7 +16,7 @@ import { createPreferenceAdjudicator } from './preference-adjudication.mjs';
 export const adjudicatePreferencesAsync = createPreferenceAdjudicator({ fitsPrompt, completeTextResult });
 
 const PHASES = Object.freeze(['light', 'deep', 'rem']);
-export const DREAM_SYNTHESIS_CONTRACT_VERSION = 'dream-brain-changes-v5-expression';
+export const DREAM_SYNTHESIS_CONTRACT_VERSION = 'dream-brain-changes-v6-bounded-records';
 export const DREAM_INTERRUPTED_ERROR = 'Dream interrupted by runtime restart before completion';
 
 function text(value) { return String(value ?? '').trim(); }
@@ -428,7 +428,7 @@ export async function runDreamCycle({ agentId, rootDir = null, generatedAt = now
         do {
           const page = await brainStore.listByOrigin({ agentId: id, origin: 'dreaming', cursor });
           existingDreams.push(...page.items);
-          priorConnections.push(...page.items.map(item => ({ title: item.title, content: item.content, kind: 'finding', sourceRefs: item.sourceRefs, relationships: [`Prior Dreaming connection ${item.id}`] })));
+          priorConnections.push(...page.items.map(item => ({ priorDreamId: item.id, title: item.title, content: item.content, kind: 'finding', sourceRefs: item.sourceRefs, relationships: [`Prior Dreaming connection ${item.id}`] })));
           cursor = page.nextCursor;
         } while (cursor);
         const synthesis = await reconcileDreamCandidates({ phase: 'rem', candidates: { memories: [...windowCandidates, ...priorConnections], preferences: [] }, messages: phaseWindows.rem, modelAdapter: dreamAdapter, modelConfig: resolvedDreamModel, traceLogger, onProgress: progress, existingDreams, settings, soul });
