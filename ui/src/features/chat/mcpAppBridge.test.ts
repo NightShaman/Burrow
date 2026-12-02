@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  connectMcpApp,
-  mcpAppExternalUrl,
-  mcpAppSandboxUrl,
-  type McpAppResource,
-} from './mcpAppBridge';
+import { connectMcpApp, mcpAppExternalUrl, type McpAppResource } from './mcpAppBridge';
 
 const resource: McpAppResource = {
-  sandboxUrl: 'https://sandbox.example/app',
+  documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
   html: '<!doctype html><html><body>App</body></html>',
   input: { city: 'Chicago' },
   result: {
@@ -27,7 +22,15 @@ function setup(overrides: Partial<Parameters<typeof connectMcpApp>[0]> = {}) {
   const iframe = document.createElement('iframe');
   document.body.appendChild(iframe);
   const frame = iframe.contentWindow!;
-  const post = vi.spyOn(frame, 'postMessage').mockImplementation(() => {});
+  const windowPost = vi.spyOn(frame, 'postMessage').mockImplementation(() => {});
+  const port = {
+    postMessage: vi.fn(),
+    onmessage: null as ((event: { data: unknown }) => void) | null,
+    onmessageerror: null as (() => void) | null,
+    start: vi.fn(),
+    close: vi.fn(),
+  };
+  const post = port.postMessage;
   const rpc = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'refreshed' }] });
   const openLink = vi.fn().mockResolvedValue(undefined);
   const onReady = vi.fn();
@@ -45,10 +48,33 @@ function setup(overrides: Partial<Parameters<typeof connectMcpApp>[0]> = {}) {
     ...overrides,
   });
   disposers.push(bridge.dispose);
-  const receive = (data: unknown, origin = 'https://sandbox.example', source: Window = frame) => {
-    window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+  const relayHtml = decodeURIComponent(iframe.src.slice(iframe.src.indexOf(',') + 1));
+  const bootstrapId = relayHtml.match(/"bootstrapId":"([a-f0-9]+)"/)![1];
+  const receiveWindow = (
+    data: unknown,
+    origin = 'null',
+    source: Window = frame,
+    ports = [port],
+  ) => {
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data,
+        origin,
+        source,
+        ports: ports as unknown as MessagePort[],
+      }),
+    );
   };
-  const notification = (method: string, params = {}) => receive({ jsonrpc: '2.0', method, params });
+  const readyMessage = (nonce = bootstrapId) => ({
+    jsonrpc: '2.0',
+    method: 'ui/notifications/sandbox-proxy-ready',
+    params: { _meta: { 'burrow/channel': nonce } },
+  });
+  const receive = (data: unknown) => port.onmessage?.({ data });
+  const notification = (method: string, params = {}) =>
+    method === 'ui/notifications/sandbox-proxy-ready'
+      ? receiveWindow(readyMessage())
+      : receive({ jsonrpc: '2.0', method, params });
   const request = (method: string, params = {}, id: string | number = 1) =>
     receive({ jsonrpc: '2.0', id, method, params });
   const initialize = () => {
@@ -68,6 +94,10 @@ function setup(overrides: Partial<Parameters<typeof connectMcpApp>[0]> = {}) {
     iframe,
     frame,
     post,
+    windowPost,
+    port,
+    readyMessage,
+    receiveWindow,
     receive,
     notification,
     request,
@@ -82,19 +112,6 @@ function setup(overrides: Partial<Parameters<typeof connectMcpApp>[0]> = {}) {
 }
 
 describe('MCP App host boundary', () => {
-  it('rejects same-origin, mixed-content, non-web and credential-bearing sandbox URLs', () => {
-    for (const value of [
-      'https://host.example/path',
-      'http://sandbox.example',
-      'data:text/html,bad',
-      'javascript:alert(1)',
-      'https://user:pass@sandbox.example',
-    ])
-      expect(() => mcpAppSandboxUrl(value, 'https://host.example/chat')).toThrow();
-    expect(
-      mcpAppSandboxUrl('https://sandbox.example/app', 'https://host.example/chat').origin,
-    ).toBe('https://sandbox.example');
-  });
   it('rejects unsafe external links', () => {
     for (const value of [
       'javascript:alert(1)',
@@ -105,24 +122,28 @@ describe('MCP App host boundary', () => {
       expect(() => mcpAppExternalUrl(value)).toThrow();
     expect(mcpAppExternalUrl('https://example.com/docs')).toBe('https://example.com/docs');
   });
-  it('accepts only the exact source window AND sandbox origin', () => {
+  it('authenticates the one-shot opaque-document bootstrap by window, null origin, nonce and port', () => {
     const s = setup();
-    const message = { jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready' };
-    s.receive(message, 'https://attacker.example');
-    s.receive(message, 'https://sandbox.example', window);
-    s.receive({ ...message, jsonrpc: '1.0' });
+    const message = s.readyMessage();
+    s.receiveWindow(message, 'https://attacker.example');
+    s.receiveWindow(message, 'null', window);
+    s.receiveWindow(s.readyMessage('wrong'));
+    s.receiveWindow({ ...message, jsonrpc: '1.0' });
+    s.receiveWindow(message, 'null', s.frame, []);
+    s.receiveWindow(message, 'null', s.frame, [s.port, s.port]);
     expect(s.post).not.toHaveBeenCalled();
-    s.receive(message);
+    s.receiveWindow(message);
     expect(s.post).toHaveBeenCalledOnce();
     expect(s.post).toHaveBeenLastCalledWith(
       expect.objectContaining({
         method: 'ui/notifications/sandbox-resource-ready',
         params: expect.objectContaining({ html: resource.html, sandbox: 'allow-scripts' }),
       }),
-      'https://sandbox.example',
     );
-    s.receive(message);
+    expect(s.port.start).toHaveBeenCalledOnce();
+    s.receiveWindow(message);
     expect(s.post).toHaveBeenCalledOnce();
+    expect(s.windowPost).not.toHaveBeenCalled();
   });
   it('negotiates the stable protocol and waits for initialized before sending input/result exactly once', () => {
     const s = setup();
@@ -277,7 +298,7 @@ it('waits for the exact teardown response before resolving controlled close', as
   });
   await Promise.resolve();
   expect(done).toBe(false);
-  s.receive({ jsonrpc: '2.0', id: 'burrow:teardown', result: {} }, 'https://attacker.example');
+  s.receiveWindow({ jsonrpc: '2.0', id: 'burrow:teardown', result: {} });
   await Promise.resolve();
   expect(done).toBe(false);
   s.receive({ jsonrpc: '2.0', id: 'burrow:teardown', result: {} });
@@ -300,4 +321,55 @@ it('bounds teardown waiting and refuses new work during graceful close', async (
   await vi.advanceTimersByTimeAsync(1);
   await closing;
   expect(done).toBe(true);
+});
+
+it('ignores direct Window messages after bootstrap rather than leaking work to an opaque replacement', () => {
+  const s = setup();
+  s.ready();
+  const count = s.post.mock.calls.length;
+  s.receiveWindow({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'forged' } });
+  s.receiveWindow(s.readyMessage());
+  expect(s.rpc).not.toHaveBeenCalled();
+  expect(s.post).toHaveBeenCalledTimes(count);
+  expect(s.windowPost).not.toHaveBeenCalled();
+});
+
+it('closes the document port and aborts pending work if the outer frame navigates', () => {
+  const rpc = vi.fn().mockImplementation(() => new Promise(() => {}));
+  const s = setup({ rpc });
+  s.ready();
+  s.request('tools/call', { name: 'slow' });
+  const signal = rpc.mock.calls[0][2];
+  s.iframe.dispatchEvent(new Event('load'));
+  expect(s.port.close).not.toHaveBeenCalled();
+  s.iframe.dispatchEvent(new Event('load'));
+  expect(s.port.close).toHaveBeenCalledOnce();
+  expect(s.onError).toHaveBeenCalledWith('The App sandbox changed. Reopen the App to continue.');
+  expect(signal.aborted).toBe(true);
+  s.request('tools/call', { name: 'late' });
+  expect(rpc).toHaveBeenCalledOnce();
+});
+
+it('fails closed on a broken channel or proxy navigation report', () => {
+  const first = setup();
+  first.ready();
+  first.port.onmessageerror?.();
+  expect(first.port.close).toHaveBeenCalledOnce();
+  expect(first.onError).toHaveBeenCalledWith('The App connection was interrupted.');
+  const second = setup();
+  second.ready();
+  second.notification('ui/notifications/sandbox-proxy-error');
+  expect(second.port.close).toHaveBeenCalledOnce();
+  expect(second.onError).toHaveBeenCalledWith(
+    'The App document changed. Reopen the App to continue.',
+  );
+});
+
+it('keeps duplicate request authorization at the host endpoint, not in the transparent relay', () => {
+  const rpc = vi.fn().mockImplementation(() => new Promise(() => {}));
+  const s = setup({ rpc });
+  s.ready();
+  s.request('tools/call', { name: 'slow' }, 'same-id');
+  s.request('tools/call', { name: 'slow' }, 'same-id');
+  expect(rpc).toHaveBeenCalledOnce();
 });

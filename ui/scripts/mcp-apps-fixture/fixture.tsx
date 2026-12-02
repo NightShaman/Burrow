@@ -43,14 +43,13 @@ window.fetch = async (input, init) => {
     const fail = query.get('state');
     if (path.endsWith('/resource')) {
       if (fail === 'error')
-        return Response.json({ ok: false, error: 'mcp_app_sandbox_unconfigured' }, { status: 503 });
+        return Response.json({ ok: false, error: 'mcp_app_unavailable' }, { status: 503 });
       if (fail === 'loading') return new Promise(() => {});
       return json({
         ok: true,
         app: {
           mimeType: 'text/html;profile=mcp-app',
-          sandboxUrl:
-            location.origin.replace(':5384', ':5385').replace(':5383', ':5385') + '/proxy',
+          documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
           html: appHtml,
           tool: { name: 'weather', inputSchema: { type: 'object' } },
           input: { city: 'Chicago' },

@@ -116,7 +116,7 @@ function McpAppFrame({
         className="mcp-app-frame"
         sandbox="allow-scripts allow-same-origin"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-write 'none'"
-        referrerPolicy="origin"
+        referrerPolicy="no-referrer"
         style={{ height }}
       />
       {link && (
@@ -181,13 +181,7 @@ export function McpAppCard({ app }: { app: McpAppDescriptor }) {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setError(
-            error instanceof Error
-              ? error.message === 'mcp_app_sandbox_unconfigured'
-                ? 'The App sandbox has not been configured.'
-                : error.message
-              : 'The App is unavailable.',
-          );
+          setError(error instanceof Error ? error.message : 'The App is unavailable.');
       });
     return () => controller.abort();
   }, [app.appId, open, visible, retry]);

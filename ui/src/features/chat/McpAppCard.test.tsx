@@ -22,7 +22,7 @@ const app = {
   resourceUri: 'ui://weather',
 };
 const resource = {
-  sandboxUrl: 'https://sandbox.example/proxy',
+  documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
   html: '<h1>Untrusted HTML must not be in the host DOM</h1>',
   tool: { name: 'weather' },
   input: {},
@@ -53,7 +53,7 @@ it('renders an inline App with visible provenance, never server HTML in the host
   expect(frame.hasAttribute('credentialless')).toBe(true);
   expect(frame.getAttribute('allow')).toContain("camera 'none'");
   expect(frame.hasAttribute('srcdoc')).toBe(false);
-  expect(frame.getAttribute('referrerpolicy')).toBe('origin');
+  expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
 });
 it('unmounts and tears down a hidden App, then refetches once without stale-frame mounting', async () => {
   const { container } = render(<McpAppCard app={app} />);
@@ -194,11 +194,13 @@ it('renders an App-only persisted assistant turn without requiring an answer bub
   expect(container.querySelector('.final-answer')).toBeNull();
 });
 
-it('explains an unconfigured sandbox in plain language instead of showing an internal code', async () => {
-  vi.mocked(loadMcpApp).mockRejectedValueOnce(new Error('mcp_app_sandbox_unconfigured'));
+it('isolates an invalid document route without suggesting operator sandbox setup', async () => {
+  vi.mocked(loadMcpApp).mockRejectedValueOnce(
+    new Error('The App document address is not supported.'),
+  );
   render(<McpAppCard app={app} />);
   expect(
-    await screen.findByText('App unavailable. The App sandbox has not been configured.'),
+    await screen.findByText('App unavailable. The App document address is not supported.'),
   ).toBeTruthy();
   expect(connectMcpApp).not.toHaveBeenCalled();
 });

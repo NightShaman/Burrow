@@ -1,3 +1,5 @@
+import { createMcpAppSandbox } from './mcpAppSandbox';
+
 /** SEP-1865 (stable 2026-01-26). The host never executes server HTML itself. */
 export const MCP_APP_PROTOCOL = '2026-01-26';
 export const MCP_APP_MAX_HEIGHT = 720;
@@ -5,7 +7,7 @@ export const MCP_APP_MAX_HEIGHT = 720;
 type JsonObject = Record<string, unknown>;
 type RpcId = string | number;
 export type McpAppResource = {
-  sandboxUrl: string;
+  documentUrl: string;
   html: string;
   tool: JsonObject;
   input: JsonObject;
@@ -21,20 +23,6 @@ export type McpAppHostContext = {
   containerDimensions: { width: number; maxHeight: number };
 };
 
-export function mcpAppSandboxUrl(value: string, hostUrl = window.location.href): URL {
-  const url = new URL(value);
-  const host = new URL(hostUrl);
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.origin === host.origin ||
-    (host.protocol === 'https:' && url.protocol !== 'https:')
-  )
-    throw new Error('A separate, secure App sandbox is required.');
-  return url;
-}
-
 export function mcpAppExternalUrl(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Invalid link.');
   const url = new URL(value);
@@ -48,7 +36,7 @@ const object = (value: unknown): value is JsonObject =>
 const idValue = (value: unknown): value is RpcId =>
   typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
 
-/** Each bridge is scoped to one frame, one exact origin, and one server-bound App. */
+/** Each bridge is scoped to one trusted document/port and one server-bound App. */
 export function connectMcpApp({
   iframe,
   resource,
@@ -72,7 +60,7 @@ export function connectMcpApp({
   onError: (message: string) => void;
   onSize: (height: number) => void;
 }) {
-  const url = mcpAppSandboxUrl(resource.sandboxUrl);
+  const sandbox = createMcpAppSandbox(resource.documentUrl);
   const frame = iframe.contentWindow;
   if (!frame) throw new Error('App frame is unavailable.');
   let closed = false;
@@ -80,12 +68,14 @@ export function connectMcpApp({
   let closePromise: Promise<void> | undefined;
   let resolveClose: (() => void) | undefined;
   let teardownTimer: number | undefined;
+  let port: MessagePort | undefined;
   let proxyReady = false;
+  let loaded = false;
   let initializing = false;
   let initialized = false;
   const pending = new Map<RpcId, AbortController>();
   const send = (message: JsonObject) => {
-    if (!closed) frame.postMessage({ jsonrpc: '2.0', ...message }, url.origin);
+    if (!closed) port?.postMessage({ jsonrpc: '2.0', ...message });
   };
   const notify = (method: string, params: unknown) => send({ method, params });
   const failure = (id: RpcId, code: number, message: string) =>
@@ -94,9 +84,8 @@ export function connectMcpApp({
     if (!initialized && !closed) onError('The App did not respond.');
   }, 15000);
 
-  const receive = (event: MessageEvent) => {
-    if (closed || event.source !== frame || event.origin !== url.origin) return;
-    const data: unknown = event.data;
+  const receive = (data: unknown) => {
+    if (closed) return;
     if (!object(data) || data.jsonrpc !== '2.0') return;
     if (closing) {
       if (
@@ -125,15 +114,9 @@ export function connectMcpApp({
     } catch {
       return;
     }
-    if (data.method === 'ui/notifications/sandbox-proxy-ready' && id === undefined) {
-      if (proxyReady) return;
-      proxyReady = true;
-      notify('ui/notifications/sandbox-resource-ready', {
-        html: resource.html,
-        // No server-supplied sandbox flags or browser permissions are honored.
-        sandbox: 'allow-scripts',
-        csp: resource.ui?.csp,
-      });
+    if (data.method === 'ui/notifications/sandbox-proxy-error' && id === undefined) {
+      onError('The App document changed. Reopen the App to continue.');
+      finishClose();
       return;
     }
     if (!proxyReady) return;
@@ -246,9 +229,14 @@ export function connectMcpApp({
   const finishClose = () => {
     if (closed) return;
     closed = true;
+    for (const controller of pending.values()) controller.abort();
+    pending.clear();
     window.clearTimeout(timer);
     window.clearTimeout(teardownTimer);
-    window.removeEventListener('message', receive);
+    window.removeEventListener('message', bootstrap);
+    iframe.removeEventListener('load', loadedFrame);
+    port?.close();
+    port = undefined;
     resolveClose?.();
   };
   const close = (): Promise<void> => {
@@ -271,8 +259,50 @@ export function connectMcpApp({
     } else finishClose();
     return closePromise;
   };
-  window.addEventListener('message', receive);
-  iframe.src = url.href;
+  const bootstrap = (event: MessageEvent) => {
+    if (closed || closing || proxyReady || event.source !== frame || event.origin !== 'null')
+      return;
+    const data: unknown = event.data;
+    if (
+      !object(data) ||
+      data.jsonrpc !== '2.0' ||
+      data.method !== 'ui/notifications/sandbox-proxy-ready' ||
+      'id' in data ||
+      'result' in data ||
+      'error' in data ||
+      !object(data.params) ||
+      !object(data.params._meta) ||
+      data.params._meta['burrow/channel'] !== sandbox.bootstrapId ||
+      event.ports.length !== 1
+    )
+      return;
+    port = event.ports[0];
+    proxyReady = true;
+    // Window identity alone survives navigation. Once authenticated, use only
+    // this document-bound channel, never send HTML/results to a WindowProxy.
+    window.removeEventListener('message', bootstrap);
+    port.onmessage = (event) => receive(event.data);
+    port.onmessageerror = () => {
+      onError('The App connection was interrupted.');
+      finishClose();
+    };
+    port.start();
+    notify('ui/notifications/sandbox-resource-ready', {
+      html: resource.html,
+      sandbox: 'allow-scripts',
+      csp: resource.ui?.csp,
+    });
+  };
+  const loadedFrame = () => {
+    if (loaded) {
+      onError('The App sandbox changed. Reopen the App to continue.');
+      finishClose();
+    }
+    loaded = true;
+  };
+  window.addEventListener('message', bootstrap);
+  iframe.addEventListener('load', loadedFrame);
+  iframe.src = sandbox.url;
   return {
     updateContext(context: McpAppHostContext) {
       hostContext = context;
