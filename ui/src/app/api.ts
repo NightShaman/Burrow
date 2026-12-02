@@ -301,6 +301,8 @@ export type RetentionPlan = {
 };
 
 export type ToolActivityItem = {
+  /** Core-issued MCP App reference; never inferred from result text. */
+  mcpApp?: import('../features/chat/mcpApps').McpAppDescriptor;
   id: string;
   label: string;
   detail?: string;
@@ -321,6 +323,7 @@ export type SessionToolActivity = {
   runId?: string | null;
   summary: string;
   items: Array<{
+    mcpApp?: import('../features/chat/mcpApps').McpAppDescriptor;
     label: string;
     detail?: string;
     errorDetail?: string;

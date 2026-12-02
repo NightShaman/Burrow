@@ -1,3 +1,5 @@
+import { McpAppCard } from './McpAppCard';
+import { mcpAppDescriptor } from './mcpApps';
 import { chatValuesEqual } from './chatValueEquality';
 import { BackgroundMinionList } from './BackgroundMinionList';
 import type { BackgroundMinion } from './chatActivityProjection';
@@ -867,6 +869,14 @@ export function ToolActivityCard({
     ...item,
     label: toolDisplayName(item.label),
   }));
+  const apps = [
+    ...new Map(
+      items.flatMap((item) => {
+        const app = mcpAppDescriptor(item.mcpApp);
+        return app ? [[app.appId, app] as const] : [];
+      }),
+    ).values(),
+  ];
   const activeItem = [...items].reverse().find((item) => item.status === 'pending') ?? items.at(-1);
   const actionCount = `${items.length} runtime ${items.length === 1 ? 'action' : 'actions'}`;
   const label =
@@ -888,69 +898,76 @@ export function ToolActivityCard({
     });
   };
   return (
-    <details className={`tool-activity${live ? ' live' : ''}`} onToggle={keepExpandedCardInView}>
-      <summary>
-        <span
-          className={
-            live
-              ? 'tool-activity-spinner'
-              : warning
-                ? 'tool-activity-warning'
-                : waiting
-                  ? 'tool-activity-wait'
-                  : 'tool-activity-check'
-          }
-          aria-hidden="true"
-        >
-          {!live && (warning ? '!' : waiting ? null : '✓')}
-        </span>
-        {summaryContext ? (
-          <span className="tool-activity-heading">
-            <strong>{label}</strong>
-            <small>{summaryContext}</small>
+    <>
+      <details className={`tool-activity${live ? ' live' : ''}`} onToggle={keepExpandedCardInView}>
+        <summary>
+          <span
+            className={
+              live
+                ? 'tool-activity-spinner'
+                : warning
+                  ? 'tool-activity-warning'
+                  : waiting
+                    ? 'tool-activity-wait'
+                    : 'tool-activity-check'
+            }
+            aria-hidden="true"
+          >
+            {!live && (warning ? '!' : waiting ? null : '✓')}
           </span>
-        ) : (
-          <strong>{label}</strong>
-        )}
-        <svg
-          className="tool-activity-chevron"
-          width="12"
-          height="12"
-          viewBox="0 0 12 12"
-          aria-hidden="true"
-        >
-          <path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      </summary>
-      <div className="tool-activity-list">
-        {children}
-        {items.length
-          ? items.map((item, index) => (
-              <div className="tool-activity-item" key={item.id || `${item.label}-${index}`}>
-                <span className={`tool-dot ${item.status ?? 'pending'}`} aria-hidden="true">
-                  {item.status === 'error' ? '!' : item.status === 'pending' ? '·' : '✓'}
-                </span>
-                {live ? (
-                  <strong>{item.label}</strong>
-                ) : (
-                  <div>
+          {summaryContext ? (
+            <span className="tool-activity-heading">
+              <strong>{label}</strong>
+              <small>{summaryContext}</small>
+            </span>
+          ) : (
+            <strong>{label}</strong>
+          )}
+          <svg
+            className="tool-activity-chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          >
+            <path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        </summary>
+        <div className="tool-activity-list">
+          {children}
+          {items.length
+            ? items.map((item, index) => (
+                <div className="tool-activity-item" key={item.id || `${item.label}-${index}`}>
+                  <span className={`tool-dot ${item.status ?? 'pending'}`} aria-hidden="true">
+                    {item.status === 'error' ? '!' : item.status === 'pending' ? '·' : '✓'}
+                  </span>
+                  {live ? (
                     <strong>{item.label}</strong>
-                    {item.detail && <small title={item.detail}>{item.detail}</small>}
-                    {item.errorDetail && <small title={item.errorDetail}>{item.errorDetail}</small>}
-                  </div>
-                )}
-              </div>
-            ))
-          : !children && (
-              <div className="tool-activity-empty">
-                {live && !summaryContext
-                  ? label
-                  : waiting || summaryContext
-                    ? 'No runtime actions recorded yet.'
-                    : 'Waiting for the first tool call…'}
-              </div>
-            )}
-      </div>
-    </details>
+                  ) : (
+                    <div>
+                      <strong>{item.label}</strong>
+                      {item.detail && <small title={item.detail}>{item.detail}</small>}
+                      {item.errorDetail && (
+                        <small title={item.errorDetail}>{item.errorDetail}</small>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))
+            : !children && (
+                <div className="tool-activity-empty">
+                  {live && !summaryContext
+                    ? label
+                    : waiting || summaryContext
+                      ? 'No runtime actions recorded yet.'
+                      : 'Waiting for the first tool call…'}
+                </div>
+              )}
+        </div>
+      </details>
+      {apps.map((app) => (
+        <McpAppCard key={app.appId} app={app} />
+      ))}
+    </>
   );
 }

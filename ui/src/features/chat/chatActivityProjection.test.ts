@@ -723,3 +723,35 @@ it.each([
     ]);
   },
 );
+
+it('retains completed App references in polled activity and never treats a started tool as a ready App', () => {
+  const app = { appId: 'bound-app', resourceUri: 'ui://weather' };
+  const response: ActiveChatRunsResponse = {
+    ok: true,
+    runs: [
+      {
+        runId: 'r',
+        agentId: 'a',
+        sessionId: 'parent',
+        status: 'running',
+        progress: [
+          { type: 'tool.started', data: { tool: 'mcp_call', activityId: 'started', mcpApp: app } },
+          {
+            type: 'tool.completed',
+            data: { tool: 'mcp_call', activityId: 'complete', mcpApp: { ...app, html: 'secret' } },
+          },
+          {
+            type: 'tool.completed',
+            sessionId: 'foreign',
+            data: { tool: 'mcp_call', activityId: 'foreign', mcpApp: app },
+          },
+        ],
+      },
+    ],
+  };
+  const items = projectChatActivity(response, selection).runtimeRun?.toolActivity?.items;
+  expect(items).toHaveLength(2);
+  expect(items?.[0].mcpApp).toBeUndefined();
+  expect(items?.[1].mcpApp).toEqual(app);
+  expect(JSON.stringify(items)).not.toContain('secret');
+});

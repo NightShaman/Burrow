@@ -1,3 +1,4 @@
+import { mcpAppDescriptor } from './mcpApps';
 import { chatToolIdentity } from './chatToolIdentity';
 import { minionOutcome } from '../../app/minionOutcome';
 import { toolDisplayName } from '../../app/toolDisplayName';
@@ -92,8 +93,10 @@ function runtimeToolActivity({
         : data.ok === false || data.status === 'failed'
           ? ('error' as const)
           : ('ok' as const);
+    const app = event.type === 'tool.completed' ? mcpAppDescriptor(data.mcpApp) : undefined;
     itemsById.set(id, {
       ...itemsById.get(id),
+      ...(app ? { mcpApp: app } : {}),
       id,
       label,
       status,

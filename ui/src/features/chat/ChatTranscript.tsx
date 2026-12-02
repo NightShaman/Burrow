@@ -1,3 +1,4 @@
+import { mcpAppDescriptor } from './mcpApps';
 import {
   projectBackgroundMinions,
   type BackgroundMinion,
@@ -121,6 +122,8 @@ export const ChatTranscript = memo(function ChatTranscript({
       turn.metadata?.kind !== 'subagent-runtime-context' &&
       turn.metadata?.kind !== 'subagent-task' &&
       (turn.content ||
+        (turn.role === 'assistant' &&
+          turn.metadata?.toolActivity?.items?.some((item) => mcpAppDescriptor(item.mcpApp))) ||
         (turn.role === 'assistant' &&
           chatTerminalMetadata(turn.metadata)?.terminalStatus !== undefined &&
           chatTerminalMetadata(turn.metadata)?.terminalStatus !== 'completed') ||

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../../app/api';
+import { api, type ToolActivityItem } from '../../app/api';
 import { streamChat } from './chatStream';
 import { trimStreamedAnswer, useChatRun } from './useChatRun';
 
@@ -436,6 +436,7 @@ describe('useChatRun', () => {
         tool: 'mcp_call',
         provider: 'Bitwarden',
         mcpToolName: 'get',
+        mcpApp: { appId: 'bound-app', resourceUri: 'ui://vault', title: 'Vault' },
         expectedLabel: 'MCP · Bitwarden · get',
         expectedDetail: 'Bitwarden · get',
       },
@@ -522,6 +523,9 @@ describe('useChatRun', () => {
       }),
     ]);
     expect(activity.items[0].detail).toBe(identity.expectedDetail);
+    expect((activity.items[0] as ToolActivityItem).mcpApp).toEqual(
+      identity.type === 'tool.completed' && 'mcpApp' in identity ? identity.mcpApp : undefined,
+    );
     expect(session.appendTurn).toHaveBeenLastCalledWith(
       'nigel',
       'session-1',

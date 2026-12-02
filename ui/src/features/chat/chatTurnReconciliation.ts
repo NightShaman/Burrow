@@ -1,3 +1,4 @@
+import { mcpAppDescriptor } from './mcpApps';
 import {
   textFromChatValue,
   type ChatSession,
@@ -40,6 +41,7 @@ export function mergeSessionActivities(
       ...(batches.length === 1 ? { summary: batches[0].summary } : {}),
       status: items.some((item) => item.status === 'error') ? 'warn' : 'ok',
       items: items.map((item, index) => ({
+        ...(mcpAppDescriptor(item.mcpApp) ? { mcpApp: mcpAppDescriptor(item.mcpApp) } : {}),
         id: `${turn.runId}:${index}`,
         label: item.label,
         detail: item.detail,

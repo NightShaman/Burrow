@@ -1,0 +1,73 @@
+.mcp-app {
+  width: 100%;
+  min-width: 0;
+  margin: 10px 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mcp-app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.mcp-app-header > div {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.mcp-app-header strong {
+  color: var(--text-strong);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mcp-app-provider {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.mcp-app-header button {
+  flex-shrink: 0;
+}
+.mcp-app-content {
+  min-width: 0;
+}
+.mcp-app-frame {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+}
+.mcp-app-state,
+.mcp-app-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mcp-app-state span,
+.mcp-app-link a {
+  min-width: 0;
+}
+.mcp-app-state button,
+.mcp-app-link button {
+  flex-shrink: 0;
+}
+.mcp-app-link {
+  border-top: 1px solid var(--line);
+}
+.mcp-app-borderless {
+  background: transparent;
+  border-color: transparent;
+}

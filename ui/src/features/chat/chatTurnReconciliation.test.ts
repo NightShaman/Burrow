@@ -399,3 +399,27 @@ it('restores every recorded Minion tool batch on its matching reply, including r
   });
   expect(result[2].metadata?.toolActivity?.items?.map(({ label }) => label)).toEqual(['Shell']);
 });
+
+it('preserves the safe Core App reference through saved activity batches without duplicating assistant deliveries', () => {
+  const app = { appId: 'bound-app', resourceUri: 'ui://weather', title: 'Weather' };
+  const turns: SessionTurn[] = [
+    { role: 'assistant', content: 'First', runId: 'run-app' },
+    { role: 'assistant', content: 'Final', runId: 'run-app' },
+  ];
+  const merged = mergeSessionActivities(turns, [
+    {
+      runId: 'run-app',
+      summary: 'Weather',
+      items: [
+        {
+          label: 'Weather',
+          status: 'ok',
+          mcpApp: { ...app, html: '<script>secret</script>' } as typeof app,
+        },
+      ],
+    },
+  ]);
+  expect(merged[0].metadata?.toolActivity).toBeUndefined();
+  expect(merged[1].metadata?.toolActivity?.items?.[0].mcpApp).toEqual(app);
+  expect(JSON.stringify(merged)).not.toContain('secret');
+});

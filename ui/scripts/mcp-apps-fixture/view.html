@@ -1,0 +1,162 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 18px;
+        background: var(--color-background-primary, #151619);
+        color: var(--color-text-primary, #fff);
+        font: 14px/1.4 var(--font-sans, system-ui);
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0 0 14px;
+      }
+      .weather {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        margin-bottom: 18px;
+      }
+      .temperature {
+        font-size: 44px;
+        font-weight: 650;
+        line-height: 1;
+      }
+      .muted {
+        color: var(--color-text-tertiary, #aaa);
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      button {
+        background: var(--color-background-secondary, #202126);
+        color: inherit;
+        border: 1px solid var(--color-border-primary, #34353c);
+        padding: 7px 12px;
+        border-radius: 6px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 12px;
+      }
+      button:focus-visible {
+        outline: 2px solid #d946ef;
+        outline-offset: 2px;
+      }
+      #status {
+        min-height: 20px;
+        margin: 12px 0 0;
+        font-size: 12px;
+        color: var(--color-text-secondary, #ddd);
+      }
+    </style>
+  </head>
+  <body>
+    <h2 id="city">Loading forecast…</h2>
+    <div class="weather">
+      <span class="temperature" id="temp">—</span
+      ><span class="muted">Sunny<br />Current conditions</span>
+    </div>
+    <div class="actions">
+      <button id="refresh">Refresh forecast</button
+      ><button id="resource">Read weather source</button
+      ><button id="denied">Check denied action</button><button id="link">Weather details ↗</button>
+    </div>
+    <p id="status" role="status"></p>
+    <script>
+      let seq = 0;
+      const pending = new Map();
+      const send = (method, params = {}, request = false) => {
+        let message = { jsonrpc: '2.0', method, params };
+        if (request) {
+          message.id = ++seq;
+          return new Promise((resolve, reject) => {
+            pending.set(message.id, { resolve, reject });
+            parent.postMessage(message, '*');
+          });
+        }
+        parent.postMessage(message, '*');
+      };
+      const status = (s) => {
+        document.getElementById('status').textContent = s;
+        send('ui/notifications/size-changed', { height: document.body.scrollHeight });
+      };
+      window.addEventListener('message', async (e) => {
+        if (e.source !== parent) return;
+        const m = e.data;
+        if (m.jsonrpc !== '2.0') return;
+        if (m.id && pending.has(m.id)) {
+          const p = pending.get(m.id);
+          pending.delete(m.id);
+          m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
+          return;
+        }
+        if (m.method === 'ui/notifications/tool-input')
+          document.getElementById('city').textContent = m.params.arguments.city + ' weather';
+        if (m.method === 'ui/notifications/tool-result')
+          document.getElementById('temp').textContent =
+            m.params.structuredContent.temperature + '°F';
+        if (m.method === 'ui/resource-teardown')
+          parent.postMessage({ jsonrpc: '2.0', id: m.id, result: {} }, '*');
+      });
+      (async () => {
+        const init = await send(
+          'ui/initialize',
+          {
+            protocolVersion: '2026-01-26',
+            appInfo: { name: 'Weather fixture', version: '1' },
+            appCapabilities: { availableDisplayModes: ['inline'] },
+          },
+          true,
+        );
+        for (const [key, value] of Object.entries(init.hostContext.styles?.variables || {}))
+          document.documentElement.style.setProperty(key, value);
+        send('ui/notifications/initialized');
+        send('ui/notifications/size-changed', { height: document.body.scrollHeight });
+      })();
+      document.getElementById('refresh').onclick = async () => {
+        try {
+          const r = await send(
+            'tools/call',
+            { name: 'refresh', arguments: { city: 'Chicago' } },
+            true,
+          );
+          document.getElementById('temp').textContent = r.structuredContent.temperature + '°F';
+          status('Forecast updated.');
+        } catch (e) {
+          status(e.message);
+        }
+      };
+      document.getElementById('resource').onclick = async () => {
+        try {
+          const r = await send('resources/read', { uri: 'weather://source' }, true);
+          status(r.contents[0].text);
+        } catch (e) {
+          status(e.message);
+        }
+      };
+      document.getElementById('denied').onclick = async () => {
+        try {
+          await send('tools/call', { name: 'denied', arguments: {} }, true);
+        } catch (e) {
+          status(e.message);
+        }
+      };
+      document.getElementById('link').onclick = async () => {
+        try {
+          await send('ui/open-link', { url: 'https://example.com/weather' }, true);
+          status('Link opened.');
+        } catch (e) {
+          status(e.message);
+        }
+      };
+    </script>
+  </body>
+</html>
