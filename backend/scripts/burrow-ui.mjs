@@ -1492,8 +1492,8 @@ async function agentOverview(body = {}) {
     const base = { agent, identity: identitiesByAgentId.get(agent.id) || null, sessionId, selection: await modelsStore().modelSelection(agent.id) };
     try {
       if (!agent.enabled) {
-        const activity = await postgresApplication.stores.conversations.agentActivity({ agentId: agent.id });
-        return { ...base, status: { activity, agents: [], ...(!includeSubagents ? { subagentsIncluded: false } : {}) }, contexts: {} };
+        const snapshot = await postgresApplication.stores.conversations.agentActivitySnapshot({ agentId: agent.id });
+        return { ...base, status: { activity: snapshot.activity, ...(snapshot.activity === 'working' ? { workingSessionIds: snapshot.workingSessionIds } : {}), agents: [], ...(!includeSubagents ? { subagentsIncluded: false } : {}) }, contexts: {} };
       }
       const agentRuntime = await resolveAgentRuntime(agent.id);
       const [status, runtime] = await Promise.all([
@@ -1533,11 +1533,11 @@ async function agentOverview(body = {}) {
 
 async function agentStatusForSession(sessionId = 'default', agentRuntime = null, { minionScope = 'session', includeSubagents = true } = {}) {
   agentRuntime ||= await resolveAgentRuntime();
-  const [records, metadata, settings, activity] = await Promise.all([
+  const [records, metadata, settings, activitySnapshot] = await Promise.all([
     includeSubagents ? listSubagentSummaries(agentRuntime) : [],
     postgresApplication.stores.conversations.getMetadata({ agentId: agentRuntime.agentId, sessionId }),
     readMinionSettings(metadataStore(), agentRuntime.agentId),
-    postgresApplication.stores.conversations.agentActivity({ agentId: agentRuntime.agentId }),
+    postgresApplication.stores.conversations.agentActivitySnapshot({ agentId: agentRuntime.agentId }),
   ]);
   const requested = sessionMinionAncestry({ sessionId, metadata, maxDepth: settings.maxDepth });
   // A selected Minion is still the anchor, not history to discover. Read only
@@ -1584,7 +1584,8 @@ async function agentStatusForSession(sessionId = 'default', agentRuntime = null,
   return {
     sessionId,
     ...(includeSubagents ? { minionScope } : { subagentsIncluded: false }),
-    activity,
+    activity: activitySnapshot.activity,
+    ...(activitySnapshot.activity === 'working' ? { workingSessionIds: activitySnapshot.workingSessionIds } : {}),
     agents: [
       child ? { ...rowFor(child), ...ancestry } : {
         ...ancestry,

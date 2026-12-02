@@ -39,7 +39,7 @@ const activitySql = `
       AND COALESCE(s.metadata->>'resetGeneration','0') || ':' ||
         to_char(s.created_at::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')=w.reset_identity
   ), active AS (
-    SELECT h.owner_id AS owner
+    SELECT h.owner_id AS owner,h.session_id
     FROM continuity_state h
     WHERE h.agent_id=$1 AND h.head_state IN ('running','finalizing')
       AND h.head->>'ownershipProtocol'='postgres-session-lock-v1'
@@ -53,12 +53,14 @@ const activitySql = `
       ))
     UNION ALL
     -- Side questions execute outside the main continuity lane.
-    SELECT i.owner_lock_id::text
+    SELECT i.owner_lock_id::text,i.session_id
     FROM chat_inputs i
     WHERE i.agent_id=$1 AND i.intent='side_question' AND i.status='running'
+  ), live_active AS MATERIALIZED (
+    SELECT DISTINCT a.session_id FROM active a WHERE ${liveOwner('a.owner')}
   )
   SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM active a WHERE ${liveOwner('a.owner')}) THEN 'working'
+    WHEN EXISTS (SELECT 1 FROM live_active) THEN 'working'
     WHEN EXISTS (SELECT 1 FROM current_continuations) OR EXISTS (
       SELECT 1 FROM task_workflow_waits w
       JOIN task_board_tasks t ON t.id=w.task_id AND t.assigned_agent_id=w.agent_id
@@ -102,9 +104,15 @@ const activitySql = `
         )
     ) THEN 'waiting'
     ELSE 'idle'
-  END AS activity`;
+  END AS activity,
+  COALESCE((SELECT array_agg(session_id ORDER BY session_id) FROM live_active),'{}'::text[]) AS working_session_ids`;
 
 export async function readPostgresAgentActivity(pool, agentId) {
   const { rows } = await pool.query(activitySql, [required(agentId, 'agentId')]);
   return rows[0].activity;
+}
+
+export async function readPostgresAgentActivitySnapshot(pool, agentId) {
+  const { rows } = await pool.query(activitySql, [required(agentId, 'agentId')]);
+  return { activity: rows[0].activity, workingSessionIds: rows[0].working_session_ids || [] };
 }
