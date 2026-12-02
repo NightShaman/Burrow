@@ -1,3 +1,4 @@
+import { purgeModContinuitySource } from './postgres-mod-continuity-store.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { preferenceSupportOccurrences } from './preference-curation.mjs';
 import { isChatMessage } from './session-entry.mjs';
@@ -144,8 +145,9 @@ export class PostgresAlbdruckStore {
       // Conservatively remove matching legacy envelopes and Tiddle aggregates.
       const envelopes = await client.query('SELECT legacy_source,legacy_key,envelope_agent_id,extra_metadata FROM rolling_continuity_envelopes');
       for (const row of envelopes.rows) if ((row.envelope_agent_id === agentId || row.legacy_key.startsWith(`rolling-continuity:${agentId}:`)) && references(row.extra_metadata)) await client.query('DELETE FROM rolling_continuity_envelopes WHERE legacy_source=$1 AND legacy_key=$2',[row.legacy_source,row.legacy_key]);
-      derived.tiddle_entries = (await client.query('DELETE FROM tiddle_entries t USING tiddle_envelopes e WHERE t.envelope_id=e.envelope_id AND e.agent_id=$1 AND t.source_sessions @> ARRAY[$2]::text[]',[agentId,sessionId])).rowCount;
-      await client.query('DELETE FROM tiddle_envelopes WHERE agent_id=$1 AND source_sessions @> ARRAY[$2]::text[]',[agentId,sessionId]);
+      derived.tiddle_entries = (await client.query("DELETE FROM tiddle_entries t USING tiddle_envelopes e WHERE t.envelope_id=e.envelope_id AND e.agent_id=$1 AND e.kind <> 'tiddle-mod-residue' AND t.source_sessions @> ARRAY[$2]::text[]",[agentId,sessionId])).rowCount;
+      await client.query("DELETE FROM tiddle_envelopes WHERE agent_id=$1 AND kind <> 'tiddle-mod-cards' AND source_sessions @> ARRAY[$2]::text[]",[agentId,sessionId]);
+      derived.tiddle_entries += await purgeModContinuitySource(client, agentId, sessionId);
       // Migration quarantine contains verbatim original conversation rows.
       // Erase only authority-owned raw rows; unrelated and derived stores are
       // deliberately outside this narrow source-erasure boundary.

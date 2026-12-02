@@ -26,9 +26,9 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
       shouldCallModel,
       modelConfig,
       beforeModelAttempt: async () => {
-        await beforeProviderAttempt?.();
         const current = await continuityAuthority.current({ rootDir: sessionRoot, sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation });
         if (!current) throw new Error('superseded_by_newer_session_run');
+        await beforeProviderAttempt?.();
       },
       contextThreshold: runtimeConfig.contextConfig.contextThreshold,
       traceLogger: logger,

@@ -15,7 +15,7 @@ function copyResult(result, fields = {}) {
 export function createModelRequestRecovery(adapter, {
   maxAttempts = 3, maxRetriesPerRun = 4, delays = [1000, 3000],
   clock = Date.now, maxRecoveryWaitMs = 30_000, protectedValues = [],
-  wait = (ms, signal) => sleep(ms, undefined, { signal }), beforeAttempt = null, onAttempt = null,
+  wait = (ms, signal) => sleep(ms, undefined, { signal }), beforeAttempt = null, beforeDispatchAttempt = null, onAttempt = null,
 } = {}) {
   maxAttempts = Math.min(3, Math.max(1, Number.isSafeInteger(maxAttempts) ? maxAttempts : 3));
   maxRetriesPerRun = Math.min(4, Math.max(0, Number.isSafeInteger(maxRetriesPerRun) ? maxRetriesPerRun : 4));
@@ -44,6 +44,8 @@ export function createModelRequestRecovery(adapter, {
       logicalRequestId,
       beforeDispatch: async () => {
         await guard();
+        await beforeDispatchAttempt?.();
+        signal?.throwIfAborted();
         if (exhausted()) throw new Error('model_recovery_attempts_exhausted');
         if (physicalAttempts > 0) retryCount++;
         physicalAttempts++;

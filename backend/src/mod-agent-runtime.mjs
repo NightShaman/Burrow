@@ -3,6 +3,25 @@ import { boundaryFailure } from './diagnostic-boundary.mjs';
 // Only Core publishes an activated host, keyed by its trusted installed identity.
 const providers = new Map();
 
+// Only successful recall during a Core-owned context invocation attaches a
+// guard. Keep host lifetimes out of the payload returned by the mod.
+const continuityGuards = new WeakMap();
+export const usesModContinuityRecall = contribution => continuityGuards.has(contribution);
+
+export async function assertModContinuityContextCurrent(contributions) {
+  for (const contribution of contributions) {
+    for (const guard of continuityGuards.get(contribution) || []) await guard();
+  }
+}
+
+export async function retainCurrentSharedContinuity(contributions) {
+  const current = await Promise.all(contributions.map(async contribution => {
+    try { await assertModContinuityContextCurrent([contribution]); return contribution; }
+    catch { return null; }
+  }));
+  return current.filter(Boolean);
+}
+
 function unavailable() {
   return Object.assign(new Error('mod_agent_unavailable'), { code: 'mod_agent_unavailable' });
 }
@@ -88,18 +107,25 @@ export async function resolveSharedModContext(agentRuntime, { sessionId, signal,
     const mod = activeSharedProvider(id);
     if (!mod) continue;
     let context;
+    const guards = new Map();
     try {
-      const result = await mod.host.invoke('shared-context', { agentId: agent.id, sessionId, participants, ...(outgoing.length ? { outgoingRecipientIds: outgoing } : {}) }, { abortSignal: signal });
+      const result = await mod.host.invoke('shared-context', { agentId: agent.id, sessionId, participants, ...(outgoing.length ? { outgoingRecipientIds: outgoing } : {}) }, {
+        abortSignal: signal, onContinuityRecall: (handle, guard) => guards.set(handle, guard),
+      });
       if (signal?.aborted) throw unavailable();
       // Revoked/replaced/paused/crashed hosts cannot leak stale results.
       if (activeSharedProvider(id) !== mod) continue;
       context = validateSharedRecords(result);
     } catch (error) { throw boundaryFailure('mod_agent_unavailable', error, 'context_invoke'); }
-    if (context.length) contributions.push({ ownerModId: id, context, mod });
+    if (context.length) contributions.push({ ownerModId: id, context, mod, guards });
   }
   if (signal?.aborted) throw unavailable();
   return contributions.filter(entry => activeSharedProvider(entry.ownerModId) === entry.mod)
-    .map(({ ownerModId, context }) => ({ ownerModId, context }));
+    .map(({ ownerModId, context, guards }) => {
+      const contribution = { ownerModId, context };
+      if (guards.size) continuityGuards.set(contribution, [...guards.values()]);
+      return contribution;
+    });
 }
 
 export async function resolveModAgentContext(agentRuntime, { sessionId, signal } = {}) {
@@ -108,10 +134,15 @@ export async function resolveModAgentContext(agentRuntime, { sessionId, signal }
   const mod = activeModAgentProvider(agent);
   if (!mod) throw unavailable();
   try {
-    const result = await mod.host.invoke('agent-context', { agentId: agent.id, sessionId }, { abortSignal: signal });
+    const guards = new Map();
+    const result = await mod.host.invoke('agent-context', { agentId: agent.id, sessionId }, {
+      abortSignal: signal, onContinuityRecall: (handle, guard) => guards.set(handle, guard),
+    });
     // A replaced, disabled or crashed host must not complete a dependent turn.
     if (activeModAgentProvider(agent) !== mod || signal?.aborted) throw unavailable();
-    return validateRecords(result);
+    const context = validateRecords(result);
+    if (guards.size) continuityGuards.set(context, [...guards.values()]);
+    return context;
   } catch (error) { throw boundaryFailure('mod_agent_unavailable', error, 'context_invoke'); }
 }
 

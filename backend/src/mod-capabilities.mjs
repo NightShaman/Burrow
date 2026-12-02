@@ -77,7 +77,7 @@ function summarizedRun(run) {
 }
 
 // Only this core-side service has access to PostgreSQL secrets and provider credentials.
-export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null } = {}) {
+export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null } = {}) {
   if (typeof resolveAgentRuntime !== 'function') throw new Error('mod_agent_resolver_required');
   const injected = stores || {};
   for (const key of ['agents','models','scheduledJobs','conversations']) if (!injected[key]) throw new Error(`mod_${key}_store_required`);
@@ -213,9 +213,51 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
   const inventories = new Map();
   const inventoryTtlMs = 5 * 60_000;
   let disposed = false;
-  const dispose = () => { disposed = true; for (const item of inventories.values()) clearTimeout(item.timer); inventories.clear(); };
+  let continuityHandle = null;
+  let registrationOrder = 0;
+  let appliedRegistration = 0;
+  const unregisterContinuity = handle => modContinuity?.unregisterOwner(ownerModId, handle);
+  const dispose = () => {
+    disposed = true;
+    unregisterContinuity(continuityHandle);
+    continuityHandle = null;
+    for (const item of inventories.values()) clearTimeout(item.timer);
+    inventories.clear();
+  };
+  async function registerContinuity(input, { signal } = {}) {
+    if (disposed || !modContinuity) throw new Error('mod_continuity_unavailable');
+    const order = ++registrationOrder;
+    let handle;
+    handle = await modContinuity.registerOwner(ownerModId, input, {
+      isAvailable: () => handle === continuityHandle && isContinuityAvailable?.(), signal,
+    });
+    if (disposed || signal?.aborted || order < appliedRegistration) {
+      unregisterContinuity(handle);
+      throw new Error('mod_continuity_unavailable');
+    }
+    appliedRegistration = order;
+    if (modContinuity.sameRegistration(continuityHandle, handle)) {
+      unregisterContinuity(handle);
+      return { subjectIds: continuityHandle.subjectIds };
+    }
+    unregisterContinuity(continuityHandle);
+    continuityHandle = handle;
+    return { subjectIds: handle.subjectIds };
+  }
   return Object.freeze({
     dispose,
+    continuitySupported: Boolean(modContinuity),
+    suspendContinuity: () => modContinuity?.suspendOwner(continuityHandle),
+    resumeContinuity: () => modContinuity?.resumeOwner(continuityHandle),
+    registerContinuity,
+    async recallContinuity(input, { signal, onContinuityRecall } = {}) {
+      const handle = continuityHandle;
+      if (!handle || disposed) throw new Error('mod_continuity_unavailable');
+      const guard = onContinuityRecall && modContinuity.recallGuard(handle);
+      const result = await modContinuity.recall(handle, input, { signal });
+      if (result.cards.length) onContinuityRecall?.(handle, guard);
+      return result;
+    },
     readRuntimeDiagnostics,
     requestCoreApi,
     managementInventory: (input, options) => manage('inventory', input, options),

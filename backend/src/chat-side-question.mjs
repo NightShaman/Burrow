@@ -15,7 +15,7 @@ import { createTraceLogger } from './trace-logger.mjs';
 import { redactProtectedText, redactStructuredJsonText, redactValue } from './redaction.mjs';
 import { compressionSummariesFromTranscript } from './session-compression.mjs';
 import { contextStatesFromTranscript } from './session-context-state.mjs';
-import { activeModAgentProvider, resolveModAgentContext, resolveSharedModContext } from './mod-agent-runtime.mjs';
+import { activeModAgentProvider, resolveModAgentContext, resolveSharedModContext, usesModContinuityRecall } from './mod-agent-runtime.mjs';
 import { normalizeModAgentContext, normalizeSharedModContext, sharedModContextMessages, recordHeading } from './prompt-assembler.mjs';
 
 const errorWithStatus = (code, statusCode) => Object.assign(new Error(code), { statusCode });
@@ -286,6 +286,8 @@ export async function captureSideQuestionSnapshot({ stores, agentRuntime, sessio
     throwIfCancelled(signal);
     owner.assertCurrent();
     // Use the generic validation, with no normalization of supplied content.
+    // Durable side-question jobs cannot carry live recall guards.
+    if (usesModContinuityRecall(supplied)) supplied = { profileFiles: [], context: [] };
     let modAgentContext;
     try { modAgentContext = normalizeModAgentContext({ ownerModId: owner.ownerModId, ...supplied }); }
     catch { throw unavailableOwner(); }
@@ -302,14 +304,15 @@ export async function captureSideQuestionSnapshot({ stores, agentRuntime, sessio
   // resolution instant. Capture before signing the owner snapshot so its seal
   // continues to cover every prompt-bearing byte without post-seal mutation.
   throwIfCancelled(signal);
-  const shared = normalizeSharedModContext(await resolveSharedModContext(
+  const contributions = await resolveSharedModContext(
     agentRuntime?.agent?.id === agentId ? agentRuntime : { agentId, agent: { id: agentId } },
     // A side question is an operator addressing this recipient. The active
     // run is only the source of snapshot content; its A2A/group peers were not
     // addressed by the operator's side question and must not enter this route.
     { sessionId: logicalSessionId, signal,
       addressedParticipants: agentRuntime?.agent?.id === agentId ? [agentRuntime] : [], includeRecipient: true },
-  ));
+  );
+  const shared = normalizeSharedModContext(contributions.filter(contribution => !usesModContinuityRecall(contribution)));
   throwIfCancelled(signal);
   owner?.assertCurrent();
   if (shared.length) {

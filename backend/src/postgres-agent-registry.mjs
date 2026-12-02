@@ -423,7 +423,8 @@ export class PostgresAgentRegistryStore {
         ['github_completion_events','agent_id'],['github_workflow_watches','agent_id'],['mod_external_turns','agent_id'],
         ['dream_extraction_batches','agent_id'],['dream_diary_entries','agent_id'],
       ]) await c.query(`DELETE FROM ${table} WHERE ${column}=$1`,[agentId]);
-      await c.query('DELETE FROM tiddle_envelopes WHERE agent_id=$1', [agentId]);
+      await c.query(`DELETE FROM tiddle_envelopes WHERE agent_id=$1
+        OR (scope=$1 AND kind IN ('tiddle-mod-residue','tiddle-mod-pass','tiddle-mod-cards'))`, [agentId]);
       await c.query('DELETE FROM dream_state_envelopes WHERE agent_id=$1', [agentId]);
       await c.query(`DELETE FROM working_memory_meta WHERE value_json->>'agentId'=$1 OR
         key=ANY(ARRAY['brain-promotion-candidates:' || $1,'preference-signals:' || $1,'preference-learning:' || $1,'preference-audit:' || $1]) OR starts_with(key,'dream-ledger:' || $1 || ':') OR starts_with(key,'dream-preload:' || $1 || ':') OR starts_with(key,'dream-scope-review:' || $1 || ':')`, [agentId]);

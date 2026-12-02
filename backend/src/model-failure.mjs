@@ -87,7 +87,7 @@ const INVALID_CONFIGURATION_CODES = new Set([
 // These are exact application-owned guard codes, not vendor messages matched
 // by substring. Unknown thrown exceptions remain unknown and non-retryable.
 const BURROW_CODES = new Set([
-  'model_result_invalid', 'superseded_by_newer_session_run',
+  'model_result_invalid', 'superseded_by_newer_session_run', 'mod_continuity_unavailable',
   'provider_diagnostic_persistence_failed', 'runtime_database_ownership_lost',
   'provider_pool_signed_history_owner_missing', 'provider_pool_continuation_owner_missing',
   'provider_pool_continuation_owner_unavailable', 'provider_pool_member_resolver_required',

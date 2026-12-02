@@ -1,4 +1,4 @@
-import { resolveSharedModContext } from './mod-agent-runtime.mjs';
+import { assertModContinuityContextCurrent, resolveSharedModContext, retainCurrentSharedContinuity } from './mod-agent-runtime.mjs';
 import { sharedModContextMessages } from './prompt-assembler.mjs';
 import { isOperatorRuntimeSource } from './runtime-provenance.mjs';
 
@@ -31,10 +31,20 @@ export async function addressedParticipantsForSharedContext({ agentRuntime = nul
 // Turn-local routing facts, never session state or model-visible tool receipts.
 // Delivery admission supplies canonical identities; a failed/denied lookup does
 // not activate anything. A delivered request still counts if its reply fails.
-export function sharedContextContinuation({ agentRuntime, sessionId, route, resolveAgentRuntime, signal } = {}) {
+export function sharedContextContinuation({ agentRuntime, sessionId, route, resolveAgentRuntime, signal, ownerContext = null } = {}) {
   const peerIds = new Set();
   let dirty = false;
+  let current = [];
+  async function admit(contributions) {
+    current = await retainCurrentSharedContinuity(contributions);
+    return current;
+  }
   return {
+    admit,
+    async assertContinuityCurrent() {
+      if (ownerContext) await assertModContinuityContextCurrent([ownerContext]);
+      await assertModContinuityContextCurrent(current);
+    },
     addressed(runtime) {
       if (runtime?.agentId && runtime.agent?.id === runtime.agentId) {
         peerIds.add(runtime.agentId);
@@ -54,7 +64,7 @@ export function sharedContextContinuation({ agentRuntime, sessionId, route, reso
       const shared = await resolveSharedModContext(agentRuntime, { sessionId, signal,
         addressedParticipants: [...participants.values()], outgoingRecipientIds: [...peerIds], includeRecipient: true });
       dirty = false;
-      return sharedModContextMessages(shared);
+      return sharedModContextMessages(await admit(shared));
     },
   };
 }

@@ -15,9 +15,9 @@ WHERE m.key ~ '^tiddle-(history|residue):';
 DELETE FROM settings_meta WHERE key ~ '^tiddle-(history|residue|pass|pass-scope|pass-receipt|synthesis):';`;
 export const isTiddleIdentity = value => value && typeof value === 'object' && value.kind?.startsWith('tiddle-');
 const identity = ({agentId, project = '', kind, scope = ''}) => [agentId,project,kind,scope];
-const collection = ({kind}) => kind === 'tiddle-history' ? 'entries' : kind === 'tiddle-residue' ? 'items' : null;
-export async function readTiddle(client,key) {
- const {rows} = await client.query('SELECT envelope_id,value_json FROM tiddle_envelopes WHERE agent_id=$1 AND project=$2 AND kind=$3 AND scope=$4',identity(key));
+const collection = ({kind}) => kind === 'tiddle-history' ? 'entries' : ['tiddle-residue', 'tiddle-mod-residue'].includes(kind) ? 'items' : null;
+export async function readTiddle(client,key,{lock=false}={}) {
+ const {rows} = await client.query(`SELECT envelope_id,value_json FROM tiddle_envelopes WHERE agent_id=$1 AND project=$2 AND kind=$3 AND scope=$4${lock ? ' FOR UPDATE' : ''}`,identity(key));
  if (!rows.length) return null;
  const field=collection(key); if (!field) return rows[0].value_json;
  const entries=await client.query('SELECT value_json FROM tiddle_entries WHERE envelope_id=$1 ORDER BY position,id',[rows[0].envelope_id]);
@@ -31,7 +31,7 @@ export async function appendTiddle(client,key,item,envelope,at,cutoff) {
  const {rows}=await client.query('INSERT INTO tiddle_envelopes(agent_id,project,kind,scope,value_json,updated_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(agent_id,project,kind,scope) DO UPDATE SET updated_at=EXCLUDED.updated_at RETURNING envelope_id,value_json',[...identity(key),envelope,at]);
  const id=rows[0].envelope_id;
  await client.query('UPDATE tiddle_envelopes SET value_json=$2::json WHERE envelope_id=$1',[id,JSON.stringify({...rows[0].value_json,...envelope})]);
- await client.query('DELETE FROM tiddle_entries WHERE envelope_id=$1 AND (entry_at < $2 OR ($3::text IS NOT NULL AND ref=$3))',[id,cutoff,key.kind==='tiddle-residue'?item.ref:null]);
+ await client.query('DELETE FROM tiddle_entries WHERE envelope_id=$1 AND (entry_at < $2 OR ($3::text IS NOT NULL AND ref=$3))',[id,cutoff,collection(key)==='items'?item.ref:null]);
  await client.query('INSERT INTO tiddle_entries(envelope_id,position,value_json,entry_at,ref) SELECT $1,COALESCE(min(position),0)-1,$2,$3,$4 FROM tiddle_entries WHERE envelope_id=$1',[id,item,item.at||null,item.ref||null]);
 }
 export async function tiddleRows(client,{agentId=null,kind}) {

@@ -344,6 +344,7 @@ export async function runPlainModelTurn({
       ...modelRecoveryOptions,
       protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,
+      beforeDispatchAttempt: () => !outputOnlyArtifact && executionContext?.sharedContextContinuation?.assertContinuityCurrent?.(),
       onAttempt: () => { partialAnswerText = ''; partialAnswerModelCall = null; return ++modelCall; },
     });
     outputOnlyArtifact = ['image', 'audio'].includes(adapter.outputKind);

@@ -313,7 +313,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       child.send({ type: "capability-result", requestId, error: message.method === 'requestCoreApi' ? 'core_api_caller_required' : message.method.startsWith('management') ? 'mod_management_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : 'mod_diagnostic_caller_required' }, () => {}); return;
     }
     if (!parentRequired && parentInvocationId && !invocation) { child.send({ type: "capability-result", requestId, error: "mod_capability_cancelled" }, () => {}); return; }
-    if (!capabilities || !["requestCoreApi", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
+    if (!capabilities || !["registerContinuity", "recallContinuity", "requestCoreApi", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
       child.send({ type: "capability-result", requestId, error: "mod_capability_unavailable" }, () => {}); return;
     }
     // Capability methods validate their own inputs; transport does not impose a
@@ -354,7 +354,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         const assertCallerActive = () => {
           if (controller.signal.aborted || !parent || pending.get(String(message.parentInvocationId || '')) !== parent) throw hostError(coreApi ? 'core_api_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : 'mod_management_caller_required');
         };
-        return capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed });
+        return capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed, onContinuityRecall: invocation?.onContinuityRecall });
       })]);
       if (result === undefined) throw hostError("mod_capability_output_invalid");
       if (!controller.signal.aborted && !closing && child.connected) child.send({ type: "capability-result", requestId, result }, () => {});
@@ -452,6 +452,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   const markUnavailable = (code) => {
     if (unavailable || closing) return;
     unavailable = true;
+    capabilities?.suspendContinuity?.();
     unavailableCode = code;
     revokeSystemController(code);
     onUnavailable?.(code);
@@ -751,7 +752,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
 
   // Deliberately send only identity and entrypoint. Database ownership and path
   // remain in core and are never part of the child activation context.
-  child.send({ type: 'activate', modId: mod.id, serverPath: mod.server, management: (mod.systemCapabilities || []).includes('mod-management-v1'), coreApi: (mod.systemCapabilities || []).includes('core-api-v1'), ...(systemCapability ? { systemCapability, controllerInstanceId } : {}) }, (error) => {
+  child.send({ type: 'activate', modId: mod.id, serverPath: mod.server, continuity: capabilities?.continuitySupported === true, management: (mod.systemCapabilities || []).includes('mod-management-v1'), coreApi: (mod.systemCapabilities || []).includes('core-api-v1'), ...(systemCapability ? { systemCapability, controllerInstanceId } : {}) }, (error) => {
     if (!error || activationSettled) return;
     activationSettled = true;
     clearTimeout(activationTimer);
@@ -966,7 +967,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     });
   }
 
-  async function invoke(routeId, request, { abortSignal = null } = {}) {
+  async function invoke(routeId, request, { abortSignal = null, onContinuityRecall = null } = {}) {
     if (admissionsPaused) throw Object.assign(hostError('mod_busy'), { statusCode: 409 });
     if (abortSignal?.aborted) throw hostError('mod_tool_cancelled');
     if (stopped || closing || !child.connected) throw hostError('mod_host_unavailable', mod.id);
@@ -994,7 +995,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         child.send({ type: 'invoke-cancel', requestId }, () => {});
         fail(hostError('mod_route_timeout', mod.id));
       }, finiteTimeout(routeTimeoutMs, DEFAULT_MOD_ROUTE_TIMEOUT_MS));
-      pending.set(requestId, { resolve: succeed, reject: fail, completed, timer, routeId, abortSignal, cancel, trustedCaller: routeId?.startsWith('tool:') ? Object.freeze({ ...(request?.caller || {}) }) : null });
+      pending.set(requestId, { resolve: succeed, reject: fail, completed, timer, routeId, abortSignal, cancel, onContinuityRecall, trustedCaller: routeId?.startsWith('tool:') ? Object.freeze({ ...(request?.caller || {}) }) : null });
       if (abortSignal?.aborted) { cancel(); return; }
       child.send({ type: 'invoke', requestId, routeId, request }, (error) => {
         if (!error || !pending.has(requestId)) return;
@@ -1025,7 +1026,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       throw Object.assign(hostError('mod_busy'), { statusCode: 409 });
     }
     admissionsPaused = true;
-    return () => { admissionsPaused = false; };
+    capabilities?.suspendContinuity?.();
+    return () => {
+      admissionsPaused = false;
+      if (!closing && !stopped && !unavailable) capabilities?.resumeContinuity?.();
+    };
   }
 
   // loadMods commits after Core validates routes/tools and completes load-time

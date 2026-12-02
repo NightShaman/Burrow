@@ -11,6 +11,7 @@ import { readArchiveTranscriptPage } from './postgres-archive-page.mjs';
 import { retentionSessionCandidate } from './retention.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { PostgresAgentDeliveryStore } from './postgres-agent-delivery-store.mjs';
+import { purgeModContinuitySource, renameModContinuitySource } from './postgres-mod-continuity-store.mjs';
 import { closeContinuityOwners } from './postgres-continuity-owner.mjs';
 import { randomUUID } from 'node:crypto';
 import { closePostgresPool, withPostgresTransaction, postgresTransactionContext, migrationLockKey } from './postgres-foundation.mjs';
@@ -107,6 +108,11 @@ export class PostgresSessionStore {
         if (!await retentionSessionCandidate({ record: { ...metadata, updatedAt: selected.rows[0].updated_at, id: sessionId }, taskStore, ...retentionPolicy, agentId })) return { deleted: false };
       } else if (metadata.kind === 'task' || (metadata.kind && metadata.kind !== 'main' && !metadata.completedAt)) {
         throw new Error('session_retention_eligibility_required');
+      }
+      const { rows: [tiddle] } = await client.query("SELECT to_regclass('tiddle_envelopes') IS NOT NULL AS available");
+      if (tiddle.available) {
+        await client.query('LOCK TABLE tiddle_entries,tiddle_envelopes IN SHARE ROW EXCLUSIVE MODE');
+        await purgeModContinuitySource(client, agentId, sessionId);
       }
       const result = await client.query('DELETE FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', [agentId, sessionId]);
       return {deleted:result.rowCount === 1};
@@ -742,10 +748,11 @@ export class PostgresSessionStore {
           if (JSON.stringify(next) !== JSON.stringify(row.payload)) await update(row, JSON.stringify(next));
         }
       };
+      const hasTiddle = await exists('tiddle_envelopes');
       // Read residue before settings locks: an in-flight pass may already have
       // captured a run even if it has not yet written a preference signal.
       const residueRefs = [];
-      if (await exists('tiddle_envelopes')) {
+      if (hasTiddle) {
         const residue = await client.query(`SELECT t.value_json AS payload FROM tiddle_entries t JOIN tiddle_envelopes e USING(envelope_id)
           WHERE e.agent_id=$1 AND e.kind='tiddle-residue' AND t.source_sessions @> ARRAY[$2]::text[]`,[agentId,source]);
         for (const row of residue.rows) if (row.payload?.sessionId === source) residueRefs.push(row.payload.ref);
@@ -852,8 +859,9 @@ export class PostgresSessionStore {
           (row,json) => client.query('UPDATE rolling_continuity_cards SET card_json=$4::json WHERE agent_id=$1 AND project=$2 AND card_id=$3',[agentId,row.project,row.card_id,json]));
         await client.query('UPDATE rolling_continuity_cards SET project=$3 WHERE agent_id=$1 AND project=$2',[agentId,`conversation:${source}`,`conversation:${target}`]);
       }
-      if (await exists('tiddle_envelopes')) {
-        await rewriteRows("SELECT envelope_id,value_json AS payload FROM tiddle_envelopes WHERE agent_id=$1 AND kind <> 'tiddle-history' FOR UPDATE",[agentId],
+      if (hasTiddle) {
+        await renameModContinuitySource(client, agentId, source, rewriteIdentity);
+        await rewriteRows("SELECT envelope_id,value_json AS payload FROM tiddle_envelopes WHERE agent_id=$1 AND kind <> 'tiddle-history' AND NOT starts_with(kind, 'tiddle-mod-') FOR UPDATE",[agentId],
           (row,json) => client.query('UPDATE tiddle_envelopes SET value_json=$2::json WHERE envelope_id=$1',[row.envelope_id,json]));
         await rewriteRows("SELECT t.id,t.value_json AS payload FROM tiddle_entries t JOIN tiddle_envelopes e USING(envelope_id) WHERE e.agent_id=$1 AND e.kind='tiddle-residue' FOR UPDATE OF t",[agentId],
           (row,json) => client.query("UPDATE tiddle_entries SET value_json=$2::json,ref=$2::json->>'ref' WHERE id=$1",[row.id,json]));

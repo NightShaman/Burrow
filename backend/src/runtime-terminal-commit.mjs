@@ -2,7 +2,7 @@ import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
 import { compactAskChatResult } from './runtime-result-assembly.mjs';
 import { persistSessionWorkingContext } from './working-context.mjs';
 
-export function createTerminalCommitter({ stores = null, agentId, continuityAuthority = null, rootDir, sessionRoot, sessionId, runId, generation, command, json, initialWorkingContext, pathContext, objective = null, traceRef = null, logger = null, onTerminal = null, onCompletionTransaction = null, onCompletionCommitted = null, testHooks } = {}) {
+export function createTerminalCommitter({ stores = null, agentId, continuityAuthority = null, rootDir, sessionRoot, sessionId, runId, generation, command, json, initialWorkingContext, pathContext, objective = null, traceRef = null, logger = null, onTerminal = null, onCommittedConversation = null, onCompletionTransaction = null, onCompletionCommitted = null, testHooks } = {}) {
   if (!stores?.conversations) throw new Error('runtime_stores_required');
   if (!continuityAuthority?.commit || !continuityAuthority?.interrupt) throw new Error('runtime_continuity_authority_required');
   return async function commitTerminalResult({ workingContext = initialWorkingContext, finalize, afterCommitBeforeTraceTerminal = null, branch = 'terminal' } = {}) {
@@ -45,6 +45,7 @@ export function createTerminalCommitter({ stores = null, agentId, continuityAuth
     }
     const result = completion.value;
     try {
+      try { await onCommittedConversation?.(result); } catch (error) { try { console.warn('postcommit conversation advisory failed', error); } catch {} }
       try { await afterCommitBeforeTraceTerminal?.(result); } catch (error) { try { console.warn('postcommit advisory failed', error); } catch {} }
       try { await logger?.terminal?.(); } catch (error) { try { console.warn('postcommit trace cleanup failed', error); } catch {} }
     } finally {

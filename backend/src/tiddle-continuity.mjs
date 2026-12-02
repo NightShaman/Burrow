@@ -6,10 +6,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { completeCurator, curatorRoot, readCuratorSelection } from './curator-runtime.mjs';
 import { appendPreferenceSignalAsync, preferenceConversationContext, PREFERENCE_INTENT_INSTRUCTIONS } from './preference-learning.mjs';
 
-const PASS_INTERVAL_MS = 4 * 60 * 60 * 1_000;
-const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
+export const PASS_INTERVAL_MS = 4 * 60 * 60 * 1_000;
+export const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const SYNTHESIS_WINDOW_MS = 21 * 24 * 60 * 60 * 1_000;
-const MAX_SYNTHESIS_CANDIDATES = 120;
+export const MAX_SYNTHESIS_CANDIDATES = 120;
 const GLOBAL_SCOPE = 'global';
 
 
@@ -385,7 +385,7 @@ function* listDueTiddlePassesOperation({ stores = null, at = iso() } = {}) {
   finally { db.close(); if (!stores?.agents) agents.close(); }
 }
 
-export function createTiddleScheduler({ stores = null, intervalMs = 60_000, clock = iso, runtimeRoot = null } = {}) {
+export function createTiddleScheduler({ stores = null, intervalMs = 60_000, clock = iso, runtimeRoot = null, modContinuity = null } = {}) {
   const lifecycle = createBackgroundLifecycle({ name: 'tiddle_scheduler', clock });
   let timer = null; let ticking = false;
   function tick() { return lifecycle.stopped ? Promise.resolve([]) : lifecycle.track(runTick); }
@@ -415,7 +415,18 @@ export function createTiddleScheduler({ stores = null, intervalMs = 60_000, cloc
       }, 'pass')));
     } finally { ticking = false; }
   }
-  function start() { if (lifecycle.stopped) return Promise.resolve([]); if (!timer) { timer = setInterval(() => { void tick().catch(() => {}); }, intervalMs); timer.unref?.(); } return tick(); }
+  function start() {
+    if (lifecycle.stopped) return Promise.resolve([]);
+    if (!timer) {
+      timer = setInterval(() => {
+        void tick().catch(() => {});
+        void modContinuity?.tick().catch(() => {});
+      }, intervalMs);
+      timer.unref?.();
+      void modContinuity?.start().catch(() => {});
+    }
+    return tick();
+  }
   function stop() { lifecycle.stop(); if (timer) clearInterval(timer); timer = null; }
   function close() { stop(); return lifecycle.close(); }
   return { start, stop, close, tick, health: lifecycle.health };

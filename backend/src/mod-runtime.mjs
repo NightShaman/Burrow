@@ -237,7 +237,7 @@ export async function cleanupMods(mods = [], { logger = console } = {}) {
   }
 }
 
-export async function loadMods({ runtimeRoot, logger = console, executionProviders = null, replaceExecutionProviders = false, resolveAgentRuntime = null, resolveAgentWorkspaceRoot = null, capabilityFetch = fetch, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, runtimeDiagnostics = null, activeAgentRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, onlyModIds = null, modStoreFactory = null, enabledModIds = null, modCatalogWriter = null, deletionDispatch = null } = {}) {
+export async function loadMods({ runtimeRoot, logger = console, executionProviders = null, replaceExecutionProviders = false, resolveAgentRuntime = null, resolveAgentWorkspaceRoot = null, capabilityFetch = fetch, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, runtimeDiagnostics = null, activeAgentRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, onlyModIds = null, modStoreFactory = null, enabledModIds = null, modCatalogWriter = null, deletionDispatch = null, modContinuity = null } = {}) {
   const discoveredAll = await discoverMods({ runtimeRoot, logger });
   const selectedIds = onlyModIds ? new Set(onlyModIds) : null;
   const discovered = selectedIds ? discoveredAll.filter((mod) => selectedIds.has(mod.id)) : discoveredAll;
@@ -262,6 +262,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
     }
     let host = null;
     let store = null;
+    let continuityPublished = false;
     try {
       let routes = [];
       let commitProviderReplacement = null;
@@ -277,7 +278,9 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         let unregisterController = null;
         store = await modStoreFactory(mod.id);
         host = startModHost({
-          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, pendingHttpRuns, modAuthority, modManagement: effectiveCapabilities.includes('mod-management-v1') ? modManagement : null, coreApi: effectiveCapabilities.includes('core-api-v1') ? coreApi : null }) : null, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs,
+          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, pendingHttpRuns, modAuthority, modContinuity,
+            isContinuityAvailable: () => continuityPublished && mod.status === 'loaded' && host?.isAvailable(),
+            modManagement: effectiveCapabilities.includes('mod-management-v1') ? modManagement : null, coreApi: effectiveCapabilities.includes('core-api-v1') ? coreApi : null }) : null, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs,
           onSystemControllerReady(controllerProxy) {
             if (!systemCapability || !executionProviders) return;
             unregisterController = executionProviders.register(mod.id, controllerProxy, { replace: providerPublicationPending });
@@ -336,7 +339,11 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         }
         commitProviderReplacement?.();
         providerPublicationPending = false;
-        const publishAgent = () => { if (host) publishModAgentProvider(mod); else revokeModAgentProvider(mod.id); };
+        const publishAgent = () => {
+          if (host) publishModAgentProvider(mod);
+          else revokeModAgentProvider(mod.id);
+          continuityPublished = true;
+        };
         if (deferAgentProvider) return publishAgent;
         publishAgent();
       };
@@ -344,6 +351,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
       if (host && !host.commitActivation()) throw Object.assign(new Error('mod_host_unavailable'), { code: 'mod_host_unavailable' });
       if (host && !replaceExecutionProviders) publishModAgentProvider(mod);
       if (host) await stores?.agents?.registerIdentityDeletionHandler?.(mod.id, mod.agentDeletedSupported);
+      if (host && !replaceExecutionProviders) continuityPublished = true;
       emitModEvent(logger, 'mod_activation_succeeded', { modId: modLogIdentity(mod), runtime: host ? 'child' : 'static', routeCount: routes.length, toolCount: mod.tools?.length || 0 });
       loaded.push(mod);
     } catch (error) {

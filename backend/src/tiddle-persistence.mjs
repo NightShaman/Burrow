@@ -59,7 +59,7 @@ export function tiddlePersistence({ stores, ownerClient = null } = {}) {
 
 // The native session-lock contract releases ownership on PostgreSQL connection
 // loss, without inventing a wall-clock lease. Completion is durable by occurrence.
-export async function withTiddleOccurrence({ stores, agentId, kind, at, scheduled = false, signal = null, operation }) {
+export async function withTiddleOccurrenceOwner({ stores, boundary, signal, operation, busy }) {
   const pool = stores?.metadata?.pool;
   if (!pool?.options) throw new Error('tiddle_metadata_pool_required');
   const client = new pg.Client(pool.options);
@@ -67,9 +67,6 @@ export async function withTiddleOccurrence({ stores, agentId, kind, at, schedule
   client.on('error', () => { lost = true; });
   client.on('end', () => { lost = true; });
   await client.connect();
-  const key = `tiddle-occurrence:${kind}:${agentId}`;
-  let occurrence;
-  const boundary = migrationLockKey(`tiddle-dispatch:${agentId}:${kind}`);
   const assertOwner = async () => {
     if (lost) throw new Error('tiddle_occurrence_owner_lost');
     await client.query('SELECT 1');
@@ -77,12 +74,24 @@ export async function withTiddleOccurrence({ stores, agentId, kind, at, schedule
   };
   try {
     signal?.throwIfAborted();
-    const lock = await client.query('SELECT pg_try_advisory_lock($1::bigint) AS claimed', [boundary]);
-    if (!lock.rows[0].claimed) return { ok: true, agentId, disposition: 'occurrence_busy' };
+    const lock = await client.query('SELECT pg_try_advisory_lock($1::bigint) AS claimed', [migrationLockKey(boundary)]);
+    if (!lock.rows[0].claimed) return busy;
+    signal?.throwIfAborted();
+    return await operation(assertOwner, client);
+  } finally {
+    // Never return a session carrying an advisory lock to a shared pool.
+    await client.end();
+  }
+}
+
+export function withTiddleOccurrence({ stores, agentId, kind, at, scheduled = false, signal = null, operation }) {
+  const key = `tiddle-occurrence:${kind}:${agentId}`;
+  return withTiddleOccurrenceOwner({ stores, boundary: `tiddle-dispatch:${agentId}:${kind}`, signal,
+    busy: { ok: true, agentId, disposition: 'occurrence_busy' }, operation: async (assertOwner, client) => {
     const state = await readTiddle(client, {agentId, kind: kind === 'synthesis' ? 'tiddle-synthesis' : 'tiddle-pass'});
     if (scheduled && kind === 'pass' && state?.nextRunAt && state.nextRunAt > at) return {ok:true,agentId,disposition:'occurrence_completed'};
     if (scheduled && kind === 'synthesis' && state?.lastSuccessAt?.slice(0,10) === at.slice(0,10)) return {ok:true,agentId,disposition:'occurrence_completed'};
-    occurrence = kind === 'synthesis' ? at.slice(0,10) : scheduled ? state?.nextRunAt || 'initial' : at;
+    const occurrence = kind === 'synthesis' ? at.slice(0,10) : scheduled ? state?.nextRunAt || 'initial' : at;
     const read = await client.query('SELECT value_json FROM settings_meta WHERE key=$1', [key]);
     const prior = typeof read.rows[0]?.value_json === 'string' ? JSON.parse(read.rows[0].value_json) : read.rows[0]?.value_json;
     if (scheduled && prior?.ok && prior.occurrence === occurrence) return { ...prior, disposition: 'occurrence_completed' };
@@ -93,8 +102,5 @@ export async function withTiddleOccurrence({ stores, agentId, kind, at, schedule
     if (receipt.ok) signal?.throwIfAborted();
     await client.query('UPDATE settings_meta SET value_json=$2,updated_at=$3 WHERE key=$1', [key, JSON.stringify({...receipt,occurrence,status:receipt.ok?'completed':'failed',at}),at]);
     return receipt;
-  } finally {
-    // Never return a session carrying an advisory lock to a shared pool.
-    await client.end();
-  }
+  } });
 }
