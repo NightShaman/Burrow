@@ -8,8 +8,8 @@ const publicFiles = ['LICENSE', 'burrow.mod.json', 'package.json', 'docs/assets/
 export const COMPANION_SNAPSHOTS = {
   burrowAuditor: {
     paths: [...publicFiles, 'docs/api.md',
-      'server/index.mjs', 'server/prompt.mjs', 'server/report.mjs', 'server/verdict.mjs',
-      'ui/archive.js', 'ui/control.css', 'ui/control.js', 'ui/run-dialog.js', 'ui/settings.js', 'ui/shared.js'],
+      'server/index.mjs', 'server/policy.mjs', 'server/prompt.mjs', 'server/report.mjs', 'server/verdict.mjs',
+      'ui/archive.js', 'ui/control.css', 'ui/control.js', 'ui/decision-dialog.js', 'ui/exception-dialog.js', 'ui/run-dialog.js', 'ui/settings.js', 'ui/shared.js'],
     excludes: []
   },
   burrowPlug: {

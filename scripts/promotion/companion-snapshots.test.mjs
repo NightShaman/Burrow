@@ -73,7 +73,15 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
       for (const file of spec.paths.filter(file => /\.(mjs|js)$/.test(file) && files[file] === 'fixture\n')) files[file] = 'export {};';
       files['ui/control.js'] = 'export function mountControl() {}';
       files['ui/settings.js'] = 'export function mountSettings() {}';
-      if (key === 'burrowAuditor') files['ui/archive.js'] = 'export function mountArchive() {}';
+      if (key === 'burrowAuditor') Object.assign(files, {
+        'ui/archive.js': "import { exceptionDialog } from './exception-dialog.js';\nimport { decisionDialog, decisionLabels } from './decision-dialog.js';\nexport function mountArchive() { return [exceptionDialog, decisionDialog, decisionLabels]; }\n",
+        'ui/exception-dialog.js': 'export function exceptionDialog() {}\n',
+        'ui/decision-dialog.js': 'export function decisionDialog() {}\nexport const decisionLabels = {};\n',
+        // Model the runtime dependency independently of the file allowlist so
+        // an omitted transitive module fails the staged loader check.
+        'server/index.mjs': "import { auditPolicy } from './policy.mjs';\nexport function activate() { return auditPolicy; }\n",
+        'server/policy.mjs': 'export const auditPolicy = Object.freeze({ version: 1 });\n'
+      });
       if (key === 'burrowPlug') Object.assign(files, {
         '.gitattributes': 'connectors/outlook-calendar.json export-ignore\n',
         'server/legacy.mjs': "export const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/NightShaman/Burrow-Plug-Connectors/v2026.11.25/catalog/index.json';\n",
