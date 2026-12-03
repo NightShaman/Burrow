@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { requestAuthority } from './http-authority.mjs';
+import { requestMatchesBoundOrigin } from './http-authority.mjs';
 import { runMcpAppSandboxRelay } from './mcp-app-sandbox-relay.mjs';
 import { MAX_MCP_APP_HTML_BYTES } from './mcp-app-protocol.mjs';
 
@@ -130,11 +130,10 @@ export function createMcpAppSandboxHandler({ service, authorityConfig, currentGe
     try {
       const generation = currentGeneration();
       if (!generation) return mcpAppDocumentFailure(req, res);
-      const { authority, protocol } = requestAuthority(req, authorityConfig, { forOrigin: true });
       const snapshot = await service.document(token);
       if (res.destroyed) return;
       if (snapshot?.listenerGeneration !== generation || currentGeneration() !== generation
-        || snapshot.sandboxOrigin !== `${protocol}//${authority}`
+        || !requestMatchesBoundOrigin(req, authorityConfig, snapshot.sandboxOrigin)
         || Buffer.byteLength(snapshot.html) > MAX_MCP_APP_HTML_BYTES) return mcpAppDocumentFailure(req, res);
       const { parentOrigin, sandboxOrigin, bootstrapId } = snapshot;
       const ancestors = `frame-ancestors ${parentOrigin}`;

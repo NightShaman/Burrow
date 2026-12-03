@@ -16,7 +16,7 @@ export function httpAuthorityConfig({ host = '127.0.0.1', port = 42817, env = pr
   if (trustedProxies.some(x => !isIP(x))) throw new Error('BURROW_UI_TRUSTED_PROXIES requires exact IP addresses');
   return { enabled: allowedHosts.length > 0, allowedHosts, trustedProxies };
 }
-export function requestAuthority(req, config, { forOrigin = false } = {}) {
+function requestAuthorityHeaders(req, config, { forOrigin = false } = {}) {
   let authority = req.headers?.host;
   let protocol = req.socket?.encrypted ? 'https:' : 'http:';
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
@@ -32,8 +32,23 @@ export function requestAuthority(req, config, { forOrigin = false } = {}) {
     || !/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?$/i.test(authority))) {
     throw new Error('invalid_allowed_host_authority');
   }
+  return { authority, protocol };
+}
+export function requestAuthority(req, config, { forOrigin = false } = {}) {
+  const { authority, protocol } = requestAuthorityHeaders(req, config, { forOrigin });
   // Origin comparison uses the actual scheme's default port.
   return { authority: normalizeAuthority(authority, forOrigin ? protocol : undefined), protocol };
+}
+
+// A capability's immutable, operator-configured HTTPS origin may be served by
+// a Host-preserving TLS terminator over HTTP. Match only that checked authority;
+// do not trust arbitrary forwarded headers or browser-supplied destinations.
+export function requestMatchesBoundOrigin(req, config, expectedOrigin) {
+  const expected = new URL(expectedOrigin);
+  if (!['http:', 'https:'].includes(expected.protocol) || expected.origin !== expectedOrigin) return false;
+  const { authority, protocol } = requestAuthorityHeaders(req, config, { forOrigin: true });
+  return (protocol === expected.protocol || (protocol === 'http:' && expected.protocol === 'https:'))
+    && normalizeAuthority(authority, expected.protocol) === expected.host;
 }
 export function hostAuthorityPolicy(req, config, authMode) {
   if (!config.enabled) return { authority: req.headers?.host, protocol: 'http:' };

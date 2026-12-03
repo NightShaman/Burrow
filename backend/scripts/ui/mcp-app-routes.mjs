@@ -1,4 +1,4 @@
-import { normalizeAuthority } from '../../src/http-authority.mjs';
+import { mcpAppParentOrigin } from '../../src/mcp-app-browser-origin.mjs';
 import { resourceBytes } from '../../src/request-resource-budgets.mjs';
 import { MAX_MCP_APP_ARGUMENT_BYTES, validMcpAppId } from '../../src/mcp-app-protocol.mjs';
 import { parseMcpAppSettings } from '../../src/mcp-app-listener.mjs';
@@ -19,13 +19,11 @@ export function createMcpAppRoutes({ service, listener, readJsonBody, sendJson }
     const fail = (status, error) => sendJson(res, status, { ok: false, error });
     if (internal || req.burrowApiToken) { fail(403, 'mcp_app_operator_required'); return true; }
     if (req.burrowVerifiedAuth?.authenticated !== true) { fail(401, 'mcp_app_authentication_required'); return true; }
-    // Never derive ticket authority from query, JSON, Origin or Referer.
+    // Keep checked Host authority; recover only the browser scheme across TLS
+    // termination, including same-origin GETs which carry Referer, not Origin.
     let parentOrigin;
-    try { parentOrigin = new URL(`${authority.protocol}//${normalizeAuthority(authority.authority)}`).origin; }
-    catch { fail(403, 'host_authority_not_allowed'); return true; }
-    if (parentOrigin !== url.origin || (req.headers.origin && req.headers.origin !== parentOrigin)) {
-      fail(403, 'browser_origin_not_allowed'); return true;
-    }
+    try { parentOrigin = mcpAppParentOrigin(req, url, authority); }
+    catch { fail(403, 'browser_origin_not_allowed'); return true; }
     if (settings) {
       if (url.search) fail(400, 'mcp_app_request_invalid');
       else if (req.method === 'GET') sendJson(res, 200, listener.snapshot(parentOrigin));
