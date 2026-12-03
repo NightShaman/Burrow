@@ -1,0 +1,12 @@
+.mcp-apps-listener-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--settings-control-gap);
+  margin-block: var(--settings-control-gap) var(--settings-section-gap);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.mcp-apps-listener-status strong {
+  color: var(--text);
+  font-weight: 500;
+}

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connectMcpApp, mcpAppExternalUrl, type McpAppResource } from './mcpAppBridge';
 
 const resource: McpAppResource = {
-  documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
+  sandboxUrl: 'http://sandbox.localhost:4201/_burrow/mcp-app-sandbox/' + 'a'.repeat(43),
+  bootstrapId: 'b'.repeat(43),
   html: '<!doctype html><html><body>App</body></html>',
   input: { city: 'Chicago' },
   result: {
@@ -48,11 +49,11 @@ function setup(overrides: Partial<Parameters<typeof connectMcpApp>[0]> = {}) {
     ...overrides,
   });
   disposers.push(bridge.dispose);
-  const relayHtml = decodeURIComponent(iframe.src.slice(iframe.src.indexOf(',') + 1));
-  const bootstrapId = relayHtml.match(/"bootstrapId":"([a-f0-9]+)"/)![1];
+  const bootstrapId = (overrides.resource ?? resource).bootstrapId;
+  const relayOrigin = new URL((overrides.resource ?? resource).sandboxUrl).origin;
   const receiveWindow = (
     data: unknown,
-    origin = 'null',
+    origin = relayOrigin,
     source: Window = frame,
     ports = [port],
   ) => {
@@ -122,15 +123,17 @@ describe('MCP App host boundary', () => {
       expect(() => mcpAppExternalUrl(value)).toThrow();
     expect(mcpAppExternalUrl('https://example.com/docs')).toBe('https://example.com/docs');
   });
-  it('authenticates the one-shot opaque-document bootstrap by window, null origin, nonce and port', () => {
+  it('authenticates the one-shot dedicated-listener bootstrap by window, exact origin, identity and port', () => {
     const s = setup();
     const message = s.readyMessage();
     s.receiveWindow(message, 'https://attacker.example');
-    s.receiveWindow(message, 'null', window);
+    s.receiveWindow(message, new URL(resource.sandboxUrl).origin, window);
+    s.receiveWindow(message, 'null');
+    s.receiveWindow(message, window.location.origin);
     s.receiveWindow(s.readyMessage('wrong'));
     s.receiveWindow({ ...message, jsonrpc: '1.0' });
-    s.receiveWindow(message, 'null', s.frame, []);
-    s.receiveWindow(message, 'null', s.frame, [s.port, s.port]);
+    s.receiveWindow(message, new URL(resource.sandboxUrl).origin, s.frame, []);
+    s.receiveWindow(message, new URL(resource.sandboxUrl).origin, s.frame, [s.port, s.port]);
     expect(s.post).not.toHaveBeenCalled();
     s.receiveWindow(message);
     expect(s.post).toHaveBeenCalledOnce();

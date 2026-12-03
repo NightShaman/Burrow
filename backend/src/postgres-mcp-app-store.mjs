@@ -42,6 +42,14 @@ CREATE TABLE mcp_app_documents (
 CREATE INDEX mcp_app_documents_expiry_idx ON mcp_app_documents(expires_at);
 CREATE INDEX mcp_app_documents_app_idx ON mcp_app_documents(app_id);
 `;
+export const POSTGRES_MCP_APP_SANDBOX_SQL = `
+ALTER TABLE mcp_app_documents
+ ADD COLUMN sandbox_origin TEXT,
+ ADD COLUMN bootstrap_id TEXT CHECK (bootstrap_id ~ '^[A-Za-z0-9_-]{43}$'),
+ ADD COLUMN listener_generation UUID,
+ ADD CHECK ((sandbox_origin IS NULL) = (bootstrap_id IS NULL)
+   AND (sandbox_origin IS NULL) = (listener_generation IS NULL));
+`;
 const documentHash = token => createHash('sha256').update(token).digest('hex');
 const validDocumentId = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)
   && Buffer.from(token, 'base64url').toString('base64url') === token;
@@ -77,20 +85,21 @@ export class PostgresMcpAppStore {
     return readRow((await this.pool.query('SELECT * FROM mcp_app_invocations WHERE app_id=$1', [appId])).rows[0]) || null;
   }
 
-  async createDocument({ appId, parentOrigin, html, policy }) {
+  async createDocument({ appId, parentOrigin, html, policy, sandboxOrigin, bootstrapId, listenerGeneration }) {
     // A fresh random read-only capability, never an upsert or serialized private data.
     const token = randomBytes(32).toString('base64url');
     await this.pool.query('DELETE FROM mcp_app_documents WHERE expires_at <= now()');
-    await this.pool.query(`INSERT INTO mcp_app_documents(token_hash,app_id,parent_origin,html,policy)
-      VALUES ($1,$2,$3,$4,$5)`, [documentHash(token), appId, parentOrigin, html, policy]);
+    await this.pool.query(`INSERT INTO mcp_app_documents(token_hash,app_id,parent_origin,html,policy,sandbox_origin,bootstrap_id,listener_generation)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [documentHash(token), appId, parentOrigin, html, policy, sandboxOrigin, bootstrapId, listenerGeneration]);
     return token;
   }
 
   async getDocument(token) {
     if (!validDocumentId(token)) return null;
-    const row = (await this.pool.query(`SELECT app_id,parent_origin,html,policy FROM mcp_app_documents
+    const row = (await this.pool.query(`SELECT app_id,parent_origin,html,policy,sandbox_origin,bootstrap_id,listener_generation FROM mcp_app_documents
       WHERE token_hash=$1 AND expires_at > now()`, [documentHash(token)])).rows[0];
-    return row ? { appId: row.app_id, parentOrigin: row.parent_origin, html: row.html, policy: row.policy } : null;
+    return row ? { appId: row.app_id, parentOrigin: row.parent_origin, html: row.html, policy: row.policy,
+      sandboxOrigin: row.sandbox_origin, bootstrapId: row.bootstrap_id, listenerGeneration: row.listener_generation } : null;
   }
 
   async remove(appId) {

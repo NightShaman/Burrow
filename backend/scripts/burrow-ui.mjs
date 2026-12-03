@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { createMcpAppDocuments } from '../src/mcp-app-sandbox.mjs';
+import { isMcpAppSandboxNamespace, mcpAppDocumentFailure } from '../src/mcp-app-sandbox.mjs';
+import { createMcpAppListener } from '../src/mcp-app-listener.mjs';
 import { createMcpAppService } from '../src/mcp-app-service.mjs';
-import { createMcpAppRoutes, isMcpAppPath } from './ui/mcp-app-routes.mjs';
+import { createMcpAppRoutes, isMcpAppPath, MCP_APPS_SETTINGS_PATH } from './ui/mcp-app-routes.mjs';
 import { resolveForgeConfig } from '../src/forge-config.mjs';
 import { boundaryDiagnostic } from '../src/diagnostic-boundary.mjs';
 import { classifyModelFailure, withProviderErrorScope } from '../src/model-failure.mjs';
@@ -282,8 +283,11 @@ const {
   diagnoseMcpConnection, agentMcpTools, saveAgentMcpTools,
 } = createMcpConnectionService({ mcpStore, resolveAgentRuntime, logger: serverLogger });
 const mcpAppService = createMcpAppService({ stores: postgresApplication.stores, resolveAgentRuntime });
-const mcpAppDocuments = createMcpAppDocuments({ service: mcpAppService });
-const mcpAppRoute = createMcpAppRoutes({ service: mcpAppService, readJsonBody, sendJson });
+let mcpAppListener;
+const mcpAppRoute = createMcpAppRoutes({ service: mcpAppService, listener: {
+  snapshot: (...args) => mcpAppListener.snapshot(...args), update: (...args) => mcpAppListener.update(...args),
+  binding: parentOrigin => mcpAppListener.binding(parentOrigin),
+}, readJsonBody, sendJson });
 const chatSession = createChatSessionService({
   runtime: { projectRoot, postgresApplication, requestLifecycle, resolveAgentRuntime,
     resolveModelConnectionChatBody, runChatTurnFromBody, serializeSessionExecution,
@@ -1862,6 +1866,7 @@ const server = createServer((req, res) => {
 async function handleRequest(req, res) {
   let diagnosticsAuthorized = false;
   try {
+    if (isMcpAppSandboxNamespace(req)) return mcpAppDocumentFailure(req, res);
     const internal = coreApiCaller(req);
     if (shuttingDown) return sendJson(res, 503, { ok: false, error: 'runtime_shutting_down' });
     // Only Core-created request objects can take this path. No header/token/
@@ -1872,9 +1877,8 @@ async function handleRequest(req, res) {
     const url = new URL(req.url || '/', `${authority.protocol}//${authority.authority || `${host}:${port}`}`);
     // Absolute-form request targets cannot override the checked authority.
     if (authorityConfig.enabled && url.host !== authority.authority) return sendJson(res, 403, { ok: false, error: 'host_authority_not_allowed' });
-    if (await mcpAppDocuments.handleRequest(req, res, { url, internal })) return;
     const origin = `${url.protocol}//${url.host}`;
-    if (isMcpAppPath(url.pathname)) {
+    if (isMcpAppPath(url.pathname) || url.pathname === MCP_APPS_SETTINGS_PATH) {
       res.setHeader('cache-control', 'private, no-store');
       res.setHeader('x-content-type-options', 'nosniff');
       if (!internal && authorityConfig.enabled && !authorityConfig.allowedHosts.includes(authority.authority)) return sendJson(res, 403, { ok: false, error: 'host_authority_not_allowed' });
@@ -2075,7 +2079,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
   stopAdmission: () => {
     shuttingDown = true;
     installReportingAbort.abort();
-    httpClosePromise = new Promise(resolve => server.close(() => resolve()));
+    httpClosePromise = Promise.all([new Promise(resolve => server.close(() => resolve())), mcpAppListener?.close()]);
     server.closeIdleConnections?.();
   },
   producers: () => [openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, minionDispatcher, requestLifecycle, startupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
@@ -2133,6 +2137,9 @@ const bundledSkillRuntime = await runtimeConfig();
 await ensureDefaultGlobalWorkspace({ installDir: projectRoot, workspaceRoot: bundledSkillRuntime.runtimeState.workspaceRoot, skillStore: postgresApplication.stores.skills });
 
 server.listen(port, host, () => {
+  mcpAppListener = createMcpAppListener({ service: mcpAppService, metadata: postgresApplication.stores.metadata, host,
+    corePort: server.address().port, authorityConfig });
+  void mcpAppListener.start();
   void reportInstallation({ runtimeRoot, version: releaseVersion, provenance: healthReleaseProvenance, signal: installReportingAbort.signal })
     .catch(() => {}); // Registration never blocks readiness or shutdown.
   void startupLifecycle.track(async () => {

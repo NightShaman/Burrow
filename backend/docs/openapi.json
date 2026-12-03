@@ -8191,6 +8191,95 @@
         "description": "Atomically replace destinations or use the legacy scalar shape. Same-ID/provider edits preserve omitted secrets without reconfirmation; provider changes discard them. Hosted ingestion is not verified."
       }
     },
+    "/api/settings/mcp-apps": {
+      "get": {
+        "tags": [
+          "MCP Apps"
+        ],
+        "summary": "Read MCP Apps sandbox settings",
+        "operationId": "getMcpAppsSettings",
+        "description": "Requires an authenticated Core operator. The direct sandbox origin is derived from the checked Core request authority when no public origin is configured.",
+        "responses": {
+          "200": {
+            "description": "Saved settings and effective listener status. A bind failure is reported in effective.error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAppsSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "MCP Apps"
+        ],
+        "summary": "Update MCP Apps sandbox settings",
+        "operationId": "putMcpAppsSettings",
+        "description": "Requires an authenticated Core operator and a matching Origin header. All three settings are required. Changes apply dynamically.",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAppsSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved settings and effective listener status. A bind failure is reported in effective.error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAppsSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
     "/api/settings/browser-tab": {
       "get": {
         "tags": [
@@ -10653,7 +10742,7 @@
         ],
         "summary": "Load a chat MCP App resource",
         "operationId": "loadMcpAppResource",
-        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent’s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. Issues an immutable short-lived document-only snapshot URL on the same Core listener; no additional origin configuration is required.",
+        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent’s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. Issues a short-lived capability for the relay on the dedicated sandbox listener and a bound bootstrap ID.",
         "parameters": [
           {
             "name": "appId",
@@ -10704,6 +10793,9 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "502": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "504": {
@@ -25369,6 +25461,102 @@
         },
         "additionalProperties": true
       },
+      "McpAppsSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "sandboxPort",
+          "sandboxPublicOrigin"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "sandboxPort": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Null uses the Core port plus one."
+          },
+          "sandboxPublicOrigin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:[A-Za-z0-9.-]+|\\[[A-Fa-f0-9:.]+\\])(?::[0-9]{1,5})?$",
+            "description": "An HTTP(S) origin without credentials, path, query, or fragment. Must differ from the Core origin."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppsEffectiveSettings": {
+        "type": "object",
+        "required": [
+          "status",
+          "sandboxPort",
+          "sandboxOrigin",
+          "error"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "starting",
+              "listening",
+              "error"
+            ]
+          },
+          "sandboxPort": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "sandboxOrigin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAppsSettingsResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "settings",
+          "effective"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "settings": {
+            "$ref": "#/components/schemas/McpAppsSettings"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/McpAppsEffectiveSettings"
+          }
+        },
+        "additionalProperties": false
+      },
       "McpAppResourceResponse": {
         "type": "object",
         "required": [
@@ -25384,7 +25572,8 @@
             "type": "object",
             "required": [
               "mimeType",
-              "documentUrl",
+              "sandboxUrl",
+              "bootstrapId",
               "html",
               "tool",
               "input",
@@ -25436,10 +25625,16 @@
                 },
                 "additionalProperties": false
               },
-              "documentUrl": {
+              "sandboxUrl": {
                 "type": "string",
-                "pattern": "^/_burrow/mcp-app-document/[A-Za-z0-9_-]{43}$",
-                "description": "Expiring read-only document snapshot path on the existing Core origin. Not API or RPC authority."
+                "format": "uri",
+                "pattern": "^https?://[^/]+/_burrow/mcp-app-sandbox/[A-Za-z0-9_-]{43}$",
+                "description": "Short-lived absolute URL for the trusted relay on the dedicated sandbox origin."
+              },
+              "bootstrapId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "Unpredictable identifier for the relay MessagePort bootstrap."
               }
             },
             "additionalProperties": false

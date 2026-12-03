@@ -1,9 +1,9 @@
 import { isIP } from 'node:net';
 
 // Exact authority, never a suffix, wildcard, URL, credentials or header list.
-export function normalizeAuthority(value) {
+export function normalizeAuthority(value, protocol = 'http:') {
   if (typeof value !== 'string' || !value || /[\s*,/@?#\\]/.test(value)) throw new Error('invalid_allowed_host_authority');
-  const url = new URL(`http://${value}`);
+  const url = new URL(`${protocol}//${value}`);
   if (url.pathname !== '/' || url.username || url.password || !url.hostname) throw new Error('invalid_allowed_host_authority');
   return url.host;
 }
@@ -11,12 +11,12 @@ const csv = value => String(value || '').split(',').map(x => x.trim()).filter(Bo
 export function httpAuthorityConfig({ host = '127.0.0.1', port = 42817, env = process.env } = {}) {
   const explicit = csv(env.BURROW_UI_ALLOWED_HOSTS);
   // A non-empty explicit list opts in; existing LAN listeners need no migration.
-  const allowedHosts = explicit.map(normalizeAuthority);
+  const allowedHosts = explicit.map(value => normalizeAuthority(value));
   const trustedProxies = csv(env.BURROW_UI_TRUSTED_PROXIES);
   if (trustedProxies.some(x => !isIP(x))) throw new Error('BURROW_UI_TRUSTED_PROXIES requires exact IP addresses');
   return { enabled: allowedHosts.length > 0, allowedHosts, trustedProxies };
 }
-export function requestAuthority(req, config) {
+export function requestAuthority(req, config, { forOrigin = false } = {}) {
   let authority = req.headers?.host;
   let protocol = req.socket?.encrypted ? 'https:' : 'http:';
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
@@ -28,7 +28,12 @@ export function requestAuthority(req, config) {
       protocol = `${forwarded}:`;
     }
   }
-  return { authority: normalizeAuthority(authority), protocol };
+  if (forOrigin && (req.headersDistinct?.host?.length > 1 || typeof authority !== 'string'
+    || !/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?$/i.test(authority))) {
+    throw new Error('invalid_allowed_host_authority');
+  }
+  // Origin comparison uses the actual scheme's default port.
+  return { authority: normalizeAuthority(authority, forOrigin ? protocol : undefined), protocol };
 }
 export function hostAuthorityPolicy(req, config, authMode) {
   if (!config.enabled) return { authority: req.headers?.host, protocol: 'http:' };

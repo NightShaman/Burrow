@@ -1,4 +1,4 @@
-import { POSTGRES_MCP_APPS_SQL, POSTGRES_MCP_APP_DOCUMENTS_SQL } from './postgres-mcp-app-store.mjs';
+import { POSTGRES_MCP_APPS_SQL, POSTGRES_MCP_APP_DOCUMENTS_SQL, POSTGRES_MCP_APP_SANDBOX_SQL } from './postgres-mcp-app-store.mjs';
 import { POSTGRES_MODEL_USAGE_SQL } from './postgres-model-usage.mjs';
 import { POSTGRES_FORGE_GALLERY_SCHEMA_SQL } from './postgres-forge-gallery.mjs';
 import { POSTGRES_AGENT_RUN_FEED_SQL } from './postgres-agent-run-feed.mjs';
@@ -459,4 +459,5 @@ ALTER TABLE agent_profile_documents ADD CONSTRAINT agent_profile_documents_kind_
 ` },
   { version: 122, name: 'durable-mcp-app-invocations', sql: POSTGRES_MCP_APPS_SQL },
   { version: 123, name: 'immutable-mcp-app-documents', sql: POSTGRES_MCP_APP_DOCUMENTS_SQL },
+  { version: 124, name: 'mcp-app-sandbox-binding', sql: POSTGRES_MCP_APP_SANDBOX_SQL },
 ]);

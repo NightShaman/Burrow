@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { mcpAppDocumentPolicy } from './mcp-app-sandbox.mjs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { MCP_APP_RELAY_PATH, mcpAppDocumentPolicy } from './mcp-app-sandbox.mjs';
 import path from 'node:path';
 import { reviewProposalActions } from './action-safety.mjs';
 import { executeReviewedProposalActions } from './proposal-execution.mjs';
 import { createTraceLogger } from './trace-logger.mjs';
-import { readMcpResource, publicMcpError } from './mcporter-adapter.mjs';
+import { invokeMcpTool, readMcpResource, publicMcpError } from './mcporter-adapter.mjs';
 import { grantedMcpTool } from './mcp-menu.mjs';
 import { hasMcpAppSource } from './postgres-mcp-app-store.mjs';
 import { protectToolOutput } from './protected-values.mjs';
@@ -42,31 +42,43 @@ function upstreamFailure(error) {
 
 // Private, bound invocation service. No browser argument controls the caller,
 // provider, credentials, originating run, or (on the initial load) URI.
-export function createMcpAppService({ stores, resolveAgentRuntime, readResource = readMcpResource, invokeMcp, sourceExists = hasMcpAppSource,
+export function createMcpAppService({ stores, resolveAgentRuntime, readResource = readMcpResource, invokeMcp = invokeMcpTool, sourceExists = hasMcpAppSource,
   traceForRpc = binding => createTraceLogger({ rootDir: path.dirname(binding.traceDir), runId: `mcp-app-rpc-${randomUUID()}`,
     sessionId: binding.sessionId, conversationId: binding.conversationId }) } = {}) {
-  async function authorize(appId, signal) {
+  function checkAdmission(signal, assertListenerCurrent) {
     signal?.throwIfAborted();
+    assertListenerCurrent?.();
+  }
+
+  async function authorize(appId, signal, assertListenerCurrent) {
+    const check = () => checkAdmission(signal, assertListenerCurrent);
+    check();
     const binding = await stores.mcpApps.get(appId);
-    if (!binding || !await sourceExists(binding)) throw missing();
+    check();
+    if (!binding) throw missing();
+    let agentRuntime;
+    try { agentRuntime = await resolveAgentRuntime(binding.agentId); }
+    catch (error) { check(); if (error?.statusCode === 404) throw missing(); if (error?.statusCode === 409) throw forbidden(); throw error; }
+    check();
+    if (!agentRuntime || agentRuntime.agentId !== binding.agentId || agentRuntime.agent?.enabled === false
+      || (agentRuntime.agent?.modAgent && agentRuntime.agent.modAgent.capabilities?.mcp !== true)) throw forbidden();
+    const exists = await sourceExists(binding);
+    check();
+    if (!exists) throw missing();
     const access = await stores.mcp.appAccess(binding.agentId, binding.connectionId);
+    check();
     if (access.missing) throw missing();
     if (access.denied) throw forbidden();
     const { connection, grants } = access;
     const originTool = connection.tools.find(item => item.name === binding.toolName);
     if (!originTool || originTool._meta?.ui?.resourceUri !== binding.resourceUri) throw missing();
     if (!mcpVisibleTo(originTool, 'model') || !grants.has(`${binding.connectionId}:${binding.toolName}`)) throw forbidden();
-    let agentRuntime;
-    try { agentRuntime = await resolveAgentRuntime(binding.agentId); }
-    catch (error) { if (error?.statusCode === 404) throw missing(); if (error?.statusCode === 409) throw forbidden(); throw error; }
-    if (!agentRuntime || agentRuntime.agentId !== binding.agentId || agentRuntime.agent?.enabled === false
-      || (agentRuntime.agent?.modAgent && agentRuntime.agent.modAgent.capabilities?.mcp !== true)) throw forbidden();
-    signal?.throwIfAborted();
     return { binding, connection, grants, agentRuntime };
   }
 
-  async function read(connection, uri, signal) {
-    if (redactProtectedText(uri, mcpConnectionValues(connection)) !== uri) throw invalidResource();
+  async function read(connection, uri, signal, secrets = mcpConnectionValues(connection)) {
+    signal?.throwIfAborted();
+    if (redactProtectedText(uri, secrets) !== uri) throw invalidResource();
     try {
       const { apiKey, headers, environmentVariables } = connection;
       const result = await readResource(connection, { uri, apiKey, headers, environmentVariables, signal });
@@ -77,14 +89,17 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
     } catch (error) { if (signal?.aborted || error instanceof McpAppError) throw error; throw upstreamFailure(error); }
   }
 
-  async function resource(appId, { parentOrigin, signal } = {}) {
-    const { binding, connection } = await authorize(appId, signal);
+  async function resource(appId, { parentOrigin, sandboxOrigin, listenerGeneration, signal, assertListenerCurrent } = {}) {
+    if (!listenerGeneration || !sandboxOrigin || sandboxOrigin === parentOrigin) throw appError('mcp_app_sandbox_unavailable', 503);
+    const { binding, connection } = await authorize(appId, signal, assertListenerCurrent);
+    checkAdmission(signal, assertListenerCurrent);
     const result = await read(connection, binding.resourceUri, signal);
+    const afterRead = await authorize(appId, signal, assertListenerCurrent);
     const matching = result.contents.filter(item => item.uri === binding.resourceUri);
     if (matching.length !== 1) throw invalidResource();
     const [primary] = matching;
     const html = resourceHtml(primary);
-    const secrets = mcpConnectionValues(connection);
+    const secrets = [...mcpConnectionValues(connection), ...mcpConnectionValues(afterRead.connection)];
     if (!html || redactProtectedText(html, secrets) !== html) throw invalidResource();
     const ui = mcpAppResourceUi(primary, parentOrigin, secrets);
     const approved = mcpAppDocumentPolicy({ parentOrigin, csp: ui.csp });
@@ -92,20 +107,35 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
     else delete ui.csp;
     // Redact against current credentials too (they may have rotated since the
     // stored snapshot), without rerunning or accepting client-supplied context.
-    const safe = safeMcpAppJson({ tool: binding.tool, input: binding.input, result: binding.result }, secrets);
-    if (!safe || !mcpCallToolResult(safe.result) || safe.tool?.name !== binding.toolName) throw invalidResource();
-    // Validate/redact all private context before issuing a read capability.
+    const safeContext = values => {
+      const result = mcpCallToolResult(binding.result, values);
+      if (!result) throw invalidResource();
+      const safe = safeMcpAppJson({ tool: binding.tool, input: binding.input, result }, values);
+      if (!safe || !mcpCallToolResult(safe.result) || safe.tool?.name !== binding.toolName) throw invalidResource();
+      return safe;
+    };
+    safeContext(secrets);
     signal?.throwIfAborted();
-    const token = await stores.mcpApps.createDocument({ appId, parentOrigin, html, policy: approved.policy });
+    const bootstrapId = randomBytes(32).toString('base64url');
+    const token = await stores.mcpApps.createDocument({ appId, parentOrigin, html, policy: approved.policy, sandboxOrigin, bootstrapId, listenerGeneration });
     const logger = traceForRpc(binding);
     try { await logger.event('mcp-app-csp', { appId, sourceRunId: binding.runId, sourceActivityId: binding.activityId, csp: approved.csp }); }
     finally { await logger.terminal(); }
-    return { ok: true, app: { mimeType: MCP_APP_MIME, documentUrl: `/_burrow/mcp-app-document/${token}`, html, ...safe, ...(Object.keys(ui).length ? { ui } : {}) } };
+    // The provider read may finish after revocation. Check again before
+    // returning the HTML or the capability to the browser.
+    const current = await authorize(appId, signal, assertListenerCurrent);
+    checkAdmission(signal, assertListenerCurrent);
+    const currentSecrets = [...secrets, ...mcpConnectionValues(current.connection)];
+    const serializedUi = JSON.stringify(ui);
+    if (redactProtectedText(html, currentSecrets) !== html ||
+      redactProtectedText(serializedUi, currentSecrets) !== serializedUi) throw invalidResource();
+    const safe = safeContext(currentSecrets);
+    return { ok: true, app: { mimeType: MCP_APP_MIME, sandboxUrl: `${sandboxOrigin}${MCP_APP_RELAY_PATH}/${token}`, bootstrapId, html, ...safe, ...(Object.keys(ui).length ? { ui } : {}) } };
   }
 
-  async function document(token, { parentOrigin } = {}) {
+  async function document(token) {
     const snapshot = await stores.mcpApps.getDocument(token);
-    if (!snapshot || snapshot.parentOrigin !== parentOrigin) throw missing();
+    if (!snapshot?.sandboxOrigin || !snapshot.bootstrapId || !snapshot.listenerGeneration) throw missing();
     // The read-only capability replaces cookies only for this exact HTML. It
     // cannot replace the authenticated RPC authority or revive a revoked grant.
     const { connection } = await authorize(snapshot.appId);
@@ -113,19 +143,23 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
     return snapshot;
   }
 
-  async function rpc(appId, body, { signal } = {}) {
+  async function rpc(appId, body, { signal, assertListenerCurrent } = {}) {
     const { method, params } = requestMethod(body);
-    const { binding, connection, grants, agentRuntime } = await authorize(appId, signal);
+    const { binding, connection, grants, agentRuntime } = await authorize(appId, signal, assertListenerCurrent);
     if (method === 'resources/read') {
       const logger = traceForRpc(binding);
-      const secrets = mcpConnectionValues(connection);
-      // Resource arguments remain opaque upstream. Receipts omit query/fragment
-      // data and redact credentials/references. Bodies and raw errors are never logged.
-      const trace = safeMcpAppJson({ appId, sourceRunId: binding.runId, sourceActivityId: binding.activityId, method,
-        resourceUri: params.uri.split(/[?#]/, 1)[0] }, secrets);
+      const initialSecrets = mcpConnectionValues(connection);
+      const receipt = { appId, sourceRunId: binding.runId, sourceActivityId: binding.activityId, method };
+      let trace = safeMcpAppJson(receipt, initialSecrets);
       try {
         await logger.event('mcp-app-rpc', trace);
-        const result = await read(connection, params.uri, signal);
+        const current = await authorize(appId, signal, assertListenerCurrent);
+        const secrets = [...initialSecrets, ...mcpConnectionValues(current.connection)];
+        // Record the URI only with the dispatch credentials available for
+        // redaction. The provider still receives the original URI.
+        trace = safeMcpAppJson({ ...receipt, resourceUri: params.uri.split(/[?#]/, 1)[0] }, secrets);
+        checkAdmission(signal, assertListenerCurrent);
+        const result = await read(current.connection, params.uri, signal, secrets);
         // A binary resource is opaque; at minimum recognize explicit secret
         // markup/known credentials in UTF-8 (including base64-wrapped HTML).
         for (const item of result.contents) {
@@ -139,7 +173,7 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
         return { ok: true, result: safe };
       } catch (error) {
         const code = signal?.aborted ? 'mcp_app_request_cancelled'
-          : ['mcp_app_resource_invalid', 'mcp_app_upstream_failed', 'mcp_runtime_timeout'].includes(error?.message) ? error.message : 'mcp_app_request_failed';
+          : ['mcp_app_resource_invalid', 'mcp_app_sandbox_unavailable', 'mcp_app_upstream_failed', 'mcp_runtime_timeout'].includes(error?.message) ? error.message : 'mcp_app_request_failed';
         await logger.event('mcp-app-rpc-result', { ...trace, ok: false, error: code });
         throw error;
       } finally { await logger.terminal(); }
@@ -153,22 +187,51 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
       parentRunId: binding.runId, agentRuntime, resolveAgentRuntime, agentWorkspaceRoot: agentRuntime.agentWorkspaceRoot,
       mcpTools: grants, mcpConnections, protectedValues: new Map(), abortSignal: signal };
     const { reviews, ok } = await reviewProposalActions({ actions: [action], executionContext, mcpSurface: 'app', signal });
+    checkAdmission(signal, assertListenerCurrent);
     if (!ok) throw forbidden();
     const logger = traceForRpc(binding);
     let result;
     let execution;
+    let dispatchFailure;
+    let dispatched = false;
     try {
       await logger.event('mcp-app-rpc', { appId, sourceRunId: binding.runId, sourceActivityId: binding.activityId, method });
+      checkAdmission(signal, assertListenerCurrent);
       execution = await executeReviewedProposalActions({ actions: [action], reviews, executionContext, traceLogger: logger,
         agentId: binding.agentId, sessionId: binding.sessionId, conversationId: binding.conversationId, abortSignal: signal,
-        invokeMcp, mcpSurface: 'app', onMcpAppResult: value => { result = value; } });
+        invokeMcp: async (_connection, options) => {
+          let current;
+          try {
+            current = await authorize(appId, signal, assertListenerCurrent);
+            const target = grantedMcpTool({ connections: new Map([[binding.connectionId, current.connection]]),
+              grants: current.grants, provider: binding.connectionId, toolName: action.mcpToolName, surface: 'app' });
+            if (target.error) throw forbidden();
+            checkAdmission(signal, assertListenerCurrent);
+          }
+          catch (error) { dispatchFailure = error; throw error; }
+          const { apiKey, headers, environmentVariables } = current.connection;
+          // The executor projects the response using its own connection
+          // snapshot. Include credentials from both service snapshots too.
+          for (const value of [...mcpConnectionValues(connection), ...mcpConnectionValues(current.connection)]) {
+            executionContext.protectedValues.set(Symbol(), { value });
+          }
+          dispatched = true;
+          return invokeMcp(current.connection, { ...options, apiKey, headers, environmentVariables });
+        }, mcpSurface: 'app', onMcpAppResult: value => { result = value; } });
     } finally { await logger.terminal(); }
     signal?.throwIfAborted();
+    if (!dispatched) assertListenerCurrent?.();
+    if (dispatchFailure) throw dispatchFailure;
     if (result) return { ok: true, result }; // isError:true is a valid MCP result, not transport failure.
     if (execution.skipped.length) throw forbidden();
     const error = execution.toolResults[0]?.error;
     if (error === 'mcp_sensitive_response_withheld') throw appError(error, 422);
-    if (['mcp_provider_not_available', 'mcp_tool_not_granted', 'mcp_tool_not_found'].includes(error)) throw forbidden();
+    if (['mcp_provider_not_available', 'mcp_tool_not_granted', 'mcp_tool_not_found'].includes(error)) {
+      // The executor can reject before calling the wrapper. Preserve the
+      // originating App's 404 if its binding no longer exists or matches.
+      await authorize(appId, signal, assertListenerCurrent);
+      throw forbidden();
+    }
     throw upstreamFailure(new Error(error));
   }
   return { resource, rpc, document };

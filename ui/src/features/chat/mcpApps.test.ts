@@ -9,7 +9,8 @@ beforeEach(() => vi.mocked(api).mockReset());
 afterEach(() => vi.restoreAllMocks());
 const resource = {
   mimeType: 'text/html;profile=mcp-app',
-  documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
+  sandboxUrl: 'http://sandbox.localhost:4201/_burrow/mcp-app-sandbox/' + 'a'.repeat(43),
+  bootstrapId: 'b'.repeat(43),
   html: '<!doctype html><html></html>',
   tool: { name: 'weather' },
   input: {},
@@ -46,7 +47,14 @@ it.each([
   { ...resource, mimeType: 'text/html' },
   { ...resource, html: null },
   { ...resource, html: 'a'.repeat(2097153) },
-  { ...resource, documentUrl: window.location.href },
+  { ...resource, sandboxUrl: window.location.href },
+  {
+    ...resource,
+    sandboxUrl: window.location.origin + '/_burrow/mcp-app-sandbox/' + 'a'.repeat(43),
+  },
+  { ...resource, bootstrapId: 'wrong' },
+  { ...resource, sandboxUrl: undefined },
+  { ...resource, bootstrapId: undefined },
   { ...resource, result: {} },
   { ...resource, tool: null },
   { ...resource, input: [] },

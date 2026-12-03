@@ -1,6 +1,6 @@
 import { api, jsonMutation } from '../../app/api';
 import type { McpAppResource } from './mcpAppBridge';
-import { mcpAppDocumentUrl } from './mcpAppSandbox';
+import { createMcpAppSandbox } from './mcpAppSandbox';
 
 /** A reference issued by Core, not metadata extracted from arbitrary tool output. */
 export type McpAppDescriptor = {
@@ -40,7 +40,8 @@ export async function loadMcpApp(appId: string, signal: AbortSignal): Promise<Mc
     app.mimeType !== 'text/html;profile=mcp-app' ||
     typeof app.html !== 'string' ||
     app.html.length > 2097152 ||
-    typeof app.documentUrl !== 'string' ||
+    typeof app.sandboxUrl !== 'string' ||
+    typeof app.bootstrapId !== 'string' ||
     !object(app.tool) ||
     typeof app.tool.name !== 'string' ||
     !object(app.input) ||
@@ -48,7 +49,7 @@ export async function loadMcpApp(appId: string, signal: AbortSignal): Promise<Mc
     !Array.isArray(app.result.content)
   )
     throw new Error('The App resource is not supported.');
-  mcpAppDocumentUrl(app.documentUrl);
+  createMcpAppSandbox(app.sandboxUrl, app.bootstrapId);
   return app as McpAppResource;
 }
 

@@ -5,6 +5,7 @@ import { App } from '../../src/App';
 import { ConfirmProvider } from '../../src/app/ConfirmDialog';
 import '../../src/app.css';
 
+const sandbox = JSON.parse(document.getElementById('mcp-apps-fixture-sandbox')!.textContent!);
 // Real App/hooks/rails/chat; synthetic API only. No operator data or live mutations.
 const runtimeAgents = ['Hatchet', 'Smatchet', 'Necromancer', 'Archivist', 'Nexus'].map((name) => ({
   id: name.toLowerCase(),
@@ -49,7 +50,8 @@ window.fetch = async (input, init) => {
         ok: true,
         app: {
           mimeType: 'text/html;profile=mcp-app',
-          documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
+          sandboxUrl: sandbox.sandboxUrl,
+          bootstrapId: sandbox.bootstrapId,
           html: appHtml,
           tool: { name: 'weather', inputSchema: { type: 'object' } },
           input: { city: 'Chicago' },

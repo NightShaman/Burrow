@@ -379,6 +379,12 @@ const requests: { path: string; method: string }[] = [];
 const errors: string[] = [];
 window.addEventListener('error', (event) => errors.push(event.message));
 window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)));
+let mcpAppsSettings = {
+  enabled: false,
+  sandboxPort: null as number | null,
+  sandboxPublicOrigin: null as string | null,
+};
+let mcpAppsWriteCount = 0;
 const minionSettings: Record<string, { maxDepth: number; defaultHarness: string }> = {};
 window.fetch = (async (input, init) => {
   const path = String(input),
@@ -406,7 +412,31 @@ window.fetch = (async (input, init) => {
     if (method === 'PUT') browserTabSuffix = body.suffix.trim();
     data = { suffix: browserTabSuffix };
   } else if (path === '/api/settings/ui-auth') data = { auth: { mode: 'none' } };
-  else if (path === '/api/settings/model-connections' && method === 'POST') {
+  else if (path === '/api/settings/mcp-apps') {
+    const scenario = new URLSearchParams(location.search).get('mcp-apps');
+    if (method === 'PUT') {
+      mcpAppsWriteCount++;
+      if (scenario === 'save-error' && mcpAppsWriteCount === 1)
+        return Response.json({ error: 'Synthetic save unavailable' }, { status: 503 });
+      mcpAppsSettings = { ...body };
+    }
+    const listenerError = mcpAppsSettings.enabled && scenario === 'listener-error';
+    data = {
+      ok: true,
+      settings: mcpAppsSettings,
+      effective: {
+        status: !mcpAppsSettings.enabled ? 'disabled' : listenerError ? 'error' : 'listening',
+        sandboxPort: mcpAppsSettings.enabled ? (mcpAppsSettings.sandboxPort ?? 4201) : null,
+        sandboxOrigin:
+          mcpAppsSettings.enabled && !listenerError
+            ? (mcpAppsSettings.sandboxPublicOrigin ?? 'http://10.10.20.105:4201')
+            : null,
+        error: listenerError
+          ? 'Core uses HTTPS. Set an HTTPS public origin for the MCP Apps sandbox.'
+          : null,
+      },
+    };
+  } else if (path === '/api/settings/model-connections' && method === 'POST') {
     if (failNextModelSave) {
       failNextModelSave = false;
       return Response.json({ error: 'Synthetic save unavailable' }, { status: 503 });

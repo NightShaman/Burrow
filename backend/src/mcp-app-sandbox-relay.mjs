@@ -1,13 +1,5 @@
-/**
- * Trusted proxy code only. Emitted into a data: document by mcpAppSandbox.
- * Keep this function self-contained: production builds serialize its body.
- * No MCP server HTML, tool data, credentials or module closures belong here.
- */
-export function runMcpAppSandboxRelay(config: {
-  parentOrigin: string;
-  documentUrl: string;
-  bootstrapId: string;
-}) {
+// Trusted sandbox browser code. This function is serialized into the capability-bound relay script.
+export function runMcpAppSandboxRelay(config) {
   'use strict';
   const host = window.parent;
   if (host === window) return;
@@ -17,22 +9,21 @@ export function runMcpAppSandboxRelay(config: {
   const maxViewMessage = 256 * 1024;
   const maxHostMessage = 8 * 1024 * 1024 + 16 * 1024;
   const channel = new MessageChannel();
-  let view: HTMLIFrameElement | undefined;
+  let view;
   let stopped = false;
   let resourceReceived = false;
 
-  type JsonObject = Record<string, unknown>;
-  const object = (value: unknown): value is JsonObject =>
+  const object = (value) =>
     value !== null &&
     typeof value === 'object' &&
     (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-  const owns = (value: JsonObject, key: string) => Object.hasOwn(value, key);
-  const idValue = (value: unknown): value is string | number =>
+  const owns = (value, key) => Object.hasOwn(value, key);
+  const idValue = (value) =>
     typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
-  function keysWithin(value: JsonObject, keys: string[]) {
+  function keysWithin(value, keys) {
     return Object.keys(value).every((key) => keys.includes(key));
   }
-  function validEnvelope(data: unknown): data is JsonObject {
+  function validEnvelope(data) {
     if (!object(data) || data.jsonrpc !== '2.0') return false;
     if (owns(data, 'id') && !idValue(data.id)) return false;
     if (owns(data, 'method'))
@@ -54,12 +45,12 @@ export function runMcpAppSandboxRelay(config: {
   }
   // Bound structured clones before forwarding: JSON-RPC is JSON, not an
   // arbitrary graph of buffers, cycles, non-finite numbers or exotic objects.
-  function boundedJson(data: unknown, byteBudget: number) {
+  function boundedJson(data, byteBudget) {
     let nodes = 65_536;
-    const spend = (bytes: number) => (byteBudget -= bytes) >= 0;
-    const string = (value: string) =>
+    const spend = (bytes) => (byteBudget -= bytes) >= 0;
+    const string = (value) =>
       value.length <= byteBudget && spend(encoder.encode(JSON.stringify(value)).byteLength);
-    function visit(value: unknown, depth: number): boolean {
+    function visit(value, depth) {
       if (--nodes < 0 || depth > 64) return false;
       if (value === null) return spend(4);
       if (typeof value === 'string') return string(value);
@@ -121,7 +112,7 @@ export function runMcpAppSandboxRelay(config: {
     view = frame;
     document.body.append(frame);
   }
-  function forward(data: JsonObject, fromHost: boolean) {
+  function forward(data, fromHost) {
     const inner = view?.contentWindow;
     if (!inner || !boundedJson(data, fromHost ? maxHostMessage : maxViewMessage)) return;
     // Forward the exact bounded JSON representation, not the incoming
@@ -133,7 +124,7 @@ export function runMcpAppSandboxRelay(config: {
     if (fromHost) inner.postMessage(message, '*');
     else channel.port1.postMessage(message);
   }
-  function receiveView(event: MessageEvent) {
+  function receiveView(event) {
     if (
       stopped ||
       event.source !== view?.contentWindow ||
@@ -146,7 +137,7 @@ export function runMcpAppSandboxRelay(config: {
     if (typeof data.method === 'string' && data.method.startsWith(sandboxMethod)) return;
     forward(data, false);
   }
-  channel.port1.onmessage = (event: MessageEvent) => {
+  channel.port1.onmessage = (event) => {
     if (stopped || !validEnvelope(event.data)) return;
     const data = event.data;
     if (typeof data.method === 'string' && data.method.startsWith(sandboxMethod)) {

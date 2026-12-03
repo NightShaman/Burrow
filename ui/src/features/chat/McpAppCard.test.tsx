@@ -22,7 +22,8 @@ const app = {
   resourceUri: 'ui://weather',
 };
 const resource = {
-  documentUrl: '/_burrow/mcp-app-document/' + 'a'.repeat(43),
+  sandboxUrl: 'http://sandbox.localhost:4201/_burrow/mcp-app-sandbox/' + 'a'.repeat(43),
+  bootstrapId: 'b'.repeat(43),
   html: '<h1>Untrusted HTML must not be in the host DOM</h1>',
   tool: { name: 'weather' },
   input: {},
@@ -221,4 +222,82 @@ it('keeps the iframe connected until controlled Hide receives teardown completio
   await act(async () => finish());
   expect(container.querySelector('iframe')).toBeNull();
   expect(screen.getByRole('button', { name: 'Open app' })).toBeTruthy();
+});
+it('tears down a mounted App on saved disable and reloads with a fresh capability on re-enable', async () => {
+  const { container } = render(<McpAppCard app={app} />);
+  await waitFor(() => expect(connectMcpApp).toHaveBeenCalledOnce());
+  const change = (enabled: boolean) =>
+    window.dispatchEvent(
+      new CustomEvent('burrow:mcp-apps-settings-changed', {
+        detail: {
+          ok: true,
+          settings: { enabled, sandboxPort: null, sandboxPublicOrigin: null },
+          effective: {
+            status: enabled ? 'listening' : 'disabled',
+            sandboxPort: 4201,
+            sandboxOrigin: enabled ? 'http://sandbox.localhost:4201' : null,
+            error: null,
+          },
+        },
+      }),
+    );
+  act(() => {
+    change(false);
+  });
+  expect(close).toHaveBeenCalledOnce();
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(container.querySelector('iframe')).toBeNull();
+  expect(screen.getByText('MCP Apps are disabled.')).toBeTruthy();
+  expect(loadMcpApp).toHaveBeenCalledOnce();
+  act(() => {
+    change(true);
+  });
+  await waitFor(() => expect(connectMcpApp).toHaveBeenCalledTimes(2));
+  expect(loadMcpApp).toHaveBeenCalledTimes(2);
+});
+it('aborts a stale fetch on listener failure and does not mount its late result', async () => {
+  let resolve!: (value: typeof resource) => void;
+  vi.mocked(loadMcpApp).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const { container } = render(<McpAppCard app={app} />);
+  const signal = vi.mocked(loadMcpApp).mock.calls[0][1];
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent('burrow:mcp-apps-settings-changed', {
+        detail: {
+          settings: { enabled: true },
+          effective: { status: 'error', error: 'Sandbox port is in use.' },
+        },
+      }),
+    );
+    expect(signal.aborted).toBe(true);
+  });
+  expect(signal.aborted).toBe(true);
+  await act(async () => resolve(resource));
+  expect(container.querySelector('iframe')).toBeNull();
+  expect(connectMcpApp).not.toHaveBeenCalled();
+  expect(screen.getByText('Sandbox port is in use.')).toBeTruthy();
+});
+
+it('allows explicit retry after an unavailable-listener event without another settings write', async () => {
+  render(<McpAppCard app={app} />);
+  await waitFor(() => expect(connectMcpApp).toHaveBeenCalledOnce());
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent('burrow:mcp-apps-settings-changed', {
+        detail: {
+          settings: { enabled: true },
+          effective: { status: 'error', error: 'Sandbox port is in use.' },
+        },
+      }),
+    );
+  });
+  expect(screen.getByText('Sandbox port is in use.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(connectMcpApp).toHaveBeenCalledTimes(2));
+  expect(loadMcpApp).toHaveBeenCalledTimes(2);
 });

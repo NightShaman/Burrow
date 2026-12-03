@@ -7,7 +7,8 @@ export const MCP_APP_MAX_HEIGHT = 720;
 type JsonObject = Record<string, unknown>;
 type RpcId = string | number;
 export type McpAppResource = {
-  documentUrl: string;
+  sandboxUrl: string;
+  bootstrapId: string;
   html: string;
   tool: JsonObject;
   input: JsonObject;
@@ -60,7 +61,7 @@ export function connectMcpApp({
   onError: (message: string) => void;
   onSize: (height: number) => void;
 }) {
-  const sandbox = createMcpAppSandbox(resource.documentUrl);
+  const sandbox = createMcpAppSandbox(resource.sandboxUrl, resource.bootstrapId);
   const frame = iframe.contentWindow;
   if (!frame) throw new Error('App frame is unavailable.');
   let closed = false;
@@ -260,7 +261,13 @@ export function connectMcpApp({
     return closePromise;
   };
   const bootstrap = (event: MessageEvent) => {
-    if (closed || closing || proxyReady || event.source !== frame || event.origin !== 'null')
+    if (
+      closed ||
+      closing ||
+      proxyReady ||
+      event.source !== frame ||
+      event.origin !== sandbox.origin
+    )
       return;
     const data: unknown = event.data;
     if (

@@ -6,6 +6,7 @@ import {
   type McpAppHostContext,
   type McpAppResource,
 } from './mcpAppBridge';
+import { mcpAppsSettingsChanged, type McpAppsSettingsResponse } from '../../app/mcpAppsSettings';
 import './mcpApps.css';
 
 type LinkRequest = { url: string; resolve: () => void; reject: (error: Error) => void };
@@ -155,7 +156,32 @@ export function McpAppCard({ app }: { app: McpAppDescriptor }) {
   }, []);
   const [retry, setRetry] = useState(0);
   const [resource, setResource] = useState<McpAppResource | null>(null);
+  const resourceRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
+  const [settingsRevision, setSettingsRevision] = useState(0);
+  const [unavailable, setUnavailable] = useState('');
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const response = (event as CustomEvent<McpAppsSettingsResponse>).detail;
+      if (typeof response?.settings?.enabled !== 'boolean' || !response.effective) return;
+      // close() synchronously rejects new RPC; unmount also disposes the port.
+      // This is presentation invalidation only. Core independently authorizes every RPC.
+      void shutdownRef.current?.();
+      resourceRequest.current?.abort();
+      setResource(null);
+      setError('');
+      setUnavailable(
+        !response.settings.enabled
+          ? 'MCP Apps are disabled.'
+          : response.effective.status === 'listening'
+            ? ''
+            : response.effective.error || 'The App sandbox is not ready.',
+      );
+      setSettingsRevision((value) => value + 1);
+    };
+    window.addEventListener(mcpAppsSettingsChanged, changed);
+    return () => window.removeEventListener(mcpAppsSettingsChanged, changed);
+  }, []);
   useEffect(() => {
     if (visible || !root.current || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -171,8 +197,9 @@ export function McpAppCard({ app }: { app: McpAppDescriptor }) {
     return () => observer.disconnect();
   }, [visible]);
   useEffect(() => {
-    if (!open || !visible) return;
+    if (!open || !visible || unavailable) return;
     const controller = new AbortController();
+    resourceRequest.current = controller;
     setResource(null);
     setError('');
     void loadMcpApp(app.appId, controller.signal)
@@ -183,8 +210,18 @@ export function McpAppCard({ app }: { app: McpAppDescriptor }) {
         if (!controller.signal.aborted)
           setError(error instanceof Error ? error.message : 'The App is unavailable.');
       });
-    return () => controller.abort();
-  }, [app.appId, open, visible, retry]);
+    return () => {
+      controller.abort();
+      if (resourceRequest.current === controller) resourceRequest.current = null;
+    };
+  }, [app.appId, open, visible, retry, settingsRevision, unavailable]);
+  const retryLoad = () => {
+    resourceRequest.current?.abort();
+    setResource(null);
+    setError('');
+    setUnavailable('');
+    setRetry((value) => value + 1);
+  };
   return (
     <section
       ref={root}
@@ -212,6 +249,7 @@ export function McpAppCard({ app }: { app: McpAppDescriptor }) {
             }
             setResource(null);
             setError('');
+            if (!open) setUnavailable('');
             setOpen((value) => !value);
             setClosing(false);
           }}
@@ -221,18 +259,17 @@ export function McpAppCard({ app }: { app: McpAppDescriptor }) {
       </header>
       {open && (
         <div id={contentId}>
-          {error ? (
+          {unavailable ? (
+            <div className="mcp-app-state" role="status">
+              <span>{unavailable}</span>
+              <button type="button" className="secondary" onClick={retryLoad}>
+                Retry
+              </button>
+            </div>
+          ) : error ? (
             <div className="mcp-app-state" role="status">
               <span>App unavailable. {error}</span>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  setResource(null);
-                  setError('');
-                  setRetry((value) => value + 1);
-                }}
-              >
+              <button type="button" className="secondary" onClick={retryLoad}>
                 Retry
               </button>
             </div>

@@ -28,6 +28,7 @@ import { AgentMcpTools } from './AgentMcpTools';
 import { ExportSettings } from './ExportSettings';
 import { SettingSection } from './SettingsPrimitives';
 import { McpConnections } from './McpConnections';
+import { McpAppsSettings } from './McpAppsSettings';
 import { ApiTokensSettings } from './ApiTokensSettings';
 import { AuthenticationSettings } from './AuthenticationSettings';
 import { BrainEmbeddingSettings } from './BrainEmbeddingSettings';
@@ -150,6 +151,7 @@ export function Settings({
     | 'model-providers'
     | 'load-balancing'
     | 'mcp-servers'
+    | 'mcp-apps'
     | 'api-tokens'
   >('authentication');
   const [skillsSection, setSkillsSection] = useState<'installed' | 'repo' | 'text'>('installed');
@@ -266,7 +268,8 @@ export function Settings({
       if (generalSection === 'rail-panels' && !hasAgentsPanel) return 'single';
     }
     if (tab === 'connections') {
-      if (['authentication', 'model-providers'].includes(connectionSection)) return 'single';
+      if (['authentication', 'model-providers', 'mcp-apps'].includes(connectionSection))
+        return 'single';
       if (
         ['mcp-servers', 'api-tokens', 'load-balancing', 'opentelemetry'].includes(connectionSection)
       )
@@ -575,6 +578,7 @@ export function Settings({
                   ['model-providers', 'Models'],
                   ['load-balancing', 'Load Balancing'],
                   ['mcp-servers', 'MCP servers'],
+                  ['mcp-apps', 'MCP Apps'],
                   ['api-tokens', 'API tokens'],
                 ] as const
               ).map(([id, label]) => (
@@ -771,6 +775,7 @@ export function Settings({
             {tab === 'connections' && connectionSection === 'mcp-servers' && (
               <McpConnections overflowTarget={overflowColumn} />
             )}
+            {tab === 'connections' && connectionSection === 'mcp-apps' && <McpAppsSettings />}
             {tab === 'connections' && connectionSection === 'api-tokens' && (
               <ApiTokensSettings overflowTarget={overflowColumn} />
             )}
