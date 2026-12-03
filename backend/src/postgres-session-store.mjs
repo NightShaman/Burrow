@@ -34,6 +34,38 @@ import { POSTGRES_SESSION_FULL_SCHEMA_SQL } from './postgres-session-schema.mjs'
 export { POSTGRES_SESSION_SCHEMA_SQL, POSTGRES_SESSION_ARCHIVE_SCHEMA_SQL, POSTGRES_SESSION_LOSSLESS_JSON_SCHEMA_SQL, POSTGRES_SESSION_OPERATOR_LOOKUP_SCHEMA_SQL, POSTGRES_ARCHIVE_LISTING_INDEX_SQL, POSTGRES_ARCHIVE_RUN_INDEX_SQL, POSTGRES_SESSION_ORIGINAL_LOOKUP_SCHEMA_SQL, POSTGRES_SESSION_ORIGINAL_ROWS_SCHEMA_SQL, POSTGRES_SESSION_SEARCH_SCHEMA_SQL, POSTGRES_SESSION_NATIVE_SCHEMA_SQL, POSTGRES_SESSION_METADATA_SCHEMA_SQL, POSTGRES_SESSION_ASCII_SEARCH_SCHEMA_SQL, POSTGRES_SESSION_FULL_SCHEMA_SQL } from './postgres-session-schema.mjs';
 
 const stamp = () => new Date().toISOString();
+const isChatTurn = entry => entry.type === 'message' && ['user', 'assistant', 'agent'].includes(entry.role);
+
+function entryCounts(entries) {
+  return { turnCount: entries.length, chatTurnCount: entries.filter(isChatTurn).length };
+}
+
+// Direct transcript writers and pre-upgrade sessions can leave cached counts
+// behind. The live-row count is indexable. Inspect message fields only when
+// the cache cannot account for those rows. Use native extraction for safe JSON
+// and the existing lossless logical-scalar fallback for unsafe originals. Never
+// run the byte scanner over every large tool payload. Append holds the row lock.
+function liveCountProjection({ appendedChat = null } = {}) {
+  const added = appendedChat === null ? 0 : 1;
+  return `SELECT jsonb_build_object('turnCount', live.total, 'chatTurnCount',
+    CASE WHEN s.metadata->'turnCount' = to_jsonb(live.total - ${added})
+      AND jsonb_typeof(s.metadata->'chatTurnCount') = 'number'
+      AND (s.metadata->>'chatTurnCount')::numeric BETWEEN 0 AND live.total - ${added}
+    THEN (s.metadata->>'chatTurnCount')::numeric + ${appendedChat ?? 0}
+    ELSE (SELECT count(*) FROM conversation_entries e
+      WHERE e.agent_id=s.agent_id AND e.session_id=s.session_id
+        AND CASE WHEN pg_input_is_valid(e.entry::text,'jsonb')
+          THEN e.entry::jsonb->'type'='"message"'::jsonb
+            AND e.entry::jsonb->'role' IN ('"user"'::jsonb,'"assistant"'::jsonb,'"agent"'::jsonb)
+          ELSE (SELECT burrow_history_key(fields[1]::text)=burrow_history_text('message')
+            AND burrow_history_key(fields[2]::text) IN
+              (burrow_history_text('user'),burrow_history_text('assistant'),burrow_history_text('agent'))
+            FROM (SELECT burrow_json_members(e.entry,ARRAY['type','role']) AS fields OFFSET 0) lexical)
+          END)
+    END)
+    FROM (SELECT count(*) AS total FROM conversation_entries e
+      WHERE e.agent_id=s.agent_id AND e.session_id=s.session_id) live`;
+}
 
 export function assertConversationDeletionAllowed(sessionId, metadata = {}) {
   if (['running', 'finalizing'].includes(metadata.continuityHead?.state)) throw new Error('session_retention_active');
@@ -155,7 +187,7 @@ export class PostgresSessionStore {
         after = String(page.rows.at(-1).sequence);
       }
       signal?.throwIfAborted();
-      return { entries, metadata, pendingActions: projectPendingActions(entries) };
+      return { entries, metadata: metadata && { ...metadata, ...entryCounts(entries) }, pendingActions: projectPendingActions(entries) };
     }, { signal });
   }
 
@@ -177,7 +209,9 @@ export class PostgresSessionStore {
       ? await client.query(`INSERT INTO conversation_entries(agent_id,session_id,entry_id,idempotency_key,entry,created_at,run_key) VALUES($1,$2,$3,$4,$5::json,$6,$7) ON CONFLICT DO NOTHING RETURNING sequence,entry`, [agentId, sid, entryId, key, JSON.stringify(value), now, proofRunKey(value)])
       : await client.query(`INSERT INTO conversation_entries(agent_id,session_id,entry_id,idempotency_key,entry,created_at) VALUES($1,$2,$3,$4,$5::json,$6) ON CONFLICT DO NOTHING RETURNING sequence,entry`, [agentId, sid, entryId, key, JSON.stringify(value), now]);
     if (result.rows[0]) {
-      await client.query('UPDATE conversation_sessions SET updated_at=$3 WHERE agent_id=$1 AND session_id=$2', [agentId, sid, now]);
+      await client.query(`UPDATE conversation_sessions s
+        SET metadata=s.metadata || (${liveCountProjection({ appendedChat: '$4::integer' })}), updated_at=$3
+        WHERE agent_id=$1 AND session_id=$2`, [agentId, sid, now, Number(isChatTurn(value))]);
       if (hasProofProjection && typeof value.runId === 'string' && value.runId) {
         const at = typeof value.ts === 'string' && value.ts ? value.ts : now;
         const completedAt = value.type === 'message' && value.role === 'assistant' ? at : null;
@@ -318,7 +352,7 @@ export class PostgresSessionStore {
   async listSessions({ agentId: rawAgentId, includeArchived = true , signal, deadline } = {}) {
     const readQuery = (sql, values) => sessionReadQuery(this.pool, sql, values, { signal, deadline });
     const agentId = required(rawAgentId, 'agentId');
-    const result = await readQuery(`SELECT session_id,metadata,created_at,updated_at,(SELECT head FROM continuity_state c WHERE c.agent_id=conversation_sessions.agent_id AND c.session_id=conversation_sessions.session_id) AS continuity_head FROM conversation_sessions WHERE agent_id=$1 ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"} ORDER BY updated_at DESC`, [agentId]);
+    const result = await readQuery(`SELECT session_id,metadata || (${liveCountProjection()}) AS metadata,created_at,updated_at,(SELECT head FROM continuity_state c WHERE c.agent_id=s.agent_id AND c.session_id=s.session_id) AS continuity_head FROM conversation_sessions s WHERE agent_id=$1 ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"} ORDER BY updated_at DESC`, [agentId]);
     return result.rows.map((row) => ({ ...row.metadata, ...(row.continuity_head ? {continuityHead:row.continuity_head} : {}), sessionId: row.session_id, createdAt: row.created_at, updatedAt: row.updated_at }));
   }
 
@@ -381,7 +415,8 @@ export class PostgresSessionStore {
   async agentActivitySnapshot({ agentId } = {}) { return readPostgresAgentActivitySnapshot(this.pool, agentId); }
 
   async getMetadata({ agentId: rawAgentId, sessionId: rawSessionId, signal, deadline } = {}) {
-    const sql = 'SELECT metadata,created_at,updated_at FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2';
+    const sql = `SELECT metadata || (${liveCountProjection()}) AS metadata,created_at,updated_at
+      FROM conversation_sessions s WHERE agent_id=$1 AND session_id=$2`;
     const args = [required(rawAgentId, 'agentId'), required(rawSessionId, 'sessionId')];
     const result = await sessionReadQuery(this.pool, sql, args, { signal, deadline });
     if (!result.rows[0]) return null;
@@ -486,7 +521,7 @@ export class PostgresSessionStore {
           JOIN conversation_archive_entries e ON e.agent_id=$1 AND e.session_id=$2 AND e.source_store='archive' AND e.source_id=$3 AND e.ordinal=retained.ordinal
           ORDER BY retained.position`, [agentId,sid,archiveId,ordinals,now]);
       }
-      const next = { ...prior, generation, archived: false, transcriptGeneration: randomUUID(), activeTranscript: 'postgres', archiveId, updatedAt: now, turnCount: 1 + retained.length, chatTurnCount: retained.filter((entry) => entry.type === 'message' && ['user','assistant','agent'].includes(entry.role)).length };
+      const next = { ...prior, generation, archived: false, transcriptGeneration: randomUUID(), activeTranscript: 'postgres', archiveId, updatedAt: now, turnCount: 1 + retained.length, chatTurnCount: retained.filter(isChatTurn).length };
       await client.query('UPDATE conversation_sessions SET metadata=$3::jsonb,updated_at=$4 WHERE agent_id=$1 AND session_id=$2', [agentId, sid, JSON.stringify(next), now]);
       return { archiveId, generation, summaryEntry, retainedCount: retained.length, metadata: next };
     }, { signal });
@@ -605,6 +640,7 @@ export class PostgresSessionStore {
         FROM conversation_entries WHERE agent_id=$1 AND session_id=$2`, [agentId,sid,archiveId,'reset',generation-1]);
       await client.query('DELETE FROM conversation_entries WHERE agent_id=$1 AND session_id=$2', [agentId, sid]);
       const next = { ...prior, ...metadata, generation, resetGeneration: generation, archived: false, resetAt: now, resetOperationId: operationId, archiveId, turnCount: 0, chatTurnCount: 0 };
+      delete next.readEvidence;
       await client.query('UPDATE conversation_sessions SET metadata=$3::jsonb,updated_at=$4 WHERE agent_id=$1 AND session_id=$2', [agentId, sid, JSON.stringify(next), now]);
       return { ok: true, agentId, sessionId: sid, archiveId, generation, metadata: { ...next, updatedAt: now } };
     });

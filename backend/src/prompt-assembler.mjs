@@ -110,25 +110,21 @@ function renderProfileFileBlock(file = {}) {
   return [`## ${recordHeading(file.name)}`, '', String(file.content || '').trim()].join('\n');
 }
 
-function renderProfileFilesBudgeted(profileFiles = null, { totalBudget = 8_000, perFileBudget = 4_000 } = {}) {
+// Configured identity/operational records are atomic prompt inputs. The
+// context builder accounts for their complete rendered size alongside tools,
+// conversation and output in the effective provider token budget. Never apply
+// a second, document-order-dependent character budget here.
+function renderProfileFiles(profileFiles = null) {
   const files = profileFiles?.files || [];
-  if (!files.length) return { text: '', included: [], omitted: [], usedChars: 0 };
+  if (!files.length) return { text: '', included: [], omitted: [] };
   const blocks = ['Burrow profile records shape voice, preferences, product framing, and environment facts. Runtime safety/evidence gates still override when they conflict.'];
-  const included = [];
-  const omitted = [];
-  let used = blocks[0].length;
-  for (const file of files) {
+  const included = files.map(file => {
     const rendered = renderProfileFileBlock(file);
-    const remaining = Math.max(0, totalBudget - used);
-    const budget = Math.max(0, Math.min(perFileBudget, remaining));
-    const body = budget > 0 ? clampText(rendered, budget) : '';
-    const record = { name: file.name, path: file.path || null, originalChars: rendered.length, includedChars: body.length, omittedChars: Math.max(0, rendered.length - body.length), included: Boolean(body) };
-    if (!body) { omitted.push(record); continue; }
-    included.push(record);
-    blocks.push(body);
-    used += body.length;
-  }
-  return { text: blocks.join('\n\n----\n\n'), included, omitted, usedChars: used };
+    blocks.push(rendered);
+    return { name: file.name, path: file.path || null, originalChars: rendered.length,
+      includedChars: rendered.length, omittedChars: 0, included: true };
+  });
+  return { text: blocks.join('\n\n----\n\n'), included, omitted: [] };
 }
 
 // Mod records are supplied by the owning mod, not files in the Burrow
@@ -606,11 +602,6 @@ export async function assemblePrompt({
   // capability catalog is always visible; no router silently judges relevance.
   const skillLimit = limits.skillChars ?? 64_000;
   const profileLimit = limits.profileChars ?? modelProfile?.maxChars ?? 4_000;
-  // An agent's profile directory is its deliberately editable prompt space.
-  // Keep enough room for real operating context while retaining explicit
-  // provenance and deterministic truncation if someone overfills it.
-  const profileFilesLimit = limits.profileFilesChars ?? 50_000;
-  const profileFilePerFileLimit = limits.profileFileChars ?? 50_000;
   const kernelLimit = limits.kernelChars ?? 4_000;
   // The current user message is atomic input, not optional context. Context
   // preparation may compact older conversation or reject an over-budget
@@ -680,7 +671,7 @@ export async function assemblePrompt({
   const renderedAttachmentManifest = renderAttachmentManifest(selectedCurrentManifest, { artifactRoot: attachmentArtifactRoot });
   const renderedProfileFiles = modContext
     ? renderModRecords(modContext.profileFiles, { ownerModId: modContext.ownerModId, kind: 'profile', totalBudget: limits.modProfileFilesChars ?? limits.profileFilesChars, perFileBudget: limits.modProfileFileChars ?? limits.profileFileChars })
-    : renderProfileFilesBudgeted(profileFiles, { totalBudget: profileFilesLimit, perFileBudget: profileFilePerFileLimit });
+    : renderProfileFiles(profileFiles);
   const renderedModContext = modContext
     ? renderModRecords(modContext.context, { ownerModId: modContext.ownerModId, kind: 'context', totalBudget: limits.modContextChars, perFileBudget: limits.modContextFileChars })
     : null;

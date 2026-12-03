@@ -3,7 +3,6 @@ import { turnWorkspaceFacts } from './turn-workspace-facts.mjs';
 import { applyWorkingContextEvents, verifiedEventsFromTurnInput, workingContextFromSession } from './working-context.mjs';
 import { loadWorkingContinuityAsync, normalizeContinuityScope, projectHandoffsIntoWorkingContinuity } from './working-memory-continuity.mjs';
 import { validateReadEvidence } from './read-evidence.mjs';
-import { readSessionReadEvidence } from './read-evidence-store.mjs';
 import { recentFileReferentSummaryFromTurns, resolveFileReferent } from './file-referents.mjs';
 
 export function agentExecutionWorkspaceRoot(agentRuntime) {
@@ -20,21 +19,20 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   // work-item and turn contracts rather than an arbitrary transcript tail.
   const turnStartedAt = new Date().toISOString();
   const lastOperatorMessageAt = await stores.conversations.lastOperatorMessageAt({ agentId, signal: normalizedArgs.abort_signal });
-  const metadata = await authority.metadata(resolvedSessionId, { signal: normalizedArgs.abort_signal });
   // Capture once before admission append. The same immutable snapshot is passed
   // into context preparation; compression paths deliberately re-read later.
   const sessionSnapshot = await authority.sessionSnapshot(resolvedSessionId, { signal: normalizedArgs.abort_signal });
   normalizedArgs.abort_signal?.throwIfAborted();
-  const pendingActions = sessionSnapshot.pendingActions;
+  const { entries, metadata, pendingActions } = sessionSnapshot;
   const priorSession = {
     sessionId: resolvedSessionId,
-    turnCount: Number(metadata?.turnCount || 0),
+    turnCount: entries.length,
     turns: pendingActions.map((action) => ({ id: action.turnId, role: action.role, metadata: { pendingAction: action } })),
     summary: '',
     metadata: metadata || {},
   };
   const conversationId = priorSession.metadata?.conversationId || null;
-  const isFreshConversation = !(priorSession?.turnCount > 0);
+  const isFreshConversation = entries.length === 0;
   if (agentRuntime?.agent?.modAgent) {
     // Native mod agents own their continuity (e.g. notebooks). Do not load
     // engineering handoffs, working memory, read evidence or task projects.
@@ -81,7 +79,7 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   // fresh session without an interrupted run must begin from its actual
   // conversation/handoff state, never arbitrary prior file excerpts.
   const validReadEvidence = (!isFreshConversation || interruptedRun)
-    ? await validateReadEvidence(await readSessionReadEvidence({ rootDir: sessionRoot, sessionId: resolvedSessionId, conversationStore:stores?.conversations, agentId }))
+    ? await validateReadEvidence(metadata?.readEvidence)
     : [];
   const compatibilityScope = normalizeContinuityScope(normalizedArgs.continuity_scope ?? normalizedArgs.continuityScope ?? normalizedArgs.working_project ?? normalizedArgs.workingProject);
   const continuityScope = normalizeContinuityScope(priorWorkingContext.continuityScope) || compatibilityScope || `conversation:${conversationId || resolvedSessionId}`;

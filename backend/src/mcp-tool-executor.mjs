@@ -8,6 +8,28 @@ import { grantedMcpTool, mcpCapabilitiesReceipt, mcpProvidersReceipt } from './m
 import { activeModToolConnection } from './mod-agent-tools.mjs';
 import { credentialProducer, protectMcpOutput, protectToolOutput } from './protected-values.mjs';
 
+// burrow_api_request returns the Core HTTP response inside a successful MCP call.
+function coreHttpReceipt(action, output, secrets) {
+  if (action.mcpToolName !== 'burrow_api_request') return {};
+  let response = output?.structuredContent ?? output;
+  if (!output?.structuredContent && Array.isArray(output?.content)) {
+    if (output.content.length !== 1 || output.content[0]?.type !== 'text') return {};
+    try { response = JSON.parse(output.content[0].text); } catch { return {}; }
+  }
+  if (typeof response?.ok !== 'boolean' || !Number.isInteger(response.status)
+      || response.status < 100 || response.status > 599) return {};
+  const { method = 'GET', path } = action.mcpArguments || {};
+  const route = typeof path === 'string' ? redactProtectedText(path, secrets).split(/[?#]/, 1)[0] : '';
+  const verb = typeof method === 'string' ? method.toUpperCase() : '';
+  const target = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(verb) && redactProtectedText(method, secrets) === method
+    && (route === '/api' || route.startsWith('/api/')) ? verb + ' ' + route : null;
+  const code = response.body?.error;
+  return { operationOk: response.ok, httpStatus: response.status,
+    ...(target ? { operationTarget: target } : {}),
+    ...(response.ok === false && typeof code === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(code)
+      && redactProtectedText(code, secrets) === code ? { toolErrorCode: code } : {}) };
+}
+
 async function recordMcpApp({ action, selected, store, agentId, sessionId, conversationId, activityId, traceLogger, uiResult, credentialValues, abortSignal }) {
   const resourceUri = selected.tool._meta?.ui?.resourceUri;
   if (!store || !agentId || !sessionId || !activityId || !traceLogger?.artifact || !traceLogger.traceDir || !traceLogger.runId
@@ -106,6 +128,8 @@ export async function executeMcpTool({ action, executionContext = null, agentId 
     result = {
       tool: 'mcp_call', ok: !withheld && !isError, provider: selected.connection.name, mcpToolName: action.mcpToolName, connectionId: selected.connection.id,
       output: imageResult.output,
+      ...(protectedOutput.protection.status === 'clear' && !isError
+        ? coreHttpReceipt(action, imageResult.output, mcpConnectionValues(selected.connection, executionContext?.protectedValues)) : {}),
       ...(imageResult.attachments.length ? { attachments: imageResult.attachments } : {}),
       ...(isError ? { error: 'mcp_tool_failed' } : {}),
       protection: protectedOutput.protection,

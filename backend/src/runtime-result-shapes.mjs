@@ -136,6 +136,11 @@ export function summarizeToolResults(toolResults = []) {
       // adapter; otherwise an mcp_call receipt turns every provider failure
       // back into an unhelpful generic mcp_tool_failed.
       connectionId: undefined,
+      ...(toolResult.mcpToolName === 'burrow_api_request' && toolResult.protection?.status === 'clear'
+        && typeof toolResult.operationOk === 'boolean' ? {
+        operationOk: toolResult.operationOk,
+        operationTarget: typeof toolResult.operationTarget === 'string' ? compactText(toolResult.operationTarget, RECEIPT_TEXT_LIMITS.command) : undefined,
+      } : {}),
       toolErrorCode: typeof toolResult.toolErrorCode === 'string' && /^[A-Za-z0-9_.-]{1,80}$/.test(toolResult.toolErrorCode) ? toolResult.toolErrorCode : undefined,
       httpStatus: Number.isInteger(toolResult.httpStatus) && toolResult.httpStatus >= 100 && toolResult.httpStatus <= 599 ? toolResult.httpStatus : undefined,
       diagnostic: typeof toolResult.diagnostic === 'string' ? compactText(toolResult.diagnostic, RECEIPT_TEXT_LIMITS.error) : undefined,
@@ -244,7 +249,9 @@ export function summarizeToolResults(toolResults = []) {
     requestedProject: typeof toolResult.requestedProject === 'string' ? compactText(toolResult.requestedProject, 500) : undefined,
     entersPrompt: toolResult.entersPrompt === false ? false : undefined,
     resultCount: Number.isSafeInteger(toolResult.resultCount) ? toolResult.resultCount : undefined,
-    provider: typeof toolResult.provider === 'string' ? compactText(toolResult.provider, 120) : undefined,
+    provider: toolResult.tool === 'mcp_capabilities' && typeof toolResult.provider?.name === 'string'
+      ? compactText(toolResult.provider.name, 120)
+      : typeof toolResult.provider === 'string' ? compactText(toolResult.provider, 120) : undefined,
     connectionId: toolResult.tool === 'mcp_call' ? undefined : (typeof toolResult.connectionId === 'string' ? compactText(toolResult.connectionId, 120) : undefined),
     mcpToolName: typeof toolResult.mcpToolName === 'string' ? compactText(toolResult.mcpToolName, 240) : undefined,
     modToolName: toolResult.tool === 'mod_agent_tool' && typeof toolResult.modToolName === 'string' ? compactText(toolResult.modToolName, 240) : undefined,

@@ -1,4 +1,4 @@
-import { DEFAULT_EXECUTION_MAX_CHARS, DEFAULT_EXECUTION_MAX_ITEMS, resultSubject, resultFinding } from './execution-digest.mjs';
+import { DEFAULT_EXECUTION_MAX_CHARS, DEFAULT_EXECUTION_MAX_ITEMS, resultSubject, resultFinding, isExecutionMutation } from './execution-digest.mjs';
 import { summarizeToolResults } from './runtime-result-shapes.mjs';
 import { redactStructuredJsonText } from './redaction.mjs';
 
@@ -37,9 +37,16 @@ export function projectHistoricalExecutionReceipts(transcript = []) {
     for (const field of ['operationId', 'toolCallId', 'parentRunId']) {
       if (identifier(result.execution?.[field])) row[field] = result.execution[field];
     }
+    if (!row.toolCallId && identifier(result.toolCallId)) row.toolCallId = result.toolCallId;
     const receipt = summarizeToolResults([result])[0];
     if (receipt.execution) row.execution = { kind: receipt.execution.kind,
       ...(receipt.execution.kind === 'remote' ? { providerId: receipt.execution.providerId, targetId: receipt.execution.targetId } : {}) };
+    if (receipt.provider) row.provider = receipt.provider;
+    if (receipt.mcpToolName) row.mcpToolName = receipt.mcpToolName;
+    if (typeof receipt.operationOk === 'boolean') {
+      row.mcpOk = row.ok;
+      row.ok = receipt.operationOk;
+    }
     row.subject = resultSubject(receipt);
     row.finding = resultFinding(receipt);
     if (receipt.protection) row.protection = receipt.protection;
@@ -47,7 +54,7 @@ export function projectHistoricalExecutionReceipts(transcript = []) {
     if (!receipt.protection || receipt.protection.status === 'clear') {
       const omittedFields = [];
       if (receipt.collectionOmissions) row.collectionOmissions = receipt.collectionOmissions;
-      for (const field of ['outcomeCheck', 'wait', 'waits', 'tasks', 'task', 'agents', 'matches', 'results', 'entries', 'paths', 'blockers', 'warnings',
+      for (const field of ['changedFiles', 'touchedFiles', 'outcomeCheck', 'wait', 'waits', 'tasks', 'task', 'agents', 'matches', 'results', 'entries', 'paths', 'blockers', 'warnings',
         'providers', 'mcpCapabilities', 'skills', 'skill', 'profiles', 'items', 'jobs', 'runs', 'job', 'models', 'music', 'video', 'sourceAttachments', 'attachments', 'artifacts', 'record', 'handoff', 'gate', 'evidence', 'evidenceDelivery', 'pageDelivery']) {
         if (receipt[field] === undefined) continue;
         const encoded = JSON.stringify(receipt[field]);
@@ -60,6 +67,8 @@ export function projectHistoricalExecutionReceipts(transcript = []) {
     // Preserve sanitized causal failures as well as the short finding. Protected
     // and withheld payloads keep the existing digest's protection-only finding.
     if (!receipt.protection || receipt.protection.status === 'clear') {
+      if (receipt.httpStatus) row.httpStatus = receipt.httpStatus;
+      if (receipt.toolErrorCode) row.toolErrorCode = receipt.toolErrorCode;
       if (receipt.error) row.error = receipt.error;
       if (receipt.diagnostic) row.diagnostic = receipt.diagnostic;
       if (receipt.ok === false && receipt.stderr) row.stderr = receipt.stderr;
@@ -87,14 +96,33 @@ export function historicalExecutionEvidence(transcript = [], { maxChars = DEFAUL
   if (!sources.length) return '';
   const budget = Math.max(0, Math.floor(maxChars));
   const selected = [];
-  const notice = n => `\n[${n} historical receipts omitted (budget or unavailable projection); full records require explicit lookup.]`;
-  for (const row of rows.slice().reverse()) {
+  const notice = n => `\n[${n} historical receipts omitted (budget, repeated observation or unavailable projection); full records require explicit lookup.]`;
+  const seenObservations = new Set();
+  function priority(row) {
+    if (row.ok === false) return 0;
+    if (row.outcomeCheck || row.verificationCheck || isExecutionMutation(row)) return 1;
+    return 2;
+  }
+  const candidates = rows.map((row, index) => ({ row, index }))
+    .sort((a, b) => priority(a.row) - priority(b.row) || b.index - a.index);
+  let selectedChars = 0;
+  for (const { row, index } of candidates) {
     if (selected.length >= maxItems) break;
     const next = JSON.stringify(row);
-    if (HEADER.length + [...selected, next].join('\n').length + notice(rows.length + unavailable - selected.length - 1).length > budget) continue;
-    selected.push(next);
+    if (HEADER.length + selectedChars + (selected.length ? 1 : 0) + next.length + notice(rows.length + unavailable - selected.length - 1).length > budget) continue;
+    if (!row.sideEffectsApplied && !row.verificationCheck
+        && (['mcp_providers', 'mcp_capabilities', 'agents_list', 'tasks_list'].includes(row.tool)
+          || row.tool.endsWith('_status') || row.mcpToolName?.endsWith('_status')
+          || (row.mcpOk && row.subject.startsWith('GET ')))) {
+      const { sourceEntryId, recordedAt, operationId, toolCallId, ...observation } = row;
+      const key = JSON.stringify(observation);
+      if (seenObservations.has(key)) continue;
+      seenObservations.add(key);
+    }
+    selectedChars += (selected.length ? 1 : 0) + next.length;
+    selected.push({ index, next });
   }
-  const rendered = HEADER + selected.join('\n') + notice(rows.length + unavailable - selected.length);
+  const rendered = HEADER + selected.sort((a, b) => a.index - b.index).map(item => item.next).join('\n') + notice(rows.length + unavailable - selected.length);
   if (rendered.length > budget) throw new Error('historical_execution_evidence_preservation_budget_exceeded');
   return rendered;
 }

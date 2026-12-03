@@ -14,7 +14,7 @@ function compactText(value, maxChars) {
 
 export function resultSubject(result = {}) {
   return compactText(
-    (result.outcomeCheck ? `${result.outcomeCheck.expected.repository}@${result.outcomeCheck.expected.version}` : '') || result.filePath || result.path || result.dirPath || result.command || result.mcpToolName || result.query || result.pattern || result.task?.title || result.id,
+    (result.outcomeCheck ? `${result.outcomeCheck.expected.repository}@${result.outcomeCheck.expected.version}` : '') || result.filePath || result.path || result.dirPath || result.command || result.operationTarget || result.mcpToolName || result.query || result.pattern || result.task?.title || result.id,
     240,
   );
 }
@@ -23,6 +23,9 @@ export function resultFinding(result = {}) {
   if (result.outcomeCheck) return compactText(`Outcome ${result.outcomeCheck.status}: ${result.outcomeCheck.reasonCode} — ${result.outcomeCheck.reason}`, 480);
   if (result.protection?.status === 'protected') return `${Number(result.protection.count) || 0} sensitive value${Number(result.protection.count) === 1 ? '' : 's'} protected`;
   if (result.protection?.status === 'withheld') return `sensitive response withheld${result.protection.reason ? ` (${result.protection.reason})` : ''}`;
+  if (result.tool === 'mcp_call' && result.httpStatus) {
+    return compactText([`HTTP ${result.httpStatus}`, result.toolErrorCode, result.diagnostic].filter(Boolean).join(' '), 480);
+  }
   if (Array.isArray(result.changedFiles) && result.changedFiles.length) return compactText(`changed ${result.changedFiles.join(', ')}`, 480);
   if (Array.isArray(result.touchedFiles) && result.touchedFiles.length) return compactText(`touched ${result.touchedFiles.join(', ')}`, 480);
   const candidates = result.ok === false
@@ -59,12 +62,12 @@ function digestLine(result = {}) {
   const tool = compactText(result.tool || result.mcpToolName || 'tool', 120);
   const subject = resultSubject(result);
   const origin = executionOrigin(result);
-  const status = result.ok === false ? 'failed' : result.ok === true ? 'ok' : 'completed';
+  const status = result.operationOk === false ? 'MCP call ok, operation failed' : result.ok === false ? 'failed' : result.ok === true ? 'ok' : 'completed';
   const finding = resultFinding(result);
   return `- ${tool}${subject ? ` (${subject})` : ''}${origin ? ` [${origin}]` : ''}: ${status}${finding ? ` — ${finding}` : ''}`;
 }
 
-function isMutation(result = {}) {
+export function isExecutionMutation(result = {}) {
   return Boolean(
     result.sideEffectsApplied
     || (Array.isArray(result.changedFiles) && result.changedFiles.length)
@@ -95,9 +98,9 @@ function selectDigestResults(results, limit) {
 
   // Failures and explicit structured outcomes are consequences. Walk newest
   // first so a final failure cannot be displaced by older successful checks.
-  for (let index = results.length - 1; index >= 0; index -= 1) if (results[index].ok === false) add(index);
+  for (let index = results.length - 1; index >= 0; index -= 1) if (results[index].ok === false || results[index].operationOk === false) add(index);
   for (let index = results.length - 1; index >= 0; index -= 1) if (isOutcome(results[index])) add(index);
-  for (let index = results.length - 1; index >= 0; index -= 1) if (isMutation(results[index])) add(index);
+  for (let index = results.length - 1; index >= 0; index -= 1) if (isExecutionMutation(results[index])) add(index);
 
   // For routine work, retain the most recent result for each tool/target pair.
   // Iterate backwards so repeated reads/searches do not evict their latest fact.
@@ -127,7 +130,7 @@ export function buildExecutionDigest({ toolResults = [], maxChars = DEFAULT_EXEC
   const selected = selectDigestResults(results, limit);
   const lines = selected.map(digestLine);
   if (results.length > selected.length) lines.push(`- ${results.length - selected.length} additional tool result${results.length - selected.length === 1 ? '' : 's'} omitted from this digest; raw execution history remains available in the session trace.`);
-  const failures = results.filter((result) => result.ok === false).length;
+  const failures = results.filter((result) => result.ok === false || result.operationOk === false).length;
   const header = `Execution digest for this completed run: ${results.length} tool call${results.length === 1 ? '' : 's'}; ${failures ? `${failures} failed` : 'all reported successful or completed'}.`;
   const text = [header, ...lines].join('\n');
   return compactText(text, Math.max(256, Number(maxChars) || DEFAULT_EXECUTION_MAX_CHARS));
