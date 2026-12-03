@@ -15,8 +15,6 @@ import { validateGeminiModelSelection, GEMINI_SELECTION_ACTIONS, geminiCliModel 
 
 const RUNNER_ERROR = Symbol('geminiRunnerError');
 const fail = code => { throw Object.assign(new Error(code), { [RUNNER_ERROR]: code }); };
-const MAX_LINE = 1024 * 1024;
-const MAX_OUTPUT = 4 * 1024 * 1024;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 export async function discoverGeminiExecutable(env = process.env) {
   const override = env.BURROW_GEMINI_EXECUTABLE;
@@ -34,7 +32,7 @@ export async function discoverGeminiExecutable(env = process.env) {
 // Attach every listener before start()/stdin. Bound diagnostic retention, not turns.
 // Result is provisional until the actual process closes.
 function processClient(child, onEvent, redact) {
-  let buffer = '', text = '', result, failure, closed = false;
+  let lineParts = [], textParts = [], resultSeen = false, failure, closed = false;
   let stderr = '', stderrLine = '', droppingLine = false, nativeError = '', processError = '', exitCode = null, exitSignal = null, processCode, stage = 'process';
   const diagnostic = value => diagnosticText(value, redact);
   const retainStderr = chunk => {
@@ -53,32 +51,32 @@ function processClient(child, onEvent, redact) {
     if (!failure && !processCode) processCode = code;
     if (!failure && stage === 'process' && !processError) stage = 'stream';
     failure ||= code;
+    lineParts = []; textParts = [];
   };
   function line(raw) {
     if (!raw.trim()) return;
     let event;
     try { event = JSON.parse(raw); } catch { reject('gemini_invalid_stream'); return; }
-    if (!event || typeof event !== 'object') { reject('gemini_invalid_stream'); return; }
+    if (!event || typeof event !== 'object' || Array.isArray(event)) { reject('gemini_invalid_stream'); return; }
     onEvent(event);
     if (event.type === 'message' && ['assistant', 'model'].includes(event.role || event.type)) {
       const chunk = typeof event.content === 'string' ? event.content : typeof event.text === 'string' ? event.text : '';
-      if (text.length + chunk.length > MAX_OUTPUT) reject('gemini_output_limit'); else text += chunk;
+      if (chunk) textParts.push(chunk);
     }
     if (event.type === 'error' && event.severity === 'error') {
       stage = 'error'; nativeError = diagnostic(event.message); reject('gemini_native_result_failed');
     }
     if (event.type === 'result') {
-      if (result) reject('gemini_invalid_stream');
-      result = event;
+      if (resultSeen) { reject('gemini_invalid_stream'); return; }
+      resultSeen = true;
       if (event.error || event.status !== 'success') {
         stage = 'result';
         nativeError ||= diagnostic(typeof event.error === 'string' ? event.error : event.error?.message);
-        reject('gemini_native_result_failed');
+        reject('gemini_native_result_failed'); return;
       }
       const finalText = event.response ?? event.result;
       if (typeof finalText === 'string') {
-        if (finalText.length > MAX_OUTPUT) reject('gemini_output_limit');
-        else text = finalText;
+        textParts = [finalText];
       }
     }
   }
@@ -86,15 +84,20 @@ function processClient(child, onEvent, redact) {
   child.stdout.on('data', chunk => {
     // Continue draining after a protocol failure; cancellation/cleanup owns kill.
     if (failure) return;
-    buffer += chunk;
-    for (;;) {
-      const i = buffer.indexOf('\n');
-      if (i < 0) break;
-      if (i > MAX_LINE) { reject('gemini_stream_line_limit'); buffer = ''; return; }
-      line(buffer.slice(0, i)); buffer = buffer.slice(i + 1);
-      if (failure) { buffer = ''; return; }
+    // Scan each incoming fragment once. A tool result may be one very large
+    // JSON event: do not repeatedly rescan/copy its unfinished prefix, or impose
+    // an adapter-defined event/report limit. JSON.parse materializes one complete
+    // event; the existing result/transcript contract requires a complete string.
+    let start = 0, end;
+    while ((end = chunk.indexOf('\n', start)) !== -1) {
+      const fragment = chunk.slice(start, end);
+      const raw = lineParts.length ? [...lineParts, fragment].join('') : fragment;
+      lineParts = [];
+      line(raw);
+      if (failure) return;
+      start = end + 1;
     }
-    if (buffer.length > MAX_LINE) { buffer = ''; reject('gemini_stream_line_limit'); }
+    if (start < chunk.length) lineParts.push(chunk.slice(start));
   });
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', retainStderr);
@@ -111,7 +114,9 @@ function processClient(child, onEvent, redact) {
   child.once('close', (code, signal) => {
     exitCode = code; exitSignal = signal || null;
     closed = true;
-    if (buffer && !failure) line(buffer);
+    if (lineParts.length && !failure) {
+      const raw = lineParts.join(''); lineParts = []; line(raw);
+    }
     if (code !== 0) reject('gemini_process_failed');
     resolveExit();
   });
@@ -120,10 +125,11 @@ function processClient(child, onEvent, redact) {
       stderr: diagnostic(stderr + ' ' + (droppingLine ? '' : stderrLine)), stage, ...(processCode ? { code: processCode } : {}), exitCode, signal: exitSignal };
   }, get closed() { return closed; }, get failure() { return failure; }, finish() {
     if (failure) fail(failure);
-    if (!result) fail('gemini_result_missing');
+    if (!resultSeen) fail('gemini_result_missing');
+    const text = textParts.join(''); textParts = [];
     if (!text.trim()) fail('gemini_empty_result');
     return text;
-  } };
+  }, dispose() { lineParts = []; textParts = []; } };
 }
 
 /** Server-only native CLI adapter. Admission/terminal receipts remain parent-owned. */
@@ -324,6 +330,7 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
         ...(client.closed ? [`Process exit: ${result.diagnostics.exitCode ?? 'none'}${result.diagnostics.signal ? ` (${result.diagnostics.signal})` : ''}.`] : [])].filter(Boolean).join(' ');
       if (detail) result.summary += ` ${detail}`;
     }
+    client?.dispose();
     clearTimeout(killTimer);
     await writes;
     if (nativeSession && (!result?.ok || cleanupUnconfirmed)) {
