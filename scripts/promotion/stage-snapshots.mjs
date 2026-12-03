@@ -41,6 +41,12 @@ export const TARGETS = {
     paths: ['README.md', 'LICENSE', 'burrow.mod.json', 'docs', 'package.json', 'server', 'test', 'ui'],
     excludes: []
   },
+  burrowMenagerie: {
+    paths: ['.gitignore', 'README.md', 'burrow.mod.json', 'docs/guide', 'docs/integration-contract.md', 'docs/native-settings-mapping.md', 'docs/resident-home-review.md', 'docs/state.md', 'package.json', 'package-lock.json', 'review', 'scripts/acceptance-host.mjs', 'scripts/native-ui-host.mjs', 'server', 'skills/burrow-menagerie', 'test', 'ui'],
+    // Stage the source even before the readiness gate's required artwork and license land.
+    readinessPaths: ['LICENSE', 'docs/assets/hero.png'],
+    excludes: []
+  },
   ...COMPANION_SNAPSHOTS
 };
 
@@ -77,7 +83,11 @@ function archiveTracked(root, output, spec, revision) {
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   const archive = path.join(output, '.snapshot.tar');
-  execFileSync('git', ['archive', '--format=tar', `--output=${archive}`, revision, '--', ...spec.paths], { cwd: root, stdio: 'inherit' });
+  const readinessPaths = spec.readinessPaths || [];
+  const trackedReadinessPaths = readinessPaths.length
+    ? run('git', ['ls-tree', '-r', '--name-only', revision, '--', ...readinessPaths], { cwd: root }).split('\n').filter(file => readinessPaths.includes(file))
+    : [];
+  execFileSync('git', ['archive', '--format=tar', `--output=${archive}`, revision, '--', ...spec.paths, ...trackedReadinessPaths], { cwd: root, stdio: 'inherit' });
   execFileSync('tar', ['-xf', archive, '-C', output], { stdio: 'inherit' });
   fs.rmSync(archive);
   for (const relative of spec.excludes) fs.rmSync(path.join(output, relative), { recursive: true, force: true });
@@ -156,7 +166,7 @@ export function stampSkills(root, version, sources) {
   writeJson(path.join(root, 'PUBLIC_RELEASE.json'), { schemaVersion: 1, releaseDate: version, sources });
 }
 
-function stampBackdoor(root, version, sources) {
+function stampModWithLockfile(root, version, sources) {
   stampJson(path.join(root, 'burrow.mod.json'), version);
   stampJson(path.join(root, 'package.json'), version);
   stampJson(path.join(root, 'package-lock.json'), version);
@@ -176,7 +186,7 @@ export function stageSnapshots({ roots, outputRoot, releaseDate, sources }) {
     const root = path.resolve(roots[id]);
     const actual = run('git', ['rev-parse', 'HEAD'], { cwd: root });
     if (actual !== sources[id]) throw new Error(`promotion_checkout_mismatch:${id}`);
-    const directory = COMPANION_TARGETS[id]?.repository || { burrow: 'Burrow', nodeGoblin: 'Node-Goblin', goblinSecretStore: 'Goblin-Secret-Store', burrowSkills: 'Burrow-Skills', burrowBackdoor: 'Burrow-Backdoor', burrowTutor: 'Burrow-Tutor', burrowTheater: 'Burrow-Theater', burrowSwitchboard: 'Burrow-Switchboard' }[id];
+    const directory = COMPANION_TARGETS[id]?.repository || { burrow: 'Burrow', nodeGoblin: 'Node-Goblin', goblinSecretStore: 'Goblin-Secret-Store', burrowSkills: 'Burrow-Skills', burrowBackdoor: 'Burrow-Backdoor', burrowTutor: 'Burrow-Tutor', burrowTheater: 'Burrow-Theater', burrowSwitchboard: 'Burrow-Switchboard', burrowMenagerie: 'Burrow-Menagerie' }[id];
     const output = path.resolve(outputRoot, directory);
     if (Object.hasOwn(COMPANION_TARGETS, id)) {
       fs.rmSync(output, { recursive: true, force: true });
@@ -192,10 +202,11 @@ export function stageSnapshots({ roots, outputRoot, releaseDate, sources }) {
   stampNodeGoblin(staged.nodeGoblin, releaseDate, sources);
   stampGss(staged.goblinSecretStore, releaseDate, sources);
   stampSkills(staged.burrowSkills, releaseDate, sources);
-  stampBackdoor(staged.burrowBackdoor, releaseDate, sources);
+  stampModWithLockfile(staged.burrowBackdoor, releaseDate, sources);
   stampSimpleMod(staged.burrowTutor, releaseDate, sources);
   stampSimpleMod(staged.burrowTheater, releaseDate, sources);
   stampSimpleMod(staged.burrowSwitchboard, releaseDate, sources);
+  stampModWithLockfile(staged.burrowMenagerie, releaseDate, sources);
   return staged;
 }
 

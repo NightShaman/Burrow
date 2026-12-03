@@ -104,6 +104,16 @@
         "burrowBackend",
         "burrowUi"
       ]
+    },
+    "burrowMenagerie": {
+      "repository": "Burrow-Menagerie",
+      "releaseAssets": [
+        "source-snapshot"
+      ],
+      "dependsOn": [
+        "burrowMenagerie",
+        "burrowBackend"
+      ]
     }
   }
 }

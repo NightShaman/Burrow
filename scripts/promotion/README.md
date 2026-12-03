@@ -12,6 +12,7 @@ promotion workflow publishes reviewed, allowlisted snapshots to the public
 - `Burrow-Tutor`
 - `Burrow-Theater`
 - `Burrow-Switchboard`
+- `Burrow-Menagerie`
 - `Burrow-Auditor` (Auditor)
 - `Burrow-Plug` (Plug-ins)
 
@@ -41,8 +42,8 @@ promotion workflow publishes reviewed, allowlisted snapshots to the public
   provenance attestations in an OCI index. The terminal verifier follows the
   digest-bound runtime manifest without mistaking its config ID for that index.
 - Burrow owns only its assembled source snapshot and GHCR image; Burrow releases do not contain Node Goblin assets or adopt Node Goblin's version.
-- GSS, Skills, Backdoor, Tutor, Theater, Switchboard, Auditor, and Plug-ins own their public source snapshots.
-- Complete Backend, UI, Node Goblin, GSS/Core integration, Backdoor/Core integration, Auditor/Core integration, Plug-ins/Core integration, installer, assembly, and packaged-image validation runs here against the frozen source set before publication. NightShaman push workflows remain fast development gates.
+- GSS, Skills, Backdoor, Tutor, Theater, Switchboard, Auditor, Plug-ins, and Menagerie own their public source snapshots.
+- Critical Backend tests, UI tests/build, Node Goblin tests, GSS/Core integration, Backdoor/Core integration, Auditor/Core integration, Plug-ins/Core integration, Menagerie standalone and native integration, installer, assembly, and packaged-image validation run here against the frozen source set before publication. NightShaman push workflows remain fast development gates.
 - Public GitHub releases use coordinated notes. Auditor and Plug-ins use public
   summaries keyed to source changes. The existing targets use NightShaman
   commit ranges since the previous public manifest and omit generated
@@ -65,12 +66,12 @@ complete frozen-source gate without publishing, including when today's immutable
 release already exists. The `public-promotion` environment and
 these Actions secrets are required in the private NightShaman Burrow repository:
 
-- `PUBLIC_PROMOTION_SOURCE_TOKEN`: read access to required NightShaman sources, including Auditor, Plug-ins and Skills.
-- `PUBLIC_PROMOTION_DESTINATION_TOKEN`: write access to the ten public
+- `PUBLIC_PROMOTION_SOURCE_TOKEN`: read access to required NightShaman sources, including Auditor, Plug-ins, Menagerie and Skills.
+- `PUBLIC_PROMOTION_DESTINATION_TOKEN`: write access to the eleven public
   repositories, releases, and `ghcr.io/goblinking-burrow/burrow`.
 
-The publisher requires all ten destination repositories to exist, including
-`GoblinKing-Burrow/Burrow-Auditor` and `GoblinKing-Burrow/Burrow-Plug`.
+The publisher requires all eleven destination repositories to exist, including
+`GoblinKing-Burrow/Burrow-Auditor`, `GoblinKing-Burrow/Burrow-Plug` and `GoblinKing-Burrow/Burrow-Menagerie`.
 
 ## Auditor and Plug-ins prerequisites
 
@@ -99,7 +100,7 @@ The publisher requires all ten destination repositories to exist, including
 
 ## Public outcome checks
 
-The publish job checks Burrow once and checks Auditor and Plug-ins once each
+The publish job checks Burrow once and checks Auditor, Plug-ins and Menagerie once each
 when the restored artifact includes them. Each check runs after the publication
 steps, including when an earlier publication or outcome step failed, provided
 restore succeeded. `verify-public-outcome.mjs prepare` runs
@@ -115,7 +116,7 @@ or checksum/config-digest disagreement fail before publication. It records:
 - the Git tree of the restored `staged/Burrow` payload, calculated with a
   disposable Git directory/index and the publisher's `git add -A` / `write-tree`
   semantics (not the development assembly commit SHA);
-- the Git trees of the restored Auditor and Plug-ins payloads using the same
+- the Git trees of the restored Auditor, Plug-ins and Menagerie payloads using the same
   semantics, with each intent bound to its public repository and the original
   release date;
 - the exact archived smoke-tested **config digest** required by the canonical
@@ -135,7 +136,7 @@ tag's single-platform image config identity. Missing or unusable canonical
 verifier code produces an unverified receipt.
 
 Burrow's `public-outcome.json` is uploaded as
-`public-outcome-<date>-<handling-run>-<attempt>`. The two companion receipt files
+`public-outcome-<date>-<handling-run>-<attempt>`. The three mod receipt files
 are uploaded as `public-companion-outcomes-<date>-<handling-run>-<attempt>`.
 Both artifacts retain available receipts for seven days, including on
 publication or check failure. Only `verified` returns zero. A `mismatch` or
@@ -188,3 +189,15 @@ API failures other than a definitive 404 never authorize a resume.
 Discovery fails closed on conflicting manifests for a date, multiple pending
 dates, malformed manifests, and network/API errors other than a definitive 404.
 A missing new repository has no prior snapshot; it is not evidence of completion.
+
+Menagerie uses frozen source revisions, standalone build/tests and native integration
+through the frozen Backend disposable PostgreSQL runner. Its manifest, package and root
+lockfile versions share the coordinated release date. The managed `burrow-menagerie`
+skill remains part of the version-stamped Burrow-Skills snapshot. Menagerie has its own
+staged snapshot, release notes and exact public outcome receipt; pre-Menagerie artifacts
+retain their original scope on resume. The public Menagerie destination repository and
+source/destination token access must exist before promotion.
+
+All public projects require a nonempty `LICENSE`, `docs/assets/hero.png` PNG and README
+image reference with alt text. Hero dimensions and README display width are not release
+requirements.

@@ -6,13 +6,13 @@ import { createPromotionPlan, utcReleaseDate } from './plan.mjs';
 
 const config = JSON.parse(await readFile(new URL('./targets.json', import.meta.url), 'utf8'));
 const sha = character => character.repeat(40);
-const sources = { burrow:sha('f'), burrowBackend:sha('a'), burrowUi:sha('b'), nodeGoblin:sha('c'), goblinSecretStore:sha('d'), burrowSkills:sha('e'), burrowBackdoor:sha('1'), burrowTutor:sha('2'), burrowTheater:sha('3'), burrowSwitchboard:sha('4'), burrowAuditor:sha('5'), burrowPlug:sha('6') };
+const sources = { burrowMenagerie: sha('7'), burrow:sha('f'), burrowBackend:sha('a'), burrowUi:sha('b'), nodeGoblin:sha('c'), goblinSecretStore:sha('d'), burrowSkills:sha('e'), burrowBackdoor:sha('1'), burrowTutor:sha('2'), burrowTheater:sha('3'), burrowSwitchboard:sha('4'), burrowAuditor:sha('5'), burrowPlug:sha('6') };
 
 test('assigns one atomic UTC calendar release to every target', () => {
   const plan = createPromotionPlan({ config, sources, now:new Date('2026-10-18T01:02:03Z') });
   assert.equal(plan.releaseDate, '2026.10.18');
   assert.equal(plan.publishable, true);
-  assert.deepEqual(plan.targets.map(target => target.version), Array(10).fill('2026.10.18'));
+  assert.deepEqual(plan.targets.map(target => target.version), Array(11).fill('2026.10.18'));
   assert(plan.targets.every(target => target.action === 'stage'));
 });
 
@@ -81,7 +81,7 @@ test('resume keeps the original target scope across the rollout', () => {
   assert.equal(plan.resumeRunId, '42');
   assert.equal(plan.releaseDate, '2026.10.17');
   assert.deepEqual(plan.sources, previousSources);
-  assert.equal(plan.targets.length, 8);
+  assert.equal(plan.targets.length, 9);
   assert.equal(restoredCompanions(plan), false);
 });
 
@@ -90,4 +90,22 @@ test('restored promotion rejects incomplete or inconsistent companion targets', 
   assert.throws(() => restoredCompanions({ ...plan, targets: plan.targets.filter(target => target.id !== 'burrowPlug') }), /promotion_companion_plan_mismatch:burrowPlug/);
   const { burrowPlug, ...partialSources } = sources;
   assert.throws(() => restoredCompanions({ ...plan, sources: partialSources }), /promotion_companion_sources_incomplete/);
+});
+
+test('adds Menagerie on the next release while preserving pre-Menagerie artifact resumes', () => {
+  const { burrowMenagerie, ...legacySources } = sources;
+  const previous = { releaseDate: '2026.10.17', sources: legacySources, promotionRunId: '12345' };
+  const now = new Date('2026-10-18T12:00:00Z');
+  const resumed = createPromotionPlan({ config, sources, previous, terminalComplete: false, now });
+  assert.equal(resumed.resumeRunId, '12345');
+  assert.deepEqual(resumed.sources, legacySources);
+  assert.equal(resumed.targets.length, 10);
+  assert.ok(resumed.targets.every(target => target.action === 'resume'));
+
+  const staged = createPromotionPlan({ config, sources, previous, now });
+  const target = staged.targets.find(({ id }) => id === 'burrowMenagerie');
+  assert.equal(target.repository, 'GoblinKing-Burrow/Burrow-Menagerie');
+  assert.equal(target.action, 'stage');
+  assert.deepEqual(target.sources, { burrowMenagerie, burrowBackend: sources.burrowBackend });
+  assert.deepEqual(target.releaseAssets, ['source-snapshot']);
 });

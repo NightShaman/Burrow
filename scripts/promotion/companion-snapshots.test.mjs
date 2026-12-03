@@ -90,9 +90,10 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
         'connectors/outlook-calendar.json': connector, 'catalog/index.json': catalog
       });
     } else {
-      if (spec.paths.includes('LICENSE')) files.LICENSE = 'fixture license';
+      if ([...spec.paths, ...(spec.readinessPaths || [])].includes('LICENSE')) files.LICENSE = 'fixture license';
       if (spec.paths.includes('SOURCE_VERSIONS')) files.SOURCE_VERSIONS = 'Burrow-Build-Version 2026.11.26.7\n';
       for (const file of ['burrow.mod.json', 'package.json', 'package-lock.json']) if (spec.paths.includes(file)) files[file] = {};
+      if (key === 'burrowMenagerie') files['package-lock.json'] = { version: devVersion, packages: { '': { version: devVersion } } };
       if (key === 'burrow') Object.assign(files, { 'install.sh': burrowInstaller, 'backend/package.json': {}, 'backend/package-lock.json': {}, 'backend/src/release-version.mjs': '' });
       if (key === 'nodeGoblin') Object.assign(files, { 'install.sh': nodeInstaller, 'gateway/package.json': {}, 'gateway/VERSION': '' });
       if (key === 'burrowSkills') {
@@ -118,6 +119,11 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
       assert.equal(fs.existsSync(path.join(dir, omitted)), false, omitted);
     }
   }
+  for (const file of ['package.json', 'burrow.mod.json', 'package-lock.json']) {
+    assert.equal(readJson(staged.burrowMenagerie, file).version, version);
+  }
+  assert.equal(readJson(staged.burrowMenagerie, 'package-lock.json').packages[''].version, version);
+  assert.deepEqual(readJson(staged.burrowMenagerie, 'PUBLIC_RELEASE.json'), release);
   const plug = staged.burrowPlug;
   assert.match(fs.readFileSync(path.join(plug, 'server/legacy.mjs'), 'utf8'), new RegExp(RegExp.escape(publicPlugCatalog(version))));
   assert.equal(readJson(plug, 'catalog/index.json').entries[0].url, `https://raw.githubusercontent.com/GoblinKing-Burrow/Burrow-Plug/v${version}/connectors/outlook-calendar.json`);

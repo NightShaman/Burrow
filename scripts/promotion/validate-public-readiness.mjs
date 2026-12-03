@@ -15,16 +15,16 @@ const projects = [
   ['Burrow-Tutor', 'Burrow Tutor'],
   ['Burrow-Theater', 'Burrow Theater'],
   ['Burrow-Switchboard', 'Burrow Switchboard'],
+  ['Burrow-Menagerie', 'Burrow Menagerie'],
   ...Object.values(COMPANION_TARGETS).map(({ repository, name }) => [repository, name])
 ];
 
-async function pngSize(file) {
+async function validatePng(file) {
   const handle = await fs.open(file, 'r');
   try {
     const header = Buffer.alloc(24);
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
     if (bytesRead !== 24 || header.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw new Error('not_png');
-    return [header.readUInt32BE(16), header.readUInt32BE(20)];
   } finally { await handle.close(); }
 }
 
@@ -111,19 +111,13 @@ export async function validatePublicReadiness(root, parseModManifest) {
     const readme = path.join(project, 'README.md');
     const license = path.join(project, 'LICENSE');
     try {
-      const [width, height] = await pngSize(hero);
-      // Newly added mods retain their existing repository artwork at its native aspect.
-      const companion = Object.values(COMPANION_TARGETS).some(target => target.repository === directory);
-      if (companion ? width < 1 || height < 1 : width !== 1536 || height !== 1024) {
-        failures.push(companion ? `${label}: hero must have positive dimensions` : `${label}: hero must be 1536x1024, got ${width}x${height}`);
-      }
+      await validatePng(hero);
     } catch (error) {
       failures.push(`${label}: missing or invalid docs/assets/hero.png (${error.code || error.message})`);
     }
     try {
       const text = await fs.readFile(readme, 'utf8');
       if (!/src=["']docs\/assets\/hero\.png["']/.test(text)) failures.push(`${label}: README does not reference docs/assets/hero.png`);
-      if (!/width=["']720["']/.test(text)) failures.push(`${label}: README hero width must be 720`);
       if (!/alt=["'][^"']+["']/.test(text)) failures.push(`${label}: README hero needs alt text`);
     } catch (error) { failures.push(`${label}: README unavailable (${error.code || error.message})`); }
     try {

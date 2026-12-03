@@ -37,7 +37,7 @@ export function createPromotionPlan({ config, sources, previous = null, terminal
   const action = resume ? 'resume' : !changed ? 'skip-unchanged' : publishedToday ? 'defer-next-utc-day' : 'stage';
   // A pending release from before these targets were introduced retains its original scope.
   const legacyResume = resume && !hasCompanionSources(frozenSources);
-  const targetEntries = Object.entries(config.targets).filter(([id]) => !legacyResume || !Object.hasOwn(COMPANION_TARGETS, id));
+  const targetEntries = Object.entries(config.targets).filter(([id]) => (!legacyResume || !Object.hasOwn(COMPANION_TARGETS, id)) && (!resume || Object.hasOwn(frozenSources, id)));
   const targets = targetEntries.map(([id, target]) => {
     const selected = Object.fromEntries((target.dependsOn || []).map((name) => {
       if (!frozenSources[name]) throw new Error(`promotion_source_missing:${id}:${name}`);

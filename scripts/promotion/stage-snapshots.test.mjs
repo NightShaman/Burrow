@@ -6,7 +6,7 @@ import test from 'node:test';
 import { removeDevelopmentSkillPayload, setBurrowReleaseAuthority, setNodeGoblinReleaseAuthority, stampBurrow, stampSkills, PUBLIC_SKILL_IDS, TARGETS, validateInputs } from './stage-snapshots.mjs';
 
 const sha = 'a'.repeat(40);
-const sources = { burrow: sha, burrowBackend: sha, burrowUi: sha, nodeGoblin: sha, goblinSecretStore: sha, burrowSkills: sha, burrowBackdoor: sha, burrowTutor: sha, burrowTheater: sha, burrowSwitchboard: sha, burrowAuditor: sha, burrowPlug: sha };
+const sources = { burrowMenagerie: sha, burrow: sha, burrowBackend: sha, burrowUi: sha, nodeGoblin: sha, goblinSecretStore: sha, burrowSkills: sha, burrowBackdoor: sha, burrowTutor: sha, burrowTheater: sha, burrowSwitchboard: sha, burrowAuditor: sha, burrowPlug: sha };
 
 test('accepts the complete frozen source set', () => {
   assert.doesNotThrow(() => validateInputs({ releaseDate: '2026.10.17', sources }));
@@ -193,4 +193,17 @@ test('Burrow public assembly surface keeps smoke runner without development test
   assert.ok(paths.includes('scripts/assembly/packaged-smoke.mjs'));
   assert.ok(!paths.includes('scripts/assembly'));
   assert.ok(!paths.includes('.github/workflows/assemble.yml'));
+});
+
+test('Menagerie snapshot allowlists standalone tests, their fixtures, and public documentation', () => {
+  const { paths, readinessPaths } = TARGETS.burrowMenagerie;
+  for (const file of ['README.md', 'burrow.mod.json', 'docs/guide', 'package.json', 'package-lock.json', 'review', 'scripts/acceptance-host.mjs', 'server', 'skills/burrow-menagerie', 'test', 'ui']) {
+    assert.ok(paths.includes(file), `missing public Menagerie path: ${file}`);
+  }
+  assert.deepEqual(readinessPaths, ['LICENSE', 'docs/assets/hero.png']);
+  for (const file of ['.github', 'docs', 'node_modules', 'scripts', 'scripts/set-release-version.mjs']) {
+    assert.ok(!paths.includes(file), `unexpected public Menagerie path: ${file}`);
+  }
+  const { burrowMenagerie, ...incomplete } = sources;
+  assert.throws(() => validateInputs({ releaseDate: '2026.10.17', sources: incomplete }), /promotion_source_missing:burrowMenagerie/);
 });

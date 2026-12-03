@@ -125,3 +125,23 @@ test('companion release notes use public copy without private commit subjects', 
     }
   } finally { fs.rmSync(repo.root, { recursive: true, force: true }); }
 });
+
+test('Menagerie notes contain only Menagerie changes', () => {
+  const menagerie = fixture(['chore: previous Menagerie state', 'feat: improve resident visits']);
+  const backend = fixture(['chore: previous backend state', 'fix: unrelated backend change']);
+  try {
+    const notes = generateReleaseNotes({
+      target: 'burrowMenagerie',
+      releaseDate: '2026.10.24',
+      sources: { burrowMenagerie: menagerie.current, burrowBackend: backend.current },
+      previousSources: { burrowMenagerie: menagerie.first, burrowBackend: backend.first },
+      roots: { burrowMenagerie: menagerie.root, burrowBackend: backend.root }
+    });
+    assert.match(notes, /^# Burrow Menagerie 2026\.10\.24/m);
+    assert.match(notes, /feat: improve resident visits/);
+    assert.doesNotMatch(notes, /unrelated backend change/);
+  } finally {
+    fs.rmSync(menagerie.root, { recursive: true, force: true });
+    fs.rmSync(backend.root, { recursive: true, force: true });
+  }
+});

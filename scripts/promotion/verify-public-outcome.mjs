@@ -163,6 +163,23 @@ export function preparePublicOutcomeIntents({
       };
     }
   }
+  if (Object.hasOwn(plan.sources, 'burrowMenagerie')) {
+    const target = plan.targets?.filter(item => item.id === 'burrowMenagerie');
+    if (target?.length !== 1 || target[0].repository !== 'GoblinKing-Burrow/Burrow-Menagerie'
+      || target[0].version !== releaseDate || !['stage', 'resume'].includes(target[0].action)
+      || !isDeepStrictEqual(target[0].sources, { burrowMenagerie: plan.sources.burrowMenagerie, burrowBackend: plan.sources.burrowBackend })) {
+      fail('promotion_outcome_menagerie_plan_mismatch');
+    }
+    const payload = path.join(root, 'staged/Burrow-Menagerie');
+    if (!isDeepStrictEqual(readJson(path.join(payload, 'PUBLIC_RELEASE.json')), manifest)) fail('promotion_outcome_menagerie_artifact_mismatch');
+    if (!fs.readFileSync(path.join(root, 'release-notes/burrowMenagerie.md'), 'utf8').trim()) fail('promotion_outcome_menagerie_notes_missing');
+    intents.burrowMenagerie = {
+      repository: 'GoblinKing-Burrow/Burrow-Menagerie', version: releaseDate,
+      expectedArtifact: { sourceTreeSha: stagedSourceTree(payload) }, sourceRefs,
+    };
+  } else if (plan.targets?.some(item => item.id === 'burrowMenagerie')) {
+    fail('promotion_outcome_menagerie_plan_mismatch');
+  }
   return intents;
 }
 
@@ -172,7 +189,7 @@ export function preparePublicOutcomeIntent(options) {
 
 function assertPreparedIntent(intent, target) {
   const isBurrow = target === 'burrow';
-  const companion = Object.hasOwn(COMPANION_TARGETS, target) ? COMPANION_TARGETS[target] : null;
+  const companion = target === 'burrowMenagerie' ? { repository: 'Burrow-Menagerie' } : Object.hasOwn(COMPANION_TARGETS, target) ? COMPANION_TARGETS[target] : null;
   const repository = isBurrow ? REPOSITORY : companion && `GoblinKing-Burrow/${companion.repository}`;
   const artifactKeys = isBurrow ? ['imageId', 'imageRepository', 'sourceTreeSha'] : ['sourceTreeSha'];
   if (!repository || !record(intent) || intent.repository !== repository || !calendarDate(intent.version) ||
@@ -258,11 +275,11 @@ async function main() {
       handlingRunAttempt: process.env.GITHUB_RUN_ATTEMPT, serverUrl: process.env.GITHUB_SERVER_URL,
     });
     writeJson(intentFile, intents.burrow);
-    for (const key of Object.keys(COMPANION_TARGETS)) {
+    for (const key of [...Object.keys(COMPANION_TARGETS), 'burrowMenagerie']) {
       if (intents[key]) writeJson(`public-outcome-intent-${key}.json`, intents[key]);
     }
     if (process.env.GITHUB_OUTPUT) {
-      fs.appendFileSync(process.env.GITHUB_OUTPUT, `publish_auditor_and_plug=${Boolean(intents.burrowAuditor)}\n`);
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, `publish_auditor_and_plug=${Boolean(intents.burrowAuditor)}\npublish_menagerie=${Boolean(intents.burrowMenagerie)}\n`);
     }
     return;
   }

@@ -28,7 +28,7 @@ test('Public promotion runs only selected backend critical files and retains com
   assert.match(gate, /BURROW_TEST_DISPOSABLE_POSTGRES: '1'/);
   assert.match(gate, /run-critical-backend\.mjs sources\/Burrow-Backend/);
   assert.doesNotMatch(gate, /npm test.*Burrow-Backend|Run complete frozen documentation|mkdocs|playwright/);
-  for (const component of ['Burrow-UI', 'Node-Goblin/gateway', 'Goblin-Secret-Store', 'Burrow-Backdoor', 'Burrow-Tutor', 'Burrow-Theater', 'Burrow-Switchboard']) assert.ok(gate.includes(component), component);
+  for (const component of ['Burrow-UI', 'Node-Goblin/gateway', 'Goblin-Secret-Store', 'Burrow-Backdoor', 'Burrow-Tutor', 'Burrow-Theater', 'Burrow-Switchboard', 'Burrow-Menagerie']) assert.ok(gate.includes(component), component);
   assert.match(workflow, /packaged-smoke\.mjs burrow-public-candidate staged\/Burrow/);
 });
 test('deep regression and rendered docs are manually dispatched and cannot publish', () => {
@@ -131,4 +131,14 @@ test('freezes and gates both new mods and publishes them from the original artif
     assert.ok(snapshot > 0 && snapshot < release && skill < release && release < terminal);
   }
   assert.equal(workflow.split('if [ "${{ steps.restore.outputs.publish_auditor_and_plug }}" = true ]; then').length - 1, 2);
+});
+
+test('Menagerie is frozen, validated and published from the staged promotion artifact', () => {
+  assert.match(workflow, /repos\/NightShaman\/Burrow-Menagerie\/commits\/main/);
+  assert.match(workflow, /ref: .*steps\.frozen\.outputs\.burrowMenagerie/);
+  assert.match(workflow, /cd sources\/Burrow-Menagerie && npm ci --ignore-scripts .* && npm run build && npm test/);
+  assert.match(workflow, /npm run test:files -- \.\.\/Burrow-Menagerie\/test\//);
+  assert.match(workflow, /staged\/Burrow-Menagerie\/package-lock\.json/);
+  const guardedPublication = workflow.match(/if .*steps\.restore\.outputs\.publish_menagerie.*; then\n\s+orchestrator\/scripts\/promotion\/publish-(?:snapshot|release)\.sh .*Burrow-Menagerie/g);
+  assert.equal(guardedPublication?.length, 2);
 });

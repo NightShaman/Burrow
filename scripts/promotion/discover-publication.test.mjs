@@ -5,7 +5,7 @@ import { discoverPublication, readPublicJson } from './discover-publication.mjs'
 import { createPromotionPlan } from './plan.mjs';
 
 const config = JSON.parse(await readFile(new URL('./targets.json', import.meta.url), 'utf8'));
-const sources = Object.fromEntries(['burrow', 'burrowBackend', 'burrowUi', 'nodeGoblin', 'goblinSecretStore', 'burrowSkills', 'burrowBackdoor', 'burrowTutor', 'burrowTheater', 'burrowSwitchboard', 'burrowAuditor', 'burrowPlug'].map((key, i) => [key, i.toString(16).repeat(40)]));
+const sources = Object.fromEntries(['burrow', 'burrowBackend', 'burrowUi', 'nodeGoblin', 'goblinSecretStore', 'burrowSkills', 'burrowBackdoor', 'burrowTutor', 'burrowTheater', 'burrowSwitchboard', 'burrowAuditor', 'burrowPlug', 'burrowMenagerie'].map((key, i) => [key, i.toString(16).repeat(40)]));
 const manifest = (date, run, pins = sources) => ({ schemaVersion: 1, releaseDate: date, promotionRunId: run, sources: pins });
 const old = manifest('2026.11.27', '100');
 const pending = manifest('2026.11.28', '200');
@@ -43,7 +43,7 @@ test('first ever component push is sufficient even with no terminal Burrow snaps
 });
 
 test('legacy eight-target partial artifact retains its original scope with missing new repositories', async () => {
-  const { burrowAuditor, burrowPlug, ...legacy } = sources;
+  const { burrowAuditor, burrowPlug, burrowMenagerie, ...legacy } = sources;
   const legacyPending = manifest('2026.11.28', '200', legacy);
   const discovery = await discoverPublication({ config, readJson: readFixture({ Burrow: old, 'Node-Goblin': legacyPending }) });
   const plan = createPromotionPlan({ config, sources, ...discovery });
