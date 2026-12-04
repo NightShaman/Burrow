@@ -11389,7 +11389,17 @@
             }
           },
           "500": {
-            "description": "Unable to persist enrollment status",
+            "description": "Unable to read the CLI credential or persist enrollment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The Antigravity CLI failed to complete sign-in",
             "content": {
               "application/json": {
                 "schema": {

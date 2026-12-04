@@ -3,7 +3,7 @@ import './modelsWorkspace.css';
 import { createPortal } from 'react-dom';
 import type { SavedProvider } from '../../app/types';
 import { AntigravitySignIn } from './AntigravitySignIn';
-import { ModelConnectionOAuthDialog } from './ModelConnectionOAuthDialog';
+import { ModelProviderOAuthDialog } from './ModelConnectionOAuthDialog';
 import {
   ModelCapabilityEditor,
   ModelResults,
@@ -310,7 +310,7 @@ export function ModelConnections({
           </section>
         )}
         {editor.oauthModal && (
-          <ModelConnectionOAuthDialog
+          <ModelProviderOAuthDialog
             kind={editor.oauthModal}
             editingId={editor.editingId}
             apiType={editor.apiType}

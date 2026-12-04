@@ -1,9 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { AccessibleModal } from '../../app/AccessibleModal';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { clientBudgets } from '../../app/clientBudgets';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { Field } from './SettingsPrimitives';
+import { ModelConnectionOAuthDialog } from './ModelConnectionOAuthDialog';
 
 const path = '/api/settings/model-connections/antigravity-oauth';
 const progress = {
@@ -14,6 +13,40 @@ const progress = {
 type Status = keyof typeof progress;
 type Attempt = { id: string; authorizationUrl: string };
 const attemptNotFound = 'antigravity_oauth_login_not_found';
+// These are Core's public reason codes. Never display unclassified response text or CLI output.
+const failureMessages: Readonly<Record<string, string>> = {
+  antigravity_oauth_code_invalid:
+    'That authorization code is not valid. Check what you pasted and try again.',
+  antigravity_oauth_code_rejected:
+    'This sign-in attempt was rejected. Start again to get a new code.',
+  antigravity_oauth_login_expired: 'This sign-in attempt expired. Start again to get a new code.',
+  [attemptNotFound]: 'This sign-in attempt has ended. Start again to get a new code.',
+  antigravity_oauth_code_already_submitted:
+    'A code was already submitted for this attempt. Check the connection status before trying again.',
+  antigravity_oauth_credential_unreadable:
+    'The Antigravity CLI finished, but Burrow could not read its saved Google credential. Start again to get a new code.',
+  antigravity_oauth_status_write_failed:
+    'Burrow could not save the Antigravity connection change. Check the runtime and try again.',
+  antigravity_oauth_login_in_progress:
+    'Another Antigravity sign-in or connection change is still in progress. Wait a moment and try again.',
+  antigravity_oauth_login_committing:
+    'Burrow is still saving this sign-in. Wait a moment before cancelling.',
+  antigravity_oauth_cancelled: 'Google sign-in was cancelled. Start again to get a new code.',
+  antigravity_oauth_cli_failed:
+    'The Antigravity CLI stopped during Google sign-in. Start again to get a new code.',
+  antigravity_oauth_challenge_timeout:
+    'The Antigravity CLI did not provide a sign-in URL in time. Try again.',
+  antigravity_oauth_challenge_unavailable:
+    'The Antigravity CLI did not provide a sign-in URL. Try again.',
+  antigravity_executable_unavailable: 'The Antigravity CLI is unavailable on this runtime.',
+  antigravity_platform_unsupported: 'The Antigravity CLI is not supported on this runtime.',
+};
+const failureCode = (caught: unknown) => (caught as { code?: string } | null)?.code;
+function failureMessage(caught: unknown, fallback: string) {
+  const code = failureCode(caught);
+  return code && Object.hasOwn(failureMessages, code) ? failureMessages[code] : fallback;
+}
+
 // Core allows 120s for CLI installation and 15s for the challenge, plus response time.
 const startDeadlineMs = 150_000;
 
@@ -39,16 +72,16 @@ async function cancel(id: string) {
 
 export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
   const confirm = useConfirm();
-  const titleId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
   const restartButton = useRef<HTMLButtonElement>(null);
-  const statusText = useRef<HTMLParagraphElement>(null);
+  const statusText = useRef<HTMLDivElement>(null);
   const active = useRef<{ id?: string; startRequest?: AbortController } | null>(null);
   const [status, setStatus] = useState<Status | 'loading' | 'unavailable'>('loading');
   const [retry, setRetry] = useState(0);
   const [restart, setRestart] = useState(false);
   const [attempt, setAttempt] = useState<Attempt>();
   const [pending, setPending] = useState<'starting' | 'submitting' | 'cancelling' | 'removing'>();
+  const codeInput = useRef<HTMLTextAreaElement>(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
 
@@ -60,8 +93,10 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
         if (!result?.ok || !Object.hasOwn(progress, result.status)) throw new Error();
         setStatus(result.status);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus('unavailable');
+      .catch((caught: unknown) => {
+        if (controller.signal.aborted) return;
+        setStatus('unavailable');
+        setError(failureMessage(caught, ''));
       });
     return () => controller.abort();
   }, [retry]);
@@ -118,11 +153,11 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
       if (result.status !== 'awaiting_code' || url.protocol !== 'https:') throw new Error();
       setAttempt({ id: result.id, authorizationUrl: url.href });
       setRestart(false);
-    } catch {
+    } catch (caught) {
       if (active.current === token) {
         token.id ??= unclearedId;
         setRestart(true);
-        setError('Could not start Google sign-in. Try again.');
+        setError(failureMessage(caught, 'Could not start Google sign-in. Try again.'));
       }
     } finally {
       token.startRequest = undefined;
@@ -158,9 +193,9 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
         finish();
         onClose();
       }
-    } catch {
+    } catch (caught) {
       if (active.current === token) {
-        setError('Could not cancel Google sign-in. Try cancelling again.');
+        setError(failureMessage(caught, 'Could not cancel Google sign-in. Try cancelling again.'));
         setPending(undefined);
       }
     }
@@ -185,26 +220,32 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
       requestAnimationFrame(() => statusText.current?.focus());
     } catch (caught) {
       if (active.current !== token) return;
-      // A submission can consume the attempt even when the response never reaches us.
-      // Never offer the same challenge or echo server diagnostics (they may contain OAuth material).
-      const failure = (caught as { code?: string } | null)?.code;
-      const rejected = failure === 'antigravity_oauth_code_rejected';
-      const ended = failure === attemptNotFound || failure === 'antigravity_oauth_login_expired';
-      if (rejected || ended) active.current = null;
-      setAttempt(undefined);
-      setRestart(true);
+      const failure = failureCode(caught);
       setError(
-        rejected
-          ? 'This sign-in attempt was rejected. Start again to get a new code.'
-          : ended
-            ? 'This sign-in attempt has ended. Start again to get a new code.'
-            : 'Could not confirm Google sign-in. Start again to get a new code.',
+        failureMessage(caught, 'Could not confirm Google sign-in. Start again to get a new code.'),
       );
+      // Core rejects malformed input before sending it to the CLI. All other failures
+      // may have consumed the challenge, even when the response was lost.
+      if (failure !== 'antigravity_oauth_code_invalid') {
+        if (
+          failure === 'antigravity_oauth_code_rejected' ||
+          failure === 'antigravity_oauth_credential_unreadable' ||
+          failure === attemptNotFound ||
+          failure === 'antigravity_oauth_login_expired'
+        ) {
+          active.current = null;
+        }
+        setAttempt(undefined);
+        setRestart(true);
+      } else {
+        requestAnimationFrame(() => codeInput.current?.focus());
+      }
       setPending(undefined);
     }
   }
 
   function checkStatus() {
+    setError('');
     setStatus('loading');
     setRetry((n) => n + 1);
   }
@@ -227,8 +268,8 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
       const result = await api<{ ok: true } | undefined>(path, { method: 'DELETE' });
       if (result !== undefined && result?.ok !== true) throw new Error();
       checkStatus();
-    } catch {
-      setError('Could not remove the Antigravity connection. Try again.');
+    } catch (caught) {
+      setError(failureMessage(caught, 'Could not remove the Antigravity connection. Try again.'));
     } finally {
       setPending(undefined);
     }
@@ -236,147 +277,105 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
 
   const closeDisabled =
     pending === 'submitting' || pending === 'cancelling' || pending === 'removing';
-  return (
-    <AccessibleModal
-      className="oauth-modal"
-      role="dialog"
-      aria-labelledby={titleId}
-      onClose={() => void close()}
-    >
-      <div className="oauth-modal-header">
-        <h2 id={titleId}>Antigravity OAuth</h2>
-        <button
-          ref={closeButton}
-          className="modal-close"
-          type="button"
-          aria-label="Close Google sign-in"
-          onClick={() => void close()}
-          disabled={closeDisabled}
-        >
-          ×
-        </button>
-      </div>
-      {!attempt && (!restart || pending === 'starting') && (
-        <p ref={statusText} tabIndex={-1} className="settings-description" role="status">
-          {pending === 'starting'
-            ? 'Starting Google sign-in…'
+  const ready = (status === 'not_configured' || status === 'signed_in') && !active.current;
+  const retrying = restart && pending !== 'starting';
+  const statusLabel =
+    pending === 'starting'
+      ? 'Starting Google sign-in…'
+      : pending === 'submitting'
+        ? 'Confirming your sign-in…'
+        : attempt
+          ? 'Waiting for authorization code'
+          : retrying
+            ? undefined
             : status === 'loading'
               ? 'Checking Google sign-in…'
               : status === 'unavailable'
                 ? 'Could not check Google sign-in.'
-                : progress[status]}
-        </p>
-      )}
-      {status === 'unavailable' && (
-        <div className="claude-login-actions">
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => {
-              closeButton.current?.focus();
-              checkStatus();
-            }}
-          >
-            Retry sign-in status
-          </button>
-        </div>
-      )}
-      {(status === 'not_configured' || status === 'signed_in') && !restart && !active.current && (
-        <div className="claude-login-actions">
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => void start()}
-            disabled={!!pending}
-          >
-            {status === 'signed_in' ? 'Reconnect' : 'Sign in with Google'}
-          </button>
-          {status === 'signed_in' && (
-            <button
-              className="secondary"
-              type="button"
-              onClick={() => void remove()}
-              disabled={!!pending}
-            >
-              {pending === 'removing' ? 'Removing…' : 'Remove connection'}
-            </button>
-          )}
-        </div>
-      )}
-      {attempt && (
-        <>
-          <p className="oauth-helper">
-            Open Google sign-in in a new tab, then paste the authorization code here.
-          </p>
-          <div className="claude-login-url claude-login-actions">
-            <a
-              className="secondary"
-              href={attempt.authorizationUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open Google sign-in
-            </a>
-          </div>
-          <div className="claude-code-entry antigravity-code-entry">
-            <Field label="Authorization code">
-              <textarea
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="off"
-                disabled={!!pending}
-                rows={3}
-              />
-            </Field>
-            <div className="claude-login-actions">
-              <button
-                className="primary"
-                type="button"
-                onClick={() => void submit()}
-                disabled={!code.trim() || !!pending}
-              >
-                {pending === 'submitting' ? 'Confirming…' : 'Submit code'}
-              </button>
-              <button
-                className="secondary"
-                type="button"
-                onClick={() => void close()}
-                disabled={closeDisabled}
-              >
-                {pending === 'cancelling' ? 'Cancelling…' : 'Cancel'}
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
-      {restart && pending !== 'starting' && (
-        <div className="claude-login-actions">
-          <button
-            ref={restartButton}
-            className="primary"
-            type="button"
-            onClick={() => void start()}
-            disabled={!!pending}
-          >
-            Start again
-          </button>
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => void close()}
-            disabled={closeDisabled}
-          >
-            {pending === 'cancelling' ? 'Cancelling…' : 'Cancel'}
-          </button>
-        </div>
-      )}
-    </AccessibleModal>
+                : progress[status];
+
+  return (
+    <ModelConnectionOAuthDialog
+      title="Antigravity OAuth"
+      helper="Use Google OAuth for the Antigravity connection."
+      onClose={() => void close()}
+      closeRef={closeButton}
+      closeDisabled={closeDisabled}
+      statusRef={statusText}
+      status={
+        statusLabel
+          ? { label: statusLabel, failed: status === 'unavailable' || status === 'cli_unavailable' }
+          : undefined
+      }
+      actions={[
+        ...(status === 'unavailable'
+          ? [
+              {
+                label: 'Retry sign-in status',
+                run: () => {
+                  closeButton.current?.focus();
+                  checkStatus();
+                },
+              },
+            ]
+          : []),
+        ...(ready || retrying || pending === 'starting'
+          ? [
+              {
+                label:
+                  pending === 'starting'
+                    ? 'Starting…'
+                    : retrying
+                      ? 'Start again'
+                      : status === 'signed_in'
+                        ? 'Reconnect'
+                        : 'Sign in with Google',
+                ref: restartButton,
+                run: () => void start(),
+                disabled: !!pending,
+              },
+            ]
+          : []),
+        ...(ready && !restart && status === 'signed_in'
+          ? [
+              {
+                label: pending === 'removing' ? 'Removing…' : 'Remove connection',
+                run: () => void remove(),
+                disabled: !!pending,
+              },
+            ]
+          : []),
+        ...(attempt || retrying
+          ? [
+              {
+                label: pending === 'cancelling' ? 'Cancelling…' : 'Cancel login',
+                run: () => void close(),
+                disabled: closeDisabled,
+              },
+            ]
+          : []),
+      ]}
+      loginUrl={
+        attempt ? { value: attempt.authorizationUrl, label: 'Google authorization URL' } : undefined
+      }
+      callback={
+        attempt
+          ? {
+              label: 'Authorization code',
+              placeholder: 'Paste the Google authorization code here',
+              value: code,
+              onChange: setCode,
+              disabled: !!pending,
+              inputRef: codeInput,
+              submit: {
+                label: pending === 'submitting' ? 'Submitting…' : 'Submit code',
+                run: () => void submit(),
+                disabled: !code.trim() || !!pending,
+              },
+            }
+          : undefined
+      }
+      error={error}
+    />
   );
 }

@@ -54,7 +54,9 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
     let profile, child;
     try {
       profile = await resolveProfile({ dataRoot, profileId: `login-${session.id}`, provision: true });
-      child = spawnProcess(profile.executable, ['acp','--login'], { cwd: profile.cwd, env: profile.env, stdio: ['pipe','pipe','pipe'] });
+      // agy creates its own directories with ordinary default modes. Set a
+      // private umask in the login child, not in the shared Burrow process.
+      child = spawnProcess('/bin/sh', ['-c', 'umask 077; exec "$@"', 'antigravity-login', profile.executable, 'acp', '--login'], { cwd: profile.cwd, env: profile.env, stdio: ['pipe','pipe','pipe'] });
     } catch (e) {
       if (profile) await fs.rm(profile.cwd, { recursive: true, force: true }).catch(() => {});
       active = undefined;
@@ -78,12 +80,18 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
     session.stop = stop;
     const schedule = (ms, reason) => { clearTimeout(timer); timer = setTimeout(() => stop(reason), ms); timer.unref(); };
     schedule(launchTimeoutMs, 'antigravity_oauth_challenge_timeout');
+    let invalidGrant = false;
     const discover = (stream) => {
       let buffer = '';
       stream.setEncoding('utf8');
       stream.on('data', chunk => {
-        if (session.reason || session.challenge) return;
+        if (session.reason) return;
         buffer = (buffer + chunk).slice(-32_768);
+        if (session.submitted) {
+          // Keep only a known classification, never pass through vendor output.
+          invalidGrant ||= buffer.includes('token exchange failed: oauth2: "invalid_grant"');
+        }
+        if (session.challenge) return;
         for (const value of buffer.matchAll(/https:\/\/accounts\.google\.com\/[^\s\x1b\x07]+(?=\s|\x1b|\x07)/g)) {
           let url;
           try { url = new URL(value[0]); } catch { continue; }
@@ -106,10 +114,13 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
     child.once('close', async (code, signal) => {
       session.childClosed = true;
       clearTimeout(timer); clearTimeout(killTimer);
-      let result = rejected(409, session.reason || (session.submitted ? 'antigravity_oauth_code_rejected' : 'antigravity_oauth_challenge_unavailable'));
+      let result = session.reason ? rejected(409, session.reason) : session.submitted
+        ? (invalidGrant ? rejected(409, 'antigravity_oauth_code_rejected') : rejected(502, 'antigravity_oauth_cli_failed'))
+        : rejected(409, 'antigravity_oauth_challenge_unavailable');
       if (code === 0 && !signal && !session.reason && session.submitted) {
         try {
-          const credential = await readAntigravityCredential(profile);
+          const credential = await readAntigravityCredential(profile).catch(() => null);
+          if (!credential) throw unavailable('antigravity_oauth_credential_unreadable');
           const previous = await credentialStore.antigravityCredential();
           const email = parseAntigravityCredential(credential).id_token_email;
           const priorEmail = previous && parseAntigravityCredential(previous.credential).id_token_email;
@@ -122,7 +133,10 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
             result = enrolled();
           }
         }
-        catch { result = rejected(500, 'antigravity_oauth_status_write_failed'); }
+        catch (error) {
+          result = rejected(500, error?.code === 'antigravity_oauth_credential_unreadable'
+            ? error.code : 'antigravity_oauth_status_write_failed');
+        }
       }
       if (session.reason) result = rejected(409, session.reason);
       session.phase = 'settled';

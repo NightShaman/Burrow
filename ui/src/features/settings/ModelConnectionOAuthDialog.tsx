@@ -1,5 +1,5 @@
 import { AccessibleModal } from '../../app/AccessibleModal';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import type { ClaudeCodeLogin } from './modelConnectionsApi';
 import type { useClaudeCodeLoginFlow } from './useClaudeCodeLoginFlow';
 import type { useOpenAiOAuthConnectionFlow } from './useOpenAiOAuthConnectionFlow';
@@ -79,33 +79,63 @@ async function copyText(text: string): Promise<boolean> {
   textarea.style.position = 'fixed';
   textarea.style.opacity = '0';
   document.body.append(textarea);
-  textarea.select();
-  const copied = document.execCommand('copy');
-  textarea.remove();
-  return copied;
+  try {
+    textarea.select();
+    return document.execCommand('copy');
+  } finally {
+    textarea.remove();
+  }
 }
 
-type OpenAiFlow = ReturnType<typeof useOpenAiOAuthConnectionFlow>;
-type ClaudeFlow = ReturnType<typeof useClaudeCodeLoginFlow>;
-
-type Props = {
-  kind: 'openai' | 'anthropic';
-  editingId: string | null;
-  apiType: string;
-  onClose: () => void;
-  openAi: OpenAiFlow;
-  claude: ClaudeFlow;
+type OAuthAction = {
+  label: string;
+  run: () => void;
+  disabled?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 };
 
+type OAuthDialogProps = {
+  title: string;
+  helper: string;
+  note?: string;
+  onClose: () => void;
+  closeDisabled?: boolean;
+  closeRef?: Ref<HTMLButtonElement>;
+  actions: OAuthAction[];
+  status?: { label: string; expiresAt?: string; detail?: string; failed?: boolean };
+  statusRef?: Ref<HTMLDivElement>;
+  loginUrl?: { value: string; label: string };
+  callback?: {
+    label: string;
+    placeholder: string;
+    value: string;
+    onChange: (value: string) => void;
+    disabled?: boolean;
+    inputRef?: Ref<HTMLTextAreaElement>;
+    submit: OAuthAction;
+  };
+  completionAction?: OAuthAction;
+  error?: string;
+};
+
+// Same interaction surface for all Models OAuth providers. The adapters own the protocol.
 export function ModelConnectionOAuthDialog({
-  kind,
-  editingId,
-  apiType,
+  title,
+  helper,
+  note,
   onClose,
-  openAi,
-  claude,
-}: Props) {
-  const [copiedLoginUrl, setCopiedLoginUrl] = useState<'openai' | 'anthropic' | null>(null);
+  closeDisabled,
+  closeRef,
+  actions,
+  status,
+  statusRef,
+  loginUrl,
+  callback,
+  completionAction,
+  error,
+}: OAuthDialogProps) {
+  const titleId = useId();
+  const [copyResult, setCopyResult] = useState<{ url: string; copied: boolean }>();
   const copiedTimer = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -114,242 +144,231 @@ export function ModelConnectionOAuthDialog({
     [],
   );
 
-  const copyLoginUrl = async (loginKind: 'openai' | 'anthropic', loginUrl: string) => {
-    const copied = await copyText(loginUrl);
-    if (!copied) {
-      const message = 'Could not copy the login URL. Select it and copy it manually.';
-      if (loginKind === 'openai') openAi.setError(message);
-      else claude.setError(message);
-      return;
-    }
-    setCopiedLoginUrl(loginKind);
+  async function copyLoginUrl(url: string) {
+    const copied = await copyText(url).catch(() => false);
+    setCopyResult({ url, copied });
     if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(
-      () => setCopiedLoginUrl((current) => (current === loginKind ? null : current)),
-      2_000,
-    );
-  };
+    copiedTimer.current = window.setTimeout(() => setCopyResult(undefined), 2_000);
+  }
 
+  const copyFeedback = copyResult?.url === loginUrl?.value ? copyResult : undefined;
   return (
-    <div
-      className="oauth-modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <AccessibleModal
+      className="oauth-modal"
+      role="dialog"
+      aria-labelledby={titleId}
+      onClose={onClose}
     >
-      <AccessibleModal
-        className="oauth-modal"
-        role="dialog"
-        aria-labelledby="oauth-modal-title"
-        onClose={onClose}
-      >
-        <div className="oauth-modal-header">
-          <div>
-            <span className="eyebrow">AUTHENTICATION</span>
-            <h2 id="oauth-modal-title">{kind === 'openai' ? 'OpenAI OAuth' : 'Anthropic OAuth'}</h2>
-          </div>
-          <button
-            className="modal-close"
-            type="button"
-            aria-label="Close OAuth dialog"
-            onClick={onClose}
-          >
-            ×
-          </button>
+      <div className="oauth-modal-header">
+        <div>
+          <span className="eyebrow">AUTHENTICATION</span>
+          <h2 id={titleId}>{title}</h2>
         </div>
-        {kind === 'openai' ? (
-          <>
-            <p className="oauth-helper">
-              Uses OpenAI OAuth PKCE. Stores encrypted OAuth credentials.
-            </p>
-            <div className="claude-login-actions">
-              <button
-                className="secondary"
-                type="button"
-                onClick={() => void openAi.start(editingId ?? undefined)}
-                disabled={openAi.requestState !== 'idle'}
-              >
-                {openAi.requestState === 'starting' ? 'Starting…' : 'Sign in with ChatGPT'}
-              </button>
-              {openAi.login &&
-                !['completed', 'imported', 'cancelled', 'expired', 'failed'].includes(
-                  openAi.login.status,
-                ) && (
-                  <button
-                    className="secondary"
-                    type="button"
-                    onClick={() => void openAi.cancel()}
-                    disabled={openAi.requestState !== 'idle'}
-                  >
-                    {openAi.requestState === 'cancelling' ? 'Cancelling…' : 'Cancel login'}
-                  </button>
-                )}
-            </div>
-            {openAi.login && (
-              <div
-                className={`claude-login-status ${['failed', 'expired'].includes(openAi.login.status) ? 'error' : ''}`}
-              >
-                <span>{openAiLoginStatusLabel(openAi.login.status)}</span>
-                {openAi.login.expiresAt && (
-                  <small>Expires {new Date(openAi.login.expiresAt).toLocaleString()}</small>
-                )}
-                {openAi.login.error && <small>{openAi.login.error}</small>}
-              </div>
-            )}
-            {openAi.login?.authorizationUrl && (
-              <div className="claude-login-url">
-                <input
-                  readOnly
-                  value={openAi.login.authorizationUrl}
-                  aria-label="ChatGPT authorization URL"
-                />
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() => void copyLoginUrl('openai', openAi.login?.authorizationUrl ?? '')}
-                >
-                  {copiedLoginUrl === 'openai' ? 'Copied' : 'Copy URL'}
-                </button>
-                <a
-                  className="secondary"
-                  href={openAi.login.authorizationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open URL
-                </a>
-              </div>
-            )}
-            <div className="claude-code-entry">
-              <Field label="Callback code or URL">
-                <textarea
-                  value={openAi.code}
-                  onChange={(event) => openAi.setCode(event.target.value)}
-                  placeholder="Paste the ChatGPT callback code or redirect URL here"
-                  rows={3}
-                />
-              </Field>
-              <button
-                className="primary"
-                type="button"
-                onClick={() => void openAi.submit()}
-                disabled={!openAi.code.trim() || openAi.requestState !== 'idle'}
-              >
-                {openAi.requestState === 'submitting' ? 'Submitting…' : 'Submit callback'}
-              </button>
-            </div>
-            {openAi.error && (
-              <p className="settings-request-error" role="alert">
-                {openAi.error}
-              </p>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="oauth-helper">Use Claude Code OAuth for this Anthropic connection.</p>
-            {!editingId && (
-              <p className="claude-login-note">
-                Save this connection, then edit it to import Claude Code auth.
-              </p>
-            )}
-            <div className="claude-login-actions">
-              <button
-                className="secondary"
-                type="button"
-                onClick={() => {
-                  if (apiType === 'anthropic-messages') void claude.start(editingId ?? undefined);
-                }}
-                disabled={claude.requestState !== 'idle'}
-              >
-                {claude.requestState === 'starting' ? 'Starting…' : 'Start Claude Code login'}
-              </button>
-              {claude.login && !finalClaudeLoginStatuses.has(claude.login.status) && (
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() => void claude.cancel()}
-                  disabled={claude.requestState !== 'idle'}
-                >
-                  {claude.requestState === 'cancelling' ? 'Cancelling…' : 'Cancel login'}
-                </button>
-              )}
-            </div>
-            {claude.login && (
-              <div
-                className={`claude-login-status ${['failed', 'expired'].includes(claude.login.status) ? 'error' : ''}`}
-              >
-                <span>Status: {claudeLoginStatusLabel(claude.login.status)}</span>
-                {claude.login.expiresAt && (
-                  <small>Expires {new Date(claude.login.expiresAt).toLocaleString()}</small>
-                )}
-                {claude.login.error && <small>{claude.login.error}</small>}
-              </div>
-            )}
-            {claude.login?.verificationUrl && (
-              <div className="claude-login-url">
-                <input
-                  readOnly
-                  value={claude.login.verificationUrl}
-                  aria-label="Claude login URL"
-                />
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() =>
-                    void copyLoginUrl('anthropic', claude.login?.verificationUrl ?? '')
-                  }
-                >
-                  {copiedLoginUrl === 'anthropic' ? 'Copied' : 'Copy URL'}
-                </button>
-                <a
-                  className="secondary"
-                  href={claude.login.verificationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open URL
-                </a>
-              </div>
-            )}
-            {claudeLoginCanSubmitCode(claude.login) && (
-              <div className="claude-code-entry">
-                <Field label="Callback code">
-                  <textarea
-                    value={claude.code}
-                    onChange={(event) => claude.setCode(event.target.value)}
-                    placeholder="Paste the Claude callback code here"
-                    rows={3}
-                  />
-                </Field>
-                <button
-                  className="primary"
-                  type="button"
-                  onClick={() => void claude.submit()}
-                  disabled={!claude.code.trim() || claude.requestState !== 'idle'}
-                >
-                  {claude.requestState === 'submitting' ? 'Submitting…' : 'Submit code'}
-                </button>
-              </div>
-            )}
-            {claudeLoginCanImport(claude.login) && (
-              <button
-                className="primary"
-                type="button"
-                onClick={() => void claude.importCredentials()}
-                disabled={claude.requestState !== 'idle'}
-              >
-                {claude.requestState === 'importing' ? 'Importing…' : 'Import Claude auth'}
-              </button>
-            )}
-            {claude.error && (
-              <p className="settings-request-error" role="alert">
-                {claude.error}
-              </p>
-            )}
-          </>
-        )}
-      </AccessibleModal>
-    </div>
+        <button
+          ref={closeRef}
+          className="modal-close"
+          type="button"
+          aria-label="Close OAuth dialog"
+          onClick={onClose}
+          disabled={closeDisabled}
+        >
+          ×
+        </button>
+      </div>
+      <p className="oauth-helper">{helper}</p>
+      {note && <p className="claude-login-note">{note}</p>}
+      {actions.length > 0 && (
+        <div className="claude-login-actions">
+          {actions.map((action, index) => (
+            <Action key={index} action={action} />
+          ))}
+        </div>
+      )}
+      {status && (
+        <div
+          ref={statusRef}
+          tabIndex={-1}
+          role="status"
+          className={`claude-login-status ${status.failed ? 'error' : ''}`}
+        >
+          <span>{status.label}</span>
+          {status.expiresAt && <small>Expires {new Date(status.expiresAt).toLocaleString()}</small>}
+          {status.detail && <small>{status.detail}</small>}
+        </div>
+      )}
+      {loginUrl && (
+        <div className="claude-login-url">
+          <input readOnly value={loginUrl.value} aria-label={loginUrl.label} />
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => void copyLoginUrl(loginUrl.value)}
+          >
+            {copyFeedback?.copied ? 'Copied' : 'Copy URL'}
+          </button>
+          <a className="secondary" href={loginUrl.value} target="_blank" rel="noreferrer">
+            Open URL
+          </a>
+        </div>
+      )}
+      {callback && (
+        <div className="claude-code-entry">
+          <Field label={callback.label}>
+            <textarea
+              ref={callback.inputRef}
+              value={callback.value}
+              onChange={(event) => callback.onChange(event.target.value)}
+              placeholder={callback.placeholder}
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="off"
+              disabled={callback.disabled}
+              rows={3}
+            />
+          </Field>
+          <Action action={callback.submit} primary />
+        </div>
+      )}
+      {completionAction && <Action action={completionAction} primary />}
+      {error && (
+        <p className="settings-request-error" role="alert">
+          {error}
+        </p>
+      )}
+      {copyFeedback?.copied === false && (
+        <p className="settings-request-error" role="alert">
+          Could not copy the login URL. Select it and copy it manually.
+        </p>
+      )}
+    </AccessibleModal>
+  );
+}
+
+function Action({ action, primary = false }: { action: OAuthAction; primary?: boolean }) {
+  return (
+    <button
+      ref={action.ref}
+      className={primary ? 'primary' : 'secondary'}
+      type="button"
+      onClick={action.run}
+      disabled={action.disabled}
+    >
+      {action.label}
+    </button>
+  );
+}
+
+type Props = {
+  kind: 'openai' | 'anthropic';
+  editingId: string | null;
+  apiType: string;
+  onClose: () => void;
+  openAi: ReturnType<typeof useOpenAiOAuthConnectionFlow>;
+  claude: ReturnType<typeof useClaudeCodeLoginFlow>;
+};
+
+export function ModelProviderOAuthDialog({
+  kind,
+  editingId,
+  apiType,
+  onClose,
+  openAi,
+  claude,
+}: Props) {
+  const isOpenAi = kind === 'openai';
+  const flow = isOpenAi ? openAi : claude;
+  const { login, requestState, code, setCode, error } = flow;
+  const busy = requestState !== 'idle';
+  const actions: OAuthAction[] = [
+    {
+      label:
+        requestState === 'starting'
+          ? 'Starting…'
+          : isOpenAi
+            ? 'Sign in with ChatGPT'
+            : 'Start Claude Code login',
+      run: () => {
+        if (isOpenAi || apiType === 'anthropic-messages') void flow.start(editingId ?? undefined);
+      },
+      disabled: busy,
+    },
+  ];
+  if (
+    login &&
+    !(isOpenAi && login.status === 'completed') &&
+    !finalClaudeLoginStatuses.has(login.status)
+  ) {
+    actions.push({
+      label: requestState === 'cancelling' ? 'Cancelling…' : 'Cancel login',
+      run: () => void flow.cancel(),
+      disabled: busy,
+    });
+  }
+  const url = isOpenAi ? openAi.login?.authorizationUrl : claude.login?.verificationUrl;
+  return (
+    <ModelConnectionOAuthDialog
+      title={isOpenAi ? 'OpenAI OAuth' : 'Anthropic OAuth'}
+      helper={
+        isOpenAi
+          ? 'Uses OpenAI OAuth PKCE. Stores encrypted OAuth credentials.'
+          : 'Use Claude Code OAuth for this Anthropic connection.'
+      }
+      note={
+        !isOpenAi && !editingId
+          ? 'Save this connection, then edit it to import Claude Code auth.'
+          : undefined
+      }
+      onClose={onClose}
+      actions={actions}
+      status={
+        login
+          ? {
+              label: isOpenAi
+                ? openAiLoginStatusLabel(login.status)
+                : `Status: ${claudeLoginStatusLabel(login.status)}`,
+              expiresAt: login.expiresAt ?? undefined,
+              detail: login.error ?? undefined,
+              failed: ['failed', 'expired'].includes(login.status),
+            }
+          : undefined
+      }
+      loginUrl={
+        url
+          ? { value: url, label: isOpenAi ? 'ChatGPT authorization URL' : 'Claude login URL' }
+          : undefined
+      }
+      callback={
+        isOpenAi || claudeLoginCanSubmitCode(claude.login)
+          ? {
+              label: isOpenAi ? 'Callback code or URL' : 'Callback code',
+              placeholder: isOpenAi
+                ? 'Paste the ChatGPT callback code or redirect URL here'
+                : 'Paste the Claude callback code here',
+              value: code,
+              onChange: setCode,
+              submit: {
+                label:
+                  requestState === 'submitting'
+                    ? 'Submitting…'
+                    : isOpenAi
+                      ? 'Submit callback'
+                      : 'Submit code',
+                run: () => void flow.submit(),
+                disabled: !code.trim() || busy,
+              },
+            }
+          : undefined
+      }
+      completionAction={
+        !isOpenAi && claudeLoginCanImport(claude.login)
+          ? {
+              label: requestState === 'importing' ? 'Importing…' : 'Import Claude auth',
+              run: () => void claude.importCredentials(),
+              disabled: busy,
+            }
+          : undefined
+      }
+      error={error}
+    />
   );
 }

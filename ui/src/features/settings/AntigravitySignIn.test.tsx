@@ -70,8 +70,14 @@ const restarted = {
 
 it.each([
   ['rejected', 409, 'antigravity_oauth_code_rejected', 'This sign-in attempt was rejected.'],
-  ['expired', 409, 'antigravity_oauth_login_expired', 'This sign-in attempt has ended.'],
+  ['expired', 409, 'antigravity_oauth_login_expired', 'This sign-in attempt expired.'],
   ['missing', 404, 'antigravity_oauth_login_not_found', 'This sign-in attempt has ended.'],
+  [
+    'unreadable credential',
+    500,
+    'antigravity_oauth_credential_unreadable',
+    'The Antigravity CLI finished, but Burrow could not read its saved Google credential.',
+  ],
 ])(
   'replaces a %s challenge and submits only to the new attempt',
   async (_, status, code, message) => {
@@ -84,7 +90,7 @@ it.each([
       .mockResolvedValueOnce({ ok: true, status: 'signed_in' });
     mount();
     await open();
-    const link = await screen.findByRole('link', { name: 'Open Google sign-in' });
+    const link = await screen.findByRole('link', { name: 'Open URL' });
     expect(link.getAttribute('href')).toBe(started.authorizationUrl);
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noreferrer');
@@ -100,13 +106,13 @@ it.each([
     );
     expect(screen.queryByLabelText('Authorization code')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Submit code' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Open Google sign-in' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open URL' })).toBeNull();
     const retry = screen.getByRole('button', { name: 'Start again' });
     expect(document.activeElement).toBe(retry);
     fireEvent.click(retry);
     const freshCode = await screen.findByLabelText('Authorization code');
     expect(freshCode).toHaveProperty('value', '');
-    expect(screen.getByRole('link', { name: 'Open Google sign-in' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Open URL' }).getAttribute('href')).toBe(
       restarted.authorizationUrl,
     );
     fireEvent.change(freshCode, { target: { value: 'accepted-fixture' } });
@@ -144,7 +150,7 @@ it('tries to release the old attempt before restarting after a transport failure
   expect(screen.queryByText('Not signed in')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
   expect(await screen.findByLabelText('Authorization code')).toHaveProperty('value', '');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel login' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(document.activeElement).toBe(opener);
   expect(request.mock.calls.map(([url]) => url)).toEqual([
@@ -204,7 +210,7 @@ it.each([
     expect(screen.queryByLabelText('Authorization code')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
     expect(await screen.findByLabelText('Authorization code')).toHaveProperty('value', '');
-    expect(screen.getByRole('link', { name: 'Open Google sign-in' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Open URL' }).getAttribute('href')).toBe(
       started.authorizationUrl,
     );
     expect(request.mock.calls.slice(1)).toEqual(
@@ -228,7 +234,7 @@ it('aborts an unknown start and ignores its late response after a reopened dialo
   await open();
   const abandonedSignal = request.mock.calls[1]?.[1]?.signal;
   expect(abandonedSignal?.aborted).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Close Google sign-in' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close OAuth dialog' }));
   expect(abandonedSignal?.aborted).toBe(true);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(opener);
@@ -236,7 +242,7 @@ it('aborts an unknown start and ignores its late response after a reopened dialo
   await open();
   await screen.findByLabelText('Authorization code');
   await act(() => resolveStart(started));
-  expect(screen.getByRole('link', { name: 'Open Google sign-in' }).getAttribute('href')).toBe(
+  expect(screen.getByRole('link', { name: 'Open URL' }).getAttribute('href')).toBe(
     started.authorizationUrl,
   );
   expect(request.mock.calls.map(([url]) => url)).toEqual([
@@ -245,7 +251,7 @@ it('aborts an unknown start and ignores its late response after a reopened dialo
     base,
     `${base}/start`,
   ]);
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel login' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(request.mock.calls.at(-1)).toEqual([`${base}/fixture%2Fid/cancel`, { method: 'POST' }]);
 });
@@ -269,11 +275,11 @@ it('does not re-offer an unconfirmed submission when a failed cancel leaves the 
     'textContent',
     'Could not start Google sign-in. Try again.',
   );
-  expect(screen.queryByRole('link', { name: 'Open Google sign-in' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open URL' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Submit code' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
   expect(await screen.findByLabelText('Authorization code')).toHaveProperty('value', '');
-  expect(screen.getByRole('link', { name: 'Open Google sign-in' }).getAttribute('href')).toBe(
+  expect(screen.getByRole('link', { name: 'Open URL' }).getAttribute('href')).toBe(
     restarted.authorizationUrl,
   );
   expect(request.mock.calls.map(([url]) => url)).toEqual([
@@ -298,7 +304,7 @@ it('closes and restores focus when the CLI attempt has already ended', async () 
     );
   const opener = mount();
   await open();
-  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel login' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(document.activeElement).toBe(opener);
 });
@@ -310,12 +316,12 @@ it('offers retry for other cancellation failures without exposing diagnostics', 
     .mockResolvedValueOnce({ ok: true });
   mount();
   await open();
-  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel login' }));
   expect(await screen.findByRole('alert')).toHaveProperty(
     'textContent',
     'Could not cancel Google sign-in. Try cancelling again.',
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel login' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
@@ -327,7 +333,7 @@ it('reconnects the existing connection through the same challenge without removi
   await screen.findByLabelText('Authorization code');
   expect(screen.queryByRole('button', { name: 'Remove connection' })).toBeNull();
   expect(screen.queryByRole('combobox')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel login' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     base,
@@ -388,4 +394,63 @@ it('keeps the signed-in actions available if removal fails', async () => {
     false,
   );
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a challenge after Core rejects malformed input before submission, then accepts a corrected code', async () => {
+  mockStatus()
+    .mockResolvedValueOnce(started)
+    .mockRejectedValueOnce(
+      Object.assign(new Error('do-not-render'), {
+        status: 400,
+        code: 'antigravity_oauth_code_invalid',
+      }),
+    )
+    .mockResolvedValueOnce({ ok: true, status: 'signed_in' });
+  mount();
+  await open();
+  const code = await screen.findByLabelText('Authorization code');
+  const submit = screen.getByRole('button', { name: 'Submit code' });
+  expect(screen.getByRole('button', { name: 'Copy URL' })).toBeTruthy();
+  fireEvent.change(code, { target: { value: 'bad fixture' } });
+  fireEvent.click(submit);
+  expect((await screen.findByRole('alert')).textContent).toMatch(
+    /^That authorization code is not valid/,
+  );
+  expect(screen.queryByText('do-not-render')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
+  expect(screen.getByLabelText('Google authorization URL')).toHaveProperty(
+    'value',
+    started.authorizationUrl,
+  );
+  fireEvent.change(code, { target: { value: 'corrected-fixture' } });
+  fireEvent.click(submit);
+  expect(await screen.findByText('Signed in with Google')).toBeTruthy();
+  expect(request.mock.calls.slice(2).map(([url, init]) => [url, init?.body])).toEqual([
+    [`${base}/fixture%2Fid/submit-code`, JSON.stringify({ code: 'bad fixture' })],
+    [`${base}/fixture%2Fid/submit-code`, JSON.stringify({ code: 'corrected-fixture' })],
+  ]);
+});
+
+it('distinguishes a failed connection write from a rejected code without rendering opaque server details', async () => {
+  mockStatus()
+    .mockResolvedValueOnce(started)
+    .mockRejectedValueOnce(
+      Object.assign(new Error('do-not-render'), {
+        status: 500,
+        code: 'antigravity_oauth_status_write_failed',
+        details: { diagnostic: 'do-not-render' },
+      }),
+    );
+  mount();
+  await open();
+  fireEvent.change(await screen.findByLabelText('Authorization code'), {
+    target: { value: 'fixture' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Submit code' }));
+  expect(await screen.findByRole('alert')).toHaveProperty(
+    'textContent',
+    'Burrow could not save the Antigravity connection change. Check the runtime and try again.',
+  );
+  expect(screen.queryByLabelText('Authorization code')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Start again' })).toBeTruthy();
 });
