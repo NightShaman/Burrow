@@ -286,10 +286,13 @@ export class PostgresSessionStore {
   // Resolve a durable chat ID in the active history (including compaction,
   // excluding older reset generations). One statement pins the reset view.
   async readActiveEntryById({ agentId, sessionId, entryId, signal } = {}) {
+    // The logical identity projection is indexed on both stores and includes
+    // older rows with only a payload ID. Never parse archived bodies to find a
+    // quote: validation runs before the browser receives send acknowledgment.
     const { rows } = await sessionReadQuery(this.pool, `SELECT sequence,entry FROM (
       SELECT e.sequence,e.entry,0 AS priority,0::bigint AS generation,'' AS source FROM conversation_entries e
-      WHERE e.agent_id=$1 AND e.session_id=$2 AND (e.entry_id=$3 OR
-        (NULLIF(e.entry_id,'') IS NULL AND burrow_history_key(burrow_json_member(e.entry,'id')::text)=burrow_history_text($3)))
+      WHERE e.agent_id=$1 AND e.session_id=$2 AND burrow_history_key(e.entry_key)=burrow_history_text($3)
+        AND (e.entry_id=$3 OR NULLIF(e.entry_id,'') IS NULL)
       UNION ALL
       SELECT e.ordinal,e.entry,1,a.generation,a.archive_id FROM conversation_archive_entries e
       JOIN conversation_archives a ON a.agent_id=e.agent_id AND a.session_id=e.session_id AND a.archive_id=e.source_id
@@ -298,8 +301,8 @@ export class PostgresSessionStore {
         AND a.generation>=COALESCE((s.metadata->>'resetGeneration')::bigint,
           (SELECT max(r.generation)+1 FROM conversation_archives r
             WHERE r.agent_id=$1 AND r.session_id=$2 AND r.kind='reset'),0)
-        AND (e.entry_id=$3 OR (NULLIF(e.entry_id,'') IS NULL
-          AND burrow_history_key(burrow_json_member(e.entry,'id')::text)=burrow_history_text($3)))
+        AND burrow_history_key(e.entry_key)=burrow_history_text($3)
+        AND (e.entry_id=$3 OR NULLIF(e.entry_id,'') IS NULL)
     ) matches ORDER BY priority,generation DESC,source DESC,sequence LIMIT 1`, [agentId, sessionId, entryId], { signal });
     return rowEntry(rows[0]);
   }
