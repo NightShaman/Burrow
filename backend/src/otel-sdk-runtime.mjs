@@ -367,7 +367,7 @@ export function createOtelRuntime({ env = process.env, destinations = null, serv
         return;
       }
       if (providerProjection?.observe(record, state)) return;
-      const harness = ['codex', 'claude', 'gemini'].includes(payload.harness) ? payload.harness : null;
+      const harness = ['codex', 'claude', 'gemini', 'antigravity'].includes(payload.harness) ? payload.harness : null;
       if (record.type === 'native-minion') {
         if (!harness || !payload.activityId) return;
         const key = String(payload.activityId);

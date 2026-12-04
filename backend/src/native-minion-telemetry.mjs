@@ -7,6 +7,7 @@ const toolNames = {
   codex: new Set(['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall', 'webSearch', 'imageView', 'imageGeneration']),
   claude: new Set(['Bash', 'Edit', 'Write', 'Read', 'Glob', 'Grep', 'NotebookEdit', 'Agent', 'Skill', 'WebFetch', 'WebSearch', 'TodoWrite', 'MultiEdit']),
   gemini: new Set(['run_shell_command', 'read_file', 'read_many_files', 'write_file', 'replace', 'edit', 'list_directory', 'glob', 'grep_search', 'google_web_search', 'web_fetch', 'save_memory', 'activate_skill', 'write_todos']),
+  antigravity: new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode']),
 };
 const counts = values => Object.fromEntries(Object.entries(values).filter(([, v]) => Number.isSafeInteger(v) && v >= 0));
 const codexUsage = ({ inputTokens, outputTokens, totalTokens, cachedInputTokens, cacheWriteInputTokens, reasoningOutputTokens } = {}) =>
@@ -192,6 +193,14 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
           codex(event);
         } else if (harness === 'claude') claude(event);
         else if (harness === 'gemini') gemini(event);
+        else if (harness === 'antigravity') {
+          const u = event.update;
+          if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
+            const terminal = u.status === 'completed' || u.status === 'failed';
+            startTool(u.toolCallId, u.kind || 'other', { observed: !terminal || u.sessionUpdate === 'tool_call' });
+            if (terminal) endTool(u.toolCallId, u.status === 'completed' ? 'success' : 'failure');
+          }
+        }
       } catch { /* telemetry never controls native execution */ }
     },
     finish(result, { cancelled, timedOut } = {}) {

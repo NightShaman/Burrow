@@ -19,7 +19,12 @@ export async function openRemoteGeminiProcess(controller, targetId, cwd, { args,
   return openRemoteProcess(controller, targetId, { cwd, args, apiKey }, 'gemini');
 }
 
-async function openRemoteProcess(controller, targetId, options, runtime) {
+export const openRemoteAntigravityProcess = (controller, targetId, cwd) => openRemoteProcess(controller, targetId, { cwd }, 'antigravity');
+export const openRemoteAntigravityLogin = (controller, targetId) => openRemoteProcess(controller, targetId, {}, 'antigravity', 'login');
+export const remoteAntigravityStatus = (controller, targetId) => controller.codexRpc({ targetId, method: 'antigravity.status', params: {} });
+export const clearRemoteAntigravitySignIn = (controller, targetId) => controller.codexRpc({ targetId, method: 'antigravity.clear-sign-in', params: {} });
+
+async function openRemoteProcess(controller, targetId, options, runtime, openAction = 'open') {
   const redact = value => {
     for (const secret of [options.token, options.apiKey].filter(Boolean)) value = value.split(secret).join('[redacted]');
     return value;
@@ -28,7 +33,11 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
     { code: error?.code == null ? `${runtime}_remote_${stage}_failed` : diagnosticText(String(error.code), redact), stage });
   const operationId = `${runtime}-${randomUUID()}`;
   const rpc = (method, params = {}) => controller.codexRpc({ targetId, method: `${runtime}.${method}`, params: { operationId, ...params } });
-  try { await rpc('open', options); } catch (error) { throw transportError('open', error); }
+  try { await rpc(openAction, options); } catch (error) {
+    // Open can time out after spawning; reconcile its operation ID without leaking login output.
+    if (runtime === 'antigravity') void rpc('close', { signal: 'SIGTERM' }).catch(() => {});
+    throw transportError(openAction, error);
+  }
   const child = new EventEmitter();
   child.stdout = new PassThrough(); child.stderr = new PassThrough();
   let closed = false;
@@ -59,7 +68,15 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
         if (result.done) { finish(result); break; }
         await new Promise(resolve => setTimeout(resolve, 20));
       }
-    } catch (error) { if (!closed) child.emit('error', transportError('read', error)); }
+    } catch (error) {
+      if (!closed) {
+        child.emit('error', transportError('read', error));
+        if (runtime === 'antigravity') {
+          await rpc('close', { signal: 'SIGTERM' }).catch(() => {});
+          finish(null);
+        }
+      }
+    }
   })(); };
   return child;
 }

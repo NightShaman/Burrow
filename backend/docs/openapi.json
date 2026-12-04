@@ -897,10 +897,10 @@
           "200": {
             "$ref": "#/components/responses/WorkspaceFilesResponse"
           },
-          "404": {
+          "400": {
             "$ref": "#/components/responses/ErrorResponse"
           },
-          "400": {
+          "404": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -7368,7 +7368,8 @@
                     "burrowModelLocked": false,
                     "codexModelLocked": false,
                     "claudeModelLocked": false,
-                    "geminiModelLocked": false
+                    "geminiModelLocked": false,
+                    "antigravityEnabled": false
                   },
                   "burrowModel": null,
                   "codexEnabled": false,
@@ -7378,7 +7379,8 @@
                   "burrowModelLocked": false,
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
-                  "geminiModelLocked": false
+                  "geminiModelLocked": false,
+                  "antigravityEnabled": false
                 }
               }
             }
@@ -7495,7 +7497,8 @@
                     "burrowModelLocked": false,
                     "codexModelLocked": false,
                     "claudeModelLocked": false,
-                    "geminiModelLocked": false
+                    "geminiModelLocked": false,
+                    "antigravityEnabled": false
                   },
                   "burrowModel": null,
                   "codexEnabled": false,
@@ -7505,7 +7508,8 @@
                   "burrowModelLocked": false,
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
-                  "geminiModelLocked": false
+                  "geminiModelLocked": false,
+                  "antigravityEnabled": false
                 }
               }
             }
@@ -9760,7 +9764,8 @@
                   "burrowModelLocked": false,
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
-                  "geminiModelLocked": false
+                  "geminiModelLocked": false,
+                  "antigravityEnabled": false
                 }
               }
             }
@@ -9864,7 +9869,8 @@
                   "burrowModelLocked": false,
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
-                  "geminiModelLocked": false
+                  "geminiModelLocked": false,
+                  "antigravityEnabled": false
                 }
               }
             }
@@ -10965,6 +10971,451 @@
           },
           "403": {
             "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/settings/minion-settings/antigravity-oauth/hosts": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "listAntigravityOAuthHosts",
+        "summary": "List approved Antigravity execution hosts",
+        "responses": {
+          "200": {
+            "description": "Approved Node Goblin execution hosts. The local Burrow runtime is always available as a selection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "hosts"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "hosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/minion-settings/antigravity-oauth": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Read Antigravity Google sign-in status",
+        "operationId": "getAntigravityOAuthStatus",
+        "responses": {
+          "200": {
+            "description": "Last verified enrollment status; the CLI revalidates auth at use.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "not_configured",
+                        "signed_in",
+                        "cli_unavailable"
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/settings/minion-settings/antigravity-oauth/start": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Start Antigravity Google sign-in",
+        "operationId": "startAntigravityOAuth",
+        "responses": {
+          "200": {
+            "description": "Short-lived authorization challenge. Not cacheable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "awaiting_code"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "authorizationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status",
+                    "id",
+                    "authorizationUrl"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Unable to start sign-in or a sign-in is already active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Antigravity CLI unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/settings/minion-settings/antigravity-oauth/{id}/submit-code": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Finish Antigravity Google sign-in",
+        "operationId": "submitAntigravityOAuthCode",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Google sign-in completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "signed_in"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid code or callback URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pending sign-in not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Code rejected or attempt already submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unable to persist enrollment status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/minion-settings/antigravity-oauth/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Cancel pending Antigravity Google sign-in",
+        "operationId": "cancelAntigravityOAuth",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancellation requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "cancelled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pending sign-in not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -21276,6 +21727,11 @@
           "geminiModelLocked": {
             "type": "boolean",
             "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+          },
+          "antigravityEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
           }
         },
         "additionalProperties": true,
@@ -21516,6 +21972,11 @@
               }
             },
             "additionalProperties": true
+          },
+          {
+            "required": [
+              "antigravityEnabled"
+            ]
           }
         ]
       },
@@ -21539,7 +22000,8 @@
           "burrowModelLocked",
           "codexModelLocked",
           "claudeModelLocked",
-          "geminiModelLocked"
+          "geminiModelLocked",
+          "antigravityEnabled"
         ],
         "properties": {
           "ok": {
@@ -21640,6 +22102,11 @@
           "geminiModelLocked": {
             "type": "boolean",
             "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+          },
+          "antigravityEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
           }
         },
         "additionalProperties": false
@@ -23409,6 +23876,11 @@
           "geminiModelLocked": {
             "type": "boolean",
             "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+          },
+          "antigravityEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
           }
         },
         "additionalProperties": true,
@@ -23590,6 +24062,11 @@
               }
             },
             "additionalProperties": true
+          },
+          {
+            "required": [
+              "antigravityEnabled"
+            ]
           }
         ],
         "not": {
@@ -23624,7 +24101,8 @@
           "burrowModelLocked",
           "codexModelLocked",
           "claudeModelLocked",
-          "geminiModelLocked"
+          "geminiModelLocked",
+          "antigravityEnabled"
         ],
         "properties": {
           "ok": {
@@ -23681,6 +24159,11 @@
           "geminiModelLocked": {
             "type": "boolean",
             "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+          },
+          "antigravityEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
           }
         },
         "additionalProperties": false
@@ -23701,7 +24184,8 @@
           "burrowModelLocked",
           "codexModelLocked",
           "claudeModelLocked",
-          "geminiModelLocked"
+          "geminiModelLocked",
+          "antigravityEnabled"
         ],
         "properties": {
           "maxDepth": {
@@ -23754,6 +24238,11 @@
           "geminiModelLocked": {
             "type": "boolean",
             "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+          },
+          "antigravityEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
           }
         },
         "additionalProperties": false

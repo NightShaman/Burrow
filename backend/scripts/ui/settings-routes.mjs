@@ -1,6 +1,6 @@
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 
-export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings, saveTimezoneSettings, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
+export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
   const resultResponse = (res, result, success = 200) => {
     sendJson(res, result.ok ? success : (result.status || 500), result);
     return true;
@@ -78,6 +78,17 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
       const agentId = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/archive-summary-model-selection'.length));
       if (req.method === 'GET') { sendJson(res, 200, await archiveSummaryModelSelection(agentId)); return true; }
       if (req.method === 'PUT') return resultResponse(res, await saveArchiveSummaryModelSelection(agentId, await readJsonBody(req)));
+    }
+    const antigravityOAuthPath = '/api/settings/minion-settings/antigravity-oauth';
+    if (antigravityOAuth && (url.pathname === antigravityOAuthPath || url.pathname.startsWith(`${antigravityOAuthPath}/`))) {
+      res.setHeader('Cache-Control', 'no-store');
+      const targetId = url.searchParams.get('targetId');
+      if (req.method === 'GET' && url.pathname === `${antigravityOAuthPath}/hosts`) return resultResponse(res, await antigravityOAuth.hosts());
+      if (req.method === 'GET' && url.pathname === antigravityOAuthPath) return resultResponse(res, await antigravityOAuth.status(targetId));
+      if (req.method === 'POST' && url.pathname === `${antigravityOAuthPath}/start`) return resultResponse(res, await antigravityOAuth.start(targetId));
+      const match = /^\/([a-f0-9-]+)\/(submit-code|cancel)$/.exec(url.pathname.slice(antigravityOAuthPath.length));
+      if (req.method === 'POST' && match?.[2] === 'submit-code') return resultResponse(res, await antigravityOAuth.submit(match[1], (await readJsonBody(req))?.code, targetId));
+      if (req.method === 'POST' && match?.[2] === 'cancel') return resultResponse(res, await antigravityOAuth.cancel(match[1], targetId));
     }
     if (url.pathname === '/api/settings/minion-settings') {
       if (req.method === 'GET') return resultResponse(res, await invoke(() => globalMinionSettings()));

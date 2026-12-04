@@ -796,9 +796,10 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         if (!modAuthority) throw hostError('mod_authority_forbidden');
         await modAuthority.assertAllowed(mod.id, 'execution-provider-v1');
         if (admissionsPaused || !systemControllerReady || closing || stopped || !child.connected) throw hostError('codex_controller_unavailable');
-        if (!['codex.open', 'codex.write', 'codex.read', 'codex.close', 'claude.open', 'claude.write', 'claude.read', 'claude.close', 'gemini.open', 'gemini.write', 'gemini.read', 'gemini.close'].includes(request?.method)) throw hostError('codex_method_invalid');
+        if (!['codex.open', 'codex.write', 'codex.read', 'codex.close', 'claude.open', 'claude.write', 'claude.read', 'claude.close', 'gemini.open', 'gemini.write', 'gemini.read', 'gemini.close', 'antigravity.open', 'antigravity.login', 'antigravity.read', 'antigravity.write', 'antigravity.close', 'antigravity.status', 'antigravity.clear-sign-in'].includes(request?.method)) throw hostError('codex_method_invalid');
         const requestId = randomUUID();
-        const [runtime, action] = request.method.split('.');
+        const [runtime, methodAction] = request.method.split('.');
+        const action = runtime === 'antigravity' && methodAction === 'login' ? 'open' : methodAction;
         const operationId = request.params?.operationId;
         const sessionKey = nativeSessionKey(request.targetId, runtime, operationId);
         // Admission and lifetime acquisition are synchronous after the authority

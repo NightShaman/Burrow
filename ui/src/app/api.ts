@@ -67,7 +67,7 @@ export type RuntimeAgent = AgentExecutionConfiguration & {
   contextConfig?: { a2aInDefault?: boolean };
 };
 
-export type MinionHarness = 'burrow' | 'codex' | 'claude' | 'gemini';
+export type MinionHarness = 'burrow' | 'codex' | 'claude' | 'gemini' | 'antigravity';
 
 /** Runtime-owned lineage; a child keeps its spawn-time depth budget. */
 export type MinionAncestry = {

@@ -5,7 +5,7 @@ import { normalizeGeminiModelSelection, validateGeminiModelSelection } from './g
 
 const MODEL_FIELDS = ['burrowModel', 'codexModel', 'claudeModel', 'geminiModel'];
 const MODEL_LOCK_FIELDS = MODEL_FIELDS.map(field => `${field}Locked`);
-const SIMPLE_SETTINGS_FIELDS = ['maxDepth', 'defaultHarness', 'codexEnabled', 'claudeEnabled', 'geminiEnabled',
+const SIMPLE_SETTINGS_FIELDS = ['maxDepth', 'defaultHarness', 'codexEnabled', 'claudeEnabled', 'geminiEnabled', 'antigravityEnabled',
   'defaultMinionProfileId', ...MODEL_FIELDS, ...MODEL_LOCK_FIELDS];
 
 export const DEFAULT_MINION_DEPTH = 1;
@@ -32,6 +32,7 @@ function normalizeSettings(saved) {
     codexEnabled: typeof saved?.codexEnabled === 'boolean' ? saved.codexEnabled : Boolean(codexModel),
     claudeEnabled: typeof saved?.claudeEnabled === 'boolean' ? saved.claudeEnabled : Boolean(claudeModel),
     geminiEnabled: typeof saved?.geminiEnabled === 'boolean' ? saved.geminiEnabled : Boolean(geminiModel),
+    antigravityEnabled: typeof saved?.antigravityEnabled === 'boolean' ? saved.antigravityEnabled : false,
     codexModel,
     claudeModel,
     geminiModel,
@@ -74,7 +75,7 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
   const hasDepth = object && Object.hasOwn(input, 'maxDepth');
   const hasHarness = object && Object.hasOwn(input, 'defaultHarness');
   const hasBurrow = object && Object.hasOwn(input, 'burrowModel');
-  const enableFields = ['codexEnabled', 'claudeEnabled', 'geminiEnabled'].filter(key => object && Object.hasOwn(input, key));
+  const enableFields = ['codexEnabled', 'claudeEnabled', 'geminiEnabled', 'antigravityEnabled'].filter(key => object && Object.hasOwn(input, key));
   if (enableFields.some(key => typeof input[key] !== 'boolean')) throw Object.assign(new Error('minion_enabled_invalid'), { statusCode: 400 });
   const lockFields = MODEL_LOCK_FIELDS.filter(key => object && Object.hasOwn(input, key));
   if (lockFields.some(key => typeof input[key] !== 'boolean')) throw Object.assign(new Error('minion_model_lock_invalid'), { statusCode: 400 });

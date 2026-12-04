@@ -5,6 +5,7 @@ import { conversationAuthority } from './conversation-authority.mjs';
 import { runCodexMinion } from './codex-minion-runner.mjs';
 import { runClaudeMinion } from './claude-minion-runner.mjs';
 import { runGeminiMinion } from './gemini-minion-runner.mjs';
+import { runAntigravityMinion } from './antigravity-minion-runner.mjs';
 
 /** Called inside ordinary session serialization and PostgreSQL continuity ownership.
  * Only server-owned metadata selects the harness, target and native identity.
@@ -15,8 +16,8 @@ export async function runCodexSessionFollowup({ stores, executionContext, agentI
   const authority = conversationAuthority({ store: stores.conversations, agentId });
   const metadata = await authority.metadata(sessionId);
   const harness = metadata?.harness;
-  if (!['codex','claude','gemini'].includes(harness)) return null;
-  const native = harness === 'claude' ? metadata.claudeSession : harness === 'gemini' ? metadata.geminiSession : metadata.codexSession;
+  if (!['codex','claude','gemini','antigravity'].includes(harness)) return null;
+  const native = harness === 'claude' ? metadata.claudeSession : harness === 'gemini' ? metadata.geminiSession : harness === 'antigravity' ? metadata.antigravitySession : metadata.codexSession;
   if (!recoveryManifest) await authority.append({ sessionId, runId, traceDir, type: 'message', role: 'user', content: message,
     metadata: { kind: `${harness}-minion-followup` } });
   let result;
@@ -43,9 +44,9 @@ export async function runCodexSessionFollowup({ stores, executionContext, agentI
     : attachments.length ? `${harness}_followup_attachments_unsupported`
     : noCallModel ? `${harness}_model_call_disabled` : null);
   if (blocker) {
-    result = { ok: false, summary: minionProfileAction(blocker) || `${harness === 'claude' ? 'Claude' : harness === 'gemini' ? 'Gemini' : 'Codex'} follow-up cannot run in this session.`, blockers: [blocker], warnings: [] };
+    result = { ok: false, summary: minionProfileAction(blocker) || `${harness === 'claude' ? 'Claude' : harness === 'gemini' ? 'Gemini' : harness === 'antigravity' ? 'Antigravity' : 'Codex'} follow-up cannot run in this session.`, blockers: [blocker], warnings: [] };
   } else {
-    const execute = runner === runCodexMinion ? (harness === 'claude' ? runClaudeMinion : harness === 'gemini' ? runGeminiMinion : runner) : runner;
+    const execute = runner === runCodexMinion ? (harness === 'claude' ? runClaudeMinion : harness === 'gemini' ? runGeminiMinion : harness === 'antigravity' ? runAntigravityMinion : runner) : runner;
     // Native CLIs accept a task string. Keep its runtime origin explicit and
     // never project this transport input as operator dialogue in Burrow.
     const task = recoveryManifest ? `# Burrow runtime recovery\n\n${renderRuntimeRecovery(message, recoveryManifest)}` : message;

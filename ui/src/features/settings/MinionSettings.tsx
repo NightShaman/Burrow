@@ -5,6 +5,7 @@ import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChange
 import { Field, SettingSection } from './SettingsPrimitives';
 import { ProviderModelFields } from './ProviderModelFields';
 import { minionProviders } from './minionProviders';
+import { AntigravityHostSignIn } from './AntigravitySignIn';
 
 type Selection = { connectionId: string; model: string } | null;
 type Defaults = {
@@ -18,6 +19,7 @@ type Defaults = {
   codexEnabled: boolean;
   claudeEnabled: boolean;
   geminiEnabled: boolean;
+  antigravityEnabled?: boolean;
   codexModel: Selection;
   claudeModel: Selection;
   geminiModel: Selection;
@@ -40,6 +42,7 @@ const fields = [
   'codexEnabled',
   'claudeEnabled',
   'geminiEnabled',
+  'antigravityEnabled',
 ] as const;
 function canonical(value: unknown): string | undefined {
   return JSON.stringify(value, (_, item) =>
@@ -61,6 +64,7 @@ function validate(result: Settings, agent: boolean) {
     typeof d.codexEnabled === 'boolean' &&
     typeof d.claudeEnabled === 'boolean' &&
     typeof d.geminiEnabled === 'boolean' &&
+    (d.antigravityEnabled === undefined || typeof d.antigravityEnabled === 'boolean') &&
     (['burrow', 'codex', 'claude', 'gemini'] as const).every(
       (h) => d[`${h}ModelLocked`] === undefined || typeof d[`${h}ModelLocked`] === 'boolean',
     ) &&
@@ -80,6 +84,7 @@ function validate(result: Settings, agent: boolean) {
     codexModelLocked: d.codexModelLocked ?? false,
     claudeModelLocked: d.claudeModelLocked ?? false,
     geminiModelLocked: d.geminiModelLocked ?? false,
+    antigravityEnabled: d.antigravityEnabled ?? false,
   });
   return {
     ...result,
@@ -304,6 +309,18 @@ export function MinionSettings({
           </div>
         );
       })}
+      <div>
+        <h3>Antigravity defaults</h3>
+        <label className="minion-default-enabled">
+          <input
+            type="checkbox"
+            checked={shown?.antigravityEnabled ?? false}
+            onChange={(e) => change({ antigravityEnabled: e.target.checked })}
+          />
+          Antigravity Enabled
+        </label>
+        {!agentId && <AntigravityHostSignIn />}
+      </div>
     </fieldset>
   );
   const defaultEditor = (

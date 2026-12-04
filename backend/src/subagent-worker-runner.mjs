@@ -493,6 +493,8 @@ export async function runSpawnSubagentChild(options = {}) {
       ? await runClaudeMinion({ ...options, parentExecutionContext: childExecutionContext, signal })
       : options.harness === 'gemini'
       ? await runGeminiMinion({ ...options, parentExecutionContext: childExecutionContext, signal })
+      : options.harness === 'antigravity'
+      ? await (await import('./antigravity-minion-runner.mjs')).runAntigravityMinion({ ...options, parentExecutionContext: childExecutionContext, signal })
       : await runRegisteredSpawnSubagentChild({ ...options, parentExecutionContext: childExecutionContext, signal });
     return result;
   } catch (error) {

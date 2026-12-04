@@ -2655,6 +2655,17 @@ button:disabled {
   margin-bottom: 10px;
 }
 
+.oauth-modal .antigravity-code-entry {
+  grid-template-columns: minmax(0, 1fr);
+}
+.antigravity-code-entry .claude-login-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.oauth-modal .antigravity-code-entry .claude-login-actions {
+  margin-bottom: 0;
+}
+
 .settings-inventory-card.grouped.active {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--panel));

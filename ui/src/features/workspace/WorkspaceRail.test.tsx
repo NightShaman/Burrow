@@ -671,6 +671,12 @@ it.each(['regular', 'compact'] as const)(
               agent.subagents[0],
               { ...agent.subagents[0], id: 'codex', name: 'Code worker', harness: 'codex' },
               { ...agent.subagents[0], id: 'claude', name: 'Claude worker', harness: 'claude' },
+              {
+                ...agent.subagents[0],
+                id: 'agy',
+                name: 'Antigravity worker',
+                harness: 'antigravity',
+              },
             ],
           },
         ]}
@@ -685,6 +691,9 @@ it.each(['regular', 'compact'] as const)(
     expect(screen.getByText('Burrow Minion · Working')).toBeTruthy();
     expect(screen.getByText('Codex Minion · Working')).toBeTruthy();
     expect(screen.getByText('Claude Minion · Working')).toBeTruthy();
+    expect(screen.getByText('Antigravity Minion · Working')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity worker' }));
+    expect(onSelectSubagent).toHaveBeenCalledWith('smatchet', 'agy');
     fireEvent.click(screen.getByRole('button', { name: 'Select Claude worker' }));
     expect(onSelectSubagent).toHaveBeenCalledWith('smatchet', 'claude');
     fireEvent.click(screen.getByRole('button', { name: 'Select Code worker' }));

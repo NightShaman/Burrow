@@ -1,5 +1,6 @@
 import { contextUsageLabel } from './contextUsageLabel';
 import { agentRailMembers } from '../../app/agentCatalog';
+import { nativeMinionLabels } from '../../app/minionLabels';
 import { useEffect, useId, useState, type PointerEvent, type ReactNode } from 'react';
 import type { Agent, FileNode, PanelId } from '../../app/types';
 import type { RailLayout } from '../../app/usePersistedLayout';
@@ -473,14 +474,8 @@ function MinionList({
                 <span className="subagent-copy">
                   <b title={minion.name}>{minion.name}</b>
                   <small>
-                    {minion.harness === 'codex'
-                      ? 'Codex Minion'
-                      : minion.harness === 'claude'
-                        ? 'Claude Minion'
-                        : minion.harness === 'gemini'
-                          ? 'Gemini Minion'
-                          : 'Burrow Minion'}{' '}
-                    · {minion.retained ? 'Last seen · ' : ''}
+                    {(minion.harness && nativeMinionLabels[minion.harness]) || 'Burrow'} Minion ·{' '}
+                    {minion.retained ? 'Last seen · ' : ''}
                     {minion.activity}
                   </small>
                 </span>

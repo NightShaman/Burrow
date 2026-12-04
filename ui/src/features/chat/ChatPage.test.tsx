@@ -919,7 +919,14 @@ it('passes the current agent registry through to saved A2A sender avatars', () =
   ).toBe('/portraits/hatchet.png');
 });
 
-describe.each(['codex', 'claude', 'gemini'] as const)(
+const nativeHarnessNames = {
+  codex: 'Codex',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  antigravity: 'Antigravity',
+};
+
+describe.each(['codex', 'claude', 'gemini', 'antigravity'] as const)(
   '%s minion text-only follow-ups',
   (harness) => {
     const child = {
@@ -938,9 +945,7 @@ describe.each(['codex', 'claude', 'gemini'] as const)(
       const { container, props, onSend } = renderChat({ selected: child, draft: 'Follow up' });
       expect(container.querySelector('input[type="file"]')).toBeNull();
       expect(
-        screen.getByPlaceholderText(
-          `Message ${harness === 'claude' ? 'Claude' : harness === 'gemini' ? 'Gemini' : 'Codex'} minion (text only)…`,
-        ),
+        screen.getByPlaceholderText(`Message ${nativeHarnessNames[harness]} minion (text only)…`),
       ).toBeTruthy();
       const textarea = screen.getByRole('textbox', { name: 'Message' });
       fireEvent.paste(textarea, { clipboardData: { files: [image] } });

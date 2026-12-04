@@ -523,3 +523,30 @@ it('prevents duplicate depth writes while saving and retains newer edits across 
   await screen.findByText('Minion depth saved.');
   expect(body(1)).toEqual({ maxDepth: 9 });
 });
+
+it('saves the global Antigravity toggle without a model or sign-in prerequisite', async () => {
+  setup();
+  render(<MinionSettings />);
+  const toggle = await screen.findByLabelText('Antigravity Enabled');
+  expect(toggle).toHaveProperty('checked', false);
+  expect(screen.queryByLabelText(/Antigravity (provider|model)/)).toBeNull();
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByText('Save minion defaults'));
+  await waitFor(() => expect(body()).toEqual({ antigravityEnabled: true }));
+  await waitFor(() =>
+    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
+  );
+  expect(toggle).toHaveProperty('checked', true);
+});
+
+it('shows effective Antigravity enablement for inheriting agents without loading OAuth', async () => {
+  setup(false, { effective: { ...defaults, antigravityEnabled: true } });
+  render(<MinionSettings agentId="scout" />);
+  const toggle = await screen.findByLabelText('Antigravity Enabled');
+  expect(toggle).toHaveProperty('checked', true);
+  expect(toggle.matches(':disabled')).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
+  expect(vi.mocked(api).mock.calls.some(([path]) => path.includes('antigravity-oauth'))).toBe(
+    false,
+  );
+});

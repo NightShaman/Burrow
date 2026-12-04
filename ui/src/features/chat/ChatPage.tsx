@@ -6,6 +6,7 @@ import {
 import type { ChatLiveStage } from './chatLiveStage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../app/api';
+import { nativeMinionLabels } from '../../app/minionLabels';
 import type {
   ChatAttachment,
   ChatReplyReference,
@@ -107,15 +108,7 @@ export function Chat({
   selectionBlocked?: boolean;
 }) {
   const nativeMinionName =
-    'stream' in selected
-      ? selected.harness === 'codex'
-        ? 'Codex'
-        : selected.harness === 'claude'
-          ? 'Claude'
-          : selected.harness === 'gemini'
-            ? 'Gemini'
-            : undefined
-      : undefined;
+    'stream' in selected && selected.harness ? nativeMinionLabels[selected.harness] : undefined;
   // Show the owning conversation, not the child's stream id or the agent's
   // last selected chat. Nested minions share their recorded root session.
   const parentSessionId =
