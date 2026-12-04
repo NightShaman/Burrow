@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { Forge } from './ForgePage';
@@ -158,6 +158,39 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 describe('saved reference photos in Forge video and image', () => {
+  it('keeps the first photo selection when the catalog exposes the controls', async () => {
+    setup();
+    const selected = vi.fn();
+    const observer = new MutationObserver(() => {
+      const summary = screen.queryByText('Reference photos', { selector: 'summary' });
+      const fieldset = summary?.closest('details')?.querySelector('fieldset');
+      if (!summary || !fieldset || fieldset.disabled) return;
+      observer.disconnect();
+      fireEvent.click(summary);
+      fireEvent.click(ref());
+      selected();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      await waitFor(() => expect(selected).toHaveBeenCalledOnce());
+      await act(async () => {});
+      expect((ref() as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(ref('operator'));
+      const summary = screen.getByText(/^Reference photos/, { selector: 'summary' });
+      fireEvent.click(summary);
+      expect(summary.closest('details')!.open).toBe(false);
+      expect(summary.textContent).toContain('2 selected');
+      submit('Image');
+      await waitFor(() =>
+        expect(posts[0]).toMatchObject({
+          referenceAgentIds: ['smatchet'],
+          useOperatorReferenceImage: true,
+        }),
+      );
+    } finally {
+      observer.disconnect();
+    }
+  });
   it.each(['Image', 'Video'])(
     'starts closed and submits the folded photo selection in %s',
     async (mode) => {
