@@ -118,7 +118,7 @@ export function GlobalProfileDocuments({
             disabled={state !== 'idle'}
             onChange={(event) => update(selected.kind, event.target.value)}
             rows={24}
-            spellCheck="false"
+            spellCheck={true}
           />
         </Field>
         {error && (
