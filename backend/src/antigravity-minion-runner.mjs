@@ -92,8 +92,8 @@ export async function runAntigravityMinion({ id, task, target, dataRoot, childSe
     const code = signal?.aborted ? 'antigravity_cancelled' : error?.code || 'antigravity_native_run_failed';
     await save({ state: signal?.aborted ? 'interrupted' : 'failed' }).catch(() => {});
     const summary = code === 'antigravity_acp_authentication_required'
-      ? (remote ? 'Antigravity requires Google sign-in on the selected execution host. Open Settings → Minions to sign in.'
-        : 'Antigravity requires Google sign-in in Settings → Minions.')
+      ? (remote ? 'Antigravity requires Google sign-in on the selected execution host. Open Settings → Connections → Models to sign in.'
+        : 'Antigravity requires Google sign-in in Settings → Connections → Models.')
       : 'Antigravity minion failed.';
     return { ...base, ok: false, summary, blockers: [code], warnings: [], sideEffectsApplied: null, cancelled: Boolean(signal?.aborted), spawned };
   } finally {

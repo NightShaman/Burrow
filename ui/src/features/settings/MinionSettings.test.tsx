@@ -529,7 +529,11 @@ it('saves the global Antigravity toggle without a model or sign-in prerequisite'
   render(<MinionSettings />);
   const toggle = await screen.findByLabelText('Antigravity Enabled');
   expect(toggle).toHaveProperty('checked', false);
-  expect(screen.queryByLabelText(/Antigravity (provider|model)/)).toBeNull();
+  expect(screen.queryByLabelText(/Antigravity (provider|model|execution host)/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
+  expect(vi.mocked(api).mock.calls.some(([path]) => path.includes('antigravity-oauth'))).toBe(
+    false,
+  );
   fireEvent.click(toggle);
   fireEvent.click(screen.getByText('Save minion defaults'));
   await waitFor(() => expect(body()).toEqual({ antigravityEnabled: true }));

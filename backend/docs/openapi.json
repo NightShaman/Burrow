@@ -10975,7 +10975,7 @@
         }
       }
     },
-    "/api/settings/minion-settings/antigravity-oauth/hosts": {
+    "/api/settings/model-connections/antigravity-oauth/hosts": {
       "get": {
         "tags": [
           "Settings"
@@ -11023,7 +11023,7 @@
         }
       }
     },
-    "/api/settings/minion-settings/antigravity-oauth": {
+    "/api/settings/model-connections/antigravity-oauth": {
       "get": {
         "tags": [
           "Settings"
@@ -11097,7 +11097,7 @@
         ]
       }
     },
-    "/api/settings/minion-settings/antigravity-oauth/start": {
+    "/api/settings/model-connections/antigravity-oauth/start": {
       "post": {
         "tags": [
           "Settings"
@@ -11196,7 +11196,7 @@
         ]
       }
     },
-    "/api/settings/minion-settings/antigravity-oauth/{id}/submit-code": {
+    "/api/settings/model-connections/antigravity-oauth/{id}/submit-code": {
       "post": {
         "tags": [
           "Settings"
@@ -11332,7 +11332,7 @@
         }
       }
     },
-    "/api/settings/minion-settings/antigravity-oauth/{id}/cancel": {
+    "/api/settings/model-connections/antigravity-oauth/{id}/cancel": {
       "post": {
         "tags": [
           "Settings"

@@ -5,7 +5,6 @@ import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChange
 import { Field, SettingSection } from './SettingsPrimitives';
 import { ProviderModelFields } from './ProviderModelFields';
 import { minionProviders } from './minionProviders';
-import { AntigravityHostSignIn } from './AntigravitySignIn';
 
 type Selection = { connectionId: string; model: string } | null;
 type Defaults = {
@@ -319,7 +318,6 @@ export function MinionSettings({
           />
           Antigravity Enabled
         </label>
-        {!agentId && <AntigravityHostSignIn />}
       </div>
     </fieldset>
   );

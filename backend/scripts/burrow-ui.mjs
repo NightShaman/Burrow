@@ -1996,7 +1996,7 @@ async function handleRequest(req, res) {
     if (await generalSettingsRoute({ req, res, url })) return;
     if (await dreamRoute({ req, res, url })) return;
     if (await skillSourceRoute({ req, res, url })) return;
-    if ((url.pathname === '/api/settings/minion-settings/antigravity-oauth' || url.pathname.startsWith('/api/settings/minion-settings/antigravity-oauth/')) && (internal || req.burrowApiToken)) return sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });
+    if ((url.pathname === '/api/settings/model-connections/antigravity-oauth' || url.pathname.startsWith('/api/settings/model-connections/antigravity-oauth/')) && (internal || req.burrowApiToken)) return sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });
     if (await settingsRoute({ req, res, url })) return;
     if (req.method === 'GET' && url.pathname === '/api/memory/brain-promotion-candidates') return sendJson(res, 200, await brainPromotionCandidates(Object.fromEntries(url.searchParams)));
     if (req.method === 'PATCH' && url.pathname === '/api/memory/brain-promotion-candidates') return sendJson(res, 200, await updateBrainPromotionCandidate(await readJsonBody(req)));

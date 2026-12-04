@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import './modelsWorkspace.css';
 import { createPortal } from 'react-dom';
 import type { SavedProvider } from '../../app/types';
+import { AntigravitySignIn } from './AntigravitySignIn';
 import { ModelConnectionOAuthDialog } from './ModelConnectionOAuthDialog';
 import {
   ModelCapabilityEditor,
@@ -34,6 +35,7 @@ export function ModelConnections({
     loadBalancing,
   });
   const [connectionExpanded, setConnectionExpanded] = useState(false);
+  const [antigravityOpen, setAntigravityOpen] = useState(false);
   useEffect(() => {
     setConnectionExpanded(false);
   }, [editor.editingId]);
@@ -191,6 +193,14 @@ export function ModelConnections({
                   <span>Anthropic OAuth</span>
                   <small>Claude Code login</small>
                 </button>
+                <button
+                  className="oauth-trigger"
+                  type="button"
+                  onClick={() => setAntigravityOpen(true)}
+                >
+                  <span>Antigravity OAuth</span>
+                  <small>Sign in with Google</small>
+                </button>
               </div>
             )}
             {editor.editingId &&
@@ -309,6 +319,7 @@ export function ModelConnections({
             claude={editor.claudeFlow}
           />
         )}
+        {antigravityOpen && <AntigravitySignIn onClose={() => setAntigravityOpen(false)} />}
         {mcpConnections}
       </div>
     </div>

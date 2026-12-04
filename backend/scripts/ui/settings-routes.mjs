@@ -35,6 +35,17 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
       if (req.method === 'PUT') return resultResponse(res, await invoke(async () => saveAgentSkills(agentId, await readJsonBody(req))));
     }
     if (req.method === 'GET' && url.pathname === '/api/settings/model-connections') { sendJson(res, 200, await modelConnections()); return true; }
+    const antigravityOAuthPath = '/api/settings/model-connections/antigravity-oauth';
+    if (antigravityOAuth && (url.pathname === antigravityOAuthPath || url.pathname.startsWith(`${antigravityOAuthPath}/`))) {
+      res.setHeader('Cache-Control', 'no-store');
+      const targetId = url.searchParams.get('targetId');
+      if (req.method === 'GET' && url.pathname === `${antigravityOAuthPath}/hosts`) return resultResponse(res, await antigravityOAuth.hosts());
+      if (req.method === 'GET' && url.pathname === antigravityOAuthPath) return resultResponse(res, await antigravityOAuth.status(targetId));
+      if (req.method === 'POST' && url.pathname === `${antigravityOAuthPath}/start`) return resultResponse(res, await antigravityOAuth.start(targetId));
+      const match = /^\/([a-f0-9-]+)\/(submit-code|cancel)$/.exec(url.pathname.slice(antigravityOAuthPath.length));
+      if (req.method === 'POST' && match?.[2] === 'submit-code') return resultResponse(res, await antigravityOAuth.submit(match[1], (await readJsonBody(req))?.code, targetId));
+      if (req.method === 'POST' && match?.[2] === 'cancel') return resultResponse(res, await antigravityOAuth.cancel(match[1], targetId));
+    }
     if (req.method === 'GET' && url.pathname === '/api/settings/model-connections/claude-cli-credential') { sendJson(res, 200, await claudeCliCredentialStatus()); return true; }
     if (req.method === 'POST' && url.pathname === '/api/settings/model-connections/import-claude-cli-credential') { return resultResponse(res, await importClaudeCliCredential(await readJsonBody(req))); }
     if (req.method === 'POST' && url.pathname === '/api/settings/model-connections/openai-oauth/start') { return resultResponse(res, await startOpenAiOAuthLoginApi(await readJsonBody(req))); }
@@ -78,17 +89,6 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
       const agentId = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/archive-summary-model-selection'.length));
       if (req.method === 'GET') { sendJson(res, 200, await archiveSummaryModelSelection(agentId)); return true; }
       if (req.method === 'PUT') return resultResponse(res, await saveArchiveSummaryModelSelection(agentId, await readJsonBody(req)));
-    }
-    const antigravityOAuthPath = '/api/settings/minion-settings/antigravity-oauth';
-    if (antigravityOAuth && (url.pathname === antigravityOAuthPath || url.pathname.startsWith(`${antigravityOAuthPath}/`))) {
-      res.setHeader('Cache-Control', 'no-store');
-      const targetId = url.searchParams.get('targetId');
-      if (req.method === 'GET' && url.pathname === `${antigravityOAuthPath}/hosts`) return resultResponse(res, await antigravityOAuth.hosts());
-      if (req.method === 'GET' && url.pathname === antigravityOAuthPath) return resultResponse(res, await antigravityOAuth.status(targetId));
-      if (req.method === 'POST' && url.pathname === `${antigravityOAuthPath}/start`) return resultResponse(res, await antigravityOAuth.start(targetId));
-      const match = /^\/([a-f0-9-]+)\/(submit-code|cancel)$/.exec(url.pathname.slice(antigravityOAuthPath.length));
-      if (req.method === 'POST' && match?.[2] === 'submit-code') return resultResponse(res, await antigravityOAuth.submit(match[1], (await readJsonBody(req))?.code, targetId));
-      if (req.method === 'POST' && match?.[2] === 'cancel') return resultResponse(res, await antigravityOAuth.cancel(match[1], targetId));
     }
     if (url.pathname === '/api/settings/minion-settings') {
       if (req.method === 'GET') return resultResponse(res, await invoke(() => globalMinionSettings()));
