@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AccessibleModal } from '../../app/AccessibleModal';
 import { api } from '../../app/api';
+import { clientBudgets } from '../../app/clientBudgets';
+import { useConfirm } from '../../app/ConfirmDialog';
 import { Field } from './SettingsPrimitives';
 
 const path = '/api/settings/model-connections/antigravity-oauth';
@@ -11,69 +13,48 @@ const progress = {
 };
 type Status = keyof typeof progress;
 type Attempt = { id: string; authorizationUrl: string };
+const attemptNotFound = 'antigravity_oauth_login_not_found';
+// Core allows 120s for CLI installation and 15s for the challenge, plus response time.
+const startDeadlineMs = 150_000;
 
-function requestPath(suffix: string, targetId: string) {
-  return `${path}${suffix ? `/${suffix}` : ''}${targetId ? `?${new URLSearchParams({ targetId })}` : ''}`;
-}
-
-function post<T>(suffix: string, targetId: string, body?: object) {
-  return api<T>(requestPath(suffix, targetId), {
+function post<T>(suffix: string, body?: object) {
+  return api<T>(`${path}/${suffix}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    ...(body
+      ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      : {}),
   });
 }
 
-async function cancel(id: string, targetId: string) {
+async function cancel(id: string) {
   try {
-    const result = await post<{ ok: true } | undefined>(
-      `${encodeURIComponent(id)}/cancel`,
-      targetId,
-    );
+    const result = await post<{ ok: true } | undefined>(`${encodeURIComponent(id)}/cancel`);
     if (result !== undefined && result?.ok !== true) throw new Error();
   } catch (caught) {
     const failure = caught as { status?: number; code?: string } | null;
     // If the CLI already ended, there is no login left to cancel.
-    if (failure?.status !== 404 || failure.code !== 'antigravity_oauth_login_not_found')
-      throw caught;
+    if (failure?.status !== 404 || failure.code !== attemptNotFound) throw caught;
   }
 }
 
-type Host = { id: string; name: string };
-
 export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
-  const [hosts, setHosts] = useState<Host[]>();
-  const [hostsUnavailable, setHostsUnavailable] = useState(false);
-  const [hostsRetry, setHostsRetry] = useState(0);
-  const [targetId, setTargetId] = useState('');
+  const confirm = useConfirm();
   const titleId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
+  const restartButton = useRef<HTMLButtonElement>(null);
   const statusText = useRef<HTMLParagraphElement>(null);
-  const active = useRef<{ id?: string } | null>(null);
+  const active = useRef<{ id?: string; startRequest?: AbortController } | null>(null);
   const [status, setStatus] = useState<Status | 'loading' | 'unavailable'>('loading');
   const [retry, setRetry] = useState(0);
+  const [restart, setRestart] = useState(false);
   const [attempt, setAttempt] = useState<Attempt>();
-  const [pending, setPending] = useState<'starting' | 'submitting' | 'cancelling'>();
+  const [pending, setPending] = useState<'starting' | 'submitting' | 'cancelling' | 'removing'>();
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
-    api<{ ok: boolean; hosts: Host[] }>(`${path}/hosts`, { signal: controller.signal })
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        if (!result?.ok || !Array.isArray(result.hosts)) throw new Error();
-        setHosts(result.hosts);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHostsUnavailable(true);
-      });
-    return () => controller.abort();
-  }, [hostsRetry]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{ ok: boolean; status: Status }>(requestPath('', targetId), { signal: controller.signal })
+    api<{ ok: boolean; status: Status }>(path, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
         if (!result?.ok || !Object.hasOwn(progress, result.status)) throw new Error();
@@ -83,46 +64,77 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
         if (!controller.signal.aborted) setStatus('unavailable');
       });
     return () => controller.abort();
-  }, [retry, targetId]);
+  }, [retry]);
 
   useEffect(
     () => () => {
-      const id = active.current?.id;
+      const token = active.current;
       active.current = null;
-      if (id) void cancel(id, targetId).catch(() => {});
+      token?.startRequest?.abort();
+      const id = token?.id;
+      if (id) void cancel(id).catch(() => {});
     },
-    [targetId],
+    [],
   );
 
+  useEffect(() => {
+    if (restart && !pending) restartButton.current?.focus();
+  }, [restart, pending]);
+
   async function start() {
-    if (active.current) return;
-    const token: { id?: string } = {};
+    if (pending || (!restart && active.current)) return;
+    const previousId = active.current?.id;
+    const controller = new AbortController();
+    const token: NonNullable<typeof active.current> = { startRequest: controller };
+    let unclearedId = previousId;
     active.current = token;
     setError('');
+    setCode('');
     setPending('starting');
     closeButton.current?.focus();
     try {
-      const result = await post<Attempt & { ok: boolean; status: string }>('start', targetId);
+      // Only release a known old attempt. If the initial response was lost, calling
+      // start again can recover the challenge without an attempt ID.
+      if (previousId) {
+        await cancel(previousId)
+          .then(() => {
+            unclearedId = undefined;
+          })
+          .catch(() => {});
+      }
+      if (active.current !== token) return;
+      const result = await api<Attempt & { ok: boolean; status: string }>(
+        `${path}/start`,
+        { method: 'POST', signal: controller.signal },
+        { deadlineMs: Math.max(startDeadlineMs, clientBudgets.requestDeadlineMs) },
+      );
+      // A reopened dialog may own this same challenge. Never cancel a stale response.
+      if (active.current !== token) return;
       if (!result?.ok || typeof result.id !== 'string' || !result.id) throw new Error();
       token.id = result.id;
-      // A start can complete after the dialog closes. Cancel that CLI session as well.
-      if (active.current !== token) {
-        await cancel(result.id, targetId);
-        return;
-      }
+      // If cancellation failed, start may return the old challenge. Do not re-offer it.
+      if (result.id === previousId) throw new Error();
       const url = new URL(result.authorizationUrl);
       if (result.status !== 'awaiting_code' || url.protocol !== 'https:') throw new Error();
       setAttempt({ id: result.id, authorizationUrl: url.href });
+      setRestart(false);
     } catch {
-      if (active.current === token)
-        setError('Could not start Google sign-in. Close this dialog and try again.');
+      if (active.current === token) {
+        token.id ??= unclearedId;
+        setRestart(true);
+        setError('Could not start Google sign-in. Try again.');
+      }
     } finally {
+      token.startRequest = undefined;
       if (active.current === token) setPending(undefined);
     }
   }
 
   function finish() {
+    const token = active.current;
     active.current = null;
+    token?.startRequest?.abort();
+    setRestart(false);
     setAttempt(undefined);
     setCode('');
     setError('');
@@ -130,7 +142,7 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
   }
 
   async function close() {
-    if (pending === 'submitting' || pending === 'cancelling') return;
+    if (closeDisabled) return;
     const token = active.current;
     if (!token?.id) {
       finish();
@@ -141,7 +153,7 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
     setPending('cancelling');
     setError('');
     try {
-      await cancel(token.id, targetId);
+      await cancel(token.id);
       if (active.current === token) {
         finish();
         onClose();
@@ -156,7 +168,7 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
 
   async function submit() {
     const token = active.current;
-    if (pending || !attempt || !token || !code.trim()) return;
+    if (pending || !attempt || token?.id !== attempt.id || !code.trim()) return;
     const submitted = code.trim();
     setCode('');
     setPending('submitting');
@@ -164,7 +176,6 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
     try {
       const result = await post<{ ok: boolean; status?: string }>(
         `${encodeURIComponent(attempt.id)}/submit-code`,
-        targetId,
         { code: submitted },
       );
       if (!result?.ok || result.status !== 'signed_in') throw new Error();
@@ -172,17 +183,59 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
       setStatus('signed_in');
       finish();
       requestAnimationFrame(() => statusText.current?.focus());
-    } catch {
-      // The CLI or API diagnostic may contain OAuth material. Never echo it here.
-      if (active.current === token) {
-        setError('Could not confirm sign-in. Check the code or start again.');
-        setPending(undefined);
-      }
+    } catch (caught) {
+      if (active.current !== token) return;
+      // A submission can consume the attempt even when the response never reaches us.
+      // Never offer the same challenge or echo server diagnostics (they may contain OAuth material).
+      const failure = (caught as { code?: string } | null)?.code;
+      const rejected = failure === 'antigravity_oauth_code_rejected';
+      const ended = failure === attemptNotFound || failure === 'antigravity_oauth_login_expired';
+      if (rejected || ended) active.current = null;
+      setAttempt(undefined);
+      setRestart(true);
+      setError(
+        rejected
+          ? 'This sign-in attempt was rejected. Start again to get a new code.'
+          : ended
+            ? 'This sign-in attempt has ended. Start again to get a new code.'
+            : 'Could not confirm Google sign-in. Start again to get a new code.',
+      );
+      setPending(undefined);
     }
   }
 
-  const loginInProgress = Boolean(pending || attempt || error);
-  const closeDisabled = pending === 'submitting' || pending === 'cancelling';
+  function checkStatus() {
+    setStatus('loading');
+    setRetry((n) => n + 1);
+  }
+
+  async function remove() {
+    if (pending || active.current || status !== 'signed_in') return;
+    if (
+      !(await confirm({
+        title: 'Remove Antigravity connection?',
+        message: 'This removes the Google sign-in saved in Burrow.',
+        confirmLabel: 'Remove connection',
+        tone: 'danger',
+      }))
+    )
+      return;
+    setPending('removing');
+    setError('');
+    requestAnimationFrame(() => statusText.current?.focus());
+    try {
+      const result = await api<{ ok: true } | undefined>(path, { method: 'DELETE' });
+      if (result !== undefined && result?.ok !== true) throw new Error();
+      checkStatus();
+    } catch {
+      setError('Could not remove the Antigravity connection. Try again.');
+    } finally {
+      setPending(undefined);
+    }
+  }
+
+  const closeDisabled =
+    pending === 'submitting' || pending === 'cancelling' || pending === 'removing';
   return (
     <AccessibleModal
       className="oauth-modal"
@@ -203,39 +256,7 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
           ×
         </button>
       </div>
-      <Field label="Antigravity execution host">
-        <select
-          value={targetId}
-          disabled={!hosts?.length || loginInProgress}
-          onChange={(event) => {
-            setStatus('loading');
-            setTargetId(event.target.value);
-          }}
-        >
-          <option value="">Burrow runtime</option>
-          {hosts?.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {hostsUnavailable && (
-        <div className="claude-login-actions">
-          <span role="status">Could not load remote execution hosts.</span>
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => {
-              setHostsUnavailable(false);
-              setHostsRetry((n) => n + 1);
-            }}
-          >
-            Retry hosts
-          </button>
-        </div>
-      )}
-      {!attempt && (
+      {!attempt && (!restart || pending === 'starting') && (
         <p ref={statusText} tabIndex={-1} className="settings-description" role="status">
           {pending === 'starting'
             ? 'Starting Google sign-in…'
@@ -243,9 +264,7 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
               ? 'Checking Google sign-in…'
               : status === 'unavailable'
                 ? 'Could not check Google sign-in.'
-                : status === 'cli_unavailable' && targetId
-                  ? 'Antigravity CLI or Node Goblin transport unavailable on this host'
-                  : progress[status]}
+                : progress[status]}
         </p>
       )}
       {status === 'unavailable' && (
@@ -254,19 +273,34 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
             className="secondary"
             type="button"
             onClick={() => {
-              setStatus('loading');
-              setRetry((n) => n + 1);
+              closeButton.current?.focus();
+              checkStatus();
             }}
           >
             Retry sign-in status
           </button>
         </div>
       )}
-      {status === 'not_configured' && !loginInProgress && (
+      {(status === 'not_configured' || status === 'signed_in') && !restart && !active.current && (
         <div className="claude-login-actions">
-          <button className="secondary" type="button" onClick={() => void start()}>
-            Sign in with Google
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => void start()}
+            disabled={!!pending}
+          >
+            {status === 'signed_in' ? 'Reconnect' : 'Sign in with Google'}
           </button>
+          {status === 'signed_in' && (
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => void remove()}
+              disabled={!!pending}
+            >
+              {pending === 'removing' ? 'Removing…' : 'Remove connection'}
+            </button>
+          )}
         </div>
       )}
       {attempt && (
@@ -321,6 +355,27 @@ export function AntigravitySignIn({ onClose }: { onClose: () => void }) {
         <p className="settings-request-error" role="alert">
           {error}
         </p>
+      )}
+      {restart && pending !== 'starting' && (
+        <div className="claude-login-actions">
+          <button
+            ref={restartButton}
+            className="primary"
+            type="button"
+            onClick={() => void start()}
+            disabled={!!pending}
+          >
+            Start again
+          </button>
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => void close()}
+            disabled={closeDisabled}
+          >
+            {pending === 'cancelling' ? 'Cancelling…' : 'Cancel'}
+          </button>
+        </div>
       )}
     </AccessibleModal>
   );

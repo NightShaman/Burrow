@@ -10984,7 +10984,7 @@
         "summary": "List approved Antigravity execution hosts",
         "responses": {
           "200": {
-            "description": "Approved Node Goblin execution hosts. The local Burrow runtime is always available as a selection.",
+            "description": "Legacy empty hosts list. Google sign-in is no longer scoped to an execution host.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11020,7 +11020,9 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true,
+        "description": "Use GET /api/settings/model-connections/antigravity-oauth instead. Returns an empty hosts list; the local option used by legacy clients now represents the single Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window."
       }
     },
     "/api/settings/model-connections/antigravity-oauth": {
@@ -11032,7 +11034,7 @@
         "operationId": "getAntigravityOAuthStatus",
         "responses": {
           "200": {
-            "description": "Last verified enrollment status; the CLI revalidates auth at use.",
+            "description": "Status of the Burrow-managed Antigravity connection. CLI credentials are revalidated at use.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11089,12 +11091,76 @@
           {
             "name": "targetId",
             "in": "query",
-            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "description": "Ignored legacy execution gateway ID. Omit for the Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window.",
             "schema": {
               "type": "string"
-            }
+            },
+            "deprecated": true
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Remove the Burrow-managed Antigravity Google connection",
+        "operationId": "removeAntigravityOAuth",
+        "responses": {
+          "200": {
+            "description": "Connection removed; new runs and follow-ups require a connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "status"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "status": {
+                      "type": "string",
+                      "const": "not_configured"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A Google sign-in is currently active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/settings/model-connections/antigravity-oauth/start": {
@@ -11104,9 +11170,10 @@
         ],
         "summary": "Start Antigravity Google sign-in",
         "operationId": "startAntigravityOAuth",
+        "description": "Concurrent calls join CLI setup and can recover the same unconsumed challenge if a response is lost. The challenge expiry is not extended. Calls conflict once code submission or cancellation is underway.",
         "responses": {
           "200": {
-            "description": "Short-lived authorization challenge. Not cacheable.",
+            "description": "New or recovered short-lived authorization challenge. Not cacheable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11188,10 +11255,11 @@
           {
             "name": "targetId",
             "in": "query",
-            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "description": "Ignored legacy execution gateway ID. Omit for the Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window.",
             "schema": {
               "type": "string"
-            }
+            },
+            "deprecated": true
           }
         ]
       }
@@ -11216,10 +11284,11 @@
           {
             "name": "targetId",
             "in": "query",
-            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "description": "Ignored legacy execution gateway ID. Omit for the Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window.",
             "schema": {
               "type": "string"
-            }
+            },
+            "deprecated": true
           }
         ],
         "requestBody": {
@@ -11310,7 +11379,7 @@
             }
           },
           "409": {
-            "description": "Code rejected or attempt already submitted",
+            "description": "Code rejected, attempt cancelled or expired, or code already submitted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11352,15 +11421,16 @@
           {
             "name": "targetId",
             "in": "query",
-            "description": "Approved Node Goblin gateway ID. Omit to use the local Burrow runtime.",
+            "description": "Ignored legacy execution gateway ID. Omit for the Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window.",
             "schema": {
               "type": "string"
-            }
+            },
+            "deprecated": true
           }
         ],
         "responses": {
           "200": {
-            "description": "Cancellation requested",
+            "description": "Pending sign-in was cancelled before credential persistence.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11409,6 +11479,16 @@
           },
           "404": {
             "description": "Pending sign-in not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Credential persistence has already started; cancellation cannot be guaranteed. Read the connection status once sign-in completes.",
             "content": {
               "application/json": {
                 "schema": {

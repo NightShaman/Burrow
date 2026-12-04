@@ -19,13 +19,12 @@ export async function openRemoteGeminiProcess(controller, targetId, cwd, { args,
   return openRemoteProcess(controller, targetId, { cwd, args, apiKey }, 'gemini');
 }
 
-export const openRemoteAntigravityProcess = (controller, targetId, cwd) => openRemoteProcess(controller, targetId, { cwd }, 'antigravity');
-export const openRemoteAntigravityLogin = (controller, targetId) => openRemoteProcess(controller, targetId, {}, 'antigravity', 'login');
-export const remoteAntigravityStatus = (controller, targetId) => controller.codexRpc({ targetId, method: 'antigravity.status', params: {} });
-export const clearRemoteAntigravitySignIn = (controller, targetId) => controller.codexRpc({ targetId, method: 'antigravity.clear-sign-in', params: {} });
+export const openRemoteAntigravityProcess = (controller, targetId, cwd, { profileKey, credential }) =>
+  openRemoteProcess(controller, targetId, { cwd, profileKey, credential }, 'antigravity');
 
-async function openRemoteProcess(controller, targetId, options, runtime, openAction = 'open') {
+async function openRemoteProcess(controller, targetId, options, runtime) {
   const redact = value => {
+    if (runtime === 'antigravity') return /^antigravity_[a-z0-9_]+$/.test(value) ? value : '';
     for (const secret of [options.token, options.apiKey].filter(Boolean)) value = value.split(secret).join('[redacted]');
     return value;
   };
@@ -33,10 +32,10 @@ async function openRemoteProcess(controller, targetId, options, runtime, openAct
     { code: error?.code == null ? `${runtime}_remote_${stage}_failed` : diagnosticText(String(error.code), redact), stage });
   const operationId = `${runtime}-${randomUUID()}`;
   const rpc = (method, params = {}) => controller.codexRpc({ targetId, method: `${runtime}.${method}`, params: { operationId, ...params } });
-  try { await rpc(openAction, options); } catch (error) {
+  try { await rpc('open', options); } catch (error) {
     // Open can time out after spawning; reconcile its operation ID without leaking login output.
     if (runtime === 'antigravity') void rpc('close', { signal: 'SIGTERM' }).catch(() => {});
-    throw transportError(openAction, error);
+    throw transportError('open', error);
   }
   const child = new EventEmitter();
   child.stdout = new PassThrough(); child.stderr = new PassThrough();

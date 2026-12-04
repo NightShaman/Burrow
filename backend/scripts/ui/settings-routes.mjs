@@ -38,13 +38,15 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
     const antigravityOAuthPath = '/api/settings/model-connections/antigravity-oauth';
     if (antigravityOAuth && (url.pathname === antigravityOAuthPath || url.pathname.startsWith(`${antigravityOAuthPath}/`))) {
       res.setHeader('Cache-Control', 'no-store');
-      const targetId = url.searchParams.get('targetId');
-      if (req.method === 'GET' && url.pathname === `${antigravityOAuthPath}/hosts`) return resultResponse(res, await antigravityOAuth.hosts());
-      if (req.method === 'GET' && url.pathname === antigravityOAuthPath) return resultResponse(res, await antigravityOAuth.status(targetId));
-      if (req.method === 'POST' && url.pathname === `${antigravityOAuthPath}/start`) return resultResponse(res, await antigravityOAuth.start(targetId));
+      // Legacy clients may still send targetId or enumerate sign-in hosts. Keep their
+      // wire shape during migration, but never select a credential store by host.
+      if (req.method === 'GET' && url.pathname === `${antigravityOAuthPath}/hosts`) return resultResponse(res, { ok: true, hosts: [] });
+      if (req.method === 'GET' && url.pathname === antigravityOAuthPath) return resultResponse(res, await antigravityOAuth.status());
+      if (req.method === 'DELETE' && url.pathname === antigravityOAuthPath) return resultResponse(res, await antigravityOAuth.remove());
+      if (req.method === 'POST' && url.pathname === `${antigravityOAuthPath}/start`) return resultResponse(res, await antigravityOAuth.start());
       const match = /^\/([a-f0-9-]+)\/(submit-code|cancel)$/.exec(url.pathname.slice(antigravityOAuthPath.length));
-      if (req.method === 'POST' && match?.[2] === 'submit-code') return resultResponse(res, await antigravityOAuth.submit(match[1], (await readJsonBody(req))?.code, targetId));
-      if (req.method === 'POST' && match?.[2] === 'cancel') return resultResponse(res, await antigravityOAuth.cancel(match[1], targetId));
+      if (req.method === 'POST' && match?.[2] === 'submit-code') return resultResponse(res, await antigravityOAuth.submit(match[1], (await readJsonBody(req))?.code));
+      if (req.method === 'POST' && match?.[2] === 'cancel') return resultResponse(res, await antigravityOAuth.cancel(match[1]));
     }
     if (req.method === 'GET' && url.pathname === '/api/settings/model-connections/claude-cli-credential') { sendJson(res, 200, await claudeCliCredentialStatus()); return true; }
     if (req.method === 'POST' && url.pathname === '/api/settings/model-connections/import-claude-cli-credential') { return resultResponse(res, await importClaudeCliCredential(await readJsonBody(req))); }

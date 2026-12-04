@@ -143,6 +143,23 @@ export class PostgresModelSettingsStore {
       ON CONFLICT(cache_key) DO UPDATE SET value_json=EXCLUDED.value_json,updated_at=EXCLUDED.updated_at`, [String(key), JSON.stringify(value ?? {}), timestamp]);
     return value ?? {};
   }
+  // The native vendor catalog is CLI-owned, not a provider API model list.
+  // Store its one connection using the same encrypted settings key; never in public provider metadata.
+  async antigravityCredential() {
+    const name = 'native-harness:antigravity';
+    const sealed = await this.cacheGet(name);
+    if (!sealed.ciphertext) return null;
+    return JSON.parse(decrypt(this.key, { id: name, connection_id: 'antigravity', name,
+      ciphertext: Buffer.from(sealed.ciphertext, 'base64'), nonce: Buffer.from(sealed.nonce, 'base64'), auth_tag: Buffer.from(sealed.authTag, 'base64') }));
+  }
+  async saveAntigravityCredential(record) {
+    const name = 'native-harness:antigravity';
+    const sealed = encrypt(this.key, name, 'antigravity', name, JSON.stringify(record));
+    await this.cacheSet(name, Object.fromEntries(Object.entries(sealed).map(([key, value]) => [key, value.toString('base64')])));
+  }
+  async removeAntigravityCredential() {
+    await this.pool.query('DELETE FROM model_settings_cache WHERE cache_key=$1', ['native-harness:antigravity']);
+  }
   async auth(id) { const structured = await this.secret(id, AUTH); if (structured) return json(structured, null); const key = await this.apiKey(id); if (!key) return null; const c = await this.get(id); return { type: 'api_key', provider: c?.provider || null, source: 'legacy-api-key', apiKey: key }; }
   async hasAuth(id) {
     const connection = await this.get(id);
