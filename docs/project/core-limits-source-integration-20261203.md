@@ -108,3 +108,9 @@ fixture that expected the deliberately removed repeated-call blocker. No broad
 full-suite-green or full assembled/live UI acceptance is claimed. The earlier
 pending-parent status above describes the original documentation task, not an
 outstanding source hold. Remote CI and generated assembly are separate evidence.
+
+Documentation follow-through: installed the pinned documentation dependencies in
+an owned temporary virtual environment; strict MkDocs build passed. Static-site
+validation passed for 60 HTML pages and 8,468 internal links/assets, with no
+missing targets/fragments. This supersedes the original missing-MkDocs blocker;
+it is not browser/Mermaid or full packaged-runtime acceptance.
