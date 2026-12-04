@@ -1,5 +1,7 @@
 # Execution flow
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Source review and historical material"
@@ -40,7 +42,7 @@ This catches changes between discovery, model selection, and execution. It does 
 
 Process and supported native filesystem routers use immutable target facts. Remote operation identity is derived from parent-run and provider-tool-call identifiers. Protected values are passed separately from ordinary command text.
 
-Minion spawning is independently depth-gated: effective global/per-agent `maxDepth` defaults to 1 and permits 0–2; leaf tool surfaces omit `spawn_subagent`, and the executor rejects attempted bypasses. Runtime-owned lineage persists root, immediate parent, depth and the saved budget. See [Minion Depth](../concepts/agents-minions.md#minion-depth).
+Minion spawning is independently depth-gated: effective global/per-agent `maxDepth` defaults to 1 and accepts nonnegative safe integers; zero disables spawning; leaf tool surfaces omit `spawn_subagent`, and the executor rejects attempted bypasses. Runtime-owned lineage persists root, immediate parent, depth and the saved budget. See [Minion Depth](../concepts/agents-minions.md#minion-depth).
 
 For local **Burrow-harness** minions, the parent writes a private temporary payload, starts the child Node process, and captures bounded stdout/stderr tails. The child emits progress and a distinct terminal JSON sentinel. The parent records the final receipt and removes temporary payload material. For remote-assigned Burrow-harness minions, the runner stays in-process to retain the trusted execution controller. Codex and Claude Minions instead use native CLI runners with separate protocol, credential, continuation and terminal-outcome contracts; see [Minions](../concepts/agents-minions.md).  
 

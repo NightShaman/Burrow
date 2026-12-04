@@ -1,5 +1,7 @@
 # Chat and streaming
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 !!! note "Source-reviewed API reference"
     This reference was reconciled against current development source on **2026-11-15**. Historical public-source links below remain pinned to their stated revision; they are not proof that a public mirror or your installation has caught up. Start with the [current operator guide](../../guide/installation.md) for installation. This is static source review, not a live API compatibility test.
@@ -25,7 +27,7 @@ Normal chat does not accept a workspace-selection/execution-target protocol. A c
 
 ### Attachment and request budgets
 
-The browser defaults to **8 MiB per file**, **16 MiB per attachment batch**, and **8 files**. These are pre-read browser resource budgets, not server admission policy. Deployments can override positive integer values through `window.__BURROW_CLIENT_BUDGETS__` before loading the UI bundle. 
+The browser defaults to **8 MiB per file**, **16 MiB per attachment batch**, and **8 files**. These are pre-read browser resource budgets, not server admission policy. In the candidate, authenticated startup reads `GET /api/client-budgets` before mounting consumers. Backend `BURROW_CLIENT_*` environment values supply validated positive safe integers; the legacy `window.__BURROW_CLIENT_BUDGETS__` preload remains supported. Timer values must also be at most 2,147,483,647 milliseconds. Older/unavailable backends retain defaults; a 401 prompts reauthentication. Browser budgets remain separate from server admission and model capacity.
 
 The server preserves accepted non-image attachment content without the former 200,000-character clipping, and rejects image content above 30,000,000 characters with 413. This is storage/admission behavior, not a guarantee that the whole attachment is injected into model context. Its JSON request reader defaults to **96 MiB** total body bytes and **30 seconds** for body receipt; `BURROW_REQUEST_MAX_BYTES` and `BURROW_REQUEST_TIMEOUT_MS` configure those ceilings. JSON traversal is also bounded. None of these limits proves native PDF/Office parsing from a filename or guarantees that all attachment text reaches the model.
 ## NDJSON protocol

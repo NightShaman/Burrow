@@ -1,5 +1,7 @@
 # Third-party mod contract
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 This page is the public author contract for **ordinary third-party Burrow mods**. The companion [Burrow Tutor](https://github.com/GoblinKing-Burrow/Burrow-Tutor) is an installable, deliberately boring implementation.
 
 !!! warning "Trusted code, not a sandbox"
@@ -52,7 +54,7 @@ Use `context.api.get/post/put/patch/delete(path, handler)`. Paths are beneath `/
 
 Handlers receive `{auth:{enabled,authenticated},body,query,params,method,path,headers}`. Auth is trusted Core context; request data cannot forge it. API tokens are not operator sessions. Credential headers are stripped. Validate all inputs and apply domain authorization.
 
-Return JSON or `{status?,headers?,body?}`. Generic routes are JSON-only. The normal route/tool deadline is 30 seconds; start durable long work asynchronously.
+Return JSON or `{status?,headers?,body?}`. Generic routes are JSON-only. In the source candidate, ordinary route/tool invocations default to 300 seconds. `BURROW_MOD_ROUTE_TIMEOUT_MS` configures that host budget; explicit `routeTimeoutMs` takes precedence. Activation defaults to 10 seconds and cleanup to 5 seconds, separately configurable with `BURROW_MOD_ACTIVATION_TIMEOUT_MS` and `BURROW_MOD_CLEANUP_TIMEOUT_MS` (or explicit host options). These are readiness/shutdown watchdogs, not capability-call deadlines. Start durable work asynchronously when it must outlive a route.
 
 ## Settings, secrets, and data
 
@@ -114,7 +116,7 @@ you support rather than assuming that older boundary has changed.
 
 ## Generic Core capabilities
 
-Ordinary mods may call `agents.list`, operator identity/timezone, paged conversation list/read, model list/generateText, and owner-scoped scheduler list/read/create/update/delete/runs/trigger. Model credentials remain in Core; generation uses `tools:null` and does not mutate chat. Scheduler jobs are bound to the mod. Use the scheduler, not private recurring timers. At most four generic capability calls are active per mod.
+Ordinary mods may call `agents.list`, operator identity/timezone, paged conversation list/read, model list/generateText, and owner-scoped scheduler list/read/create/update/delete/runs/trigger. Model credentials remain in Core; generation uses `tools:null` and does not mutate chat. Scheduler jobs are bound to the mod. Use the scheduler, not private recurring timers. The source candidate imposes no blanket four-call concurrency limit on generic capabilities. Core tracks each pending request for lifecycle admission, diagnostics and cancellation. Generic capability work has no default wall-clock deadline; Core integrations may explicitly supply `capabilityTimeoutMs` and `modelCapabilityTimeoutMs`. Invocation-scoped work inherits cancellation, including route expiry; `generateText` also accepts an optional `AbortSignal`. Shutdown aborts outstanding capability work. Individual provider, storage and paging contracts still apply. Durable model-generation dispatch has its own four-active-call queue; that is a separate owner and does not cap generic RPCs.
 
 ### Durable external agent turns
 

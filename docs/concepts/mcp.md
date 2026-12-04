@@ -1,5 +1,7 @@
 # MCP connections and tools
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 :::note[Source review and historical material]
@@ -56,7 +58,7 @@ Execution rechecks the connection, exact tool and agent grant. Mod-provided tool
 
 The adapter runtime directory is mode `0700`. Disable/delete or changes affecting provider launch stop the daemon and remove its configuration. Unchanged stable configuration is not rewritten. Encrypted database storage does not mean decrypted credentials never reach disk: the adapter needs a restricted configuration for transport.
 
-Discovery and daemon operations normally have a 20-second deadline; calls have 30 seconds. Timeout sends TERM then KILL after one second. Normal discovery/transport stdout/stderr capture retains at most a 256 KiB tail; the typed-content-preserving invocation path allows a bounded 32 MiB capture for supported images. Truncated image JSON is rejected instead of exposed as plain text. A parsed provider `isError` response remains a tool error even if mcporter exits nonzero.
+In the source candidate, connection operations and tool calls default to 300 seconds. Saved connection `timeoutMs` configures the operation; an operator-owned tool `timeoutMs` overrides it. One absolute budget covers startup and dispatch, and cancellation remains effective. Discovery cannot replace operator timeout settings. Timeout sends TERM then KILL after one second. Diagnostic stdout/stderr tails remain 256 KiB, but general tool-result stdout is preserved separately without that tail cap or the former aggregate 32 MiB result ceiling. Individual message, sandbox and inline-image allocation guards remain. Truncated image JSON is rejected instead of exposed as plain text. A parsed provider `isError` response remains a tool error even if mcporter exits nonzero.
 
 The server stores at most 200 sanitized keep-alive lifecycle events in PostgreSQL. At startup it imports an existing `mcp-provider-events.jsonl` once per source path, preserves the full original text in a separate import receipt, and leaves the source file in place. That raw legacy receipt can contain unknown or malformed content and is not guaranteed redacted. Standalone adapter use without the injected store retains the JSONL fallback. Restored state is labeled `lastKnown`; it is not proof that a provider process is currently alive.
 ## Updating secrets and grants

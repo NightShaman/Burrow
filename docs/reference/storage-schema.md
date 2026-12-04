@@ -1,5 +1,7 @@
 # Storage schema
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Current source review"
@@ -102,7 +104,7 @@ Early schema constants intentionally remain immutable. Read them together with l
 | `model_settings_cache` | `cache_key` | Catalog/settings cache JSON text and update time |
 | `agent_model_selections` | `agent_id`; agent FK cascades, connection FK restricts | Selected connection/model, reasoning effort, nullable thinking mode and temperature |
 | `agent_minion_model_selections` | `agent_id`; agent FK cascades, connection FK restricts | Legacy Minion connection/model selection retained for compatibility; normal dispatch uses current simple Minion settings |
-Temperature is constrained to 0–2, default 0.2. Profile kind is constrained by the database; profile size and complete-replacement semantics are enforced by the store. Secret tables store encrypted bytes, not the external `BURROW_SETTINGS_KEY`. See [Authentication](../security/authentication.md).
+Temperature is constrained to 0–2, default 0.2. Profile kind is constrained by the database; complete-replacement semantics are enforced by the store. The candidate removes the former profile-document character cap; request allocation and model-fit boundaries remain separate. Secret tables store encrypted bytes, not the external `BURROW_SETTINGS_KEY`. See [Authentication](../security/authentication.md).
 
 ## Conversations and original evidence
 

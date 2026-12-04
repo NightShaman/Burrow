@@ -1,5 +1,7 @@
 # Memory and continuity
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 :::note[Source review and historical material]
@@ -29,7 +31,7 @@ Originals remain the evidence authority. A memory record, excerpt or summary can
 
 ## Profiles and preferences
 
-Every agent has five profile kinds: `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. Each stores Markdown in PostgreSQL and is bounded to 48,000 characters. References beginning `postgres:agent_profile_documents/` are virtual file-like references, not physical Markdown files to edit on disk. Complete profile replacement requires all five documents.
+Every agent has five profile kinds: `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. Each stores complete Markdown in PostgreSQL; the candidate removes the former 48,000-character document cap. Preservation does not guarantee that every document fits a selected model prompt. References beginning `postgres:agent_profile_documents/` are virtual file-like references, not physical Markdown files to edit on disk. Complete profile replacement requires all five documents.
 `PREFERENCES` holds learned or operator-edited behavioral preferences. Accepted automatic changes commit the document, learning state and audit metadata atomically. In Public 2026.10.19, `DREAM_MEMORY` was the compact, human-editable summary used by the Dream path. Current Core retires that profile: migration 121 deletes its rows without converting them into Brains. Imports ignore the legacy document. Dreaming publishes searchable Brains connections instead. Mutable facts still require current evidence. See [Dream cycles](dreams.md). Profile roles and prompt assembly are covered in [Agents and minions](agents-minions.md).
 
 ### Newer Core: shared Rules and Orientation

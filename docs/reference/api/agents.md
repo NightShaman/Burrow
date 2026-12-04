@@ -1,5 +1,7 @@
 # Agents and setup
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 !!! note "Source-reviewed API reference"
     This reference was reconciled against current development source on **2026-11-15**. Historical public-source links below remain pinned to their stated revision; they are not proof that a public mirror or your installation has caught up. Start with the [current operator guide](../../guide/installation.md) for installation. This is static source review, not a live API compatibility test.
@@ -26,7 +28,7 @@ Overview/status now retain root, immediate-parent and depth ancestry. Context hy
 
 ## Profile documents
 
-The five kinds are `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. Each is at most 48,000 characters. GET returns the persisted documents; PUT replaces a complete set and requires all five, rather than merging an arbitrary one-document patch. Preserve the other current documents when preparing a replacement. Ordinary profile PUT rejects `DREAM_MEMORY` with HTTP 400; setup replay compatibility does not apply to profile replacement.
+The five kinds are `SOUL`, `RULES`, `ORIENTATION`, `PREFERENCES` and `TOOLS`. The candidate preserves complete documents without the former 48,000-character per-document cap; request allocation and final model-fit admission remain separate boundaries. GET returns the persisted documents; PUT replaces a complete set and requires all five, rather than merging an arbitrary one-document patch. Preserve the other current documents when preparing a replacement. Ordinary profile PUT rejects `DREAM_MEMORY` with HTTP 400; setup replay compatibility does not apply to profile replacement.
 
 These documents live in PostgreSQL, even when rendered with file-like names or `postgres:` references. Descriptive tool/profile text is not an MCP grant. Per-agent [model selection and MCP/skill assignments](settings.md) have separate endpoints; [Dream settings](memory.md#dream-controls) also have separate routes.
 ## Shared profiles

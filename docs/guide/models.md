@@ -1,5 +1,7 @@
 # Models and connections
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 Current implementation reviewed **8 November 2026**. [Source coverage](../project/source-map.md) records the exact build and verification limits. Existing commit-linked citations identify historical evidence; they are not links to the current development source.
 
 An agent needs a saved model connection and a selected model to answer. A connection tells Burrow which API to call and how to authenticate; the model selector chooses what that agent uses. A provider account, quota, and any model charges are separate from installing Burrow.
@@ -129,7 +131,7 @@ For background embeddings, use the separate controls under **Settings → Genera
 
 ## Quota recovery timing
 
-An eligible alternate may serve immediately after a 429 even if the failed account has a longer `Retry-After`. That deadline applies to the failed account's durable health window, not every pool member. A proven portable continuation can switch before dispatch when its old owner is unavailable; signed/nonportable state must remain on its required account and stops if that account cannot serve. When no alternate is eligible, managed recovery waits only for a known short availability deadline within its 30-second cap. A longer or unknown deadline stops live recovery rather than repeatedly probing or keeping the turn waiting for a long quota reset. Keep the original provider error separate from the failover blocker.
+An eligible alternate may serve immediately after a 429 even if the failed account has a longer `Retry-After`. That deadline applies to the failed account's durable health window, not every pool member. A proven portable continuation can switch before dispatch when its old owner is unavailable; signed/nonportable state must remain on its required account and stops if that account cannot serve. When no alternate is eligible, managed recovery waits only for a known short availability deadline within its configured wait budget (30 seconds by default). A longer or unknown deadline stops live recovery rather than repeatedly probing or keeping the turn waiting for a long quota reset. Keep the original provider error separate from the failover blocker.
 
 ### Automatically use expiring resets
 

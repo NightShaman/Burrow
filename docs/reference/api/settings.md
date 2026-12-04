@@ -1,5 +1,7 @@
 # Settings and integrations
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Source-reviewed API reference"
@@ -53,7 +55,7 @@ Members must exist and belong to the matching provider family. OpenAI pools acce
 
 `GET`/`PUT /api/settings/minion-settings` owns global defaults; `GET`/`PUT /api/agents/{agentId}/minion-settings` owns saved agent values and their effective inheritance. PUT partially updates:
 
-- `maxDepth`: integer 0–2, default 1.
+- `maxDepth`: nonnegative safe integer (maximum 9,007,199,254,740,991), default 1; zero disables spawning. The candidate has no additional depth-2 clamp.
 - `defaultHarness`: `burrow`, `codex` or `claude`, default `burrow`.
 - `burrowModel`, `codexModel`, `claudeModel`, `geminiModel`: null or a complete `{ "connectionId": "…", "model": "…" }` pair.
 - `codexEnabled`, `claudeEnabled`, `geminiEnabled`: booleans. New unconfigured native harnesses default disabled.

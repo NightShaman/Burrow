@@ -1,5 +1,7 @@
 # Runtime and context construction
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Source review and historical material"
@@ -124,6 +126,8 @@ Explicit work-item continuation takes a retained compatibility branch. The publi
 
 ## Bounded live model recovery
 
+The source candidate allows service tuning through `BURROW_MODEL_RECOVERY_MAX_ATTEMPTS`, `BURROW_MODEL_RECOVERY_MAX_RETRIES_PER_RUN`, and `BURROW_MODEL_RECOVERY_MAX_WAIT_MS`; explicit existing recovery options take precedence. Defaults remain 3 attempts, 4 extra retries per run and a 30,000 ms maximum wait. Provider cooldown must fit the selected budget; it is never shortened to retry early. Long waits remain cancellable.
+
 The current development runtime can repeat a failed **model request inside the existing turn**, not replay the planner, ingress or completed tools. It retains completed tool call/result pairs for the continuation. Defaults are **three physical dispatch attempts per logical request** and **four extra attempts across the run**, with cancellable waits of **one then three seconds**. Native signed-history repair and inner provider-pool alternates spend the same physical budget; normal successful tool rounds are not capped by that retry budget.
 
 Observed HTTP 408/429/5xx, actual transport/read failure and parser-observed premature EOF can authorize bounded retry. Current development also retries observed generic `provider_generation_failed` error envelopes, including unfamiliar vendor codes, unless structured terminal evidence is present. Credential, permission, invalid-request, quota/billing, context-limit and policy/refusal fields or nontransient numeric statuses remain authoritative and nonretryable. This is a recovery policy, not proof that every unfamiliar error is transient. A normal refusal, incomplete/max-token terminal or malformed response without an observed provider error envelope is not converted into a generic retry. Arbitrary exception text is not evidence of an upstream outage. Burrow-internal or unknown failures stop for investigation; cancellation wins. Paid output-only image/audio operations are not automatically retried. Provider switching still requires the existing safe continuation boundary; a portability blocker does not replace the original upstream failure in diagnostics.
@@ -169,7 +173,7 @@ The changed preference, recall, embedding or shared-guidance contracts above wer
 
 Checked **6 November 2026**: immutable provider dispatch snapshots remain evidence of the original request. Later replay drops only runtime-provenance-tagged historical support messages and preserves original user/image content; current support is assembled once. It does not strip user text by headings or rewrite the evidence.
 
-Pool hard eligibility failures constrain required owners as well as new turns. The five-hour headroom floor alone permits an otherwise usable required owner to finish a nonportable continuation; an existing portable continuation may retain its owner only as a last resort. Proven portable text/tool continuations can select an eligible alternate before dispatch. Anthropic replay proves the original transcript before omitting opaque thinking from only its outbound copy; account-bound images/files and missing proof remain blockers. A failed account's `Retry-After` does not delay a healthy alternate. If every destination is blocked, a known short availability deadline can extend the usual recovery delay up to the 30-second cap. Longer or unknown unavailability stops the live request instead of repeatedly probing. These rules retain the original provider failure and existing physical attempt budgets.
+Pool hard eligibility failures constrain required owners as well as new turns. The five-hour headroom floor alone permits an otherwise usable required owner to finish a nonportable continuation; an existing portable continuation may retain its owner only as a last resort. Proven portable text/tool continuations can select an eligible alternate before dispatch. Anthropic replay proves the original transcript before omitting opaque thinking from only its outbound copy; account-bound images/files and missing proof remain blockers. A failed account's `Retry-After` does not delay a healthy alternate. If every destination is blocked, a known short availability deadline can extend the usual recovery delay up to the configured recovery wait budget (30 seconds by default). Longer or unknown unavailability stops the live request instead of repeatedly probing. These rules retain the original provider failure and existing physical attempt budgets.
 
 ## Active-run continuation compaction
 

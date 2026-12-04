@@ -1,5 +1,7 @@
 # Configuration
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Current source review"
@@ -67,16 +69,16 @@ Select an enabled connection and an enabled model within it. Agent defaults can 
 | Anthropic thinking mode | Independent nullable selection: `default`, `disabled`, `adaptive`, `enabled`, `between_tools`; null is legacy inference, not provider default. See [selection API](api/settings.md#model-connections-and-provider-login). |
 | Reasoning effort | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`; selected provider/model may support a subset |
 | Temperature | Default `0.2`, finite range `0..2`; omitted when unsupported by the selected model |
-| Context capacity | Explicit model metadata wins; fallback is 292,000 for the OpenAI family and 1,000,000 for Anthropic |
-| Output budget | Explicit positive request/model generation limit wins; general fallback is 32,768 tokens |
+| Context capacity | Selected model discovery metadata or an explicit override owns capacity; absent capacity remains unknown |
+| Output budget | Explicit positive request/model generation limit wins; catalog output capacity remains separate. Without either, capacity is unknown and provider defaults or required-output workload fallback apply |
 | Image input | Per-model accepted input takes precedence over connection-level compatibility metadata |
 
-Capacity fallbacks are BURROW defaults, not a guarantee of a provider's current limits. Catalog output capacity is metadata and is distinct from the requested generation limit. See [models](../concepts/models.md) before changing provider details.
+The source candidate removes the former OpenAI/Anthropic family context fallbacks; unknown capacity is disclosed rather than invented. Catalog output capacity is metadata and is distinct from the requested generation limit. See [models](../concepts/models.md) before changing provider details.
 ## Minion settings
 
 Global Minion settings live under **Settings → Agents → Global**. A per-agent override can replace the simple fields as a group; turning it off inherits global values without deleting the saved agent values. The API returns saved values separately from `effective` settings.
 
-Minion Depth is an integer 0–2, default 1. Zero disables spawning; one permits direct children; two permits grandchildren. Runtime-owned child lineage retains its original budget and can be tightened by current effective settings.
+Minion Depth is a nonnegative safe integer, default 1, with no additional depth-2 ceiling in the candidate. Zero disables spawning; one permits direct children; two permits grandchildren. Runtime-owned child lineage retains its original budget and can be tightened by current effective settings.
 
 `defaultHarness` selects `burrow`, `codex` or `claude`. `codexEnabled`, `claudeEnabled` and `geminiEnabled` independently control new dispatch; selecting a default does not enable a native harness. Existing-session follow-ups are unaffected by disabling new dispatch. Each harness has its own nullable connection/model pair. An unset `burrowModel` inherits the actual parent turn model, not the obsolete separate Minion model default. Codex/Claude/Gemini require their configured eligible native model pair. Gemini is explicit-only, not a `defaultHarness` choice. Saved pairs are defaults; separate `{harness}ModelLocked` booleans enforce a model when enabled. Without a lock, another enabled eligible model on the same connection/pool may be requested. Clearing a pair clears its lock. Legacy profiles and selection storage remain for explicit compatibility operations but do not choose normal dispatch defaults. See the [settings API](api/settings.md#minion-depth) and [Minion guide](../concepts/agents-minions.md).
 
@@ -95,9 +97,9 @@ Current Core implements shared `RULES` and `ORIENTATION` documents with per-agen
 
 ## Portable agent context
 
-The `burrow.agent-context/v1` format carries descriptive context: personality, operator preferences, orientation, declared tool/skill identifiers and an optional HTTP(S) UI target. Each of the three context text fields is limited to 24,000 characters; tool/skill identifiers use `[a-zA-Z0-9._-]{1,96}`. UI-target URLs are limited to 2,000 characters, with a 240-character label.
+The `burrow.agent-context/v1` format carries descriptive context: personality, operator preferences, orientation, declared tool/skill identifiers and an optional HTTP(S) UI target. The candidate preserves the complete three context text fields without the former 24,000-character field caps; tool/skill identifiers use `[a-zA-Z0-9._-]{1,96}`. UI-target URLs are limited to 2,000 characters, with a 240-character label.
 
-Unknown fields are discarded. This format does not define executable tools, grant permissions, select a model or establish memory-routing authority. Its text limits differ from the five profile-document limits. An advertised UI target is context, not an automatic browser launch.
+Unknown fields are discarded. This format does not define executable tools, grant permissions, select a model or establish memory-routing authority. Storage preservation does not guarantee model fit: final prompt admission still follows the selected model capacity. An advertised UI target is context, not an automatic browser launch.
 
 ## Targeted source review
 

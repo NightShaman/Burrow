@@ -218,3 +218,21 @@ Checked **12 November 2026**: Environment files use a non-executing assignment p
 ## Gemini native executable
 
 Current Core integration provisioning includes Gemini CLI. `BURROW_GEMINI_EXECUTABLE` may select an absolute executable; otherwise discovery checks supported absolute PATH entries and managed integration locations. The selected connection supplies its API key to the child; ambient Google/Gemini/Vertex variables are removed rather than allowed to select unrelated credentials. A remote execution host needs a matching Node Goblin gateway and separately provisioned CLI. Updating Core alone does not upgrade that host. See [Gemini Minions](../concepts/agents-minions.md#native-gemini-minions).
+
+## Source-candidate execution and browser budgets
+
+These settings describe the [3 December source candidate](../project/core-limits-source-integration-20261203.md), not the unchanged generated payload in this checkout.
+
+| Variable | Default and owner |
+|---|---|
+| `BURROW_MOD_ROUTE_TIMEOUT_MS` | `300000`; ordinary route/tool host invocation budget |
+| `BURROW_MOD_ACTIVATION_TIMEOUT_MS` | `10000`; activation readiness watchdog |
+| `BURROW_MOD_CLEANUP_TIMEOUT_MS` | `5000`; child cleanup watchdog |
+| `BURROW_MODEL_RECOVERY_MAX_ATTEMPTS` | `3`; physical dispatch attempts per logical request |
+| `BURROW_MODEL_RECOVERY_MAX_RETRIES_PER_RUN` | `4`; extra attempts across a run |
+| `BURROW_MODEL_RECOVERY_MAX_WAIT_MS` | `30000`; maximum automatic recovery wait |
+| `BURROW_MUTATION_REPAIR_MAX_ATTEMPTS` | `5`; mechanical repair fallback, zero disables |
+
+Mod environment deadlines accept positive safe integers through 2,147,483,647 ms; invalid values retain defaults and explicit host options take precedence. Recovery attempts require a positive safe integer; retries, wait and mutation repair accept nonnegative safe integers. Long recovery waits are chunked and cancellable. These settings do not authorize replay of completed effects or paid media requests.
+
+The backend exposes validated browser defaults at authenticated `GET /api/client-budgets`. `BURROW_CLIENT_` plus the upper snake case field name selects a deployment override: for example `BURROW_CLIENT_ATTACHMENT_FILE_BYTES` (8 MiB), `BURROW_CLIENT_ATTACHMENT_BATCH_BYTES` (16 MiB), `BURROW_CLIENT_ATTACHMENT_COUNT` (8), `BURROW_CLIENT_REQUEST_DEADLINE_MS` (30,000 ms), and `BURROW_CLIENT_SESSION_RESET_DEADLINE_MS` (120,000 ms). Cache fields follow the same rule; see the exact candidate sources in the integration record. Values are positive safe integers, with the additional signed 32-bit ceiling for timer fields. Invalid values fall back per field. Runtime values take precedence over legacy page preloads. These are browser allocation/cache/deadline budgets, separate from server request, storage and model policies.

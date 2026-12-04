@@ -1,5 +1,7 @@
 # Agents and minions
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Source review and historical material"
@@ -59,6 +61,9 @@ Current development has a **Maximum minion depth** setting, default **1**, inher
 | `0` | No child spawning |
 | `1` | Direct children only; children are leaves |
 | `2` | Children may spawn grandchildren; grandchildren are leaves |
+| `3` or higher | Further nesting up to the configured ancestry budget |
+
+The source candidate accepts nonnegative safe integers through 9,007,199,254,740,991, with no additional depth-2 clamp. This is a representation bound, not a recommendation to allocate that many levels.
 
 At a leaf, `spawn_subagent` is absent from the tool surface and the executor independently rejects a manually requested spawn. This is a nesting ceiling, not a fan-out control or a per-spawn argument. Model selection and depth are separate fields in the same Minion settings record. Use the [Minion settings API](../reference/api/settings.md#minion-depth) for the request contract.
 

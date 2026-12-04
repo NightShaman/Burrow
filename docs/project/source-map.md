@@ -1,5 +1,7 @@
 # Source and coverage
 
+The [3 December Core limits source integration](core-limits-source-integration-20261203.md) records candidate-only corrections, exact source trees and verification gaps. It does not replace the assembled pins or recertify earlier coverage below.
+
 The operator guide follows inspected current development implementation, without waiting for the daily public-source mirror. The Sunday reconciliation on **15 November 2026** compared every Burrow and Skills page with source for its setup, configuration, API, operations, troubleshooting, and historical scope. This is static documentation reconciliation, not a runtime acceptance test.
 
 The **18 November** ordinary delta review reconciled recovery-message attribution, selected project context, native Minion activity, provider request diagnostics and Archive Proof search. Unchanged pages retain their dated full-review coverage. No live agent task tests were run.

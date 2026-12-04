@@ -1,5 +1,7 @@
 # Extending Burrow
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 Choose the smallest extension boundary that owns the behavior you need.
 
 | Need | Extension point |
@@ -41,7 +43,7 @@ The current authoring material follows inspected development source. [Release st
 
 ## Mod-owned native agents
 
-Current development Core provides a generic host contract for a mod to own native agent identities and supply their per-turn context. Register `context.agents.context.register(provider)` during activation. The provider receives `{ agentId, sessionId }` plus `{ signal }`, and returns only `profileFiles` and `context`, each an array of `{ name, content }` string records. Names are bounded non-path identifiers, unique within each collection; each collection accepts at most 64 records and the combined UTF-8 name/content budget is 1,000,000 bytes. Invalid or excess provider output is rejected, not silently trimmed.
+Current development Core provides a generic host contract for a mod to own native agent identities and supply their per-turn context. Register `context.agents.context.register(provider)` during activation. The provider receives `{ agentId, sessionId }` plus `{ signal }`, and returns only `profileFiles` and `context`, each an array of `{ name, content }` string records. Names are bounded non-path identifiers, unique within each collection; the candidate removes the former 64-record and 1,000,000-byte aggregate gates. Valid records remain complete; malformed records fail explicitly. Final prompt admission still uses model capacity.
 
 `context.agents.owned.create`, `.list`, `.read`, `.update` and `.remove` are scoped to the installed owner. Core assigns ownership. Creation requires an authenticated, existing enabled native model and stores identity/model selection atomically. Supported capability flags are `a2a`, `forge`, `brains`, `mcp`, `skills`; visibility flags are `agents`, `chat`. Omitted flags default false; update patches preserve omitted flags. These records do not imply engineering/tool access, profile documents or a Dream cycle.
 
@@ -53,7 +55,7 @@ Owned `referenceImages.get`, `.put` and `.remove` use the canonical agent refere
 
 ## Enabled-mod shared guidance
 
-An enabled mod may supply text to all native agents and residents, including A2A recipient turns, independently of owning an agent. Register `context.agents.context.registerShared(provider)` once during activation. The callback receives `{ agentId, sessionId, participants }` for the logical conversation and `{ signal }`, and returns only `{ context: [{ name, content }] }`. Names must be unique non-path identifiers of at most 128 characters; at most 64 records and 1,000,000 combined UTF-8 name/content bytes are accepted. Profile, identity and tool fields are rejected.
+An enabled mod may supply text to all native agents and residents, including A2A recipient turns, independently of owning an agent. Register `context.agents.context.registerShared(provider)` once during activation. The callback receives `{ agentId, sessionId, participants }` for the logical conversation and `{ signal }`, and returns only `{ context: [{ name, content }] }`. Names must be unique non-path identifiers of at most 128 characters; the candidate removes the former 64-record and 1,000,000-byte aggregate gates and the shared-contributor count ceiling. Records remain attributed Mod source content, and final prompt fit still applies. Profile, identity and tool fields are rejected.
 
 Core resolves currently published contributions in mod-ID order. Disablement, unload or replacement removes old contributions from fresh turns; a failed or malformed active provider reports `mod_agent_unavailable` rather than silently dropping guidance. Shared-only registration grants no agent ownership or tools.
 

@@ -1,5 +1,7 @@
 # Mods
 
+The scoped 3 December corrections describe the [source-only candidate](../../project/core-limits-source-integration-20261203.md), not an assembled or deployed release.
+
 
 !!! note "Source-reviewed API reference"
     This reference was reconciled against current development source on **2026-11-15**. Historical public-source links below remain pinned to their stated revision; they are not proof that a public mirror or your installation has caught up. Start with the [current operator guide](../../guide/installation.md) for installation. This is static source review, not a live API compatibility test.
@@ -27,7 +29,7 @@ Enabled loaded mods can register JSON HTTP routes beneath `/api/mods/{modId}/…
 
 Core authentication runs before dispatch. The mod receives trusted `auth.enabled`/`auth.authenticated` booleans; authorization, cookie, proxy-authorization and x-api-key headers are removed from the projected request. A route's own handler must validate arguments and enforce domain-specific authorization. GET is not automatically side-effect-free.
 
-The host returns JSON, not a generic binary/streaming response contract. Route deadline is normally 30 seconds; timeout returns 504 and revokes availability. A disconnected/unavailable host returns 503; handler failures use `mod_route_failed`. This child-process boundary limits lifecycle/failure propagation, not operating-system permissions.
+The host returns JSON, not a generic binary/streaming response contract. In the source candidate, the ordinary route deadline defaults to 300 seconds, configurable through `BURROW_MOD_ROUTE_TIMEOUT_MS` or explicit host options. Timeout returns 504 with `mod_route_timeout` and cancels invocation-scoped capability work; the child and unrelated routes remain available. Activation and cleanup have separate 10-second and 5-second configurable watchdogs. A disconnected/unavailable host returns 503; handler failures use `mod_route_failed`. This child-process boundary limits lifecycle/failure propagation, not operating-system permissions.
 ## Diagnostics and tools
 
 Mod diagnostics require an explicit opt-in capability and expose a narrow sanitized projection, separate from arbitrary mod GET routes. See [diagnostics](diagnostics.md). Agent tools are registered under `mod.<id>` and use the [MCP catalog/grants](../../concepts/mcp.md#mod-tools-use-the-same-grant-surface), without opening a network MCP endpoint.

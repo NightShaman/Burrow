@@ -1,5 +1,7 @@
 # Tools and execution
 
+Source-only corrections dated 3 December 2026 refer to the [Core limits candidate](../project/core-limits-source-integration-20261203.md); they do not attest to an assembled or deployed release. Earlier dated qualifications still apply.
+
 
 
 !!! note "Source review and historical material"
@@ -83,7 +85,7 @@ For another project, prefer explicit absolute paths or a shell command with expl
 
 The harness supports either a shell command string or an executable plus string argument array. Those forms are mutually exclusive. Native `shell_exec` exposes the command-string form; built-in Git helpers use argument arrays.
 
-Defaults include a 30-second timeout and bounded stdout/stderr capture. The normal harness environment starts with `PATH` and `HOME`, then explicit overrides; it is not a promise to inherit the complete service environment. On Unix, timeout/cancellation terminates the process group and escalates from TERM to KILL.
+The source candidate defaults to a 300-second process timeout; optional `shell_exec.timeoutMs` accepts a positive integer through 2,147,483,647 milliseconds and follows local/remote dispatch. Inline stdout/stderr remains bounded; complete redacted observed output streams to trace artifacts. Inspect `artifactOutputComplete` and byte counts: cancellation, timeout or I/O failure does not promise unobserved process output. The normal harness environment starts with `PATH` and `HOME`, then explicit overrides; it is not a promise to inherit the complete service environment. On Unix, timeout/cancellation terminates the process group and escalates from TERM to KILL.
 
 Remote process/filesystem operations carry provider ID, target ID, parent run ID, tool call ID, and an operation ID. Those fields establish where a result came from; a familiar path alone does not identify the machine.
 
