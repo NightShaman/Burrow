@@ -17,8 +17,8 @@ The docs branch is `candidate/core-limits-20261203-docs` in the owned worktree
 
 | Component | Unchanged upstream `SOURCE_VERSIONS` pin | Source candidate | Candidate tree |
 |---|---|---|---|
-| Backend | `c304c3cf196a4d4e4d0ce3a8ffb6524a63937b42` | `d998968a7871bd09b24425d0f22d0fc3be751422` | `eb8a1fa9c23e6b0663a5ebe92f141a68c990d4a4` |
-| UI | `57da3db0606f1b48eaf1b1bc968c38649764c2e2` | `2599a4072477ca7cd6e035cc8f935ba16668b965` | `6c093bf5451f75eeb2fad2d505d4048d3a155231` |
+| Backend | `c304c3cf196a4d4e4d0ce3a8ffb6524a63937b42` | `047692fdf230c930fd576eb7b8e4e58e23a6130b` | `6aaccc71778aec5048ace8f0458ff38de6c4bf70` |
+| UI | `57da3db0606f1b48eaf1b1bc968c38649764c2e2` | `77d1fc6baa5669314ede7711c933e54a8e9b0e4f` | `cdbea15b1515c29a4661fad60de5bc2cd3718472` |
 
 Both upstream component pins are ancestors of their corresponding candidates
 (`git merge-base --is-ancestor`, exit 0); both candidate working trees were clean
@@ -34,12 +34,12 @@ not remote CI evidence, established these findings.
 
 | Pass / affected curated contract | Actual source and boundary |
 |---|---|
-| 1: successful outputs and retrieval | [Generation receipts](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mod-generations.mjs), task/scheduler/completion/external-turn receipts preserve successful answer text rather than the former character clips. [Continuity paging](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mod-continuity.mjs) segments oversized cards with scoped snapshot cursors. [Shell execution](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/harness/exec.mjs) streams complete observed redacted output to artifacts; inline previews, diagnostics and retention remain separate. Historical clipped output is not reconstructed. |
-| 2: Mod lifecycle and generic capabilities | [Host](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mod-host.mjs) defaults ordinary route/tool invocations to **300 seconds**, activation to **10 seconds**, cleanup to **5 seconds**. `BURROW_MOD_ROUTE_TIMEOUT_MS`, `BURROW_MOD_ACTIVATION_TIMEOUT_MS`, `BURROW_MOD_CLEANUP_TIMEOUT_MS` configure defaults; explicit host options win. `serviceCapabilityRequest` has no shared four-call quota and no default capability deadline. Optional host capability/model deadlines, invocation cancellation and shutdown own settlement. [Child proxy](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mod-host-child.mjs) combines caller and invocation abort signals. Durable generation concurrency remains separately owned. |
-| 2: execution/recovery/depth | [Process timeout](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/process-execution-timeout.mjs) and [MCP settings](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mcp-settings-store.mjs) default to 300,000 ms, with supported overrides. [Recovery](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/model-request-recovery.mjs) and [service config](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/config.mjs) retain finite defaults (3 attempts, 4 extra/run, 30,000 ms wait), allowing owner tuning. [Minion ancestry](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/minion-depth.mjs) and [UI settings](https://github.com/NightShaman/Burrow-UI/blob/2599a4072477ca7cd6e035cc8f935ba16668b965/src/features/settings/MinionSettings.tsx) accept nonnegative safe integers, default 1, without a depth-2 clamp. Saved lineage still narrows authority. |
-| 3: capacity and complete prompt sources | [Config](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/config.mjs) no longer invents OpenAI 292,000 / Anthropic 1,000,000 context capacity. Discovery/explicit overrides own facts; absence remains unknown. [Prompt assembly](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/prompt-assembler.mjs) retains model-fit admission. Removing storage/text clips does not promise every source fits every provider. |
-| 4: Mod context, profiles and transport | [Mod context validation](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mod-agent-runtime.mjs) removes the 64-record / 1,000,000-byte aggregate and contributor caps; name/schema/provenance checks remain. [Profiles](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/agent-profile-store.mjs) and [portable context](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/agent-context-config.mjs) preserve full text without the former 48,000/24,000 caps. [MCP transport](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/mcporter-adapter.mjs) preserves general tool stdout separately from diagnostic tails; protocol/image guards remain. |
-| 4: browser/server admission | [Backend browser budgets](https://github.com/NightShaman/Burrow-Backend/blob/d998968a7871bd09b24425d0f22d0fc3be751422/src/client-budgets.mjs), [UI budget validation](https://github.com/NightShaman/Burrow-UI/blob/2599a4072477ca7cd6e035cc8f935ba16668b965/src/app/clientBudgets.ts) and [authenticated bootstrap](https://github.com/NightShaman/Burrow-UI/blob/2599a4072477ca7cd6e035cc8f935ba16668b965/src/app/ClientBudgetsGate.tsx) agree on browser defaults and runtime overrides. Existing HTTP 96 MiB/30-second and JSON depth-128/1,000,000-item defaults remain configurable allocation/traversal guards, not universal work limits. |
+| 1: successful outputs and retrieval | [Generation receipts](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mod-generations.mjs), task/scheduler/completion/external-turn receipts preserve successful answer text rather than the former character clips. [Continuity paging](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mod-continuity.mjs) segments oversized cards with scoped snapshot cursors. [Shell execution](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/harness/exec.mjs) streams complete observed redacted output to artifacts; inline previews, diagnostics and retention remain separate. Historical clipped output is not reconstructed. |
+| 2: Mod lifecycle and generic capabilities | [Host](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mod-host.mjs) defaults ordinary route/tool invocations to **300 seconds**, activation to **10 seconds**, cleanup to **5 seconds**. `BURROW_MOD_ROUTE_TIMEOUT_MS`, `BURROW_MOD_ACTIVATION_TIMEOUT_MS`, `BURROW_MOD_CLEANUP_TIMEOUT_MS` configure defaults; explicit host options win. `serviceCapabilityRequest` has no shared four-call quota and no default capability deadline. Optional host capability/model deadlines, invocation cancellation and shutdown own settlement. [Child proxy](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mod-host-child.mjs) combines caller and invocation abort signals. Durable generation concurrency remains separately owned. |
+| 2: execution/recovery/depth | [Process timeout](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/process-execution-timeout.mjs) and [MCP settings](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mcp-settings-store.mjs) default to 300,000 ms, with supported overrides. [Recovery](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/model-request-recovery.mjs) and [service config](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/config.mjs) retain finite defaults (3 attempts, 4 extra/run, 30,000 ms wait), allowing owner tuning. [Minion ancestry](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/minion-depth.mjs) and [UI settings](https://github.com/NightShaman/Burrow-UI/blob/77d1fc6baa5669314ede7711c933e54a8e9b0e4f/src/features/settings/MinionSettings.tsx) accept nonnegative safe integers, default 1, without a depth-2 clamp. Saved lineage still narrows authority. |
+| 3: capacity and complete prompt sources | [Config](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/config.mjs) no longer invents OpenAI 292,000 / Anthropic 1,000,000 context capacity. Discovery/explicit overrides own facts; absence remains unknown. [Prompt assembly](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/prompt-assembler.mjs) retains model-fit admission. Removing storage/text clips does not promise every source fits every provider. |
+| 4: Mod context, profiles and transport | [Mod context validation](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mod-agent-runtime.mjs) removes the 64-record / 1,000,000-byte aggregate and contributor caps; name/schema/provenance checks remain. [Profiles](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/agent-profile-store.mjs) and [portable context](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/agent-context-config.mjs) preserve full text without the former 48,000/24,000 caps. [MCP transport](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/mcporter-adapter.mjs) preserves general tool stdout separately from diagnostic tails; protocol/image guards remain. |
+| 4: browser/server admission | [Backend browser budgets](https://github.com/NightShaman/Burrow-Backend/blob/047692fdf230c930fd576eb7b8e4e58e23a6130b/src/client-budgets.mjs), [UI budget validation](https://github.com/NightShaman/Burrow-UI/blob/77d1fc6baa5669314ede7711c933e54a8e9b0e4f/src/app/clientBudgets.ts) and [authenticated bootstrap](https://github.com/NightShaman/Burrow-UI/blob/77d1fc6baa5669314ede7711c933e54a8e9b0e4f/src/app/ClientBudgetsGate.tsx) agree on browser defaults and runtime overrides. Existing HTTP 96 MiB/30-second and JSON depth-128/1,000,000-item defaults remain configurable allocation/traversal guards, not universal work limits. |
 
 The [ordinary Mod contract](../development/mod-contract.md) and existing
 [extension examples](../development/extensions.md) were reconciled within their
@@ -61,14 +61,13 @@ Local docs/tests cannot substitute for that evidence. The public docs workflow
 can deploy after an eligible public-main push; daily promotion has independent
 publishing authority. No workflow was dispatched, disabled or modified here.
 
-The operator approved implementation, **not live publication**. No pushes were
-made: the automatic source-publishing path is intentionally not triggered for
-these candidates. This is an operational hold, not a claim that workflows or
-remote publishing were globally disabled. No manual generated payload/pin
-replacement, dependency installation, image build, installer, deploy, release or
-paid/live provider request was performed.
+The operator authorized fixes and source pushes. Both component candidates above
+were pushed to main, invoking their existing CI and Development assembly path.
+No Public promotion, live installation or restart was requested. Generated
+payloads and source pins remain owned by the assembly workflow; they were not
+manually replaced in this documentation branch. No paid/live inference was used.
 
-## Verification and remaining gaps
+## Original documentation-task checks (historical)
 
 - `node --test scripts/assembly/*.test.mjs`: **44 tests, 42 passed, 1 failed,
   1 skipped**, exit 1. The failure is missing `js-yaml` while packaging a real
@@ -91,3 +90,21 @@ paid/live provider request was performed.
   must pair these exact sources for depth settings/lineage, authenticated browser
   budget bootstrap, and discovery → editor → serialized save (`discoverySnapshot`
   plus Auto/override ownership); static source agreement is not end-to-end acceptance.
+
+## Residual inventory follow-through — 4 December 2026
+
+The residual Core-wide inventory was remediated in these updated source identities.
+Backend `docs/core-limits-remediation.md` records each disposition and evidence:
+complete recovered scheduler answers, all admitted group members and valid session
+IDs, complete workspace pagination, all deduplicated handoff references, complete
+Anthropic normalization, timer-safe video deadlines and reachable optional budgets.
+Workspace errors are now explicit while the last complete tree remains usable.
+Independent Auditor review identified that last UI omission; a separate reviewer
+verified its correction using Chromium component fixtures and 69 focused tests.
+Parent observed 114 Backend regression passes without skips, 82 integrated UI
+passes, and passing formatting/production build. Exact Backend quick-CI suite
+passed 105 tests with 3 expected skips after correcting an obsolete infinite
+fixture that expected the deliberately removed repeated-call blocker. No broad
+full-suite-green or full assembled/live UI acceptance is claimed. The earlier
+pending-parent status above describes the original documentation task, not an
+outstanding source hold. Remote CI and generated assembly are separate evidence.
