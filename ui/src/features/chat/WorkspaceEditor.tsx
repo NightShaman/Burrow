@@ -61,7 +61,7 @@ export function Editor({
             ),
           )
         }
-        spellCheck={false}
+        spellCheck={/\.(md|markdown|txt)$/i.test(tab.path ?? tab.label)}
         aria-label={`Edit ${tab.label}`}
       />
     </div>

@@ -36,6 +36,7 @@ it('edits and saves the complete Global Rules and Orientation set', async () => 
   await screen.findByRole('button', { name: 'Global Rules' });
   const rules = screen.getByLabelText('Markdown');
   expect(rules).toHaveProperty('value', 'Global rules');
+  expect(rules.getAttribute('spellcheck')).toBe('true');
   expect(screen.queryByLabelText('Global Orientation')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Global Orientation' }));
   expect(screen.getByLabelText('Markdown')).toHaveProperty('value', 'Global orientation');
@@ -200,6 +201,40 @@ it.each([false, true])(
     } finally {
       cleanup();
       overflow?.remove();
+    }
+  },
+);
+
+it.each([true, false])(
+  'enables native spellcheck for every agent document (split editor: %s)',
+  async (split) => {
+    apiMock.mockResolvedValue({ documents: agentDocuments, globalProfile: {} });
+    const overflow = document.createElement('div');
+    document.body.append(overflow);
+    try {
+      render(
+        <AgentProfileDocuments agentId="smatchet" overflowTarget={split ? overflow : undefined} />,
+      );
+      await screen.findByRole('checkbox', { name: /Include Global Rules/ });
+      if (split) {
+        for (const label of [
+          'SOUL.md',
+          'RULES.md',
+          'ORIENTATION.md',
+          'PREFERENCES.md',
+          'TOOLS.md',
+        ]) {
+          fireEvent.click(screen.getByRole('button', { name: label }));
+          expect(screen.getByLabelText('Markdown').getAttribute('spellcheck')).toBe('true');
+        }
+      } else {
+        for (const editor of document.querySelectorAll('textarea')) {
+          expect(editor.getAttribute('spellcheck')).toBe('true');
+        }
+        expect(document.querySelectorAll('textarea')).toHaveLength(5);
+      }
+    } finally {
+      overflow.remove();
     }
   },
 );

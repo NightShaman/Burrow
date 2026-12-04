@@ -191,7 +191,7 @@ export function AgentProfileDocuments({
               disabled={state !== 'idle'}
               onChange={(event) => update(selected.kind, event.target.value)}
               rows={24}
-              spellCheck="false"
+              spellCheck={true}
             />
           </Field>
           {error && (
@@ -280,7 +280,7 @@ export function AgentProfileDocuments({
                     disabled={state !== 'idle'}
                     onChange={(event) => update(document.kind, event.target.value)}
                     rows={8}
-                    spellCheck="false"
+                    spellCheck={true}
                   />
                 </Field>
               ))}
