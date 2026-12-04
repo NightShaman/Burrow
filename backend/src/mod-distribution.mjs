@@ -209,7 +209,9 @@ async function validateArchiveEntries(archivePath) {
     execFileAsync('tar', ['--numeric-owner', '-tvzf', archivePath], { maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' }),
   ]);
   const entries = names.split('\n').filter(Boolean);
-  if (!entries.length || entries.length > 20_000) throw new Error('mod_archive_invalid');
+  // Entry count is not archive capacity. Listing buffers, path/type checks and
+  // available-disk admission below bound resources without rejecting tiny files.
+  if (!entries.length) throw new Error('mod_archive_invalid');
   for (const entry of entries) {
     const normalized = entry.replaceAll('\\', '/');
     if (normalized.startsWith('/') || normalized.split('/').some((part) => part === '..')) throw new Error('mod_archive_path_invalid');

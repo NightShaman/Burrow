@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type ModelConnection } from '../../app/api';
 import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
@@ -55,7 +55,8 @@ function canonical(value: unknown): string | undefined {
 function validate(result: Settings, agent: boolean) {
   const defaults = (d: Defaults | undefined) =>
     d &&
-    [0, 1, 2].includes(d.maxDepth) &&
+    Number.isSafeInteger(d.maxDepth) &&
+    d.maxDepth >= 0 &&
     ['burrow', 'codex', 'claude'].includes(d.defaultHarness) &&
     typeof d.codexEnabled === 'boolean' &&
     typeof d.claudeEnabled === 'boolean' &&
@@ -93,11 +94,14 @@ export function MinionSettings({
   agentId?: string;
   overflowTarget?: HTMLElement | null;
 }) {
+  const depthErrorId = useId();
   const [saved, setSaved] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [connections, setConnections] = useState<ModelConnection[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [depthState, setDepthState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [depthError, setDepthError] = useState('');
   const [retry, setRetry] = useState(0);
   const owner = useRef<object | null>(null);
   const saving = useRef(false);
@@ -113,6 +117,8 @@ export function MinionSettings({
     setDraft(null);
     setError('');
     setBusy(false);
+    setDepthState('idle');
+    setDepthError('');
     saving.current = false;
     void (async () => {
       try {
@@ -140,20 +146,26 @@ export function MinionSettings({
   }, [path, agentId, retry]);
   const patch = Object.fromEntries(
     fields
-      .filter((key) => canonical(draft?.[key]) !== canonical(saved?.[key]))
+      .filter((key) => key !== 'maxDepth' && canonical(draft?.[key]) !== canonical(saved?.[key]))
       .map((key) => [key, draft?.[key]]),
   );
   // A cleared model and its lock are one atomic intent, even if already unlocked.
   for (const h of ['burrow', 'codex', 'claude', 'gemini'] as const) {
     if (`${h}Model` in patch && !draft?.[`${h}Model`]?.model) patch[`${h}ModelLocked`] = false;
   }
+  const depthDirty = !!saved && canonical(draft?.maxDepth) !== canonical(saved.maxDepth);
+  // Depth commits independently; the shared Save owns only the remaining defaults.
   const dirty = !!saved && Object.keys(patch).length > 0;
-  async function write(body: object) {
+  async function write(body: object, depthOnly = false) {
     if (!saved || saving.current) return false;
     const token = owner.current;
     saving.current = true;
     setBusy(true);
-    setError('');
+    if (depthOnly) {
+      setDepthState('saving');
+      setDepthError('');
+    } else setError('');
+    const submitted = draft;
     try {
       const result = validate(
         await api<Settings>(path, {
@@ -174,14 +186,24 @@ export function MinionSettings({
       setDraft((current) => {
         const retained = Object.fromEntries(
           fields
-            .filter((key) => !(key in body) && canonical(current?.[key]) !== canonical(saved[key]))
+            .filter((key) =>
+              key in body
+                ? canonical(current?.[key]) !== canonical(submitted?.[key])
+                : canonical(current?.[key]) !== canonical(saved[key]),
+            )
             .map((key) => [key, current?.[key]]),
         );
         return { ...result, ...retained };
       });
+      if (depthOnly) setDepthState('saved');
       return true;
     } catch (e) {
-      if (owner.current === token) setError(String(e));
+      if (owner.current === token) {
+        if (depthOnly) {
+          setDepthState('error');
+          setDepthError(String(e));
+        } else setError(String(e));
+      }
       return false;
     } finally {
       if (owner.current === token) {
@@ -190,7 +212,8 @@ export function MinionSettings({
       }
     }
   }
-  const valid =
+  const depthValid = !draft || (Number.isSafeInteger(draft.maxDepth) && draft.maxDepth >= 0);
+  const modelsValid =
     !draft ||
     (['burrow', 'codex', 'claude', 'gemini'] as const).every((h) => {
       if (draft[`${h}ModelLocked`] && !draft[`${h}Model`]?.model) return false;
@@ -203,14 +226,18 @@ export function MinionSettings({
         )
       );
     });
-  const save = async () => !dirty || (valid && (await write(patch)));
+  const saveDepth = async () =>
+    !depthDirty || (depthValid && (await write({ maxDepth: draft!.maxDepth }, true)));
+  const save = async () => !dirty || (modelsValid && (await write(patch)));
   useUnsavedChanges({
-    dirty,
+    dirty: dirty || depthDirty,
     busy,
-    save,
+    save: async () => (await saveDepth()) && (await save()),
     discard: () => {
       setDraft(saved);
       setError('');
+      setDepthState('idle');
+      setDepthError('');
     },
   });
   const change = (body: Partial<Defaults>) => setDraft((d) => (d ? { ...d, ...body } : d));
@@ -281,23 +308,49 @@ export function MinionSettings({
   );
   const defaultEditor = (
     <fieldset disabled={busy || !enabled} className="minion-model-settings">
-      <Field label={`Maximum minion depth (${shown?.maxDepth ?? 1})`}>
+      <Field label="Maximum minion depth">
         <input
           aria-label="Maximum minion depth"
-          aria-valuetext={`${shown?.maxDepth ?? 1}: ${['No minions', 'Direct minions', 'Nested minions'][shown?.maxDepth ?? 1]}`}
-          type="range"
+          aria-invalid={enabled && !depthValid}
+          aria-describedby={enabled && !depthValid ? depthErrorId : undefined}
+          type="number"
           min="0"
-          max="2"
+          max={Number.MAX_SAFE_INTEGER}
           step="1"
-          value={shown?.maxDepth ?? 1}
-          onChange={(e) => change({ maxDepth: Number(e.target.value) })}
+          value={Number.isNaN(shown?.maxDepth) ? '' : (shown?.maxDepth ?? 1)}
+          onChange={(e) => {
+            change({ maxDepth: e.target.valueAsNumber });
+            setDepthState('idle');
+            setDepthError('');
+          }}
+          onBlur={() => void saveDepth()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
         />
-        <span className="minion-depth-marks" aria-hidden="true">
-          <span>0</span>
-          <span>1</span>
-          <span>2</span>
-        </span>
+        {enabled && !depthValid && (
+          <p id={depthErrorId} role="alert">
+            Enter a nonnegative whole number no greater than {Number.MAX_SAFE_INTEGER}.
+          </p>
+        )}
       </Field>
+      {depthState === 'saving' && <p role="status">Saving minion depth…</p>}
+      {depthState === 'saved' && !depthDirty && <p role="status">Minion depth saved.</p>}
+      {depthState === 'error' && (
+        <>
+          <p className="settings-request-error" role="alert">
+            {depthError}
+          </p>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || !depthValid}
+            onClick={() => void saveDepth()}
+          >
+            Retry minion depth
+          </button>
+        </>
+      )}
       <h3>Burrow defaults</h3>
       <ProviderModelFields
         providers={minionProviders(connections, 'burrow')}
@@ -310,13 +363,13 @@ export function MinionSettings({
       />
       {lockControl('burrow', 'Burrow')}
       {!overflowTarget && nativeEditor}
-      {!valid && enabled && (
+      {!modelsValid && enabled && (
         <p role="alert">Choose an enabled eligible provider and model before saving.</p>
       )}
       <button
         type="button"
         className="primary"
-        disabled={busy || !dirty || !valid}
+        disabled={busy || !dirty || !modelsValid}
         onClick={() => void save()}
       >
         Save minion defaults

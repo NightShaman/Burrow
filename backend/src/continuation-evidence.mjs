@@ -22,6 +22,10 @@ function projection(result = {}) {
   const base = { tool: result.tool || 'unknown', ok: result.ok ?? null, error: result.error || null, failureClass: result.failureClass || null, artifacts: result.artifacts || null, retentionOmissions: result.retentionOmissions || null };
   const scheduled = scheduledResultReceipt(result);
   if (scheduled) return { ...base, ...scheduled };
+  // Traversal is an executed fact, not a budgeted text excerpt. Preserve the
+  // opaque cursor even when attachment descriptions cannot enter the prompt.
+  if (result.tool === 'runtime_context_inspect') return { ...base, section: result.section ?? null,
+    ...(result.section === 'attachments' ? { ...collectionReceipt('references', result.references), hasMore: result.hasMore ?? null, nextCursor: result.nextCursor ?? null } : {}) };
   // Keep project identities in the deterministic receipt, and their retained
   // descriptions/notes/paths in provider-budgeted evidence excerpts below.
   const projectRef = project => project && typeof project === 'object' ? { id: project.id || null, name: project.name || null, updatedAt: project.updatedAt || null } : null;
@@ -32,6 +36,8 @@ function projection(result = {}) {
   if (result.tool === 'forge_list_gallery_folders') return { ...base, folders: result.folders || [] };
   if (result.tool === 'forge_list_gallery_images') return { ...base, folderId: result.folderId, images: result.images || [] };
   if (result.tool === 'forge_move_gallery_image') return { ...base, jobId: result.jobId, artifactId: result.artifactId, folderId: result.folderId };
+  if (result.tool === 'attachment_view') return { ...base, attachmentId: result.attachmentId ?? null,
+    ...(result.attachment?.contentOmitted ? { contentOmitted: true, unsupportedReason: result.attachment.unsupportedReason, maxBytes: result.attachment.maxBytes, bytes: result.attachment.size } : {}) };
   if (result.tool === 'files_read') {
     const returnedBytes = result.delivery?.returnedBytes ?? result.returnedBytes ?? Buffer.byteLength(text(result.content), result.encoding || 'utf8');
     const offsetBytes = Number(result.offsetBytes || 0);

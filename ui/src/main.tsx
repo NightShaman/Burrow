@@ -7,6 +7,7 @@ import { LoginPage } from './features/auth/LoginPage';
 import { ReauthGate } from './features/auth/ReauthGate';
 import { discoverAuthMode } from './app/auth';
 import { UiPreferencesGate } from './app/UiPreferencesGate';
+import { ClientBudgetsGate } from './app/ClientBudgetsGate';
 import './app.css';
 
 function Root() {
@@ -37,9 +38,11 @@ function Root() {
   if (authState === 'login') return <LoginPage onAuthenticated={() => setAuthState('open')} />;
   return (
     <ReauthGate>
-      <UiPreferencesGate>
-        <App />
-      </UiPreferencesGate>
+      <ClientBudgetsGate>
+        <UiPreferencesGate>
+          <App />
+        </UiPreferencesGate>
+      </ClientBudgetsGate>
     </ReauthGate>
   );
 }

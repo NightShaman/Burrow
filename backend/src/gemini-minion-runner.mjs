@@ -232,7 +232,9 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
     const auth = await models.auth(resolvedConnectionId); collect(auth);
     if (auth?.type !== 'api_key' || typeof auth.apiKey !== 'string' || !auth.apiKey || auth.apiKey.length > 16384 || /[\x00-\x20\x7f]/.test(auth.apiKey)) fail('gemini_google_api_key_required');
     const prompt = `Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${task}`;
-    if (Buffer.byteLength(prompt) > 96 * 1024 || prompt.includes('\0')) fail('gemini_prompt_invalid');
+    // The OS/remote launcher owns argv admission. Preserve complete tasks rather
+    // than imposing a second, smaller model-capacity limit in this adapter.
+    if (prompt.includes('\0')) fail('gemini_prompt_invalid');
     const args = ['-p', prompt, '--output-format', 'stream-json', '--model', geminiCliModel(selected.model), '--approval-mode', 'yolo', '--skip-trust',
       ...(saved?.sessionId ? ['--resume', saved.sessionId] : [])];
     const executable = remote ? null : await discoverGeminiExecutable();
@@ -298,13 +300,14 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
   } catch (error) {
     // Keep stable blockers; diagnostics are separately sanitized and process-scoped.
     const code = persistenceFailed ? 'gemini_session_persistence_failed' : signal.aborted ? 'gemini_cancelled'
-      : error?.[RUNNER_ERROR] || 'gemini_native_run_failed';
-    result = { ...base, ok: false, summary: signal.aborted ? 'Gemini minion cancelled.' : 'Gemini minion unavailable or failed.',
+      : error?.[RUNNER_ERROR] || (error?.code === 'E2BIG' ? 'gemini_process_arguments_too_large' : 'gemini_native_run_failed');
+    result = { ...base, ok: false, summary: signal.aborted ? 'Gemini minion cancelled.' : code === 'gemini_process_arguments_too_large'
+      ? 'Gemini process arguments exceed the operating system allocation. The complete task was not dispatched.' : 'Gemini minion unavailable or failed.',
       blockers: [code], warnings: [], sideEffectsApplied: spawned ? null : false };
     // Remote open errors can include a native/transport reason; pre-auth/store
     // exceptions remain opaque because their contents are not process output.
     if (launchAttempted && secrets.size && !client) {
-      const message = diagnosticText(error?.message, redact);
+      const message = error?.code === 'E2BIG' ? 'Operating system rejected process arguments (E2BIG).' : diagnosticText(error?.message, redact);
       if (message && !error?.[RUNNER_ERROR]) {
         result.diagnostics = { stage: 'open', ...(error?.code != null ? { code: diagnosticText(String(error.code), redact) } : {}), processError: message }; result.summary += ` ${message}`;
       }

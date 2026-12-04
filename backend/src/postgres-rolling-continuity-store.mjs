@@ -72,8 +72,8 @@ END $$;
 DELETE FROM settings_meta WHERE starts_with(key,'rolling-continuity:');
 DELETE FROM working_memory_meta WHERE starts_with(key,'rolling-continuity:');
 `;
-export async function readRollingCards(client, agentId, project = null) {
- const result = await client.query('SELECT card_json FROM rolling_continuity_cards WHERE agent_id=$1 AND ($2::text IS NULL OR project=$2) ORDER BY updated_at DESC,card_id', [agentId,project]);
+export async function readRollingCards(client, agentId, project = null, { lock = false } = {}) {
+ const result = await client.query(`SELECT card_json FROM rolling_continuity_cards WHERE agent_id=$1 AND ($2::text IS NULL OR project=$2) ORDER BY updated_at DESC,card_id${lock ? ' FOR UPDATE' : ''}`, [agentId,project]);
  return result.rows.map(row => row.card_json);
 }
 export async function writeRollingCard(client, card, at) {

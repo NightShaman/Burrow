@@ -1,3 +1,4 @@
+import { operationalBudget } from '../operational-budget.mjs';
 import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,11 +20,12 @@ function downloadUrl(value) {
   return url.href;
 }
 
-export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetch, idFactory = randomUUID, timeoutMs = 600_000, pollIntervalMs = 5_000 } = {}) {
+export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetch, idFactory = randomUUID, timeoutMs = config.timeoutMs ?? operationalBudget('BURROW_VIDEO_TIMEOUT_MS', 600_000, { max: 2_147_483_647 }), pollIntervalMs = 5_000 } = {}) {
   if (typeof fetchImpl !== 'function' || videoContract(config) !== 'xai') throw new Error('xai_video_contract_unsupported');
   const token = config.auth?.token || config.auth?.apiKey || config.apiKey;
   if (typeof token !== 'string' || !token.trim()) throw new Error('xai_video_api_key_required');
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1_800_000
+  // Node timers overflow above the signed 32-bit delay range.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647
     || !Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 0) throw new Error('xai_video_timeout_settings_invalid');
   const base = xaiVideoBase(config), url = `${base}/videos/generations`;
   const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };

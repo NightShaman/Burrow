@@ -7,7 +7,6 @@ import { projectModelFailure } from './model-recovery-projection.mjs';
 import { assertTrustedGroupChannelContext, assertGroupChannelMembers, refreshGroupChannelContext, appendGroupChannelA2A } from './group-channel-a2a.mjs';
 
 const ID = /^[a-zA-Z0-9._-]{1,96}$/;
-const MAX_MESSAGE = 20_000;
 const MODES = new Set(['deliver', 'request_reply', 'request_reply_complete']);
 
 // Replies share the recipient session's continuity head. Serialize only the
@@ -145,9 +144,10 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   const sender = agentId(senderRuntime?.agentId, 'agent_message_sender');
   assertA2AParticipant(senderRuntime?.agent);
   const requestedRecipient = recipientReference(recipientAgentId);
+  // A2A carries complete attributed content; transport and recipient model
+  // admission own their resource budgets. Never clip before idempotency hashing.
   const body = text(content);
   if (!body) throw new Error('agent_message_content_required');
-  if (body.length > MAX_MESSAGE) throw new Error('agent_message_content_too_large');
   const resolvedMode = mode(messageMode);
   if (typeof resolveRecipientRuntime !== 'function') throw new Error('agent_message_delivery_unavailable');
   await assertFreshA2AParticipant(senderRuntime, resolveRecipientRuntime);

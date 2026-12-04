@@ -160,17 +160,17 @@ it('rejects malformed responses and retries', async () => {
   expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true);
 });
 
-it('uses the existing depth slider range and never offers or writes a default harness', async () => {
+it('uses a numeric depth control and never offers or writes a default harness', async () => {
   setup(true);
   render(<MinionSettings agentId="agent" />);
-  const slider = await screen.findByRole('slider', { name: 'Maximum minion depth' });
-  expect(slider.getAttribute('min')).toBe('0');
-  expect(slider.getAttribute('max')).toBe('2');
-  expect(slider.getAttribute('step')).toBe('1');
+  const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+  expect(input.getAttribute('min')).toBe('0');
+  expect(input.getAttribute('max')).toBe(String(Number.MAX_SAFE_INTEGER));
+  expect(input.getAttribute('step')).toBe('1');
   expect(screen.queryByLabelText('Default minion type')).toBeNull();
-  for (const depth of [0, 1, 2]) {
-    fireEvent.change(slider, { target: { value: String(depth) } });
-    fireEvent.click(screen.getByText('Save minion defaults'));
+  for (const depth of [0, 1, 2, 3, 42, Number.MAX_SAFE_INTEGER]) {
+    fireEvent.change(input, { target: { value: String(depth) } });
+    fireEvent.blur(input);
     await waitFor(() => expect(body(puts().length - 1)).toEqual({ maxDepth: depth }));
     await waitFor(() =>
       expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
@@ -344,3 +344,182 @@ for (const agentId of [undefined, 'agent']) {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 }
+
+for (const agentId of [undefined, 'agent']) {
+  it(`loads and saves depths above two for ${agentId ? 'agent overrides' : 'global defaults'}`, async () => {
+    setup(true, { maxDepth: 12 });
+    render(<MinionSettings agentId={agentId} />);
+    const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+    expect(input).toHaveProperty('value', '12');
+    fireEvent.change(input, { target: { value: '24' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(body()).toEqual({ maxDepth: 24 }));
+    await waitFor(() =>
+      expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
+    );
+    expect(input).toHaveProperty('value', '24');
+  });
+}
+it('shows inherited depths above two read-only', async () => {
+  setup(false, { effective: { ...defaults, maxDepth: 16 } });
+  render(<MinionSettings agentId="agent" />);
+  const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+  expect(input).toHaveProperty('value', '16');
+  expect(input.closest('fieldset')?.disabled).toBe(true);
+});
+for (const value of ['', '-1', '1.5', '9007199254740992', '1e309']) {
+  it(`blocks invalid draft depth ${JSON.stringify(value)} without writing it`, async () => {
+    setup(true);
+    render(<MinionSettings />);
+    const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+    fireEvent.change(input, { target: { value } });
+    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('nonnegative whole number');
+    fireEvent.click(screen.getByText('Save minion defaults'));
+    expect(puts()).toHaveLength(0);
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(body()).toEqual({ maxDepth: 5 }));
+  });
+}
+for (const maxDepth of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, '3', null]) {
+  it(`rejects invalid response depth ${String(maxDepth)}`, async () => {
+    setup(true, { maxDepth });
+    render(<MinionSettings />);
+    await screen.findByText(/Invalid minion settings response/);
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+  });
+}
+it('retains depth draft on malformed save acknowledgement for retry', async () => {
+  setup(true);
+  const original = vi.mocked(api).getMockImplementation()!;
+  let malformed = true;
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    const result = await original(path, init);
+    return init?.method === 'PUT' && malformed
+      ? ({ ...(result as object), maxDepth: -1 } as never)
+      : result;
+  });
+  render(<MinionSettings />);
+  const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+  fireEvent.change(input, { target: { value: '8' } });
+  fireEvent.blur(input);
+  await screen.findByText(/Invalid minion settings response/);
+  expect(input).toHaveProperty('value', '8');
+  expect(screen.getByText('Retry minion depth')).toHaveProperty('disabled', false);
+  malformed = false;
+  fireEvent.click(screen.getByText('Retry minion depth'));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect(body(1)).toEqual({ maxDepth: 8 });
+});
+
+it('rejects malformed inherited effective depth', async () => {
+  setup(false, { effective: { ...defaults, maxDepth: -1 } });
+  render(<MinionSettings agentId="agent" />);
+  await screen.findByText(/Invalid minion settings response/);
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+});
+it('does not bypass invalid depth through unsaved navigation save', async () => {
+  setup(true);
+  render(
+    <UnsavedChangesProvider>
+      <MinionSettings agentId="agent" />
+    </UnsavedChangesProvider>,
+  );
+  const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.click(screen.getByLabelText('Override global minion settings'));
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByText('Save'));
+  expect(puts()).toHaveLength(0);
+  expect(screen.getByRole('alertdialog')).toBeTruthy();
+});
+
+for (const agentId of [undefined, 'agent']) {
+  it(`autosaves depth alone and preserves an unrelated deferred draft (${agentId ?? 'global'})`, async () => {
+    setup(true);
+    render(<MinionSettings agentId={agentId} />);
+    const input = await screen.findByLabelText('Maximum minion depth');
+    fireEvent.click(screen.getByLabelText('Codex Enabled'));
+    fireEvent.change(input, { target: { value: '8' } });
+    expect(puts()).toHaveLength(0);
+    fireEvent.blur(input);
+    await screen.findByText('Minion depth saved.');
+    expect(body()).toEqual({ maxDepth: 8 });
+    expect(puts()[0][0]).toBe(
+      agentId ? '/api/agents/agent/minion-settings' : '/api/settings/minion-settings',
+    );
+    expect(screen.getByLabelText('Codex Enabled')).toHaveProperty('checked', false);
+    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', false);
+    fireEvent.blur(input);
+    expect(puts()).toHaveLength(1);
+    fireEvent.click(screen.getByText('Save minion defaults'));
+    await waitFor(() => expect(body(1)).toEqual({ codexEnabled: false }));
+    expect(input).toHaveProperty('value', '8');
+  });
+}
+it('keeps invalid depth isolated from deferred settings and retains it after saving them', async () => {
+  setup(true);
+  render(<MinionSettings />);
+  const input = await screen.findByLabelText('Maximum minion depth');
+  fireEvent.change(input, { target: { value: '1.5' } });
+  fireEvent.blur(input);
+  expect(puts()).toHaveLength(0);
+  fireEvent.click(screen.getByLabelText('Codex Enabled'));
+  fireEvent.click(screen.getByText('Save minion defaults'));
+  await waitFor(() => expect(body()).toEqual({ codexEnabled: false }));
+  expect(input).toHaveProperty('value', '1.5');
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+});
+it('retains a failed depth autosave for shared navigation Save without saving unrelated fields early', async () => {
+  setup(true);
+  render(
+    <UnsavedChangesProvider>
+      <MinionSettings agentId="agent" />
+    </UnsavedChangesProvider>,
+  );
+  const input = await screen.findByLabelText('Maximum minion depth');
+  fireEvent.change(input, { target: { value: '8' } });
+  vi.mocked(api).mockRejectedValueOnce(new Error('depth offline'));
+  fireEvent.blur(input);
+  await screen.findByText(/depth offline/);
+  expect(input).toHaveProperty('value', '8');
+  fireEvent.click(screen.getByLabelText('Override global minion settings'));
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByText('Save'));
+  await waitFor(() => expect(puts()).toHaveLength(3));
+  expect(body(1)).toEqual({ maxDepth: 8 });
+  expect(body(2)).toEqual({ overrideEnabled: false });
+});
+it('prevents duplicate depth writes while saving and retains newer edits across acknowledgement', async () => {
+  setup(true);
+  render(<MinionSettings />);
+  const input = await screen.findByLabelText('Maximum minion depth');
+  const original = vi.mocked(api).getMockImplementation()!;
+  let resolve!: (value: never) => void;
+  vi.mocked(api).mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  fireEvent.change(input, { target: { value: '8' } });
+  fireEvent.blur(input);
+  fireEvent.blur(input);
+  expect(puts()).toHaveLength(1);
+  expect(screen.getByText('Saving minion depth…')).toBeTruthy();
+  fireEvent.change(input, { target: { value: '9' } });
+  resolve(
+    (await original('/api/settings/minion-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ maxDepth: 8 }),
+    })) as never,
+  );
+  await waitFor(() => expect(input.closest('fieldset')?.disabled).toBe(false));
+  expect(input).toHaveProperty('value', '9');
+  expect(screen.queryByText('Minion depth saved.')).toBeNull();
+  fireEvent.blur(input);
+  await screen.findByText('Minion depth saved.');
+  expect(body(1)).toEqual({ maxDepth: 9 });
+});

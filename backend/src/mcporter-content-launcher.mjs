@@ -4,7 +4,9 @@ import { realpath } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-const [binary, configPath, target, argumentsJson, lifecycle, method = 'tools/call'] = process.argv.slice(2);
+const [binary, configPath, target, argumentsJson, lifecycle, method = 'tools/call', timeoutValue = '300000'] = process.argv.slice(2);
+const timeoutMs = Number(timeoutValue);
+if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new Error('mcp_timeout_invalid');
 let runtime;
 try {
   // Resolve the installed integration, not Burrow's development dependency.
@@ -22,13 +24,13 @@ try {
     const { DaemonClient } = await import(pathToFileURL(path.join(path.dirname(entry), 'daemon/client.js')).href);
     const daemon = new DaemonClient({ configPath, configExplicit: true });
     result = method === 'resources/read'
-      ? await daemon.readResource({ server: 'connection', uri: target, disableOAuth: true })
-      : await daemon.callTool({ server: 'connection', tool: target, args: JSON.parse(argumentsJson), timeoutMs: 30_000, disableOAuth: true });
+      ? await daemon.readResource({ server: 'connection', uri: target, timeoutMs, disableOAuth: true })
+      : await daemon.callTool({ server: 'connection', tool: target, args: JSON.parse(argumentsJson), timeoutMs, disableOAuth: true });
   } else {
     runtime = await createRuntime({ configPath });
     result = method === 'resources/read'
-      ? await runtime.readResource('connection', target, { disableOAuth: true })
-      : await runtime.callTool('connection', target, { args: JSON.parse(argumentsJson), timeoutMs: 30_000, disableOAuth: true });
+      ? await runtime.readResource('connection', target, { timeoutMs, disableOAuth: true })
+      : await runtime.callTool('connection', target, { args: JSON.parse(argumentsJson), timeoutMs, disableOAuth: true });
   }
   process.stdout.write(JSON.stringify(result));
 } catch (error) {

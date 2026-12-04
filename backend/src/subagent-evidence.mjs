@@ -14,6 +14,8 @@ export function compactSubagentEvidence(result = {}, { textLimit = 6_000, stdout
   const source = result.source || {
     truncated: Boolean(result.truncated), incomplete: Boolean(result.incomplete),
     entryBudgetExhausted: Boolean(result.entryBudgetExhausted), depthTruncated: Boolean(result.depthTruncated),
+    ...(typeof result.artifactOutputComplete === 'boolean' ? { artifactOutputComplete: result.artifactOutputComplete } : {}),
+    ...Object.fromEntries(['stdoutOriginalBytes', 'stderrOriginalBytes', 'stdoutCapturedBytes', 'stderrCapturedBytes', 'stdoutArtifactBytes', 'stderrArtifactBytes'].filter(key => Number.isFinite(result[key])).map(key => [key, result[key]])),
     stdoutTruncated: Boolean(result.stdoutTruncated), stderrTruncated: Boolean(result.stderrTruncated),
     ...(result.stdoutOriginalChars != null ? { stdoutOriginalChars: result.stdoutOriginalChars } : {}),
     ...(result.stderrOriginalChars != null ? { stderrOriginalChars: result.stderrOriginalChars } : {}),

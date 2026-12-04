@@ -176,16 +176,19 @@ export function normalizeModels(models = [], { provider = '', apiType = '' } = {
   }).filter((model) => model.id && !ids.has(model.id) && (ids.add(model.id), true));
 }
 
-// A new native catalogue snapshot replaces provider facts, not operator intent.
+// A successful catalogue snapshot replaces provider facts, not operator intent.
 // Selection-only saves still patch existing metadata; an absent proxy capability
 // is unknown and must not revive an old native projection during refresh.
 export function mergeModelMetadata(prior, model, { provider = '', apiType = '', refresh = false } = {}) {
-  const nativeSnapshot = apiType === 'anthropic-messages' && (refresh || model.anthropicMetadata || model.capabilityProvenance?.source === 'anthropic-models-api');
+  const nativeSnapshot = refresh || apiType === 'anthropic-messages' && (model.anthropicMetadata || model.capabilityProvenance?.source === 'anthropic-models-api');
   const retained = nativeSnapshot ? Object.fromEntries(
     ['acceptedInputOverride', 'acceptedOutputOverride', 'contextWindowOverride', 'selected', 'manual']
       .filter(key => prior?.[key] !== undefined).map(key => [key, prior[key]]),
   ) : prior;
-  return normalizeModels([{ ...retained, ...model }], { provider, apiType })[0];
+  const merged = { ...retained, ...model };
+  // The effective projection of a removed override is not a discovery fact.
+  if (model.contextWindowOverride === null && !Object.hasOwn(model, 'contextWindow')) delete merged.contextWindow;
+  return normalizeModels([merged], { provider, apiType })[0];
 }
 
 export function normalizeTemperature(value, fallback = 0.2) {

@@ -159,7 +159,7 @@ export function createBoardTaskExecutor({
       options.onFinalizing?.();
       const outcome = classifyRuntimeOutcome(result, { cancelled: controller.signal.aborted });
       const taskResult = {
-        answerText: String(result.answerText || '').slice(0, 12_000) || null,
+        answerText: String(result.answerText || '') || null,
         blockers: Array.isArray(result.blockers) ? result.blockers.slice(0, 20) : [],
         verification: result.verification ? { required: Boolean(result.verification.required), ok: result.verification.ok ?? null, reason: result.verification.reason || null } : null,
         completionEvidence: result.completionEvidence || null,

@@ -9,7 +9,8 @@ const SIMPLE_SETTINGS_FIELDS = ['maxDepth', 'defaultHarness', 'codexEnabled', 'c
   'defaultMinionProfileId', ...MODEL_FIELDS, ...MODEL_LOCK_FIELDS];
 
 export const DEFAULT_MINION_DEPTH = 1;
-export const MAX_MINION_DEPTH = 2;
+// JSON integer precision is the representation boundary, not an execution policy.
+export const MAX_MINION_DEPTH = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_MINION_HARNESS = 'burrow';
 
 function validHarness(value) {
@@ -43,7 +44,7 @@ function normalizeSettings(saved) {
 }
 
 function validMaxDepth(value) {
-  return Number.isInteger(value) && value >= 0 && value <= MAX_MINION_DEPTH;
+  return Number.isSafeInteger(value) && value >= 0;
 }
 
 export const MINION_GLOBAL_SETTINGS_KEY = 'minion_settings';
@@ -167,7 +168,7 @@ export function normalizeMinionDepth(input = {}) {
 
 export function canSpawnMinion(input) {
   const { depth, maxDepth } = normalizeMinionDepth(input);
-  return depth < maxDepth && depth < MAX_MINION_DEPTH;
+  return depth < maxDepth;
 }
 
 export function nextMinionDepth(input, { sessionId = null, runId = null } = {}) {

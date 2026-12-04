@@ -21,7 +21,7 @@ export function completionEventMessage(event) {
 function boundedResult(result) {
   return {
     ok: classifyRuntimeOutcome(result).ok,
-    answerText: typeof result.answerText === 'string' ? result.answerText.slice(0, 24000) : null,
+    answerText: typeof result.answerText === 'string' ? result.answerText : null,
     decision: typeof result.decision === 'string' ? result.decision.slice(0, 128) : null,
     blockers: Array.isArray(result.blockers) ? result.blockers.slice(0, 20).map(value => String(value).slice(0, 512)) : [],
   };

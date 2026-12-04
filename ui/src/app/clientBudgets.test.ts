@@ -27,3 +27,40 @@ describe('client budgets', () => {
     expect(Object.isFrozen(module.clientBudgets)).toBe(true);
   });
 });
+
+// Both configuration paths share validation, including before the startup gate's timer.
+describe.each(['legacy', 'runtime'] as const)('%s timer budget boundaries', (path) => {
+  it.each([1, 2_147_483_647])('accepts timer-safe delay %s for both keys', async (value) => {
+    const overrides = { requestDeadlineMs: value, sessionResetDeadlineMs: value };
+    vi.resetModules();
+    vi.stubGlobal('window', path === 'legacy' ? { __BURROW_CLIENT_BUDGETS__: overrides } : {});
+    const module = await import('./clientBudgets');
+    if (path === 'runtime') module.applyClientBudgets(overrides);
+    expect(module.clientBudgets.requestDeadlineMs).toBe(value);
+    expect(module.clientBudgets.sessionResetDeadlineMs).toBe(value);
+    expect(Object.isFrozen(module.clientBudgets)).toBe(true);
+  });
+  it.each([2_147_483_648, Number.MAX_SAFE_INTEGER, 0, -1, 1.5, Infinity, NaN, '1000'])(
+    'rejects invalid timer delay %s without restricting non-timer safe integers',
+    async (value) => {
+      vi.resetModules();
+      const overrides = {
+        requestDeadlineMs: value,
+        sessionResetDeadlineMs: value,
+        attachmentFileBytes: Number.MAX_SAFE_INTEGER,
+        conversationCacheEntries: Number.MAX_SAFE_INTEGER,
+      };
+      vi.stubGlobal('window', path === 'legacy' ? { __BURROW_CLIENT_BUDGETS__: overrides } : {});
+      const module = await import('./clientBudgets');
+      if (path === 'runtime') module.applyClientBudgets(overrides);
+      expect(module.clientBudgets.requestDeadlineMs).toBe(30_000);
+      expect(module.clientBudgets.sessionResetDeadlineMs).toBe(120_000);
+      expect(module.clientBudgets.attachmentFileBytes).toBe(Number.MAX_SAFE_INTEGER);
+      expect(module.clientBudgets.conversationCacheEntries).toBe(Number.MAX_SAFE_INTEGER);
+    },
+  );
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+});

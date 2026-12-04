@@ -25,6 +25,9 @@ export function evaluatePoolUsage(result, { family, model = '', now = Date.now()
   const usage = result.usage;
   const windows = (usage.windows || []).filter((window) => {
     if (family !== 'anthropic') return !window.scope || window.scope === model;
+    // A retained sample can still be fresh when its provider window resets.
+    const reset = time(window.resetAt);
+    if (Number.isFinite(reset) && reset <= now) return false;
     if (window.key === 'seven_day_sonnet') return /sonnet/i.test(model);
     if (window.key === 'seven_day_opus') return /opus/i.test(model);
     return window.key === 'five_hour' || window.key === 'seven_day' || window.key === 'seven_day_oauth_apps';

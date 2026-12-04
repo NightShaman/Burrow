@@ -8,8 +8,6 @@ import { resolveModelConfig } from './config.mjs';
 import { createModelAdapter } from './model-adapter.mjs';
 
 export const MEMORY_PREVIEW_EVIDENCE_SCOPE = 'Recent validated extracted candidates from existing Dream extraction checkpoints, revalidated against current eligible REM-window source identities; not all history and not new extraction.';
-const MAX_SNAPSHOT_BYTES = 512_000;
-const MAX_SOURCES = 2000;
 
 /** Read-only: unlike prepareDreamExtraction, this never removes stale coverage. */
 export async function loadMemoryPreviewSource({ agentId, stores, generatedAt }) {
@@ -26,8 +24,6 @@ export async function loadMemoryPreviewSource({ agentId, stores, generatedAt }) 
       && typeof candidate.content === 'string' && candidate.content.trim() && Array.isArray(candidate.sourceRefs)
       && candidate.sourceRefs.length && candidate.sourceRefs.every(ref => allowed.has(ref)));
     if (!valid.length) continue;
-    const nextSources = new Map([...sources, ...batch.sources.map(source => [source.sourceRef, source])]);
-    if (nextSources.size > MAX_SOURCES || Buffer.byteLength(JSON.stringify([memories.concat(valid), [...nextSources.values()]])) > MAX_SNAPSHOT_BYTES) continue;
     memories.push(...valid);
     for (const source of batch.sources) sources.set(source.sourceRef, source);
   }

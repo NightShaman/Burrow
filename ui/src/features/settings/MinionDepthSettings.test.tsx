@@ -253,12 +253,13 @@ describe('Per-agent minion depth', () => {
     const { rerender } = render(form(agent));
     await waitFor(() => expect(release).toBeTypeOf('function'));
     rerender(form({ ...agent, id: 'target-b::agent' }));
-    await ready();
+    const depthInput = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
+    await waitFor(() => expect(depthInput.closest('fieldset')?.disabled).toBe(false));
     expect(
-      screen.getByRole('heading', { name: 'Minion defaults' }).parentElement?.contains(slider()),
+      screen.getByRole('heading', { name: 'Minion defaults' }).parentElement?.contains(depthInput),
     ).toBe(true);
     await act(async () => release(settings(2)));
-    expect(slider().value).toBe('0');
+    expect(depthInput).toHaveProperty('value', '0');
     expect(
       vi
         .mocked(api)

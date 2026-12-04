@@ -1,6 +1,6 @@
 const ID = /^[a-zA-Z0-9._-]{1,96}$/;
 
-function text(value, maxChars) {
+function text(value, maxChars = Infinity) {
   const normalized = String(value ?? '').trim();
   if (normalized.length > maxChars) throw new Error('agent_context_text_too_large');
   return normalized || null;
@@ -37,9 +37,9 @@ function uiTarget(value) {
 export function normalizeAgentContextConfig(input = {}, { partial = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('agent_context_config_invalid');
 
-  const personality = input.personality === undefined ? undefined : text(input.personality, 24_000);
-  const operatorPreferences = input.operatorPreferences === undefined ? undefined : text(input.operatorPreferences, 24_000);
-  const goblinOrientation = input.goblinOrientation === undefined ? undefined : text(input.goblinOrientation, 24_000);
+  const personality = input.personality === undefined ? undefined : text(input.personality);
+  const operatorPreferences = input.operatorPreferences === undefined ? undefined : text(input.operatorPreferences);
+  const goblinOrientation = input.goblinOrientation === undefined ? undefined : text(input.goblinOrientation);
   const toolIds = ids(input.toolIds, 'agent_context_tool_ids');
   const skillIds = ids(input.skillIds, 'agent_context_skill_ids');
   const target = uiTarget(input.uiTarget);

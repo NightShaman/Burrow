@@ -45,6 +45,7 @@ export function SourcesCredentialsView({
     | 'sourceRefresh'
     | 'rankedSecretReferences'
     | 'visibleSecretReferences'
+    | 'showMoreCredentials'
     | 'chooseSecretReference'
     | 'openCredentialPicker'
     | 'credentialPickerKeyDown'
@@ -81,6 +82,7 @@ export function SourcesCredentialsView({
     sourceRefresh,
     rankedSecretReferences,
     visibleSecretReferences,
+    showMoreCredentials,
     chooseSecretReference,
     openCredentialPicker,
     credentialPickerKeyDown,
@@ -345,9 +347,14 @@ export function SourcesCredentialsView({
               )}
             </div>
             {rankedSecretReferences.length > visibleSecretReferences.length && (
-              <p className="credential-limit">
-                Showing 100 of {rankedSecretReferences.length}. Refine your search.
-              </p>
+              <div className="credential-limit">
+                <span>
+                  Showing {visibleSecretReferences.length} of {rankedSecretReferences.length}.
+                </span>{' '}
+                <button type="button" onClick={showMoreCredentials}>
+                  Show more credentials
+                </button>
+              </div>
             )}
           </div>
         )}

@@ -1,7 +1,6 @@
 
 export const AGENT_PROFILE_KINDS = Object.freeze(['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS']);
 const PROFILE_KIND_NAMES = Object.freeze({ PREFERENCESMD: 'PREFERENCES' });
-const MAX_DOCUMENT_CHARS = 48_000;
 const text = (value) => String(value ?? '').trim();
 function agentId(value) {
   const result = text(value);
@@ -15,9 +14,9 @@ function kind(value) {
   return result;
 }
 
+// Persist complete owner instructions; model request admission owns prompt fit.
 function markdown(value) {
   if (typeof value !== 'string') throw new Error('agent_profile_markdown_required');
-  if (value.length > MAX_DOCUMENT_CHARS) throw new Error('agent_profile_markdown_too_large');
   return value;
 }
 
@@ -38,4 +37,4 @@ export function profileFilesFromDocuments(documents = [], { agentId: owningAgent
 }
 
 export { agentId, kind, markdown };
-export const __agentProfileStore = Object.freeze({ MAX_DOCUMENT_CHARS, agentId, kind, markdown });
+export const __agentProfileStore = Object.freeze({ agentId, kind, markdown });

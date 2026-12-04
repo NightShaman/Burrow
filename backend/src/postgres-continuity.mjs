@@ -8,6 +8,16 @@ import { continuityOwner } from './postgres-continuity-owner.mjs';
 
 // Runtime identity is not a PID: independent hosts may reuse the same PID.
 const runtimeOwner = 'runtime';
+function objectiveProvenance(head, sessionId) {
+ if (head?.sessionId !== sessionId) return null;
+ if (head?.objectiveProvenance) return head.objectiveProvenance;
+ // Older heads were written by the same claim owner before explicit stamps.
+ // Only that known durable ownership protocol can establish legacy provenance.
+ if (head?.ownershipProtocol !== 'postgres-session-lock-v1' || typeof head.ownerId !== 'string' || !head.ownerId || typeof head.objective !== 'string' || !head.objective.trim()
+   || typeof head.runId !== 'string' || !head.runId || !Number.isSafeInteger(head.generation) || head.generation < 1) return null;
+ return {kind:'continuity-head-v1',sessionId,runId:head.runId,generation:head.generation};
+}
+
 const repairsByPool = new WeakMap();
 export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clock = () => new Date().toISOString() }) {
  const state = continuityStateStore(store, agentId, clock);
@@ -50,14 +60,14 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
      const at=clock();
      return {...metadata,recoveryQueue:{...queue,status:'failed',autoResume:false,completedAt:at,result:'recovery_owner_lost'},...(head?.runId===queue.claimedByRunId && ['running','finalizing'].includes(head.state)?{continuityHead:{...head,state:'retired',retiredAt:at,reason:'recovery_owner_lost'}}:{})};
     }
-    const manifest=abandoned ? {version:1,sessionId,runId:head.runId,generation:head.generation,status:'interrupted',...(head.recoveryPolicy?{recoveryPolicy:head.recoveryPolicy}:{}),reason:head.state==='finalizing'?'terminal_finalization_abandoned':'process_lost',interruptedAt:clock(),objective:head.objective || transcript.findLast(entry=>entry.role==='user' || entry.role==='agent')?.content || null,pendingVerification:['Reconcile durable effects and terminal receipts before continuing.']} : metadata.interruptedRun;
+    const manifest=abandoned ? {version:1,sessionId,runId:head.runId,generation:head.generation,status:'interrupted',...(head.recoveryPolicy?{recoveryPolicy:head.recoveryPolicy}:{}),reason:head.state==='finalizing'?'terminal_finalization_abandoned':'process_lost',interruptedAt:clock(),objective:head.objective || transcript.findLast(entry=>entry.role==='user' || entry.role==='agent')?.content || null,...(objectiveProvenance(head,sessionId)?{objectiveProvenance:objectiveProvenance(head,sessionId)}:{}),pendingVerification:['Reconcile durable effects and terminal receipts before continuing.']} : metadata.interruptedRun;
     if(!manifest)return metadata;
     const assessment=['mod-follow-through','workflow-follow-through'].includes(manifest.recoveryPolicy)
      ? {action:'needs_user_input',autoResume:false,reason:manifest.recoveryPolicy==='workflow-follow-through'?'workflow_follow_through_interrupted':'mod_follow_through_interrupted',transcriptMessages:transcript.length}
      : finalizing && head.finalizationId
      ? {action:'needs_user_input',autoResume:false,reason:'terminal_receipt_requires_repair',transcriptMessages:transcript.length}
      : await assessInterruptedRunRecovery({sessionId,manifest,readChatMessages:async()=>transcript});
-    return {...metadata,interruptedRun:manifest,recoveryQueue:{version:1,key:`${manifest.runId}:${manifest.generation}`,status:'pending',decision:assessment.action,decisionReason:assessment.reason,autoResume:assessment.autoResume,transcriptMessages:assessment.transcriptMessages,queuedAt:clock(),attempts:Number(queue?.attempts||0)},...(abandoned?{continuityHead:{...head,state:'interrupted',interruptedAt:clock()}}:{})};
+    return {...metadata,interruptedRun:manifest,recoveryQueue:{version:1,key:`${manifest.runId}:${manifest.generation}`,status:'pending',decision:assessment.action,decisionReason:assessment.reason,autoResume:assessment.autoResume,transcriptMessages:assessment.transcriptMessages,...(assessment.transcriptCoverage?{transcriptCoverage:assessment.transcriptCoverage}:{}),queuedAt:clock(),attempts:Number(queue?.attempts||0)},...(abandoned?{continuityHead:{...head,state:'interrupted',interruptedAt:clock()}}:{})};
    }});
    if(repair && repairs.get(key)===repair && (reconciled.continuityHead?.state!=='finalizing' || reconciled.continuityHead.finalizationId!==repair)) repairs.delete(key);
   },
@@ -104,19 +114,22 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
     const head={version:1,sessionId,ownerId,ownershipProtocol:'postgres-session-lock-v1',objective,...(['scheduled-task','mod-follow-through','workflow-follow-through'].includes(recoveryPolicy)?{recoveryPolicy}:{}),processId:process.pid,generation:Number(prior?.generation||0)+1,runId:String(runId),latestRunId:prior?.latestRunId||metadata.lastRunId||null,state:'running',claimedAt:clock(),completedAt:null};
     const recoveryManifest=metadata.interruptedRun?.status==='interrupted' && (recovery?.status==='pending' || ownsCurrentRecovery)
      ? metadata.interruptedRun : null;
+    if (typeof objective === 'string' && objective.trim()) head.objectiveProvenance={kind:'continuity-claim-v1',sessionId,runId:String(runId),generation:head.generation};
     result={...head,current:true,recoveryManifest};
     return {...metadata,continuityHead:head,...(chatInputId && recovery?.status==='pending' && !recovery.autoResume ? {recoveryQueue:{...recovery,status:'running',claimedByRunId:String(runId),manualInputId:chatInputId,ownerId,ownershipProtocol:'postgres-session-lock-v1',autoResume:false}} : {})};
    }});return result;
   },
   async interrupt(args) {
    let manifest;
-   const assessment=await assessInterruptedRunRecovery({sessionId:args.sessionId,manifest:args,readChatMessages:async({limit})=>(await store.projection({...scope(args.sessionId),visibility:'chat',limit,predicate:isChatMessage})).filter(isChatMessage)});
-   await updateMetadata({...scope(args.sessionId),update:metadata=>{
+   const transcript=(await store.projection({...scope(args.sessionId),visibility:'chat',limit:RECOVERY_TRANSCRIPT_MAX_MESSAGES,predicate:isChatMessage})).filter(isChatMessage);
+   await updateMetadata({...scope(args.sessionId),update:async metadata=>{
     const head=metadata.continuityHead;
     manifest={version:1,sessionId:args.sessionId,runId:args.runId,generation:args.generation,status:'interrupted',reason:args.reason,interruptedAt:clock(),objective:args.objective||null,lastCompletedStep:args.lastCompletedStep||null,pendingVerification:args.pendingVerification||[],changedFiles:args.changedFiles||[],traceRef:args.traceRef||null};
     if(!['running','finalizing'].includes(head?.state) || head.ownerId!==ownerId || head?.runId!==String(args.runId) || (args.generation!=null && Number(head.generation)!==Number(args.generation))) return metadata;
+    manifest={...manifest,runId:head.runId,generation:head.generation,objective:head.objective || manifest.objective,...(objectiveProvenance(head,args.sessionId)?{objectiveProvenance:objectiveProvenance(head,args.sessionId)}:{}),...(head.recoveryPolicy?{recoveryPolicy:head.recoveryPolicy}:{})};
+    const assessment=await assessInterruptedRunRecovery({sessionId:args.sessionId,manifest,readChatMessages:async()=>transcript});
     if(head.recoveryPolicy==='scheduled-task') { manifest.recoveryPolicy=head.recoveryPolicy; assessment.autoResume=false; assessment.action='needs_user_input'; assessment.reason='scheduled_task_requires_explicit_retry'; }
-    return {...metadata,interruptedRun:manifest,recoveryQueue:{version:1,key:`${args.runId}:${args.generation ?? 'unknown'}`,status:'pending',decision:assessment.action,decisionReason:assessment.reason,transcriptMessages:assessment.transcriptMessages,autoResume:assessment.autoResume,queuedAt:manifest.interruptedAt,attempts:0},continuityHead:{...head,state:'interrupted',interruptedAt:manifest.interruptedAt}};
+    return {...metadata,interruptedRun:manifest,recoveryQueue:{version:1,key:`${args.runId}:${args.generation ?? 'unknown'}`,status:'pending',decision:assessment.action,decisionReason:assessment.reason,transcriptMessages:assessment.transcriptMessages,...(assessment.transcriptCoverage?{transcriptCoverage:assessment.transcriptCoverage}:{}),autoResume:assessment.autoResume,queuedAt:manifest.interruptedAt,attempts:0},continuityHead:{...head,state:'interrupted',interruptedAt:manifest.interruptedAt}};
    }});return manifest;
   },
   async pending({limit=100,onReconcileFailure=error=>console.warn('continuity_reconciliation_failed',error?.code || error?.name)}={}) {
@@ -161,7 +174,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
       outcome={ok:true,stale:false,head:{...head,state:'retired',retiredAt:at,reason},continuation};
       return {...metadata,continuityHead:outcome.head,recoveryQueue:continuation};
      }
-     const manifest={version:1,sessionId,runId:String(runId),generation:head.generation,status:'interrupted',reason,interruptedAt:at,objective:objective||head.objective||null,lastCompletedStep:null,pendingVerification:['Reconcile durable effects and terminal receipts before continuing.'],changedFiles:[],traceRef:null};
+     const manifest={version:1,sessionId,runId:String(runId),generation:head.generation,status:'interrupted',reason,interruptedAt:at,objective:head.objective||objective||null,...(objectiveProvenance(head,sessionId)?{objectiveProvenance:objectiveProvenance(head,sessionId)}:{}),...(head.recoveryPolicy?{recoveryPolicy:head.recoveryPolicy}:{}),lastCompletedStep:null,pendingVerification:['Reconcile durable effects and terminal receipts before continuing.'],changedFiles:[],traceRef:null};
      const continuation={version:1,key:`${manifest.runId}:${manifest.generation}`,status:'pending',decision:'needs_user_input',decisionReason:reason,transcriptMessages:0,autoResume:false,queuedAt:at,attempts:0};
      outcome={ok:true,stale:false,head:{...head,state:'retired',retiredAt:at,reason},manifest,continuation};
      return {...metadata,continuityHead:outcome.head,interruptedRun:manifest,recoveryQueue:continuation};

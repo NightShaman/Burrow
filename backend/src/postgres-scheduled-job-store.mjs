@@ -130,10 +130,9 @@ function jobInput(input, { timezone = 'UTC' } = {}) {
   result.sessionId = text(input.sessionId) || 'default';
   if (!/^[A-Za-z0-9._-]{1,96}$/.test(result.sessionId)) throw new Error('scheduled_job_session_id_invalid');
   result.prompt = result.jobKind === 'prompt' ? text(input.prompt) : '';
-  if ((result.jobKind === 'prompt' && !result.prompt) || result.prompt.length > 20000) throw new Error('scheduled_job_prompt_invalid');
+  if (result.jobKind === 'prompt' && !result.prompt) throw new Error('scheduled_job_prompt_invalid');
   result.taskId = result.jobKind === 'task' ? id(input.taskId, 'scheduled_job_task_id') : null;
   result.extraInstructions = result.jobKind === 'task' ? text(input.extraInstructions) : '';
-  if (result.extraInstructions.length > 20000) throw new Error('scheduled_job_extra_instructions_invalid');
   if (result.jobKind === 'task') { result.sessionId = 'default'; result.contextMode = 'continue'; }
   if (result.contextMode === 'fresh' && result.sessionId === 'default') throw new Error('context_boundary_named_session_required');
   result.cron = result.scheduleKind === 'cron' ? parseCron(input.cron).expression : null;
@@ -438,7 +437,7 @@ export class PostgresScheduledJobStore {
     const answer = assistants[0].content;
     return { runId: row.run_id, status: terminal.terminalStatus, ok: terminal.terminalStatus === 'completed', decision: terminal.decision,
       traceDir: terminal.traceDir || null, error: terminal.terminalStatus === 'completed' ? null : terminal.decision,
-      result: { answerText: answer.slice(0, 12_000) || null, blockers: [], verification: null, completionEvidence: null } };
+      result: { answerText: answer || null, blockers: [], verification: null, completionEvidence: null } };
   }
   async markMissedRuns({ at: when = this.clock() } = {}) {
     return withPostgresTransaction(this.pool, async client => {

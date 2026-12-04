@@ -1,3 +1,4 @@
+import { validProcessTimeout, DEFAULT_PROCESS_TIMEOUT_MS, MAX_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath, isInvalidRemotePath } from './remote-execution-path.mjs';
 import { workflowFollowThroughToolSchemas, WORKFLOW_FOLLOW_THROUGH_TOOLS } from './workflow-follow-through-tools.mjs';
@@ -78,6 +79,7 @@ function normalizeAction(action, index, executionContext = null) {
     ...(tool === 'verify_outcome' ? { outcomeArguments: action.outcomeArguments ?? Object.fromEntries(Object.entries(action).filter(([key]) => !['tool', 'toolCallId', 'index'].includes(key))) } : {}),
     requiresApproval: Boolean(action?.requiresApproval),
     command: action?.command ? String(action.command) : null,
+    ...(tool === 'shell_exec' && action?.timeoutMs !== undefined ? { timeoutMs: action.timeoutMs } : {}),
     ...(action?.commandShell !== undefined ? { commandShell: action.commandShell } : {}),
     protectedBindings: action?.protectedBindings && typeof action.protectedBindings === 'object' && !Array.isArray(action.protectedBindings) ? action.protectedBindings : {},
     // cwd is an ordinary per-tool execution argument. It is chosen by the
@@ -189,6 +191,7 @@ function normalizeAction(action, index, executionContext = null) {
     if (!['powershell', 'cmd'].includes(normalized.commandShell) || tool !== 'shell_exec' || typeof action.command !== 'string' || !action.command.trim() || action.executable != null || action.args != null) errors.push('command_shell_invalid');
     else if (!remote) errors.push('command_shell_requires_remote');
   }
+  if (tool === 'shell_exec' && action?.timeoutMs !== undefined && !validProcessTimeout(action.timeoutMs)) errors.push('process_timeout_invalid');
   if (tool === 'shell_exec' && !normalized.command) errors.push('command_required');
   if (tool === 'shell_exec' && normalized.cwd && !isAbsolute(normalized.cwd)) errors.push('cwd_must_be_absolute');
   if ((tool === 'files_read' || tool === 'files_write' || tool === 'files_edit') && !normalized.filePath) errors.push('filePath_required');
@@ -305,7 +308,7 @@ export function parseActionProposal(text, executionContext = null) {
 // First-class spawn_subagent is the sole child-work surface.
 export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = true, includeMutations = true, includeWorkingMemory = false, includeBrainMemory = false, includeAgentProfile = false, includeAgentChat = false, includeTaskBoard = false, includeWorkflowFollowThrough = false, includeDelegateWork = false, includeMcpMenu = false } = {}) {
   const tools = [
-    { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments lists up to 24 recent reopenable attachments in this session without loading bytes. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
+    { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments pages reopenable attachments in this session without loading bytes; follow nextCursor as cursor until hasMore is false. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
     outcomeToolSchema,
     { type: 'function', function: { name: 'run_evidence_search', description: 'Find what this agent actually ran and what its tools recorded on a previous run, even across sessions. For what someone said, use session_search. Historical proof is subject to retention; it does not establish current state or authorize repeating an action.', parameters: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', minLength: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, reason: { type: 'string' } }, required: ['query'] } } },
     ...Object.entries({
@@ -325,7 +328,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
         parameters: {
           type: 'object',
           additionalProperties: false,
-          properties: { command: { type: 'string' }, commandShell: { type: 'string', enum: ['powershell', 'cmd'], description: 'Optional explicit shell for a remote Windows command. Omit to use the execution host default.' }, cwd: { type: 'string', description: 'Optional absolute working directory for this command only.' }, protectedBindings: { type: 'object', additionalProperties: { type: 'string', pattern: '^protected://' }, description: 'One-turn protected value references from earlier tool results, injected as environment variables without exposing their values.' }, reason: { type: 'string' } },
+          properties: { command: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1, maximum: MAX_PROCESS_TIMEOUT_MS, default: DEFAULT_PROCESS_TIMEOUT_MS, description: 'Operational deadline in milliseconds for this command, including long running work. Cancellation still stops the process.' }, commandShell: { type: 'string', enum: ['powershell', 'cmd'], description: 'Optional explicit shell for a remote Windows command. Omit to use the execution host default.' }, cwd: { type: 'string', description: 'Optional absolute working directory for this command only.' }, protectedBindings: { type: 'object', additionalProperties: { type: 'string', pattern: '^protected://' }, description: 'One-turn protected value references from earlier tool results, injected as environment variables without exposing their values.' }, reason: { type: 'string' } },
           required: ['command'],
         },
       },
@@ -584,11 +587,11 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   }
   if (args.commandShell !== undefined && tool !== 'shell_exec') return normalizeNative({ tool, commandShell: args.commandShell });
   if (tool?.startsWith('brain_')) return normalizeNative({tool,...args});
-  if (tool === 'shell_exec') return normalizeNative({ tool, reason: args.reason, command: args.command, commandShell: args.commandShell, executable: args.executable, args: args.args, cwd: args.cwd, protectedBindings: args.protectedBindings });
+  if (tool === 'shell_exec') return normalizeNative({ tool, reason: args.reason, command: args.command, timeoutMs: args.timeoutMs, commandShell: args.commandShell, executable: args.executable, args: args.args, cwd: args.cwd, protectedBindings: args.protectedBindings });
   if (tool === 'files_read') return normalizeNative({ tool, reason: args.reason, filePath: args.filePath, offsetBytes: args.offsetBytes, maxBytes: args.maxBytes });
   if (tool === 'attachment_view') return normalizeNative({ tool, reason: args.reason, attachmentId: args.attachmentId || args.id });
   if (tool === 'verify_outcome') return normalizeNative({ tool, outcomeArguments: args, reason: args.reason });
-  if (tool === 'runtime_context_inspect') return normalizeNative({ tool, section: args.section, reason: args.reason });
+  if (tool === 'runtime_context_inspect') return normalizeNative({ tool, section: args.section, cursor: args.cursor, limit: args.limit, reason: args.reason });
   if (tool === 'run_evidence_search') return normalizeNative({ tool, query: args.query, limit: args.limit, reason: args.reason });
   if (tool === 'session_search') return normalizeNative({ tool, reason: args.reason, query: args.query, scope: args.scope, limit: args.limit, since: args.since, until: args.until, sourceId: args.sourceId, sourceSessionId: args.sourceSessionId, neighborCount: args.neighborCount });
   if (tool === 'files_list') return normalizeNative({ tool, reason: args.reason, dirPath: args.dirPath, maxDepth: args.maxDepth, maxEntries: args.maxEntries });

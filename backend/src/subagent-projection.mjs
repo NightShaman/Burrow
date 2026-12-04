@@ -1,8 +1,8 @@
-import { DEFAULT_MINION_DEPTH, MAX_MINION_DEPTH } from './minion-depth.mjs';
+import { DEFAULT_MINION_DEPTH } from './minion-depth.mjs';
 
 const finalStatuses = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 const text = value => typeof value === 'string' && value.trim() ? value.trim() : null;
-const maxDepthOr = (value, fallback = DEFAULT_MINION_DEPTH) => Number.isInteger(value) && value >= 0 && value <= MAX_MINION_DEPTH ? value : fallback;
+const maxDepthOr = (value, fallback = DEFAULT_MINION_DEPTH) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 
 // The caller reads one agent's durable data root. Also reject explicit foreign
 // identities if a malformed/imported record carries one; session ids alone are

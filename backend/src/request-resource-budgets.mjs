@@ -12,7 +12,7 @@ export function boundJson(value,{maxDepth=jsonBudgets().maxDepth,maxItems=jsonBu
  return value;
 }
 export async function readJsonBody(req,{maxBytes=resourceBytes(process.env.BURROW_REQUEST_MAX_BYTES,96*1024*1024),timeoutMs=resourceBytes(process.env.BURROW_REQUEST_TIMEOUT_MS,30000),signal,...structure}={}) {
- maxBytes=resourceBytes(maxBytes);timeoutMs=resourceBytes(timeoutMs);const chunks=[];let size=0;
+ maxBytes=resourceBytes(maxBytes);timeoutMs=resourceBytes(timeoutMs);if(timeoutMs>2_147_483_647)throw new Error('invalid_resource_budget');const chunks=[];let size=0;
  const abort=()=>req.destroy?.(Object.assign(new Error('request_body_aborted'),{statusCode:408}));
  signal?.throwIfAborted();signal?.addEventListener('abort',abort,{once:true});
  const timer=setTimeout(()=>req.destroy?.(Object.assign(new Error('request_body_timeout'),{statusCode:408})),timeoutMs);

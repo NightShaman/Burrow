@@ -119,6 +119,7 @@ export function createNativeToolExecutor({ executionContext = null, executionRoo
       }
       const process = {
         command: action.command,
+        ...(action.timeoutMs !== undefined ? { timeoutMs: action.timeoutMs } : {}),
         ...(action.commandShell !== undefined ? { commandShell: action.commandShell } : {}),
         cwd,
         env: protectedInput.env,

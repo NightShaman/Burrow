@@ -154,7 +154,7 @@ export function ChatComposerDialogs({
                 value={group.name}
                 onChange={(event) => group.setName(event.target.value)}
                 placeholder="Design review"
-                maxLength={80}
+                maxLength={240}
                 disabled={group.isCreating}
               />
               <fieldset className="group-participants">
@@ -241,7 +241,6 @@ export function ChatComposerDialogs({
                 value={session.name}
                 onChange={(event) => session.setName(event.target.value)}
                 placeholder="planning"
-                maxLength={80}
                 disabled={session.isCreating}
               />
               {session.error && (

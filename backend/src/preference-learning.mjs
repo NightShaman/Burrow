@@ -118,7 +118,7 @@ export function validatePreferenceAdjudication({ proposal, signals = [], prefere
   if (proposal.action !== 'REPLACE' || !Array.isArray(proposal.signalIds) || typeof proposal.markdown !== 'string') return { ok: false, reason: 'proposal_invalid' };
   const byId = new Map(signals.map(signal => [signal.id, signal]));
   const selected = proposal.signalIds.map(id => byId.get(id)).filter(Boolean);
-  if (selected.length !== proposal.signalIds.length || proposal.markdown.length > 48_000) return { ok: false, reason: 'proposal_ungrounded' };
+  if (selected.length !== proposal.signalIds.length) return { ok: false, reason: 'proposal_ungrounded' };
   if (maintenance) {
     if (!proposal.maintenance || selected.length || (!curation && !validPreferenceMaintenance(preferences, proposal.markdown))) return { ok: false, reason: 'maintenance_addition_unsupported' };
   } else if (!selected.length || proposal.maintenance) return { ok: false, reason: 'proposal_ungrounded' };
@@ -138,7 +138,6 @@ export function validatePreferenceAdjudication({ proposal, signals = [], prefere
     const source = nextRules[change.scope]; const index = source.indexOf(change.oldText);
     if (index < 0 || source.indexOf(change.oldText, index + 1) >= 0) return { ok: false, reason: 'rule_amendment_mismatch' };
     nextRules[change.scope] = source.slice(0, index) + change.newText + source.slice(index + change.oldText.length);
-    if (nextRules[change.scope].length > 48_000) return { ok: false, reason: 'rule_amendment_too_large' };
   }
   if (amendments.length && (ruleAuthorization?.approved !== true || ruleAuthorization.identity !== preferenceRuleReviewIdentity({ proposal, signals, rules }))) return { ok: false, reason: 'rule_intent_review_required' };
   if (curation) {

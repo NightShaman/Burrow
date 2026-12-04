@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { listWorkspaceFilePage } from './ui/workspace-files.mjs';
 import { isMcpAppSandboxNamespace, mcpAppDocumentFailure } from '../src/mcp-app-sandbox.mjs';
 import { createMcpAppListener } from '../src/mcp-app-listener.mjs';
 import { createMcpAppService } from '../src/mcp-app-service.mjs';
@@ -63,6 +64,7 @@ import { artifactResponseHeaders } from '../src/artifact-response-policy.mjs';
 import { postgresConfig } from '../src/postgres-foundation.mjs';
 import { acquirePostgresRuntimeOwnership } from '../src/postgres-runtime-ownership.mjs';
 import { readJsonBody } from '../src/request-resource-budgets.mjs';
+import { readWorkspaceEditorFile, writeWorkspaceEditorFile } from '../src/workspace-editor-file.mjs';
 import { operatorTimezone, saveOperatorTimezone } from '../src/timezone.mjs';
 import { ensureDefaultGlobalWorkspace } from '../src/runtime-workspace-defaults.mjs';
 
@@ -118,7 +120,7 @@ import { agentRuntimeContext, ensureAgentRoots } from '../src/agent-registry.mjs
 import { createDreamCycleScheduler, runDreamCycle } from '../src/dream-cycle-runner.mjs';
 import { createModContinuityService } from '../src/mod-continuity.mjs';
 import { createTiddleScheduler, listTiddleCards, tiddleHistory, tiddleStatus } from '../src/tiddle-continuity.mjs';
-import { cleanupAgentAttachments, deleteAttachmentArtifact, listSessionAttachments, resolveAttachmentArtifact } from '../src/attachment-store.mjs';
+import { cleanupAgentAttachments, deleteAttachmentArtifact, pageSessionAttachments, resolveAttachmentArtifact } from '../src/attachment-store.mjs';
 import { resolveGeneratedArtifact } from '../src/generated-artifact-store.mjs';
 import { TASK_PRIORITIES, TASK_STATUSES } from '../src/task-board-store.mjs';
 import { createScheduledJobScheduler } from '../src/scheduled-job-scheduler.mjs';
@@ -1150,41 +1152,9 @@ function selectedWorkspaceRoot(runtime, scope = 'workspaces', agentRuntime = nul
   return { workspaceRoot: workspaceContainer, workspaceScope: 'workspaces' };
 }
 
-async function listWorkspaceFiles({ limit = 1000, scope = 'workspaces', agentRuntime = null } = {}) {
+async function listWorkspaceFiles({ limit = 1000, cursor = null, scope = 'workspaces', agentRuntime = null } = {}) {
   const runtime = await runtimeConfig();
-  const { workspaceRoot, workspaceScope } = selectedWorkspaceRoot(runtime, scope, agentRuntime);
-  const ignoredDirs = new Set(['.git', 'node_modules', 'dist', 'public/ui', '.tmp', '.cache', 'coverage']);
-  const files = [];
-  async function walk(dir, prefix = '') {
-    if (files.length >= limit) return;
-    const entries = (await fs.readdir(dir, { withFileTypes: true }))
-      .filter((entry) => !entry.name.startsWith('.') || entry.name === '.env.example')
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const directories = [];
-    for (const entry of entries) {
-      if (files.length >= limit) break;
-      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (ignoredDirs.has(relative) || ignoredDirs.has(entry.name)) continue;
-        files.push({ path: `${relative}/`, type: 'directory' });
-        directories.push({ fullPath, relative });
-      } else if (entry.isFile()) {
-        const stat = await fs.stat(fullPath);
-        files.push({ path: relative, type: 'file', size: stat.size });
-      }
-    }
-    for (const directory of directories) {
-      if (files.length >= limit) break;
-      await walk(directory.fullPath, directory.relative);
-    }
-  }
-  try {
-    await walk(workspaceRoot);
-  } catch (error) {
-    return { ok: false, workspaceRoot, workspaceScope, files: [], error: String(error?.message || error) };
-  }
-  return { ok: true, workspaceRoot, workspaceScope, files };
+  return listWorkspaceFilePage({ ...selectedWorkspaceRoot(runtime, scope, agentRuntime), limit, cursor });
 }
 
 async function resolveWorkspaceFile(filePath, scope = 'workspaces', agentRuntime = null) {
@@ -1201,30 +1171,13 @@ async function resolveWorkspaceFile(filePath, scope = 'workspaces', agentRuntime
 async function readWorkspaceFile(filePath, scope = 'workspaces', agentRuntime = null) {
   const resolved = await resolveWorkspaceFile(filePath, scope, agentRuntime);
   if (!resolved.ok) return resolved;
-  try {
-    const stat = await fs.stat(resolved.resolvedPath);
-    if (!stat.isFile()) return { ok: false, status: 400, error: 'workspace_path_not_file', path: resolved.relativePath };
-    if (stat.size > 1024 * 1024) return { ok: false, status: 413, error: 'workspace_file_too_large', path: resolved.relativePath, size: stat.size };
-    const content = await fs.readFile(resolved.resolvedPath, 'utf8');
-    return { ok: true, path: resolved.relativePath, workspaceRoot: resolved.workspaceRoot, workspaceScope: resolved.workspaceScope, content, size: stat.size };
-  } catch (error) {
-    return { ok: false, status: error?.code === 'ENOENT' ? 404 : 500, error: String(error?.message || error), path: resolved.relativePath };
-  }
+  return readWorkspaceEditorFile(resolved);
 }
 
 async function writeWorkspaceFile(body = {}, agentRuntime = null) {
   const resolved = await resolveWorkspaceFile(body.path, body.scope || body.workspaceScope || 'workspaces', agentRuntime);
   if (!resolved.ok) return resolved;
-  const content = String(body.content ?? '');
-  if (Buffer.byteLength(content, 'utf8') > 1024 * 1024) return { ok: false, status: 413, error: 'workspace_file_too_large', path: resolved.relativePath };
-  try {
-    const stat = await fs.stat(resolved.resolvedPath);
-    if (!stat.isFile()) return { ok: false, status: 400, error: 'workspace_path_not_file', path: resolved.relativePath };
-    await fs.writeFile(resolved.resolvedPath, content, 'utf8');
-    return { ok: true, path: resolved.relativePath, workspaceRoot: resolved.workspaceRoot, workspaceScope: resolved.workspaceScope, content, size: Buffer.byteLength(content, 'utf8') };
-  } catch (error) {
-    return { ok: false, status: error?.code === 'ENOENT' ? 404 : 500, error: String(error?.message || error), path: resolved.relativePath };
-  }
+  return writeWorkspaceEditorFile(resolved, String(body.content ?? ''));
 }
 
 async function localContinuityContext(body = {}) {
@@ -2000,7 +1953,13 @@ async function handleRequest(req, res) {
       const agentRuntime = await resolveAgentRuntime(url.searchParams.get('agentId'));
       const sessionId = url.searchParams.get('sessionId') || 'default';
       const turns = (await postgresApplication.stores.conversations.exportTranscript({ agentId: agentRuntime.agentId, sessionId }))?.entries || [];
-      return sendJson(res, 200, { ok: true, agentId: agentRuntime.agentId, sessionId, attachments: await listSessionAttachments({ agentWorkspaceRoot: agentRuntime.agentWorkspaceRoot, sessionTurns: turns, sessionId, limit: url.searchParams.get('limit') || 200 }) });
+      try {
+        const page = await pageSessionAttachments({ agentWorkspaceRoot: agentRuntime.agentWorkspaceRoot, sessionTurns: turns, sessionId, limit: url.searchParams.get('limit') || 200, cursor: url.searchParams.get('cursor') });
+        return sendJson(res, 200, { ok: true, agentId: agentRuntime.agentId, sessionId, ...page });
+      } catch (error) {
+        if (error?.message !== 'archive_cursor_invalid') throw error;
+        return sendJson(res, 400, { ok: false, error: error.message });
+      }
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/generated-artifacts/')) {
       const parts = url.pathname.slice('/api/generated-artifacts/'.length).split('/').map(decodeURIComponent);

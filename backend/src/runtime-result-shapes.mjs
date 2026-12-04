@@ -302,6 +302,13 @@ export function summarizeToolResults(toolResults = []) {
       ? { id: toolResult.task.id || null, projectId: toolResult.task.projectId || null, title: typeof toolResult.task.title === 'string' ? compactText(toolResult.task.title, 500) : null, status: toolResult.task.status || null, priority: toolResult.task.priority || null, assignedAgentId: toolResult.task.assignedAgentId || null, updatedAt: toolResult.task.updatedAt || null }
       : undefined,
     stdout: typeof toolResult.stdout === 'string' ? compactText(toolResult.stdout, RECEIPT_TEXT_LIMITS.stdout) : undefined,
+    artifactOutputComplete: typeof toolResult.artifactOutputComplete === 'boolean' ? toolResult.artifactOutputComplete : undefined,
+    stdoutArtifactBytes: Number.isFinite(toolResult.stdoutArtifactBytes) ? toolResult.stdoutArtifactBytes : undefined,
+    stderrArtifactBytes: Number.isFinite(toolResult.stderrArtifactBytes) ? toolResult.stderrArtifactBytes : undefined,
+    stdoutOriginalBytes: Number.isFinite(toolResult.stdoutOriginalBytes) ? toolResult.stdoutOriginalBytes : undefined,
+    stderrOriginalBytes: Number.isFinite(toolResult.stderrOriginalBytes) ? toolResult.stderrOriginalBytes : undefined,
+    stdoutCapturedBytes: Number.isFinite(toolResult.stdoutCapturedBytes) ? toolResult.stdoutCapturedBytes : undefined,
+    stderrCapturedBytes: Number.isFinite(toolResult.stderrCapturedBytes) ? toolResult.stderrCapturedBytes : undefined,
     stdoutOriginalChars: Number.isFinite(Number(toolResult.stdoutOriginalChars)) ? Number(toolResult.stdoutOriginalChars) : undefined,
     stderr: typeof toolResult.stderr === 'string' ? compactText(toolResult.stderr, RECEIPT_TEXT_LIMITS.stderr) : undefined,
     summary: typeof toolResult.summary === 'string' ? compactText(toolResult.summary, RECEIPT_TEXT_LIMITS.summary) : undefined,

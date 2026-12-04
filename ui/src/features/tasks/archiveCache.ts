@@ -18,7 +18,6 @@ export function clearArchiveCaches(storage?: Storage | null) {
   }
 }
 const archiveCacheVersion = 1;
-const archiveSessionsCacheLimit = clientBudgets.archiveSessionCacheEntries;
 
 type ArchiveSessionCache = { savedAt: number; sessions: ArchiveSession[] };
 type ArchiveSessionEntries = Record<string, ArchiveSessionCache>;
@@ -78,7 +77,7 @@ export function writeArchiveSessionCache(
   const next = { ...readSessionEntries(storage), [query]: { savedAt: Date.now(), sessions } };
   const entries = Object.entries(next)
     .sort(([aKey, a], [bKey, b]) => b.savedAt - a.savedAt || aKey.localeCompare(bKey))
-    .slice(0, archiveSessionsCacheLimit);
+    .slice(0, clientBudgets.archiveSessionCacheEntries);
   writeStoredValue(
     archiveSessionsCacheStorageKey,
     archiveCacheVersion,

@@ -267,7 +267,7 @@ export async function runPlainModelTurn({
   enableChatToolLoop = false,
   stopOnNoProgress = false,
   loopWarningThreshold = 2,
-  loopBlockThreshold = 3,
+  loopBlockThreshold = null,
   authorityDecision = null,
   executionPolicy: executionPolicyInput = null,
   abortSignal = null,

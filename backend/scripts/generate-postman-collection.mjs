@@ -71,6 +71,7 @@ const collection = {
   ],
   item: [
     folder('Status / Runtime', [
+      req('Browser resource budgets', 'GET', '/api/client-budgets', { description: 'Normal UI authentication required when enabled. Browser allocation/work budgets; invalid deployment tuning falls back per field. See docs/client-budgets.md.' }),
       req('Health', 'GET', '/api/health', { query: [['agentId', '{{agentId}}', 'Optional selected agent']] }),
       req('Health alias', 'GET', '/health'),
       req('Status', 'GET', '/api/status', { query: [['agentId', '{{agentId}}']] }),

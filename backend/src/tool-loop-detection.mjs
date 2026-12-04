@@ -292,7 +292,7 @@ function semanticInspectionObservations(toolCalls = [], history = new Map()) {
   }).filter(Boolean);
 }
 
-function exactRepeatVerdict(toolCalls = [], history = [], { loopWarningThreshold = 2, loopBlockThreshold = 3 } = {}) {
+function exactRepeatVerdict(toolCalls = [], history = [], { loopWarningThreshold = 2 } = {}) {
   let warning = null;
   for (const call of compactToolCalls(toolCalls)) {
     const callFingerprint = call.callFingerprint;
@@ -306,7 +306,8 @@ function exactRepeatVerdict(toolCalls = [], history = [], { loopWarningThreshold
       streak += 1;
     }
     const attemptedCount = streak + 1;
-    if (streak && attemptedCount >= loopBlockThreshold) return { action: 'block', tool: call.name, callFingerprint, outcomeFingerprint, repeatedCompletedCalls: streak, attemptedCount, arguments: call.arguments };
+    // Identical observations can be legitimate polling, verification or repeat
+    // effects. Telemetry cannot infer lack of authorization or planner progress.
     if (streak && attemptedCount >= loopWarningThreshold) warning = { action: 'warn', tool: call.name, callFingerprint, outcomeFingerprint, repeatedCompletedCalls: streak, attemptedCount, arguments: call.arguments };
   }
   return warning;

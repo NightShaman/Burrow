@@ -1,5 +1,6 @@
 import { createProcessDiagnostics, collectDiagnosticSecrets } from './native-minion-diagnostics.mjs';
 import { spawn } from 'node:child_process';
+import { validProcessTimeout } from './process-execution-timeout.mjs';
 import { StringDecoder } from 'node:string_decoder';
 
 const failure = (code, message) => Object.assign(new Error(message), { code });
@@ -46,10 +47,11 @@ export class CodexMinionClient {
     refreshTimeoutMs = 8_000, interruptTimeoutMs = 5_000, shutdownTimeoutMs = 1_000,
     maxLineBytes = 8 * 1024 * 1024 } = {}) {
     for (const value of [requestTimeoutMs, refreshTimeoutMs,
-      interruptTimeoutMs, shutdownTimeoutMs, maxLineBytes]) {
-      if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError('Limits must be positive integers');
+      interruptTimeoutMs, shutdownTimeoutMs]) {
+      if (!validProcessTimeout(value)) throw new TypeError('Limits must be positive integers within the Node timer range');
     }
-    if (turnTimeoutMs !== null && (!Number.isSafeInteger(turnTimeoutMs) || turnTimeoutMs <= 0)) {
+    if (!Number.isSafeInteger(maxLineBytes) || maxLineBytes <= 0) throw new TypeError('Limits must be positive integers');
+    if (turnTimeoutMs !== null && !validProcessTimeout(turnTimeoutMs)) {
       throw new TypeError('Optional turn timeout must be null or a positive integer');
     }
     Object.assign(this, { executable, cwd, env, spawnProcess, clientInfo, onActivity,
@@ -133,6 +135,8 @@ export class CodexMinionClient {
     return this.request('thread/read', { threadId, includeTurns: false });
   }
 
+  // Page size bounds each RPC, not the number of completed actions in history.
+  // Transport framing/deadlines and cursor/owner validation remain independent.
   async readTurn(threadId, turnId) {
     const { thread } = await this.readThread(threadId);
     if (thread?.id !== threadId) throw failure('PROTOCOL_ERROR', 'Invalid checkpoint thread');
@@ -147,7 +151,6 @@ export class CodexMinionClient {
         cursor = page.nextCursor;
         if (cursor && seen.has(cursor)) throw failure('PROTOCOL_ERROR', 'Repeated checkpoint cursor');
         seen.add(cursor);
-        if (seen.size > 100) throw failure('PROTOCOL_ERROR', 'Checkpoint exceeds limit');
       } while (!turn && cursor);
     }
     // Metadata/legacy responses may omit itemsView; never infer complete history
@@ -164,7 +167,6 @@ export class CodexMinionClient {
         cursor = page.nextCursor;
         if (cursor && seen.has(cursor)) throw failure('PROTOCOL_ERROR', 'Repeated checkpoint cursor');
         seen.add(cursor);
-        if (seen.size > 100 || JSON.stringify(items).length > 1_000_000) throw failure('PROTOCOL_ERROR', 'Checkpoint exceeds limit');
       } while (cursor);
       turn = { ...turn, items, itemsView: 'full' };
     }

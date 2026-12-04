@@ -244,7 +244,6 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
             task: pending.task, observed: pending.observed, redact });
           if (!projection.portable) fail('codex_checkpoint_repair_required');
           preparedHistory = [...preparedHistory.slice(0, pending.historyLength), projection.checkpoint];
-          if (JSON.stringify(preparedHistory).length > 1_000_000) fail('codex_checkpoint_repair_required');
           continuation = { ...continuation, preparedHistory, portableHistory: pending.priorPortable,
             pendingCheckpoint: null, checkpointFailure: null };
           nativeSession = { ...continuation };
@@ -288,15 +287,14 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
         historyLength: preparedHistory.length, priorPortable: !continuation || continuation.portableHistory === true } : null;
       preparedHistory = [...preparedHistory, ...(checkpoint ? [checkpoint] : [{ role: 'user', content: redact(task) },
         ...turn.items.filter(item => item.type === 'agentMessage').map(item => ({ role: 'assistant', content: redact(item.text) }))])];
-      const boundedHistory = JSON.stringify(preparedHistory).length <= 1_000_000;
       if (poolEngine && route.substitute && (handoff || poolRecovery?.replay || route.rebalanceReason)) {
         const promoted = await poolEngine.promote({ threadKey: childSessionId, memberId: connectionId, previousOwnerId: route.ownerId });
         if (promoted) route = { ...route, ownerId: connectionId, substitute: false };
       }
-      await saveNative({ state: 'ready', actualModel, portableHistory: portableHistory && boundedHistory,
-        pendingCheckpoint, preparedHistory: boundedHistory ? preparedHistory : [], checkpointFailure: checkpointFailure || null });
+      await saveNative({ state: 'ready', actualModel, portableHistory,
+        pendingCheckpoint, preparedHistory, checkpointFailure: checkpointFailure || null });
       result = { ...base, ok: true, summary, blockers: [],
-        warnings: ['codex_native_tool_evidence_not_promoted', ...(portableHistory && boundedHistory ? [] : ['codex_checkpoint_not_portable'])], sideEffectsApplied: null };
+        warnings: ['codex_native_tool_evidence_not_promoted', ...(portableHistory ? [] : ['codex_checkpoint_not_portable'])], sideEffectsApplied: null };
     } finally { signal?.removeEventListener('abort', abort); }
   } catch (error) {
     if (nativeSession && error.nativeTurn) {
@@ -322,8 +320,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
             const projection = projectCodexCheckpoint(turn, { threadId: nativeSession.threadId,
               task, observed: error.nativeTurn.observed, redact });
             const history = [...preparedHistory, projection.checkpoint];
-            if (projection.portable && (toolObserved || !outputObserved) && (!continuation || continuation.portableHistory)
-                && JSON.stringify(history).length <= 1_000_000) {
+            if (projection.portable && (toolObserved || !outputObserved) && (!continuation || continuation.portableHistory)) {
               preparedHistory = history;
               await saveNative({ state: 'failed', portableHistory: true, preparedHistory, reconciled: true });
               recoveryContinuation = { ...nativeSession };

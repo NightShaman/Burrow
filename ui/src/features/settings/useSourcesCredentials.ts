@@ -72,6 +72,7 @@ export function useSourcesCredentials(
   const [secretReferenceError, setSecretReferenceError] = useState<string | null>(null);
   const [credentialPickerOpen, setCredentialPickerOpen] = useState(false);
   const [credentialQuery, setCredentialQuery] = useState('');
+  const [credentialVisibleCount, setCredentialVisibleCount] = useState(100);
   const [activeCredentialIndex, setActiveCredentialIndex] = useState(0);
   const credentialPickerRef = useRef<HTMLDivElement>(null);
   const credentialSearchRef = useRef<HTMLInputElement>(null);
@@ -119,10 +120,11 @@ export function useSourcesCredentials(
       ),
     [credentialQuery, secretReferences, selectedSource?.url, sourceUrl, sourceUsername],
   );
-  const visibleSecretReferences = rankedSecretReferences.slice(0, 100);
+  const visibleSecretReferences = rankedSecretReferences.slice(0, credentialVisibleCount);
   useEffect(() => {
     setActiveCredentialIndex(0);
-  }, [credentialQuery, sourceUrl, sourceUsername]);
+    setCredentialVisibleCount(100);
+  }, [credentialQuery, sourceUrl, sourceUsername, selectedSourceId, secretReferences]);
 
   const chooseSecretReference = (item: SecretReference) => {
     setSelectedSecretReference(item);
@@ -283,6 +285,11 @@ export function useSourcesCredentials(
     selectedSource,
     rankedSecretReferences,
     visibleSecretReferences,
+    showMoreCredentials: () => {
+      setCredentialVisibleCount((count) => count + 100);
+      // The final page removes its button; keep keyboard navigation in the combobox.
+      credentialSearchRef.current?.focus();
+    },
     chooseSecretReference,
     openCredentialPicker,
     credentialPickerKeyDown,

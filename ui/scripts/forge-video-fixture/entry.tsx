@@ -10,6 +10,27 @@ const requests: unknown[] = [];
 const scenario = new URLSearchParams(location.search).get('state');
 const catalog =
   scenario === 'unsupported' ? catalogFixture.textOnlyCatalog : catalogFixture.catalog;
+// Synthetic capacity variants exercise catalog-driven UI bounds without provider calls.
+const capacity = Number(new URLSearchParams(location.search).get('capacity'));
+if ([1, 6, 7, 14].includes(capacity)) {
+  for (const model of catalog.models) {
+    if (model.kind === 'video') {
+      Object.assign(model, {
+        referenceArtifacts: { available: true, maxImages: capacity },
+        videoOptions: {
+          defaultReferenceWorkflow: capacity === 1 ? 'image-to-video' : 'reference-to-video',
+          workflows: [
+            {
+              id: capacity === 1 ? 'image-to-video' : 'reference-to-video',
+              minImages: 1,
+              maxImages: capacity,
+            },
+          ],
+        },
+      });
+    }
+  }
+}
 const models = catalog.models;
 let selections = {};
 const jobs: unknown[] = [
@@ -62,10 +83,16 @@ window.fetch = async (input, init) => {
       agentReferenceImages:
         scenario === 'empty'
           ? []
-          : [
-              { agentId: 'smatchet', agentName: 'Smatchet', id: 'portrait-s' },
-              { agentId: 'kerning', agentName: 'Kerning', id: 'portrait-k' },
-            ],
+          : capacity > 0
+            ? Array.from({ length: 15 }, (_, i) => ({
+                agentId: `person-${i}`,
+                agentName: `Person ${i + 1}`,
+                id: `portrait-${i}`,
+              }))
+            : [
+                { agentId: 'smatchet', agentName: 'Smatchet', id: 'portrait-s' },
+                { agentId: 'kerning', agentName: 'Kerning', id: 'portrait-k' },
+              ],
       operatorReferenceImage: scenario === 'empty' ? null : { id: 'portrait-o' },
     });
   if (path === '/api/forge/selections') {

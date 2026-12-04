@@ -193,13 +193,14 @@ function AppContent() {
         (rightRailLayout === 'divided'
           ? rightTopPanel === 'workspace' || rightBottomPanel === 'workspace'
           : rightSinglePanel === 'workspace')));
-  const { workspaceFiles, openFile, saveFile } = useWorkspaceFiles({
-    tabs,
-    selectedAgentId,
-    setTabs,
-    setActiveTabId,
-    pollingEnabled: workspacePanelVisible,
-  });
+  const { workspaceFiles, workspaceListingError, workspaceListingStale, openFile, saveFile } =
+    useWorkspaceFiles({
+      tabs,
+      selectedAgentId,
+      setTabs,
+      setActiveTabId,
+      pollingEnabled: workspacePanelVisible,
+    });
   const {
     composerResetGeneration,
     isAttachmentScopeCurrent,
@@ -583,7 +584,12 @@ function AppContent() {
       );
     if (panel === 'workspace')
       return (
-        <WorkspacePanel selected={{ ...selected, files: workspaceFiles }} onOpenFile={openFile} />
+        <WorkspacePanel
+          selected={{ ...selected, files: workspaceFiles }}
+          onOpenFile={openFile}
+          listingError={workspaceListingError}
+          listingStale={workspaceListingStale}
+        />
       );
     if (panel === 'accounts') return <AccountStatus providers={savedProviders} />;
     return (

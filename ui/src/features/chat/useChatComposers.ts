@@ -198,9 +198,9 @@ export function useChatComposers({
     }
     const targetSessionId = sessionName.trim();
     if (!targetSessionId) return setSessionError('Give the session a name.');
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(targetSessionId))
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(targetSessionId))
       return setSessionError(
-        'Use 1–80 letters, numbers, hyphens, or underscores; start with a letter or number.',
+        'Use letters, numbers, hyphens, or underscores; start with a letter or number.',
       );
     const storageKey = `hc.sessionOperation:${selectedAgentId}:${targetSessionId}`;
     if (

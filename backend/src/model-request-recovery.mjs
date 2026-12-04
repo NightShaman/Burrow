@@ -1,9 +1,20 @@
+import { resolveModelRecoveryConfig } from './config.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { classifyModelFailure, classifyRecoveryFailure, modelFailureResult, withModelFailureScope, withProviderErrorScope } from './model-failure.mjs';
 import { projectModelFailure, projectModelRecoveryRecord, projectModelRecoverySummary } from './model-recovery-projection.mjs';
 
 const MAX_RETAINED_REQUESTS = 32;
+async function waitForRecovery(ms, signal) {
+  // Node turns an overflowing timeout into 1ms. Chunk long operational waits
+  // so a provider cooldown never becomes an immediate retry.
+  for (let remaining = ms; remaining > 0;) {
+    signal?.throwIfAborted();
+    const chunk = Math.min(remaining, 2_147_483_647);
+    await sleep(chunk, undefined, { signal });
+    remaining -= chunk;
+  }
+}
 function copyResult(result, fields = {}) {
   const copy = { ...result, ...fields };
   for (const key of ['cause', 'originalResult']) if (result && Object.hasOwn(result, key)) Object.defineProperty(copy, key, { value: result[key] });
@@ -13,12 +24,13 @@ function copyResult(result, fields = {}) {
 // The same live turn owns recovery. Only model dispatch is repeated: no tool,
 // planner, turn ingress or completed action is executed by this helper.
 export function createModelRequestRecovery(adapter, {
-  maxAttempts = 3, maxRetriesPerRun = 4, delays = [1000, 3000],
-  clock = Date.now, maxRecoveryWaitMs = 30_000, protectedValues = [],
-  wait = (ms, signal) => sleep(ms, undefined, { signal }), beforeAttempt = null, beforeDispatchAttempt = null, onAttempt = null,
+  maxAttempts = resolveModelRecoveryConfig().maxAttempts, maxRetriesPerRun = resolveModelRecoveryConfig().maxRetriesPerRun, delays = [1000, 3000],
+  clock = Date.now, maxRecoveryWaitMs = resolveModelRecoveryConfig().maxRecoveryWaitMs, protectedValues = [],
+  wait = waitForRecovery, beforeAttempt = null, beforeDispatchAttempt = null, onAttempt = null,
 } = {}) {
-  maxAttempts = Math.min(3, Math.max(1, Number.isSafeInteger(maxAttempts) ? maxAttempts : 3));
-  maxRetriesPerRun = Math.min(4, Math.max(0, Number.isSafeInteger(maxRetriesPerRun) ? maxRetriesPerRun : 4));
+  maxAttempts = Number.isSafeInteger(maxAttempts) && maxAttempts >= 1 ? maxAttempts : 3;
+  maxRetriesPerRun = Number.isSafeInteger(maxRetriesPerRun) && maxRetriesPerRun >= 0 ? maxRetriesPerRun : 4;
+  maxRecoveryWaitMs = Number.isSafeInteger(maxRecoveryWaitMs) && maxRecoveryWaitMs >= 0 ? maxRecoveryWaitMs : 30_000;
   let retryCount = 0;
   const requests = [];
   const summary = () => requests.length ? projectModelRecoverySummary({ version: 1, retryCount, requests }) : null;
@@ -165,12 +177,12 @@ export function createModelRequestRecovery(adapter, {
       if (failure.origin === 'cancelled' || signal?.aborted) return stopped();
       const retryDelay = Math.max(0, (Number(response.retryNotBefore) || 0) - clock());
       const unavailable = response.recoveryUnavailable === true && !retryDelay;
-      const waitTooLong = retryDelay > Math.min(30_000, Math.max(0, Number(maxRecoveryWaitMs) || 0));
+      const waitTooLong = retryDelay > maxRecoveryWaitMs;
       const state = lastFailure.origin === 'unknown' ? 'requires_investigation'
         : lastFailure.origin === 'burrow' || !lastFailure.retryable || unavailable || waitTooLong || ['image', 'audio'].includes(adapter.outputKind) ? 'blocked'
           : exhausted() ? 'exhausted' : 'recovering';
       try {
-        const delayMs = state === 'recovering' ? Math.max(retryDelay, Math.min(30_000, Math.max(0, Number(delays[Math.max(0, physicalAttempts - 1)] ?? 3000) || 0))) : 0;
+        const delayMs = state === 'recovering' ? Math.max(retryDelay, Math.min(maxRecoveryWaitMs, Math.max(0, Number(delays[Math.max(0, physicalAttempts - 1)] ?? 3000) || 0))) : 0;
         await publish(state, { delayMs });
         await guard();
         if (state !== 'recovering') return finish(lastFailure.origin !== 'upstream' && originalFailure.origin === 'upstream' ? copyResult(originalResult, { recoveryFailure: lastFailure }) : lastResult);

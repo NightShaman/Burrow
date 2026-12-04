@@ -7,7 +7,6 @@ import { DEFAULT_MODEL_OUTPUT_TOKENS } from '../config.mjs';
 import { anthropicSupportsSamplingParameters, anthropicThinkingCapabilities, anthropicLegacyThinkingMode, normalizeAnthropicThinkingMode, validateAnthropicThinkingSelection, ANTHROPIC_MANUAL_BUDGETS } from '../anthropic-model-capabilities.mjs';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
-  MAX_MODEL_TEXT_CHARS,
   boundedText,
   providerInputAccounting,
   contextUsageFromRequest,
@@ -76,7 +75,7 @@ function anthropicContentParts(content, { toolResult = false } = {}) {
       }
       if (part?.type === 'image' && part.source) return part;
       const fallback = JSON.stringify(part || {});
-      return { type: 'text', text: toolResult ? fallback : boundedText(fallback, MAX_MODEL_TEXT_CHARS) };
+      return { type: 'text', text: fallback };
     }));
   }
   return compactAnthropicContentParts([{ type: 'text', text: String(content || '') }]);
@@ -250,8 +249,8 @@ function safeAnthropicAssistantBlocks(content = []) {
   if (!Array.isArray(content)) return [];
   return content.map((part) => {
     if (!part || typeof part !== 'object') return null;
-    if (part.type === 'text') return { type: 'text', text: boundedText(part.text || '', MAX_MODEL_TEXT_CHARS) };
-    if (part.type === 'tool_use') return { type: 'tool_use', id: boundedText(part.id || '', 256), name: boundedText(part.name || '', 256), input: Object.hasOwn(part, 'input') ? part.input : {} };
+    if (part.type === 'text') return { type: 'text', text: String(part.text || '') };
+    if (part.type === 'tool_use') return { type: 'tool_use', id: String((part.id || '') ?? ''), name: String((part.name || '') ?? ''), input: Object.hasOwn(part, 'input') ? part.input : {} };
     // Anthropic signs the complete opaque thinking block. These fields are
     // protocol material, not display text: changing even one byte makes a
     // valid tool-use continuation unverifiable.
@@ -345,7 +344,7 @@ function anthropicAssistantMessageFromChoice(choice = {}) {
 
 function normalizeAnthropicChoice(data = {}) {
   const content = Array.isArray(data.content) ? data.content : [];
-  const text = boundedText(content.filter((part) => part?.type === 'text').map((part) => part.text || '').join(''), MAX_MODEL_TEXT_CHARS);
+  const text = content.filter((part) => part?.type === 'text').map((part) => part.text || '').join('');
   const toolCalls = content.filter((part) => part?.type === 'tool_use').map((part, index) => normalizeToolCall({ id: part.id || `tool-call-${index}`, name: part.name, arguments: Object.hasOwn(part, 'input') ? part.input : {} }, index));
   const assistantBlocks = safeAnthropicAssistantBlocks(content);
   return { index: 0, finishReason: data.stop_reason || null, message: { role: 'assistant', content: text }, text, toolCalls, anthropic: assistantBlocks.length ? { assistantBlocks } : null };
@@ -550,9 +549,9 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
   if (!model) throw new Error('model is required');
 
 
-  // Discovery supplies a ceiling, not a request to use the entire allowance.
-  // Retain the usual default (or a smaller capacity); explicit limits still win.
-  const buildRequest = ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? Math.min(config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, DEFAULT_MODEL_OUTPUT_TOKENS), tools = null, streaming = false } = {}) => {
+  // Native max_tokens is required. Use model-owned output capacity when known;
+  // the legacy workload allowance is an explicitly diagnosed unknown fallback.
+  const buildRequest = ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, tools = null, streaming = false } = {}) => {
     const sourceTranscript = normalizeProviderMessages(messages?.length ? messages : [{ role: 'user', content: String(prompt || '') }]);
     const converted = anthropicMessages(sourceTranscript);
     if (!converted.messages.length || !converted.messages.some((message) => Array.isArray(message.content) && message.content.length)) throw new Error('prompt or messages are required');
@@ -583,7 +582,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
     return { ...contextUsageFromRequest({ promptChars: request.promptChars, bodyChars: request.serializedBody.length, imageCount: request.imageCount, model, api: 'anthropic-messages', modelCall: options.modelCall, clock }), requestedOutputTokens: request.body.max_tokens };
   };
 
-  const complete = async ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? Math.min(config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, DEFAULT_MODEL_OUTPUT_TOKENS), tools = null, traceLogger, signal = null, onTextDelta = null, onThoughtDelta = null, onContextUsage = null, modelCall = null, recoveryContext = null } = {}) => {
+  const complete = async ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, tools = null, traceLogger, signal = null, onTextDelta = null, onThoughtDelta = null, onContextUsage = null, modelCall = null, recoveryContext = null } = {}) => {
     if (recoveryContext?.nextModelCall) modelCall = await recoveryContext.nextModelCall();
     const requestId = idFactory();
     const identity = providerIdentity(config);
@@ -621,7 +620,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
       const candidateChoice = ok ? normalizeAnthropicChoice(data) : null;
       const maxTokensIncomplete = ok && candidateChoice?.finishReason === 'max_tokens';
       const success = ok && !maxTokensIncomplete;
-      // An incomplete generation is still a failed call, but its bounded partial
+      // An incomplete generation is still a failed call, but its accepted partial
       // text and protocol blocks remain available for diagnostics and recovery.
       const choice = candidateChoice;
       const assistantMessage = choice && !(choice.toolCalls || []).length ? anthropicAssistantMessageFromChoice(choice) : null;

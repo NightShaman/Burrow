@@ -138,9 +138,7 @@ export function normalizeModAgentContext(value = null) {
     || typeof value.ownerModId !== 'string' || value.ownerModId.length > 120
     || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.ownerModId)
     || !Array.isArray(value.profileFiles) || !Array.isArray(value.context)) invalid();
-  let size = 0;
   const records = (entries) => {
-    if (entries.length > 64) invalid();
     const names = new Set();
     return entries.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)
@@ -150,8 +148,6 @@ export function normalizeModAgentContext(value = null) {
         || /[\x00-\x1f\x7f/\\]/.test(entry.name)
         || typeof entry.content !== 'string' || names.has(entry.name)) invalid();
       names.add(entry.name);
-      size += Buffer.byteLength(entry.name) + Buffer.byteLength(entry.content);
-      if (size > 1_000_000) invalid();
       return { name: entry.name, content: entry.content };
     });
   };
@@ -162,7 +158,7 @@ export function normalizeModAgentContext(value = null) {
 // Normalize again at assembly so callers cannot smuggle profile or tool fields.
 export function normalizeSharedModContext(value = null) {
   if (value == null) return [];
-  if (!Array.isArray(value) || value.length > 64) throw new Error('mod_shared_context_invalid');
+  if (!Array.isArray(value)) throw new Error('mod_shared_context_invalid');
   const owners = new Set();
   try {
     return value.map(entry => {
@@ -283,7 +279,7 @@ function renderAttachmentManifest(attachments = [], { artifactRoot = null } = {}
   return lines.join('\n');
 }
 
-function renderAttachmentSections(attachments = [], { totalBudget = 32_000, perFileBudget = 12_000 } = {}) {
+function renderAttachmentSections(attachments = [], { totalBudget = Infinity, perFileBudget = Infinity } = {}) {
   const files = Array.isArray(attachments) ? attachments : [];
   const sections = [];
   const provenance = [];
@@ -600,14 +596,17 @@ export async function assemblePrompt({
   const logger = traceLogger || (persistBuildTrace ? createTraceLogger({ rootDir: await resolveRuntimeTraceRoot(rootDir), runId }) : null);
   // Skill instructions are loaded only by an explicit agent choice. The compact
   // capability catalog is always visible; no router silently judges relevance.
-  const skillLimit = limits.skillChars ?? 64_000;
-  const profileLimit = limits.profileChars ?? modelProfile?.maxChars ?? 4_000;
-  const kernelLimit = limits.kernelChars ?? 4_000;
+  // Selected instructions and current attachments are atomic by default. The
+  // assembled provider request guard owns capacity; explicit excerpt policies
+  // remain caller-owned overrides, rather than guessed model facts.
+  const skillLimit = limits.skillChars ?? Infinity;
+  const profileLimit = limits.profileChars ?? modelProfile?.maxChars ?? Infinity;
+  const kernelLimit = limits.kernelChars ?? Infinity;
   // The current user message is atomic input, not optional context. Context
   // preparation may compact older conversation or reject an over-budget
   // request, but prompt assembly must never silently amputate this turn.
-  const attachmentBudget = limits.attachmentChars ?? 32_000;
-  const attachmentPerFileBudget = limits.attachmentPerFileChars ?? 12_000;
+  const attachmentBudget = limits.attachmentChars ?? Infinity;
+  const attachmentPerFileBudget = limits.attachmentPerFileChars ?? Infinity;
 
   const loadedSkills = await loadSelectedSkillText(rootDir, promptSkills, { maxTotalChars: skillLimit, maxPerSkillChars: skillLimit });
   const skillTexts = [];
@@ -696,7 +695,7 @@ export async function assemblePrompt({
     section('action-output-contract', outputMode === 'proposal' ? renderActionProposalContract() : ''),
     section('conversation', renderedConversation),
     section('historical-execution-evidence', historicalEvidence),
-    section('prior-conversation-summary', clampText(renderPriorConversationSummary(conversation), limits.priorSummaryChars ?? 4_000)),
+    section('prior-conversation-summary', hasPreparedConversation ? renderPriorConversationSummary(conversation) : clampText(renderPriorConversationSummary(conversation), limits.priorSummaryChars ?? 4_000)),
     section('support-group-channel', renderGroupChannel(supportContext?.groupChannel || null, limits.groupChannelChars ?? 12_000)),
     section('support-dream-preload', modContext ? '' : renderDreamPreload(supportContext?.dreamPreload || null)),
     section('support-working-context', modContext ? '' : renderWorkingContext(recoveryContext && workingContext ? { ...workingContext, interruptedRun: null } : workingContext, limits.workingContextChars ?? 0)),

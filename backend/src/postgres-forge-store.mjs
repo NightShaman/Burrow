@@ -5,7 +5,6 @@ import { forgeMediaContract } from './model-adapters/forge-media-contract.mjs';
 import { createForgeMediaAdapter } from './model-adapters/forge-media.mjs';
 import { readForgeGallery, listForgeGalleryFolders, listForgeGalleryImages, createForgeGalleryFolder, moveForgeGalleryImage, eligibleGalleryJob, eligibleGalleryArtifact } from './postgres-forge-gallery.mjs';
 import { createForgeVideoAdapter } from './model-adapters/forge-video.mjs';
-import { VIDEO_REFERENCE_LIMIT } from './model-adapters/video-contract.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { PostgresAlbdruckStore } from './postgres-albdruck-store.mjs';
 import { findSessionReplay, PostgresSessionStore } from './postgres-session-store.mjs';
@@ -702,7 +701,7 @@ export class PostgresForgeStore {
     const legacySelf = useAgentReferenceImage && !useOperatorReferenceImage && !referenceAgentIds.length && !privateReferences && !artifactReferences.length && !attachmentIds.length;
     const snapshots = legacySelf ? [await this.referenceImageSnapshot(agentId)] : hasReferences
       ? await this.referenceSnapshots({ agentId, referenceAgentIds, useAgentReferenceImage, useOperatorReferenceImage, catalog, ownerModId, privateReferences, maxBytes: snapshotMaxBytes }) : [];
-    if (model?.kind === 'video' && snapshots.length + artifactReferences.length + attachmentIds.length > VIDEO_REFERENCE_LIMIT) fail('forge_video_reference_image_limit_exceeded');
+    if (model?.kind === 'video' && model.referenceArtifacts?.maxImages && snapshots.length + artifactReferences.length + attachmentIds.length > model.referenceArtifacts.maxImages) fail(model.videoOptions ? 'generation_options_unsupported' : 'forge_video_reference_image_limit_exceeded');
     for (const ref of artifactReferences) {
       const snapshot = await this.artifactReferenceSnapshot(ref);
       snapshots.push(snapshot);

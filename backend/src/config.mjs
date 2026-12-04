@@ -16,7 +16,8 @@ const text = (value) => String(value ?? '').trim();
 const absolute = (value, fallback) => path.resolve(text(value) || fallback);
 const env = (name, fallback = undefined) => process.env[name] === undefined ? fallback : process.env[name];
 
-export const PROVIDER_DEFAULT_CONTEXT_TOKENS = Object.freeze({ openai: 292_000, anthropic: 1_000_000 });
+// Provider families do not establish a model's capacity. Unknown stays unknown.
+export const PROVIDER_DEFAULT_CONTEXT_TOKENS = Object.freeze({});
 export const DEFAULT_MODEL_OUTPUT_TOKENS = 32_768;
 
 function positiveInteger(value) {
@@ -34,14 +35,11 @@ export function resolveEffectiveModelOutputTokens({ explicit = null, outputToken
   return DEFAULT_MODEL_OUTPUT_TOKENS;
 }
 
-export function resolveEffectiveModelContextTokens({ contextTokens = null, contextWindow = null, provider = '', api = '' } = {}) {
+export function resolveEffectiveModelContextTokens({ contextTokens = null, contextWindow = null } = {}) {
   for (const value of [contextTokens, contextWindow]) {
     const parsed = Number(value);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
-  const family = `${text(provider)} ${text(api)}`.toLowerCase();
-  if (family.includes('anthropic')) return PROVIDER_DEFAULT_CONTEXT_TOKENS.anthropic;
-  if (family.includes('openai') || family.includes('responses') || family.includes('chat-completions')) return PROVIDER_DEFAULT_CONTEXT_TOKENS.openai;
   return null;
 }
 
@@ -159,7 +157,11 @@ export async function resolveModelConfig(args = {}) {
     temperature,
     contextWindow: model.contextWindow ?? undefined,
     contextTokens: resolveEffectiveModelContextTokens({ contextTokens: model.contextTokens, contextWindow: model.contextWindow, provider: connection.provider, api: connection.apiType }) ?? undefined,
-    // Catalog capacity is metadata, not a requested generation limit.
+    capacityDiagnostics: {
+      context: resolveEffectiveModelContextTokens(model) === null ? 'unknown-no-model-capacity' : (model.contextWindowOverride ? 'configured-override' : 'model-metadata'),
+      output: positiveInteger(args.max_tokens ?? args.maxTokens ?? args.output_tokens ?? args.outputTokens ?? model.maxTokens) ? 'configured-request-limit' : positiveInteger(model.outputTokens ?? model.maxOutputTokens) ? 'model-metadata' : (isAnthropic ? 'unknown-required-output-workload-fallback' : 'unknown-provider-default'),
+    },
+    // Catalog capacity remains distinct from an explicit request limit.
     ...(positiveInteger(model.outputTokens ?? model.maxOutputTokens) ? {
       outputTokens: positiveInteger(model.outputTokens ?? model.maxOutputTokens),
     } : {}),
@@ -216,7 +218,7 @@ export async function resolveModelConfig(args = {}) {
 }
 export function redactModelConfig(modelConfig) {
   if (!modelConfig) return null;
-  return { provider: modelConfig.provider, providerName: modelConfig.providerName, api: modelConfig.api, baseUrl: modelConfig.baseUrl, model: modelConfig.model, temperature: modelConfig.temperature ?? 0.2, hasApiKey: Boolean(modelConfig.apiKey), contextWindow: modelConfig.contextWindow || null, contextTokens: modelConfig.contextTokens || null, outputTokens: modelConfig.outputTokens || null, maxTokens: modelConfig.maxTokens || null, connectionId: modelConfig.connectionId || null, selectedModel: modelConfig.selectedModel || null };
+  return { capacityDiagnostics: modelConfig.capacityDiagnostics ?? null, provider: modelConfig.provider, providerName: modelConfig.providerName, api: modelConfig.api, baseUrl: modelConfig.baseUrl, model: modelConfig.model, temperature: modelConfig.temperature ?? 0.2, hasApiKey: Boolean(modelConfig.apiKey), contextWindow: modelConfig.contextWindow || null, contextTokens: modelConfig.contextTokens || null, outputTokens: modelConfig.outputTokens || null, maxTokens: modelConfig.maxTokens || null, connectionId: modelConfig.connectionId || null, selectedModel: modelConfig.selectedModel || null };
 }
 
 
@@ -313,7 +315,20 @@ export function resolveRetentionConfig() {
     traceMaxBytes: positive(env('BURROW_TRACE_MAX_BYTES')),
   };
 }
-export function resolveChatToolLoopConfig() { return { stopOnNoProgress: false, loopWarningThreshold: 2, loopBlockThreshold: 3 }; }
+// Optional service-owned operational budgets. Invalid values retain finite defaults.
+export function resolveModelRecoveryConfig() {
+  const budget = (name, fallback, minimum) => {
+    const value = env(name);
+    const parsed = value === undefined || value === '' ? fallback : Number(value);
+    return Number.isSafeInteger(parsed) && parsed >= minimum ? parsed : fallback;
+  };
+  return {
+    maxAttempts: budget('BURROW_MODEL_RECOVERY_MAX_ATTEMPTS', 3, 1),
+    maxRetriesPerRun: budget('BURROW_MODEL_RECOVERY_MAX_RETRIES_PER_RUN', 4, 0),
+    maxRecoveryWaitMs: budget('BURROW_MODEL_RECOVERY_MAX_WAIT_MS', 30_000, 0),
+  };
+}
+export function resolveChatToolLoopConfig() { return { stopOnNoProgress: false, loopWarningThreshold: 2, loopBlockThreshold: null }; }
 export function resolveContextConfig(args = {}) {
   return normalizeContextCompressionConfig({
     // Chat HTTP requests intentionally do not accept runtime compression policy.

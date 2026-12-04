@@ -1,10 +1,10 @@
 import { assignedOperationExecutionTargets } from './operation-execution-context.mjs';
-import { listSessionAttachments } from './attachment-store.mjs';
+import { pageSessionAttachments } from './attachment-store.mjs';
 import { runtimeHostContext } from './runtime-prompt-context.mjs';
 
 // Inspect an admitted operation context; target selection only chooses among
 // operator-assigned hosts. Runtime-owned attachment identity stays unchanged.
-export async function inspectRuntimeContext({ section, executionContext, agentId, sessionId, conversationStore, agentRuntime, signal } = {}) {
+export async function inspectRuntimeContext({ section, cursor = null, limit = 24, executionContext, agentId, sessionId, conversationStore, agentRuntime, signal } = {}) {
   const tool = 'runtime_context_inspect';
   signal?.throwIfAborted();
   if (section === 'environment') {
@@ -30,9 +30,9 @@ export async function inspectRuntimeContext({ section, executionContext, agentId
     // Match the existing session attachment listing (including compacted, but
     // not reset, history). No filesystem scan or byte payload in this result.
     const entries = (transcript?.entries || []).filter(entry => entry?.metadata?.lane !== 'side_question');
-    const attachments = await listSessionAttachments({ agentWorkspaceRoot, sessionTurns: entries, sessionId, limit: 24 });
+    const page = await pageSessionAttachments({ agentWorkspaceRoot, sessionTurns: entries, sessionId, limit, cursor });
     signal?.throwIfAborted();
-    return { tool, ok: true, section, references: attachments.map(({ artifactPath, ...item }) => item) };
+    return { tool, ok: true, section, references: page.attachments.map(({ artifactPath, ...item }) => item), hasMore: page.hasMore, nextCursor: page.nextCursor };
   }
   return { tool, ok: false, error: 'runtime_context_section_invalid' };
 }

@@ -45,7 +45,6 @@ export function projectCodexCheckpoint(turn, { threadId, task, observed = [], re
   }
   const checkpoint = JSON.parse(redact(JSON.stringify({ source: 'codex-native-turn', threadId,
     turnId: turn.id, status: turn.status, request: task, items })));
-  if (JSON.stringify(checkpoint).length > 1_000_000) return reject('oversized_checkpoint');
   return { portable: true, checkpoint };
 }
 
@@ -60,5 +59,5 @@ export function codexObservedEvidence(observed, { threadId, task, redact } = {})
       { threadId, task, redact });
     return projection.checkpoint?.items || [];
   });
-  return JSON.stringify(receipts).length <= 1_000_000 ? receipts : { retainedInNativeHistory: true, reason: 'oversized_evidence' };
+  return receipts;
 }

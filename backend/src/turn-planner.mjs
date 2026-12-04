@@ -8,6 +8,7 @@ function normalizeAction(action = null) {
 }
 
 import { createModelAdapter } from './model-adapter.mjs';
+import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 import { normalizeProviderMessages } from './provider-messages.mjs';
 import { selectCatalogSkills, skillManifest } from './skill-catalog.mjs';
 
@@ -475,7 +476,10 @@ export async function planTurnWithModel({ modelAdapter = null, modelConfig = nul
   }
   try {
     const explicitAction = normalizeAction(args.explicitControls?.action ?? args.action);
-    const model = await adapter.complete({ messages: normalizeProviderMessages([{ role: 'user', content: plannerPrompt({ message: args.message, workspaceContext: args.workspaceContext || {}, conversationContext: args.conversationContext || {}, explicitAction, skillCatalog: args.skillIndex?.skills || [] }), metadata: { providerMessageSource: 'internal-planner' } }]), temperature: 0, maxTokens: 500, traceLogger });
+    const messages = normalizeProviderMessages([{ role: 'user', content: plannerPrompt({ message: args.message, workspaceContext: args.workspaceContext || {}, conversationContext: args.conversationContext || {}, explicitAction, skillCatalog: args.skillIndex?.skills || [] }), metadata: { providerMessageSource: 'internal-planner' } }]);
+    const budget = inspectAssembledPromptBudget({ prompt: { modelMessages: messages }, modelConfig: plannerConfig || modelConfig });
+    if (budget.contextTokens !== null && budget.estimatedTokens > budget.contextTokens) throw new Error('planner_prompt_budget_exceeded');
+    const model = await adapter.complete({ messages, temperature: 0, traceLogger });
     const validation = validatePlannerResponse(parsePlannerJson(model?.choice?.text || ''), { message: args.message, pendingActions });
     if (!model?.ok || !validation.ok) {
       const reason = model?.ok ? validation.error : `model_error:${model?.error || 'unknown'}`;

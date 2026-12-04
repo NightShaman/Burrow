@@ -38,7 +38,7 @@ function contentOrReject(value) {
   return source;
 }
 function validate(record = {}) {
-  const sourceRefs = [...new Set((Array.isArray(record.sourceRefs) ? record.sourceRefs : []).map(text).filter(Boolean))].slice(0, 8);
+  const sourceRefs = [...new Set((Array.isArray(record.sourceRefs) ? record.sourceRefs : []).map(text).filter(Boolean))];
   const value = {
     id: text(record.id), agentId: text(record.agentId), sessionId: text(record.sessionId), runId: text(record.runId),
     source: text(record.source) || 'runtime', title: bounded(record.title, MAX_TITLE_CHARS), content: contentOrReject(record.content),

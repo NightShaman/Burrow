@@ -2,6 +2,13 @@ import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { mcpObject, mcpUiToolMeta } from './mcp-app-protocol.mjs';
 import { redactProtectedText } from './redaction.mjs';
 
+export const DEFAULT_MCP_TIMEOUT_MS = 300_000;
+export function normalizeMcpTimeout(value, fallback = DEFAULT_MCP_TIMEOUT_MS) {
+  if (value === undefined) return fallback;
+  if (!Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) throw new Error('mcp_timeout_invalid');
+  return value;
+}
+
 const AAD_PREFIX = 'burrow-mcp-secret-v1';
 const text = (value) => String(value ?? '').trim();
 export function settingsKeyFromEnvironment(env = process.env) {
@@ -43,6 +50,7 @@ export function normalizeMcpTools(value, { credentials = [] } = {}) {
     const title = clean(text(item.title)).slice(0, 256);
     tools.push({
       name, description: clean(text(item.description)) || null,
+      ...(item.timeoutMs !== undefined ? { timeoutMs: normalizeMcpTimeout(item.timeoutMs) } : {}),
       inputSchema: mcpObject(item.inputSchema) ? safeSchema(item.inputSchema) : { type: 'object', properties: {} },
       ...(title ? { title } : {}),
       ...(mcpObject(item.outputSchema) ? { outputSchema: safeSchema(item.outputSchema) } : {}),
@@ -89,7 +97,7 @@ export function normalizeMcpInput(value = {}) {
   if (transport === 'http' && !/^https?:\/\//i.test(baseUrl)) throw new Error('mcp_base_url_invalid');
   if (transport === 'stdio' && (!command || command.length > 240)) throw new Error('mcp_command_invalid');
   if (args.some((item) => item.length > 2_000)) throw new Error('mcp_args_invalid');
-  return { name, transport, lifecycle, baseUrl: transport === 'http' ? baseUrl : '', command: transport === 'stdio' ? command : null, args: transport === 'stdio' ? args : [], enabled: value.enabled !== false, verifyTls: value.verifyTls !== false, tools: normalizeMcpTools(value.tools), environmentVariables: normalizeMcpEnvironmentVariables(value), headers: normalizeMcpHeaders(value.headers) };
+  return { name, transport, lifecycle, timeoutMs: normalizeMcpTimeout(value.timeoutMs), baseUrl: transport === 'http' ? baseUrl : '', command: transport === 'stdio' ? command : null, args: transport === 'stdio' ? args : [], enabled: value.enabled !== false, verifyTls: value.verifyTls !== false, tools: normalizeMcpTools(value.tools), environmentVariables: normalizeMcpEnvironmentVariables(value), headers: normalizeMcpHeaders(value.headers) };
 }
 // Compatibility export only; persistence requires the PostgreSQL store.
 export class McpSettingsStore {

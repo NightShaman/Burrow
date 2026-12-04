@@ -835,7 +835,12 @@ describe('Git mod sources', () => {
     fireEvent.change(secret, { target: { value: '{{' } });
     const search = screen.getByRole('combobox', { name: 'Search stored credentials' });
     expect(screen.getAllByRole('option')).toHaveLength(100);
-    expect(screen.getByText('Showing 100 of 119. Refine your search.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more credentials' }));
+    expect(screen.getAllByRole('option')).toHaveLength(119);
+    expect(document.activeElement).toBe(search);
+    expect(screen.queryByRole('button', { name: 'Show more credentials' })).toBeNull();
+    fireEvent.keyDown(search, { key: 'End' });
+    expect(search.getAttribute('aria-activedescendant')).toBe('mod-source-credential-118');
     fireEvent.change(search, { target: { value: 'Credential 118' } });
     expect(screen.getAllByRole('option')).toHaveLength(1);
     fireEvent.keyDown(search, { key: 'Enter' });

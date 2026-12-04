@@ -178,9 +178,20 @@ export function AgentsPanel({
 export function WorkspacePanel({
   selected,
   onOpenFile,
-}: Pick<WorkspacePanelContext, 'selected' | 'onOpenFile'>) {
+  listingError,
+  listingStale = false,
+}: { listingError?: string | null; listingStale?: boolean } & Pick<
+  WorkspacePanelContext,
+  'selected' | 'onOpenFile'
+>) {
   return (
     <section className="workspace-pane">
+      {listingError && (
+        <p className="workspace-listing-notice" role="status">
+          {listingError}
+          {listingStale && ' Showing last complete listing (stale).'}
+        </p>
+      )}
       <FileTree nodes={selected.files} openFile={onOpenFile} />
     </section>
   );

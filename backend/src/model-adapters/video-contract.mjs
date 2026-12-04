@@ -9,10 +9,17 @@ const XAI_VIDEO_MODELS = new Set([
   'grok-imagine-video-1.5-lite',
 ]);
 
+// Existing Google adapter contract restriction; not a universal provider limit.
 export const VIDEO_REFERENCE_LIMIT = 6;
 
 export function videoReferenceImageLimit(config = {}) {
-  return config?.model === 'grok-imagine-video-1.5-lite' ? 1 : VIDEO_REFERENCE_LIMIT;
+  // Local verified capability evidence: docs/forge-video-options.md (2026-11-24).
+  if (xaiVideoBase(config)) {
+    if (config.model === 'grok-imagine-video-1.5-lite') return 1;
+    if (config.model === 'grok-imagine-video-1.5') return 14;
+    if (config.model === 'grok-imagine-video') return 7;
+  }
+  return VIDEO_REFERENCE_LIMIT;
 }
 
 export function xaiVideoBase(config = {}) {

@@ -55,7 +55,7 @@ import { POSTGRES_MOD_SCHEMA_SQL } from './postgres-mod-store.mjs';
 import { POSTGRES_AGENT_REGISTRY_SCHEMA_SQL } from './postgres-agent-registry.mjs';
 import { POSTGRES_AGENT_PROFILE_SCHEMA_SQL } from './postgres-agent-profile-store.mjs';
 import { POSTGRES_MODEL_SETTINGS_SCHEMA_SQL, POSTGRES_MINION_MODEL_SETTINGS_SCHEMA_SQL, POSTGRES_PROVIDER_POOL_SCHEMA_SQL } from './postgres-model-settings-store.mjs';
-import { POSTGRES_MCP_SETTINGS_SCHEMA_SQL, POSTGRES_MCP_VERIFY_TLS_SQL } from './postgres-mcp-settings-store.mjs';
+import { POSTGRES_MCP_SETTINGS_SCHEMA_SQL, POSTGRES_MCP_VERIFY_TLS_SQL, POSTGRES_MCP_TIMEOUT_SQL } from './postgres-mcp-settings-store.mjs';
 import { POSTGRES_TASK_BOARD_SCHEMA_SQL } from './postgres-task-board-store.mjs';
 import { POSTGRES_TASK_AUDIT_SCHEMA_SQL } from './postgres-task-audit-schema.mjs';
 import { POSTGRES_SCHEDULED_JOB_SCHEMA_SQL } from './postgres-scheduled-job-store.mjs';
@@ -460,4 +460,5 @@ ALTER TABLE agent_profile_documents ADD CONSTRAINT agent_profile_documents_kind_
   { version: 122, name: 'durable-mcp-app-invocations', sql: POSTGRES_MCP_APPS_SQL },
   { version: 123, name: 'immutable-mcp-app-documents', sql: POSTGRES_MCP_APP_DOCUMENTS_SQL },
   { version: 124, name: 'mcp-app-sandbox-binding', sql: POSTGRES_MCP_APP_SANDBOX_SQL },
+  { version: 125, name: 'mcp-operational-deadlines', sql: POSTGRES_MCP_TIMEOUT_SQL },
 ]);

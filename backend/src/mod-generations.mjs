@@ -1,3 +1,4 @@
+import { operationalBudget } from './operational-budget.mjs';
 import { operationalEvent, infrastructureErrorCode, operationalId } from './operational-log.mjs';
 import { createBackgroundLifecycle } from './background-lifecycle.mjs';
 
@@ -6,7 +7,7 @@ export function publicGeneration(job) {
     createdAt: job.createdAt, updatedAt: job.updatedAt, startedAt: job.startedAt ?? null, completedAt: job.completedAt ?? null };
 }
 
-export function createModGenerationDispatcher({ store, generateText, maxConcurrent = 4, logger = console } = {}) {
+export function createModGenerationDispatcher({ store, generateText, maxConcurrent = operationalBudget('BURROW_MOD_GENERATION_CONCURRENCY', 4), logger = console } = {}) {
   if (!store || typeof generateText !== 'function') throw new Error('mod_generation_dispatcher_dependencies_required');
   if (!Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1) throw new Error('mod_generation_concurrency_invalid');
   const lifecycle = createBackgroundLifecycle({ name: 'mod_generation_dispatcher', logger: {
@@ -42,7 +43,7 @@ export function createModGenerationDispatcher({ store, generateText, maxConcurre
       if (!claimed) return;
       if (lifecycle.stopped) { await receipt.interrupt(); return; }
       const { text } = await generateText(job.payload, { signal: lifecycle.signal });
-      await receipt.complete(lifecycle.stopped ? { status: 'interrupted', error: 'service_shutdown' } : { status: 'succeeded', text: String(text).slice(0, 64_000) });
+      await receipt.complete(lifecycle.stopped ? { status: 'interrupted', error: 'service_shutdown' } : { status: 'succeeded', text: String(text) });
     } catch (error) {
       try { await receipt.complete({ status: lifecycle.stopped ? 'interrupted' : 'failed', error: lifecycle.stopped ? 'service_shutdown' : (/^[a-z0-9_]+$/.test(String(error?.message || '')) ? error.message : 'mod_model_generation_failed').slice(0, 512) }); }
       catch { /* The receipt writer reported once; startup reconciliation repairs it. */ }

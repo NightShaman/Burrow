@@ -17,6 +17,8 @@ CREATE TABLE agent_run_completions (
 );
 `;
 const id = (value) => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
+// Session IDs belong to the conversation store, not the bounded feed labels.
+const sessionId = (value) => typeof value === 'string' && value.length > 0 && value.trim() === value;
 const cursor = (value) => typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
 const project = row => ({ cursor: String(row.cursor), agentId: row.agent_id, sessionId: row.session_id, runId: row.run_id,
   source: row.source, origin: row.origin, peerAgentId: row.peer_agent_id || null, startedAt: new Date(row.started_at).toISOString(),
@@ -25,7 +27,7 @@ export class PostgresAgentRunFeed {
   constructor({ pool } = {}) { if (!pool?.query || !pool?.connect) throw new Error('agent_run_feed_postgres_required'); this.pool = pool; this.listeners = new Set(); }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   validate(input) {
-    if (!id(input?.agentId) || !id(input?.sessionId) || !id(input?.runId) || !id(input?.source) || (input.peerAgentId != null && !id(input.peerAgentId)) ||
+    if (!id(input?.agentId) || !sessionId(input?.sessionId) || !id(input?.runId) || !id(input?.source) || (input.peerAgentId != null && !id(input.peerAgentId)) ||
       !['operator','background','agent','mod'].includes(input.origin) || !['completed','failed','cancelled'].includes(input.outcome) ||
       !Number.isSafeInteger(input.durationMs) || input.durationMs < 0 || !Number.isFinite(Date.parse(input.startedAt)) || !Number.isFinite(Date.parse(input.completedAt))) throw new Error('agent_run_feed_input_invalid');
   }

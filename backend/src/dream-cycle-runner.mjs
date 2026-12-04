@@ -72,7 +72,6 @@ async function completeText(options) {
 // a transport/runtime guard: it keeps one extraction call from becoming a 20-minute
 // multi-megabyte response while retaining the full message window across chunks.
 const DREAM_EXTRACTION_TARGET_CHARS = 96_000;
-const DREAM_OUTPUT_TOKENS = 16_384;
 
 function promptChunks(items, prompt, modelConfig, alsoFits = () => true, targetChars = Infinity) {
   if (!items.length) return [];
@@ -122,10 +121,8 @@ function phaseExtractionPrompt({ phase, windowStart, generatedAt, messages, echo
 
 export async function extractPhaseCandidates({ phase, messages, generatedAt, modelAdapter, modelConfig, traceLogger, echoAllowedSourceRefs = false, onProgress = null, onBatch = null }) {
   const output = { memories: [], preferences: [], chunks: 0, diagnostics: [] };
-  const extractionModelConfig = {
-    ...(modelConfig || {}),
-    maxTokens: Math.min(Number(modelConfig?.maxTokens) || DREAM_OUTPUT_TOKENS, DREAM_OUTPUT_TOKENS),
-  };
+  // The selected model configuration owns requested output and catalog limits.
+  const extractionModelConfig = { ...(modelConfig || {}) };
   const prompt = (items) => phaseExtractionPrompt({ phase, windowStart: phaseWindowStart({ phase, generatedAt }), generatedAt, messages: items, echoAllowedSourceRefs });
   const repairPrompt = (items) => `${prompt(items)}\n\nCitation validation failed on the previous attempt. Re-extract every supported candidate from this same chunk. Use ONLY the authoritative manifest; never cite references inside content. Return empty arrays only if this evidence supports no useful candidates.`;
   const chunks = promptChunks(messages, prompt, extractionModelConfig, items => fitsPrompt(repairPrompt(items), extractionModelConfig), DREAM_EXTRACTION_TARGET_CHARS);

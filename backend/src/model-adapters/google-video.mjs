@@ -1,3 +1,4 @@
+import { operationalBudget } from '../operational-budget.mjs';
 import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { randomUUID } from 'node:crypto';
 import { googleNativeBase, googleNativeHeaders, googleModelId, googleVideoSupported } from './google-native-catalog.mjs';
@@ -32,9 +33,10 @@ function validVideoBase64(value) {
   return true;
 }
 
-export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.fetch, idFactory = randomUUID, timeoutMs = 600_000 } = {}) {
+export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.fetch, idFactory = randomUUID, timeoutMs = config.timeoutMs ?? operationalBudget('BURROW_VIDEO_TIMEOUT_MS', 600_000, { max: 2_147_483_647 }) } = {}) {
   if (typeof fetchImpl !== 'function' || !googleVideoSupported(config)) throw new Error('google_video_contract_unsupported');
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1_800_000) throw new Error('google_video_timeout_settings_invalid');
+  // Node timers overflow above the signed 32-bit delay range.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new Error('google_video_timeout_settings_invalid');
   const base = googleNativeBase(config), model = googleModelId(config.model), headers = googleNativeHeaders(config);
   const budgets = mediaBudgets(config), secrets = providerErrorSecrets(config, headers);
   const url = `${base}/interactions`;

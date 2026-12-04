@@ -1,12 +1,27 @@
+import { operationalBudget } from './operational-budget.mjs';
+import { archivePage } from './archive-pagination.mjs';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readArtifactBytesBounded } from './artifact-bytes.mjs';
 import { validateArtifactRoot } from './artifact-root-validation.mjs';
 
 export const ATTACHMENT_RETENTION_DAYS = 30;
 export const MODEL_VISIBLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const MAX_NAME_LENGTH = 160;
+const METADATA_SUFFIX = '.attachment-metadata.json';
+
+async function persistedAttachmentMetadata(agentWorkspaceRoot, filePath) {
+  const resolved = await resolveRegularFileWithoutSymlinks(path.resolve(agentWorkspaceRoot), filePath + METADATA_SUFFIX);
+  if (!resolved) return {};
+  const bytes = await readArtifactBytesBounded(resolved.filePath, 4096);
+  if (!bytes) return {};
+  try {
+    const value = JSON.parse(bytes.toString('utf8'));
+    return value?.version === 1 && typeof value.type === 'string' && typeof value.name === 'string'
+      ? { type: value.type, name: value.name, storedAt: value.storedAt } : {};
+  } catch { return {}; }
+}
 
 function text(value) { return String(value ?? '').trim(); }
 function safeName(value, fallback = 'attachment') {
@@ -43,7 +58,7 @@ async function resolveRegularFileWithoutSymlinks(root, filePath) {
   return null;
 }
 
-export async function listSessionAttachments({ agentWorkspaceRoot, sessionTurns = [], sessionId = null, limit = 200 } = {}) {
+export async function listSessionAttachments({ agentWorkspaceRoot, sessionTurns = [], sessionId = null } = {}) {
   if (!agentWorkspaceRoot) throw new Error('attachment_workspace_required');
   const root = path.resolve(agentWorkspaceRoot);
   const seen = new Set();
@@ -59,7 +74,17 @@ export async function listSessionAttachments({ agentWorkspaceRoot, sessionTurns 
     const { stat } = resolved;
     attachments.push({ id: artifactPath, name: safeName(item.name), type: text(item.type || item.mimeType) || 'application/octet-stream', size: stat.size, storedAt: item.storedAt || stat.mtime.toISOString(), sessionId: sessionId || turn.sessionId || null, artifactPath });
   }
-  return attachments.slice(-Math.max(1, Math.min(Number(limit) || 200, 500)));
+  return attachments;
+}
+
+// Existing Archive tuple cursors, bound to the current collection snapshot.
+export async function pageSessionAttachments({ limit = 200, cursor = null, ...options } = {}) {
+  const attachments = await listSessionAttachments(options);
+  const digest = createHash('sha256').update(JSON.stringify(attachments)).digest('hex');
+  const page = archivePage(attachments, { limit, cursor,
+    scope: JSON.stringify(['attachments', path.resolve(options.agentWorkspaceRoot), options.sessionId, digest]),
+    timestamp: item => item.storedAt, identity: item => item.id });
+  return { attachments: page.items, hasMore: page.hasMore, nextCursor: page.nextCursor };
 }
 
 export async function resolveAttachmentArtifact({ agentWorkspaceRoot, artifactPath } = {}) {
@@ -84,9 +109,20 @@ function mimeFromAttachment(attachment = {}, filePath = '') {
   return 'application/octet-stream';
 }
 
-export async function readAttachmentArtifact({ agentWorkspaceRoot, artifactPath, attachment = {}, maxTextBytes = 256 * 1024, maxImageBytes = 20 * 1024 * 1024 } = {}) {
+export async function readAttachmentArtifact({ agentWorkspaceRoot, artifactPath, attachment = {}, loadLegacyMetadata = null, maxTextBytes = operationalBudget('BURROW_ATTACHMENT_REOPEN_TEXT_BYTES', 256 * 1024), maxImageBytes = operationalBudget('BURROW_ATTACHMENT_REOPEN_IMAGE_BYTES', 20 * 1024 * 1024) } = {}) {
   const resolved = await resolveAttachmentArtifact({ agentWorkspaceRoot, artifactPath });
   if (!resolved) return null;
+  // Artifact-owned ingestion metadata survives transcript compaction/reset and
+  // cannot be replaced by a caller's guessed extension or MIME projection.
+  const persistedMetadata = await persistedAttachmentMetadata(agentWorkspaceRoot, resolved.filePath);
+  let legacyMetadata = {};
+  if (!persistedMetadata.type && loadLegacyMetadata) {
+    // History is optional compatibility metadata, never an artifact-read gate.
+    // Keep artifact resolution, metadata I/O and byte/security failures outside
+    // this catch so their actual errors still reach the tool receipt.
+    try { legacyMetadata = await loadLegacyMetadata() || {}; } catch { /* history unavailable */ }
+  }
+  attachment = { ...attachment, ...legacyMetadata, ...persistedMetadata };
   const type = mimeFromAttachment(attachment, resolved.filePath);
   const base = {
     id: String(artifactPath),
@@ -100,14 +136,16 @@ export async function readAttachmentArtifact({ agentWorkspaceRoot, artifactPath,
     const normalizedType = type.toLowerCase();
     if (MODEL_VISIBLE_IMAGE_TYPES.has(normalizedType)) {
       const bytes = await readArtifactBytesBounded(resolved.filePath, maxImageBytes);
-      if (!bytes) return { ...base, kind: 'binary', unsupportedReason: 'attachment_too_large' };
+      if (!bytes) return { ...base, kind: 'binary', unsupportedReason: 'attachment_too_large', contentOmitted: true, maxBytes: maxImageBytes };
       return { ...base, type: normalizedType, kind: 'image', dataUrl: `data:${normalizedType};base64,${bytes.toString('base64')}` };
     }
     return { ...base, kind: 'binary', unsupportedReason: 'image_type_not_model_visible', supportedImageTypes: [...MODEL_VISIBLE_IMAGE_TYPES] };
   }
-  if (/^(text\/|application\/(json|xml|javascript)|application\/x-ndjson)/i.test(type) && resolved.stat.size <= maxTextBytes) {
+  if (/^(text\/|application\/(json|xml|javascript)|application\/x-ndjson)/i.test(type)) {
+    if (resolved.stat.size > maxTextBytes) return { ...base, kind: 'binary', unsupportedReason: 'attachment_text_reopen_budget_exceeded', contentOmitted: true, maxBytes: maxTextBytes };
     const bytes = await readArtifactBytesBounded(resolved.filePath, maxTextBytes);
     if (bytes) return { ...base, kind: 'text', text: bytes.toString('utf8') };
+    return { ...base, kind: 'binary', unsupportedReason: 'attachment_text_reopen_budget_exceeded', contentOmitted: true, maxBytes: maxTextBytes };
   }
   return { ...base, kind: 'binary' };
 }
@@ -116,6 +154,7 @@ export async function deleteAttachmentArtifact({ agentWorkspaceRoot, artifactPat
   const resolved = await resolveAttachmentArtifact({ agentWorkspaceRoot, artifactPath });
   if (!resolved) return { ok: false, error: 'attachment_not_found' };
   await fs.rm(resolved.filePath, { force: true });
+  await fs.rm(resolved.filePath + METADATA_SUFFIX, { force: true });
   return { ok: true, artifactPath };
 }
 
@@ -128,13 +167,16 @@ export async function cleanupExpiredAttachments({ agentWorkspaceRoot, now = new 
   let entries = [];
   try { entries = await fs.readdir(root, { withFileTypes: true }); } catch (error) { if (error?.code === 'ENOENT') return { root, deleted: [] }; throw error; }
   const deleted = [];
+  const names = new Set(entries.map(entry => entry.name));
   for (const entry of entries) {
     if (!entry.isFile() || entry.isSymbolicLink()) continue;
     const filePath = path.join(root, entry.name);
+    if (entry.name.endsWith(METADATA_SUFFIX) && names.has(entry.name.slice(0, -METADATA_SUFFIX.length))) continue;
     const stat = await fs.lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) continue;
     if (stat.mtimeMs > cutoff) continue;
     await fs.rm(filePath, { force: true });
+    await fs.rm(filePath + METADATA_SUFFIX, { force: true });
     deleted.push(path.relative(agentWorkspaceRoot, filePath));
   }
   return { root, deleted };
@@ -183,6 +225,18 @@ export async function persistChatAttachments({ agentWorkspaceRoot, attachments =
     const bytes = dataBytes(attachment.content);
     const handle = await fs.open(filePath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
     try { await handle.writeFile(bytes); } finally { await handle.close(); }
+    // A small immutable companion records upload MIME provenance at the byte
+    // owner. Never infer text from arbitrary bytes or accept tool-supplied MIME.
+    const metadata = { version: 1, name: safeName(attachment.name), type: mimeFromAttachment(attachment, filePath), storedAt: new Date(now).toISOString() };
+    try {
+      const serializedMetadata = JSON.stringify(metadata);
+      if (Buffer.byteLength(serializedMetadata) > 4096) throw new Error('attachment_metadata_budget_exceeded');
+      const metadataHandle = await fs.open(filePath + METADATA_SUFFIX, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+      try { await metadataHandle.writeFile(serializedMetadata); } finally { await metadataHandle.close(); }
+    } catch (error) {
+      await fs.rm(filePath, { force: true });
+      throw error;
+    }
     persisted.push({
       ...attachment,
       artifactPath: path.relative(agentWorkspaceRoot, filePath),

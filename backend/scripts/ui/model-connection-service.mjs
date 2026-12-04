@@ -41,7 +41,10 @@ export function mergeDiscoveredModels(discovered = [], existing = [], normalize 
       ...(Array.isArray(priorModel.acceptedOutputOverride) ? { acceptedOutputOverride: priorModel.acceptedOutputOverride } : {}),
       ...(priorModel.contextWindowOverride !== undefined ? { contextWindowOverride: priorModel.contextWindowOverride } : {}),
     } : {};
-    merged.push(normalize([{ ...model, ...operatorOverrides, selected: priorModel?.selected !== false, manual: false }])[0]);
+    const snapshot = normalize([{ ...model, ...operatorOverrides, selected: priorModel?.selected !== false, manual: Boolean(priorModel?.manual) }])[0];
+    // This transient receipt survives HTTP/save transit; it is not persisted as
+    // model metadata. Successful unknowns replace old facts, unlike failures.
+    merged.push({ ...snapshot, discoverySnapshot: true });
     prior.delete(model.id);
   }
   for (const model of prior.values()) merged.push({ ...model, selected: model.selected !== false, manual: Boolean(model.manual) });

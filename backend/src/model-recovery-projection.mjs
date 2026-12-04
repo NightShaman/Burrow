@@ -35,7 +35,7 @@ export function projectModelRecoveryRecord(value) {
   const logicalRequestId = safeId(read(value, 'logicalRequestId'));
   if (logicalRequestId) record.logicalRequestId = logicalRequestId;
   if (METHODS.has(read(value, 'method'))) record.method = read(value, 'method');
-  for (const [key, max, min] of [['attempt', 1_000, 1], ['maxAttempts', 1_000, 1], ['delayMs', 3_600_000, 0], ['retryCount', 1_000_000, 0]]) {
+  for (const [key, max, min] of [['attempt', Number.MAX_SAFE_INTEGER, 1], ['maxAttempts', Number.MAX_SAFE_INTEGER, 1], ['delayMs', Number.MAX_SAFE_INTEGER, 0], ['retryCount', Number.MAX_SAFE_INTEGER, 0]]) {
     const count = integer(read(value, key), max, min);
     if (count !== undefined) record[key] = count;
   }
@@ -67,7 +67,7 @@ export function projectModelRecoverySummary(value) {
   const requests = read(value, 'requests');
   return {
     version: 1,
-    retryCount: integer(read(value, 'retryCount'), 1_000_000) ?? 0,
+    retryCount: integer(read(value, 'retryCount'), Number.MAX_SAFE_INTEGER) ?? 0,
     requests: Array.isArray(requests) ? requests.slice(-MAX_REQUESTS).map(projectModelRecoveryRecord).filter(Boolean) : [],
   };
 }

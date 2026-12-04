@@ -45,18 +45,14 @@ export function assertModAgentAvailable(agent) {
 }
 
 // A provider supplies only text records, never authority, tools, or a foreign
-// agent identity. Reject excess data or malformed output; never silently trim.
+// agent identity. Reject malformed output; preserve all valid records.
 function validateRecords(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['profileFiles', 'context'].includes(key)) || !Array.isArray(value.profileFiles) || !Array.isArray(value.context)) throw unavailable();
-  let size = 0;
   const records = (entries) => {
-    if (entries.length > 64) throw unavailable();
     const names = new Set();
     return entries.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(key => !['name','content'].includes(key)) || typeof entry.name !== 'string' || !entry.name.trim() || entry.name === '.' || entry.name === '..' || entry.name.length > 128 || /[\x00-\x1f\x7f/\\]/.test(entry.name) || typeof entry.content !== 'string' || names.has(entry.name)) throw unavailable();
       names.add(entry.name);
-      size += Buffer.byteLength(entry.name) + Buffer.byteLength(entry.content);
-      if (size > 1_000_000) throw unavailable();
       return { name: entry.name, content: entry.content };
     });
   };
@@ -70,26 +66,22 @@ function activeSharedProvider(id) {
 }
 function validateSharedRecords(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'context') || !Array.isArray(value.context)) throw unavailable();
-  let size = 0;
   const names = new Set();
-  if (value.context.length > 64) throw unavailable();
   return value.context.map(entry => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(key => !['name', 'content'].includes(key))
       || typeof entry.name !== 'string' || !entry.name.trim() || entry.name === '.' || entry.name === '..' || entry.name.length > 128
       || /[\x00-\x1f\x7f/\\]/.test(entry.name) || typeof entry.content !== 'string' || names.has(entry.name)) throw unavailable();
     names.add(entry.name);
-    size += Buffer.byteLength(entry.name) + Buffer.byteLength(entry.content);
-    if (size > 1_000_000) throw unavailable();
     return { name: entry.name, content: entry.content };
   });
 }
 export async function resolveSharedModContext(agentRuntime, { sessionId, signal, addressedParticipants = [], outgoingRecipientIds = [], includeRecipient = true } = {}) {
   const agent = agentRuntime?.agent;
-  if (!agent?.id || agentRuntime.agentId !== agent.id || typeof sessionId !== 'string' || !sessionId || sessionId.length > 128 || signal?.aborted) throw unavailable();
+  if (!agent?.id || agentRuntime.agentId !== agent.id || typeof sessionId !== 'string' || !sessionId || signal?.aborted) throw unavailable();
   // The caller supplies participants only from authenticated runtime routing.
   // Rebuild a closed projection here so request prose/metadata cannot be passed
   // through as participant authority.
-  if (!Array.isArray(addressedParticipants) || addressedParticipants.length > 32) throw unavailable();
+  if (!Array.isArray(addressedParticipants)) throw unavailable();
   const participantMap = new Map();
   for (const participant of addressedParticipants) {
     const id = participant?.agent?.id;

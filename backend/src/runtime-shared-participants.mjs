@@ -23,7 +23,7 @@ export async function addressedParticipantsForSharedContext({ agentRuntime = nul
     } catch { /* A removed or unavailable participant has no current tags. */ }
   };
   if (a2a) await addResolved(incomingAgentMessage.senderAgentId);
-  if (group) for (const id of groupChannelContext.participantAgentIds.slice(0, 32)) await addResolved(id);
+  if (group) for (const id of groupChannelContext.participantAgentIds) await addResolved(id);
   const unique = new Map(participants.map(runtime => [runtime.agentId, runtime]));
   return { participants: [...unique.values()], includeRecipient };
 }

@@ -506,7 +506,7 @@ export function Forge({
           return job && artifact && eligibleVideoReference(job, artifact);
         })
       : [];
-  const videoReferenceLimit = Math.min(6, videoModel?.referenceArtifacts?.maxImages ?? 6);
+  const videoReferenceLimit = videoModel?.referenceArtifacts?.maxImages ?? Infinity;
   const portraitCount = referenceAgentIds.length + Number(useOperatorReferenceImage);
   const videoImageCount = artifactReferences.length + (mode === 'video' ? portraitCount : 0);
   const capability = videoModel?.videoOptions;

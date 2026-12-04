@@ -222,6 +222,19 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       try {
         const forgeReference = typeof attachmentId === 'string' && /^\[?forge:/i.test(attachmentId)
           ? await viewForgeArtifactReference(attachmentId) : null;
+        let loadLegacyMetadata = null;
+        const attachmentSessionId = sessionId || executionContext?.sessionId;
+        const attachmentConversationStore = executionContext?.conversationStore || executionContext?.stores?.conversations || conversationStore;
+        if (!forgeReference && !attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX) && !attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX)
+          && agentId && attachmentSessionId && attachmentConversationStore?.exportTranscript) {
+          // Legacy byte artifacts predate MIME companions. Recover only saved
+          // metadata in this admitted agent/session, never tool-supplied MIME.
+          loadLegacyMetadata = async () => {
+            const transcript = await attachmentConversationStore.exportTranscript({ agentId, sessionId: attachmentSessionId });
+            const entries = (transcript?.entries || []).filter(entry => entry?.metadata?.lane !== 'side_question');
+            return entries.flatMap(entry => entry?.metadata?.attachments || []).find(item => item?.artifactPath === attachmentId) || {};
+          };
+        }
         const attachment = forgeReference ? forgeReference.attachment
           : attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX)
           ? await executionContext?.stores?.referenceImages?.viewOperator(attachmentId)
@@ -229,7 +242,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
           ? await (executionContext?.stores?.referenceImages?.viewShared
             ? executionContext.stores.referenceImages.viewShared(attachmentId)
             : executionContext?.stores?.referenceImages?.view(agentId || executionContext?.agentId, attachmentId))
-          : await readAttachmentArtifact({ agentWorkspaceRoot, artifactPath: attachmentId, attachment: { name: path.basename(attachmentId) } });
+          : await readAttachmentArtifact({ agentWorkspaceRoot, artifactPath: attachmentId, loadLegacyMetadata });
         result = forgeReference && !forgeReference.ok
           ? { tool: 'attachment_view', ok: false, attachmentId, error: forgeReference.error }
           : attachment
@@ -296,7 +309,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
 
     if (action.tool === 'runtime_context_inspect') {
       const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null, section: action.contextSection });
-      const result = await inspectRuntimeContext({ section: action.contextSection, executionContext, agentRuntime,
+      const result = await inspectRuntimeContext({ section: action.contextSection, cursor: action.cursor, limit: action.limit ?? 24, executionContext, agentRuntime,
         agentId: executionContext?.agentId || agentId, sessionId: executionContext?.sessionId || sessionId,
         conversationStore: executionContext?.conversationStore || executionContext?.stores?.conversations || conversationStore, signal: abortSignal });
       toolResults.push(result);

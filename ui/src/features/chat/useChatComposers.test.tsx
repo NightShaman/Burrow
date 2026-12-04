@@ -52,6 +52,15 @@ describe('useChatComposers', () => {
     expect(result.current.session.isOpen).toBe(false);
   });
 
+  it('accepts session identifiers beyond the former 80-character UI cap', async () => {
+    const { result, options } = renderComposers();
+    const name = 'session-' + 'x'.repeat(120);
+    act(() => result.current.session.setName(name));
+    await act(() => result.current.session.create());
+    expect(JSON.parse(apiMock.mock.calls[0][1]!.body as string).sessionId).toBe(name);
+    expect(options.selectSession).toHaveBeenCalledWith(name);
+  });
+
   it('creates a new session while the current session has an active run', async () => {
     const { result, options } = renderComposers({ activeRunId: 'running-original-session' });
     act(() => {

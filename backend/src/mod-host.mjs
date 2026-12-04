@@ -1,3 +1,4 @@
+import { DEFAULT_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -6,14 +7,19 @@ import { remoteTelemetryConfiguration } from './remote-telemetry-configuration.m
 
 const CHILD_PATH = fileURLToPath(new URL('./mod-host-child.mjs', import.meta.url));
 // A hung extension handler must not hold Burrow core's HTTP request open forever.
-export const DEFAULT_MOD_ROUTE_TIMEOUT_MS = 30_000;
+export const DEFAULT_MOD_ROUTE_TIMEOUT_MS = 300_000;
+// Optional operator budgets. Kept at the host so direct and composed hosts agree.
+function operationalTimeout(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647 ? value : fallback;
+}
 // Leave enough room for the gateway's TERM -> KILL -> forced-settlement path,
 // while still bounding a lost terminal response at the core/mod boundary.
 export const SYSTEM_PROCESS_WATCHDOG_GRACE_MS = 1_500;
 
 function finiteTimeout(value, fallback) {
   const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
+  return Number.isFinite(number) && number > 0 ? Math.min(2_147_483_647, number) : fallback;
 }
 function hostError(code, detail = '') {
   const error = new Error(detail ? `${code}:${detail}` : code);
@@ -230,7 +236,7 @@ const STORE_METHODS = Object.freeze({
   secrets: Object.freeze({ get: 'getSecret', set: 'setSecret', clear: 'clearSecret', has: 'hasSecret' }),
 });
 
-export function startModHost({ mod, store, logger = console, systemCapability = null, modAuthority = null, capabilities = null, capabilityTimeoutMs = null, modelCapabilityTimeoutMs = null, activationTimeoutMs = 10_000, routeTimeoutMs = DEFAULT_MOD_ROUTE_TIMEOUT_MS, cleanupTimeoutMs = 5_000, systemProcessWatchdogGraceMs = SYSTEM_PROCESS_WATCHDOG_GRACE_MS, onUnavailable = null, onSystemControllerReady = null, onSystemControllerUnavailable = null, deferRuntimeLogging = false } = {}) {
+export function startModHost({ mod, store, logger = console, systemCapability = null, modAuthority = null, capabilities = null, capabilityTimeoutMs = null, modelCapabilityTimeoutMs = null, activationTimeoutMs = operationalTimeout('BURROW_MOD_ACTIVATION_TIMEOUT_MS', 10_000), routeTimeoutMs = operationalTimeout('BURROW_MOD_ROUTE_TIMEOUT_MS', DEFAULT_MOD_ROUTE_TIMEOUT_MS), cleanupTimeoutMs = operationalTimeout('BURROW_MOD_CLEANUP_TIMEOUT_MS', 5_000), systemProcessWatchdogGraceMs = SYSTEM_PROCESS_WATCHDOG_GRACE_MS, onUnavailable = null, onSystemControllerReady = null, onSystemControllerUnavailable = null, deferRuntimeLogging = false } = {}) {
   if (!store) throw hostError('mod_store_required', mod?.id);
   const child = fork(CHILD_PATH, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' });
   const pending = new Map();
@@ -808,7 +814,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
             // response cannot establish that the subsequently opened process died.
             if (action !== 'open') pendingCodex.delete(requestId);
             reject(hostError('codex_rpc_timeout'));
-          }, 15000);
+          }, finiteTimeout(routeTimeoutMs, DEFAULT_MOD_ROUTE_TIMEOUT_MS));
           pendingCodex.set(requestId, entry);
           child.send({ type: 'system-controller-codex', protocol: systemCapability, controllerInstanceId, requestId, request }, error => {
             if (!error || pendingCodex.get(requestId) !== entry) return;
@@ -829,7 +835,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           const timer = setTimeout(() => {
             pendingSystemHostDescriptions.delete(requestId);
             reject(hostError('remote_host_description_timeout'));
-          }, 1_000);
+          }, finiteTimeout(routeTimeoutMs, DEFAULT_MOD_ROUTE_TIMEOUT_MS));
           timer.unref?.();
           pendingSystemHostDescriptions.set(requestId, { targetId, resolve, reject, timer });
           child.send({ type: 'system-controller-describe-host', protocol: systemCapability, controllerInstanceId, requestId, targetId }, error => {
@@ -849,7 +855,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           const timer = setTimeout(() => {
             pendingSystemHostLists.delete(requestId);
             reject(hostError('remote_host_listing_timeout'));
-          }, 1_000);
+          }, finiteTimeout(routeTimeoutMs, DEFAULT_MOD_ROUTE_TIMEOUT_MS));
           timer.unref?.();
           pendingSystemHostLists.set(requestId, { resolve, reject, timer });
           child.send({ type: 'system-controller-list-hosts', protocol: systemCapability, controllerInstanceId, requestId }, error => {
@@ -905,7 +911,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           // Allow a normally timed-out command to deliver its own terminal
           // receipt before demanding cancellation. A lost reply enters the
           // same cancellation/grace path as Stop, including unknown outcome.
-          const dispatchTimer = setTimeout(cancel, Math.min(2_147_483_647, finiteTimeout(request.process.timeoutMs, 30_000) + grace));
+          const dispatchTimer = setTimeout(cancel, Math.min(2_147_483_647, finiteTimeout(request.process.timeoutMs, DEFAULT_PROCESS_TIMEOUT_MS) + grace));
           dispatchTimer.unref?.();
           pendingSystemProcess.set(requestId, { operationId, targetId, resolve, reject, abortSignal, cancel, dispatchTimer, watchdogTimer: null, clientSettled: false });
           abortSignal?.addEventListener?.('abort', cancel, { once: true });

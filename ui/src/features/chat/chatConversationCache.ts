@@ -8,7 +8,6 @@ type StoredConversationCache = Record<string, ConversationCacheEntry>;
 
 export const conversationCacheStorageKey = 'hc.chatConversations.v1';
 const conversationCacheVersion = 1;
-const conversationCacheLimit = clientBudgets.conversationCacheEntries;
 
 function isCacheEntry(value: unknown): value is ConversationCacheEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -121,7 +120,7 @@ export function readConversationCache(storage?: Storage | null): ConversationCac
   return Object.fromEntries(
     Object.entries(readEntries(storage))
       .sort(([, a], [, b]) => b.savedAt - a.savedAt)
-      .slice(0, conversationCacheLimit)
+      .slice(0, clientBudgets.conversationCacheEntries)
       .filter((entry) => {
         const size = new TextEncoder().encode(JSON.stringify(entry)).byteLength;
         if (bytes + size > clientBudgets.conversationCacheTotalTextBytes) return false;
@@ -175,7 +174,7 @@ export function writeConversationCache(
   });
   const entries = Object.entries(next)
     .sort(([aKey, a], [bKey, b]) => b.savedAt - a.savedAt || aKey.localeCompare(bKey))
-    .slice(0, conversationCacheLimit);
+    .slice(0, clientBudgets.conversationCacheEntries);
   let bytes = 0;
   const boundedEntries = entries.filter((entry) => {
     const size = new TextEncoder().encode(JSON.stringify(entry)).byteLength;

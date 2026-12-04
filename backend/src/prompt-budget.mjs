@@ -74,6 +74,7 @@ function adapterEstimateProviderRequest({ prompt = null, modelConfig = null, too
       toolCount: normalizedTools(tools).length,
       promptChars: Number(estimate.promptChars || 0),
       requestedOutputTokens: Number(estimate.requestedOutputTokens || 0),
+      estimation: estimate.estimation || null,
       api: estimate.api || adapter.api || null,
       model: estimate.model || adapter.model || null,
     };
@@ -95,9 +96,8 @@ export function inspectAssembledPromptBudget({ prompt = null, modelConfig = null
   // The OpenAI public API's model context is shared by input and requested
   // output. Anthropic max_input_tokens and Google inputTokenLimit (the source
   // of their discovered contextWindow) are *input* limits: subtracting output
-  // there rejects valid separate-window requests. The OpenAI family fallback
-  // of 292k without a discovered window is already an input allowance, not a
-  // new claim about a model's total capacity. ChatGPT/Codex strips output caps.
+  // there rejects valid separate-window requests. Missing model capacity stays
+  // unknown. ChatGPT/Codex strips output caps.
   const api = String(modelConfig?.api || modelConfig?.mode || '').toLowerCase();
   const provider = String(modelConfig?.provider || '').toLowerCase();
   const isOpenAI = !api.includes('anthropic') && !api.includes('google') && (provider.includes('openai') || api.includes('openai-'));
@@ -111,6 +111,10 @@ export function inspectAssembledPromptBudget({ prompt = null, modelConfig = null
   const usageRatio = inputAllowance === null ? null : inputAllowance === 0 ? Infinity : estimatedTokens / inputAllowance;
   return {
     source: estimate.source,
+    estimation: estimate.estimation || { method: 'serialized-characters-divided-by-four', textCharsPerToken: 4, exact: false, upperBound: false },
+    capacityDiagnostics: modelConfig?.capacityDiagnostics || null,
+    capacityKnown: inputAllowance !== null,
+    capacityDiagnostic: inputAllowance === null ? 'model_context_capacity_unknown' : null,
     contextWindow: nativeWindow,
     contextTokens: inputAllowance,
     outputReservedTokens,

@@ -210,10 +210,23 @@ export class PostgresModelSettingsStore {
       const submittedById = new Map((Array.isArray(input.models) ? input.models : []).filter(model => model && typeof model === 'object').map(model => [String(model.id ?? '').trim(), model]));
       let models = submittedModels.map(model => {
         const prior = priorById.get(model.id);
-        if (!prior || ((model.manual || prior.manual) && connection.apiType !== 'anthropic-messages')) return model;
-        const patch = connection.apiType === 'anthropic-messages' && !Object.hasOwn(submittedById.get(model.id) || {}, 'manual')
+        if (!prior) return model;
+        const patch = !Object.hasOwn(submittedById.get(model.id) || {}, 'manual')
           ? { ...model, manual: prior.manual } : model;
-        return mergeModelMetadata(prior, patch, connection);
+        const supplied = submittedById.get(model.id) || {};
+        // Keep field ownership until after merging: normalization deliberately
+        // omits nulls, but an explicit clear must remove historical intent/facts.
+        const owned = { ...patch };
+        for (const key of ['contextWindowOverride', 'acceptedInputOverride', 'acceptedOutputOverride', 'discoveredContextWindow', 'contextWindow', 'outputTokens']) {
+          if (Object.hasOwn(supplied, key) && supplied[key] === null) owned[key] = null;
+        }
+        if (supplied.contextWindowMode === 'auto') owned.contextWindowOverride = null;
+        // Full Auto-shaped modality projections own the override even when JSON
+        // serialization omitted its undefined value. Selection-only edits do not.
+        for (const [effective, override] of [['acceptedInput', 'acceptedInputOverride'], ['acceptedOutput', 'acceptedOutputOverride']]) {
+          if (Object.hasOwn(supplied, effective) && !Object.hasOwn(supplied, override)) owned[override] = null;
+        }
+        return mergeModelMetadata(prior, owned, { ...connection, refresh: supplied.discoverySnapshot === true });
       });
       // Saves patch catalog entries; omitted/empty lists never erase discovery or
       // models added by a concurrent refresh. Explicit selected:false disables.

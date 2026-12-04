@@ -1,3 +1,5 @@
+import { DEFAULT_CONTEXT_COMPRESSION_CONFIG } from './context-compression.mjs';
+import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promises as fs } from 'node:fs';
@@ -6,6 +8,7 @@ import { createModelRequestRecovery } from './model-request-recovery.mjs';
 import { resolveModelConfig } from './config.mjs';
 
 export const CURATOR_SETTINGS_KEY = ['curator', 'selection'].join('_');
+// Bounded one-card JSON workload policy, not a discovered provider capacity.
 export const CURATOR_LOCAL_OUTPUT_TOKENS = 900;
 export const CURATOR_LOCAL_BACKEND = 'node-llama-cpp';
 
@@ -102,6 +105,7 @@ export async function curatorRuntimeStatus({ stores, root = curatorRoot() } = {}
   return { configured: true, selection, root, available: exists, implementation: CURATOR_LOCAL_BACKEND, modelPath, reason: exists ? null : 'curator_local_model_missing' };
 }
 async function completeLocal({ selection, root, prompt, jsonSchema = CURATOR_JSON_SCHEMA, signal = null, beforeInvoke = null }) {
+  if (Math.ceil(String(prompt).length / 4) + CURATOR_LOCAL_OUTPUT_TOKENS > selection.contextSize) throw new Error('curator_prompt_budget_exceeded');
   const modelPath = localModelPath(root, selection.modelPath);
   await fs.access(modelPath);
   const { getLlama, LlamaChatSession } = await loadLocalCuratorModule(root);
@@ -125,13 +129,32 @@ export async function completeCurator({ selection, stores = null, root = curator
     if (!stores?.models) throw new Error('curator_model_store_required');
     const config = await resolveModelConfig({ modelConnectionId: selection.connectionId, model: selection.model, stores });
     if (!config) throw new Error('curator_external_model_unavailable');
+    const modelConfig = { ...config, reasoningEffort: 'off', temperature: temperature(selection.temperature) };
+    const budget = inspectAssembledPromptBudget({ prompt: { modelMessages: [{ role: 'user', content: prompt }] }, modelConfig });
+    if (budget.contextTokens !== null && budget.estimatedTokens > budget.contextTokens) throw new Error('curator_prompt_budget_exceeded');
     await beforeInvoke?.();
     signal?.throwIfAborted();
-    const adapter = createModelAdapter({ config: { ...config, reasoningEffort: 'off', temperature: temperature(selection.temperature) } });
+    const adapter = createModelAdapter({ config: modelConfig });
     const completion = beforeInvoke ? createModelRequestRecovery(adapter, { beforeDispatchAttempt: beforeInvoke }) : adapter;
     const result = await completion.complete({ messages: [{ role: 'user', content: prompt }], traceLogger, signal });
     if (!result?.ok) throw new Error(result?.error || 'curator_external_completion_failed');
     return { ...result, implementation: 'model-connection' };
   }
   return { ...(await completeLocal({ selection, root, prompt, jsonSchema, signal, beforeInvoke })), implementation: CURATOR_LOCAL_BACKEND };
+}
+
+export async function curatorPromptFits(selection, stores) {
+  if (selection.kind === 'local') {
+    return (prompt, outputText = '') => Math.ceil(prompt.length / 4) <= selection.contextSize - CURATOR_LOCAL_OUTPUT_TOKENS
+      && Math.ceil(outputText.length / 4) <= CURATOR_LOCAL_OUTPUT_TOKENS;
+  }
+  const config = await resolveModelConfig({ modelConnectionId: selection.connectionId, model: selection.model, stores });
+  const modelConfig = { ...config, reasoningEffort: 'off', temperature: selection.temperature };
+  const outputLimit = [config.maxTokens, config.outputTokens].filter(value => Number.isFinite(value) && value > 0);
+  return (prompt, outputText = '') => {
+    const { estimatedTokens, contextTokens } = inspectAssembledPromptBudget({ prompt: { text: prompt }, modelConfig });
+    // Use the existing fresh conversation workload limit when capacity is unknown.
+    return estimatedTokens <= (contextTokens ?? DEFAULT_CONTEXT_COMPRESSION_CONFIG.freshTailMaxTokens)
+      && (!outputLimit.length || Math.ceil(outputText.length / 4) <= Math.min(...outputLimit));
+  };
 }

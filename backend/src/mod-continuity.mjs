@@ -1,11 +1,9 @@
+import { archiveCursorBoundary, archiveCursor } from './archive-pagination.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
 import { MOD_CAPABILITY_RESULT_MAX_BYTES, modCapabilityResultBytes } from './mod-capability-envelope.mjs';
-import { resolveModelConfig } from './config.mjs';
-import { DEFAULT_CONTEXT_COMPRESSION_CONFIG } from './context-compression.mjs';
-import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 import { createBackgroundLifecycle } from './background-lifecycle.mjs';
-import { completeCurator, curatorRoot, CURATOR_LOCAL_OUTPUT_TOKENS, readCuratorSelection } from './curator-runtime.mjs';
+import { completeCurator, curatorRoot, curatorPromptFits, readCuratorSelection } from './curator-runtime.mjs';
 import { LOOKBACK_MS, MAX_SYNTHESIS_CANDIDATES, PASS_INTERVAL_MS, TIDDLE_HISTORY_RETENTION_DAYS } from './tiddle-continuity.mjs';
 import { withTiddleOccurrenceOwner } from './tiddle-persistence.mjs';
 import { withPostgresTransaction } from './postgres-foundation.mjs';
@@ -14,6 +12,58 @@ import {
   lockModContinuitySource, lockModContinuitySubjects, pruneModResidue,
   readModCards, readModPass, readModResidue,
 } from './postgres-mod-continuity-store.mjs';
+
+// Recall uses the existing Archive cursor contract, scoped to this card snapshot.
+export function pageModContinuityCards(cards, { ownerModId, agentId, subjectId, limit = 50, cursor = null }) {
+  const rows = cards.map(({ sources, ...card }) => ({ ...card, sources: sources.map(({ quote, ...source }) => source) }));
+  const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  const scope = JSON.stringify(['mod-continuity', ownerModId, agentId, subjectId, digest]);
+  const descending = (left, right) => left < right ? 1 : left > right ? -1 : 0;
+  const ordered = [...rows].sort((a, b) => descending(a.updatedAt, b.updatedAt) || descending(a.id, b.id));
+  const boundary = archiveCursorBoundary(cursor, { scope });
+  let index = 0, offset = 0;
+  if (boundary) {
+    let id = boundary.i;
+    if (id.startsWith('[')) {
+      try { [id, offset] = JSON.parse(id); } catch { throw new Error('archive_cursor_invalid'); }
+      if (typeof id !== 'string' || !Number.isSafeInteger(offset) || offset < 1) throw new Error('archive_cursor_invalid');
+    }
+    index = ordered.findIndex(card => card.id === id && card.updatedAt === boundary.t);
+    if (index < 0) throw new Error('archive_cursor_invalid');
+    if (!offset) index++;
+  }
+  const size = Math.max(1, Math.min(100, Number(limit) || 50));
+  const result = { cards: [] };
+  const position = (card, end = 0) => archiveCursor({ scope, timestamp: card.updatedAt, identity: end ? JSON.stringify([card.id, end]) : card.id });
+  for (; index < ordered.length && result.cards.length < size; index++) {
+    const card = ordered[index];
+    const nextCursor = position(card);
+    if (!offset && modCapabilityResultBytes({ cards: [...result.cards, card], hasMore: true, nextCursor }) <= MOD_CAPABILITY_RESULT_MAX_BYTES) {
+      result.cards.push(card); result.nextCursor = nextCursor; continue;
+    }
+    if (result.cards.length) return { ...result, hasMore: true };
+    // As with conversation envelopes, split at Unicode scalar boundaries. The
+    // payload is serialized JSON so even oversized provenance/metadata is readable.
+    const serialized = JSON.stringify(card), chars = Array.from(serialized);
+    if (offset >= chars.length) throw new Error('archive_cursor_invalid');
+    const digest = createHash('sha256').update(serialized).digest('hex');
+    const make = length => {
+      const end = offset + length, more = end < chars.length || index + 1 < ordered.length;
+      return { cards: [{ id: card.id, updatedAt: card.updatedAt, content: chars.slice(offset, end).join(''),
+        segment: { encoding: 'json', cardId: card.id, start: offset, end, total: chars.length, digest } }],
+        ...(more ? { hasMore: true, nextCursor: position(card, end < chars.length ? end : 0) } : {}) };
+    };
+    let low = 1, high = chars.length - offset, best = 0;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      if (modCapabilityResultBytes(make(mid)) <= MOD_CAPABILITY_RESULT_MAX_BYTES) { best = mid; low = mid + 1; }
+      else high = mid - 1;
+    }
+    if (!best) throw new Error('mod_continuity_envelope_too_small');
+    return make(best);
+  }
+  return index < ordered.length ? { ...result, hasMore: true } : { cards: result.cards };
+}
 
 const services = new WeakMap();
 const dayMs = 24 * 60 * 60 * 1000;
@@ -78,18 +128,6 @@ function curatorPrompt({ brief, subject, directory, scope, cards, turns }) {
   ].join('\n\n');
 }
 
-async function promptFits(selection, stores) {
-  if (selection.kind === 'local') {
-    return prompt => Math.ceil(prompt.length / 4) <= selection.contextSize - CURATOR_LOCAL_OUTPUT_TOKENS;
-  }
-  const config = await resolveModelConfig({ modelConnectionId: selection.connectionId, model: selection.model, stores });
-  const modelConfig = { ...config, reasoningEffort: 'off', temperature: selection.temperature };
-  return prompt => {
-    const { estimatedTokens, contextTokens } = inspectAssembledPromptBudget({ prompt: { text: prompt }, modelConfig });
-    // Use the existing fresh conversation workload limit when capacity is unknown.
-    return estimatedTokens <= (contextTokens ?? DEFAULT_CONTEXT_COMPRESSION_CONFIG.freshTailMaxTokens);
-  };
-}
 
 function promptBatch({ fits, rows, ...input }) {
   const { cards } = input;
@@ -262,8 +300,9 @@ export function createModContinuityService({ stores, runtimeRoot, logger = null,
   function recall(handle, input, { signal } = {}) {
     const registration = registrations.get(handle);
     if (!active(registration)) throw unavailable();
-    if (!objectWithKeys(input, ['agentId', 'subjectId', 'limit']) || typeof input.agentId !== 'string' ||
+    if (!objectWithKeys(input, ['agentId', 'subjectId', 'limit', 'cursor']) || typeof input.agentId !== 'string' ||
         !idPattern.test(input.agentId) || !registration.subjectIds.has(input.subjectId)) throw invalid();
+    if (input.cursor != null && (typeof input.cursor !== 'string' || input.cursor.length > 8192)) throw invalid();
     const limit = input.limit ?? 50;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalid();
     const ownerSignal = registration.controller.signal;
@@ -276,15 +315,7 @@ export function createModContinuityService({ stores, runtimeRoot, logger = null,
         if (!await isModContinuityOwnerEnabled(pool, registration.ownerModId)) throw unavailable();
         signal?.throwIfAborted();
         if (ownerSignal.aborted || !active(registration)) throw unavailable();
-        const result = { cards: [], ...(cards.length > limit ? { hasMore: true } : {}) };
-        for (const { sources, ...card } of cards.slice(0, limit)) {
-          result.cards.push({ ...card, sources: sources.map(({ quote, ...source }) => source) });
-          if (modCapabilityResultBytes(result) > MOD_CAPABILITY_RESULT_MAX_BYTES) {
-            result.cards.pop();
-            result.hasMore = true;
-            break;
-          }
-        }
+        const result = pageModContinuityCards(cards, { ...input, limit, ownerModId: registration.ownerModId });
         return { result };
       } catch (error) {
         if (!signal?.aborted && !ownerSignal.aborted && !['mod_continuity_input_invalid', 'mod_continuity_unavailable'].includes(error?.message)) throw error;
@@ -387,7 +418,7 @@ export function createModContinuityService({ stores, runtimeRoot, logger = null,
         const cutoff = cardCutoff(at);
         const cards = await readModCards(client, scope, cutoff);
         const candidates = cards.map(({ id, title, summary, status }) => ({ id, title, summary, status }));
-        const fits = await promptFits(selection, stores);
+        const fits = await curatorPromptFits(selection, stores);
         const batch = promptBatch({ fits, brief: registration.brief, subject, directory, scope, cards: candidates, rows: ready });
         const beforeInvoke = async () => {
           await assertOwner();

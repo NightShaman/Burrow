@@ -149,6 +149,8 @@ export type RuntimeModel = {
   discoveredContextWindow?: number;
   contextWindowOverride?: number;
   contextWindowMode?: 'auto' | 'manual';
+  // Transient successful-discovery receipt; round-trip on save, never persisted.
+  discoverySnapshot?: true;
   manual?: boolean;
   acceptedInput?: ('text' | 'image')[];
   acceptedOutput?: ('text' | 'audio' | 'image' | 'gif' | 'video' | 'file')[];

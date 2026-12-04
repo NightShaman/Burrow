@@ -264,7 +264,8 @@ export function inspectionResultSummary(toolResults = [], options = {}) {
     .join('\n\n---\n\n');
 }
 
-// Tool artifacts retain full output. Follow-up prompts must not: resending every
+// Tool artifacts retain the producer capture, which may itself be incomplete.
+// Follow-up prompts must not resend every
 // large read/exec result on every tool call can grow a chat loop until V8 dies.
 // But recency is not evidence authority: keep compact references to the whole
 // observed tool chain, and spend the bulky excerpt budget on material evidence

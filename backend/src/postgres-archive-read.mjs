@@ -1,3 +1,4 @@
+import { validProcessTimeout } from './process-execution-timeout.mjs';
 import { normalizePostgresPool, withPostgresTransaction } from './postgres-foundation.mjs';
 
 // Interactive Archive work must not consume every connection needed by chat,
@@ -9,6 +10,8 @@ export const archiveReadTimeout = cause => Object.assign(new Error('archive_quer
 
 export function archiveReadBudget({ signal, deadline, timeoutMs = ARCHIVE_READ_TIMEOUT_MS } = {}) {
   signal?.throwIfAborted();
+  if (!validProcessTimeout(timeoutMs)) throw new Error('archive_read_timeout_invalid');
+  if (deadline !== undefined && !Number.isFinite(deadline)) throw new Error('archive_read_deadline_invalid');
   const end = Math.min(deadline ?? Infinity, performance.now() + timeoutMs);
   if (!Number.isFinite(end) || end <= performance.now()) throw archiveReadTimeout();
   const controller = new AbortController();

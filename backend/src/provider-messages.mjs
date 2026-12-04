@@ -60,7 +60,7 @@ export function normalizeProviderMessage(message = {}) {
       enumerable: false,
     });
   }
-  if (role === 'tool' && message.tool_call_id) normalized.tool_call_id = String(message.tool_call_id).slice(0, 256);
+  if (role === 'tool' && message.tool_call_id) normalized.tool_call_id = String(message.tool_call_id);
   if (role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length) normalized.tool_calls = message.tool_calls;
   if (role === 'assistant' && isResponsesReasoning(message.responsesReasoning)) normalized.responsesReasoning = message.responsesReasoning;
   if (role === 'assistant' && Array.isArray(message.responsesOutputOrder) && message.responsesOutputOrder.every(item => item && ['call', 'text', 'reasoning'].includes(item.kind))) normalized.responsesOutputOrder = message.responsesOutputOrder;
@@ -80,7 +80,7 @@ export function normalizeProviderMessages(messages = []) {
 export function normalizeNativeToolCalls(toolCalls = []) {
   const byId = new Map();
   for (const [index, call] of toolCalls.entries()) {
-    const id = String(call?.id || `tool-call-${index}`).slice(0, 256);
+    const id = String(call?.id || `tool-call-${index}`);
     const signature = JSON.stringify([call?.name, call?.rawArguments ?? call?.arguments ?? {}]);
     const previous = byId.get(id);
     if (previous && previous.signature !== signature) throw new Error('model_tool_call_conflict');
@@ -91,10 +91,10 @@ export function normalizeNativeToolCalls(toolCalls = []) {
 
 export function providerToolRound({ toolCalls = [], toolResults = [], toolResultContent = () => '' } = {}) {
   const calls = (Array.isArray(toolCalls) ? toolCalls : []).map((call, index) => ({
-    id: String(call?.id || `tool-call-${index}`).slice(0, 256),
+    id: String(call?.id || `tool-call-${index}`),
     type: 'function',
     function: {
-      name: String(call?.name || '').slice(0, 256),
+      name: String(call?.name || ''),
       arguments: typeof call?.rawArguments === 'string' ? call.rawArguments : JSON.stringify(call?.arguments || {}),
     },
   }));

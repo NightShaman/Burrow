@@ -745,3 +745,11 @@
 .subagent-line .agent-toggle {
   flex: 0 0 24px;
 }
+
+.workspace-listing-notice {
+  margin: 8px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

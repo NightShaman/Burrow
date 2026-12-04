@@ -44,7 +44,12 @@ function hasFailedMutationToolResult(toolResults = []) {
   return Boolean(failedMutationToolResult(toolResults));
 }
 
-const MUTATION_REPAIR_MAX_ATTEMPTS = 5;
+// Repair is a finite mechanical fallback, separate from the normal tool loop.
+// Operators may budget more attempts without changing authorization or schemas.
+function mutationRepairMaxAttempts() {
+  const value = Number(process.env.BURROW_MUTATION_REPAIR_MAX_ATTEMPTS);
+  return process.env.BURROW_MUTATION_REPAIR_MAX_ATTEMPTS !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : 5;
+}
 
 function structuredFollowupInput({ prompt, content }) {
   const messages = Array.isArray(prompt?.modelMessages) && prompt.modelMessages.length
@@ -221,7 +226,9 @@ export async function runProposalLoop({
       let lastFailure = failedMutationToolResult(mutationExecution.toolResults);
       const mutationRepairHistory = [];
       let mutationRepairProviderFailed = false;
-      for (let attempt = 0; attempt < MUTATION_REPAIR_MAX_ATTEMPTS && !hasExecutedMutationEvidence(repairExecutionTotal.toolResults); attempt += 1) {
+      const maxRepairAttempts = mutationRepairMaxAttempts();
+      for (let attempt = 0; attempt < maxRepairAttempts && !hasExecutedMutationEvidence(repairExecutionTotal.toolResults); attempt += 1) {
+        if (executionContext?.abortSignal?.aborted) break;
         const repairAttempt = attempt + 1;
         const repair = lastFailure
           ? await completeMutationRepairAfterToolFailure({
@@ -295,6 +302,7 @@ export async function runProposalLoop({
         toolResults: [...mutationExecution.toolResults, ...repairExecutionTotal.toolResults],
         mutationRepairHistory,
         mutationRepairProviderFailed,
+        mutationRepairBudgetExhausted: mutationRepairHistory.length === maxRepairAttempts && !hasExecutedMutationEvidence(repairExecutionTotal.toolResults),
       };
     }
     proposal = mutationProposal || proposal;
@@ -310,6 +318,7 @@ export async function runProposalLoop({
       mutationRepairToolFailed,
       mutationRepairProviderFailed: Boolean(mutationExecution.mutationRepairProviderFailed),
       mutationRepairHistory: mutationExecution.mutationRepairHistory || [],
+      mutationRepairBudgetExhausted: Boolean(mutationExecution.mutationRepairBudgetExhausted),
       preflightToolResults,
     };
     resolvedToolResults.push(...mutationExecution.toolResults);

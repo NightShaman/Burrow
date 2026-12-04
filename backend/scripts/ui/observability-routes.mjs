@@ -29,7 +29,15 @@ export function createObservabilityRoutes({ readJsonBody, sendJson, validateBoun
     if (req.method === 'GET' && url.pathname === '/api/metrics/provider-pools') { sendJson(res, 200, await providerPoolMetrics()); return true; }
     if (req.method === 'GET' && url.pathname === '/api/metrics') { sendJson(res, 200, await runtimeMetrics()); return true; }
     if (req.method === 'GET' && url.pathname === '/api/chat/runs/active') { sendJson(res, 200, { ok: true, ...(await currentActiveChatRunSummaries({ agentId: url.searchParams.get('agentId'), sessionId: url.searchParams.get('sessionId') })) }); return true; }
-    if (req.method === 'GET' && url.pathname === '/api/workspace/files') { const agentRuntime = await selectedAgentRuntime(url.searchParams.get('agentId')); sendJson(res, 200, await listWorkspaceFiles({ scope: url.searchParams.get('scope') || 'workspaces', agentRuntime })); return true; }
+    if (req.method === 'GET' && url.pathname === '/api/workspace/files') {
+      const params = url.searchParams;
+      if (['limit', 'cursor'].some(key => params.getAll(key).length > 1)) {
+        sendJson(res, 400, { ok: false, error: 'workspace_files_pagination_invalid', complete: false, nextCursor: null }); return true;
+      }
+      const agentRuntime = await selectedAgentRuntime(params.get('agentId'));
+      const result = await listWorkspaceFiles({ scope: params.get('scope') || 'workspaces', agentRuntime, limit: params.get('limit') ?? 1000, cursor: params.get('cursor') });
+      sendJson(res, result.ok ? 200 : (result.status || 500), result); return true;
+    }
     if (req.method === 'GET' && url.pathname === '/api/workspace/file') { const agentRuntime = await selectedAgentRuntime(url.searchParams.get('agentId')); const result = await readWorkspaceFile(url.searchParams.get('path'), url.searchParams.get('scope') || 'workspaces', agentRuntime); sendJson(res, result.ok ? 200 : (result.status || 500), result); return true; }
     if (req.method === 'POST' && url.pathname === '/api/workspace/file') { const body = validateBoundaryBody('workspace-write', await readJsonBody(req)); const result = await writeWorkspaceFile(body, await selectedAgentRuntime(body.agentId)); sendJson(res, result.ok ? 200 : (result.status || 500), result); return true; }
     if (req.method === 'GET' && url.pathname === '/api/traces') { const agentRuntime = await resolveAgentRuntime(url.searchParams.get('agentId')); sendJson(res, 200, { ok: true, traces: await listTraces(url.searchParams.get('sessionId') || 'default', agentRuntime.agentId) }); return true; }

@@ -870,6 +870,27 @@
           },
           {
             "$ref": "#/components/parameters/Scope"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum entries per page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1000
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque nextCursor from the preceding page. Omit for the first page. Empty, malformed, wrong-root/scope and missing-anchor cursors return 400. Duplicate pagination parameters return 400.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            }
           }
         ],
         "responses": {
@@ -878,8 +899,15 @@
           },
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
           }
-        }
+        },
+        "description": "Returns one bounded page of visible workspace entries (directories included), in deterministic per-directory name order with entries before descendants. Hidden entries except .env.example, ignored build/cache directories and symlinks are excluded. Follow nextCursor with the same agentId and scope until complete is true; there is no whole-tree entry cap. complete describes exhaustion of this traversal, not a filesystem snapshot. Concurrent changes can affect results; a removed cursor anchor returns 400 and requires restarting from the first page. Cursors are opaque and bound to the resolved workspace root and scope. Earlier entries are traversed again on continuation; pagination bounds response size, not total traversal work."
       }
     },
     "/api/workspace/file": {
@@ -3520,13 +3548,26 @@
               "maximum": 500,
               "default": 200
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque nextCursor from the preceding page."
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/AttachmentListResponse"
+          },
+          "400": {
+            "description": "Invalid or stale attachment cursor (archive_cursor_invalid)."
           }
-        }
+        },
+        "description": "Pages reopenable attachments newest first. Follow nextCursor as cursor until hasMore is false. Cursors are scoped to the workspace/session and current artifact snapshot; changed snapshots fail archive_cursor_invalid and require restarting."
       }
     },
     "/api/attachments/{agentId}/{artifactPath}": {
@@ -10885,6 +10926,48 @@
           }
         }
       }
+    },
+    "/api/client-budgets": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Read browser resource budgets before mounting UI consumers",
+        "description": "Uses normal UI server authentication (including deployment auth mode none); no public exemption. Returns all 11 browser resource budgets. Unknown environment variables and query parameters are ignored. Invalid deployment values fall back independently to defaults. This does not change backend attachment reopening, model capabilities, or server admission policy. See docs/client-budgets.md.",
+        "operationId": "getClientBudgets",
+        "security": [
+          {
+            "UiBasicAuth": []
+          },
+          {
+            "UiBasicSession": []
+          },
+          {
+            "UiOidcSession": []
+          },
+          {
+            "UiTrustedProxy": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Effective browser budgets; Cache-Control: private, no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientBudgetsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11199,7 +11282,7 @@
                 },
                 "content": {
                   "type": "string",
-                  "maxLength": 1048576
+                  "description": "Complete UTF-8 content. The byte budget is configured by BURROW_WORKSPACE_EDITOR_MAX_BYTES (default 1048576 bytes / 1 MiB); oversized requests return HTTP 413 without changing the file."
                 }
               },
               "additionalProperties": false
@@ -12623,7 +12706,9 @@
           "ok",
           "agentId",
           "sessionId",
-          "attachments"
+          "attachments",
+          "hasMore",
+          "nextCursor"
         ],
         "properties": {
           "ok": {
@@ -12640,6 +12725,15 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentArtifact"
             }
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -13154,7 +13248,10 @@
         "required": [
           "ok",
           "workspaceRoot",
-          "files"
+          "files",
+          "workspaceScope",
+          "complete",
+          "nextCursor"
         ],
         "properties": {
           "ok": {
@@ -13184,13 +13281,32 @@
                 }
               },
               "additionalProperties": true
-            }
+            },
+            "maxItems": 1000
           },
           "error": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "workspaceScope": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "workspaces"
+            ]
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "True only after successful exhaustion. False on a nonterminal page or listing error."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Continuation token on a successful nonterminal page; null at exhaustion or on error."
           }
         },
         "additionalProperties": true
@@ -13511,13 +13627,8 @@
                 "depth": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 2,
-                  "description": "Root is 0, direct children are 1, grandchildren are 2. Historical children without a depth marker remain depth 1.",
-                  "enum": [
-                    0,
-                    1,
-                    2
-                  ]
+                  "maximum": 9007199254740991,
+                  "description": "Nonnegative safe integer ancestry depth: root is 0 and each child adds 1. Historical children without a depth marker remain depth 1."
                 },
                 "maxDepth": {
                   "$ref": "#/components/schemas/MinionMaxDepth",
@@ -13895,6 +14006,12 @@
               }
             },
             "additionalProperties": false
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Operational timeout in milliseconds. Connection default is 300000; a tool override replaces it. Cancellation remains effective."
           }
         },
         "additionalProperties": false
@@ -13986,6 +14103,12 @@
             "type": "boolean",
             "default": true,
             "description": "Verify HTTPS server certificates for this MCP connection. Set false only for a trusted self-signed or private endpoint; disables certificate verification for this connection only. No effect for plain HTTP or stdio. Omission defaults to true, including legacy imports."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Operational timeout in milliseconds. Connection default is 300000; a tool override replaces it. Cancellation remains effective."
           }
         },
         "additionalProperties": false
@@ -14080,6 +14203,12 @@
             "type": "boolean",
             "default": true,
             "description": "Verify HTTPS server certificates for this MCP connection. Set false only for a trusted self-signed or private endpoint; disables certificate verification for this connection only. No effect for plain HTTP or stdio. Omission defaults to true, including legacy imports."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Operational timeout in milliseconds. Connection default is 300000; a tool override replaces it. Cancellation remains effective."
           }
         },
         "additionalProperties": false
@@ -20232,22 +20361,22 @@
           "attempt": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 1000
+            "maximum": 9007199254740991
           },
           "maxAttempts": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 1000
+            "maximum": 9007199254740991
           },
           "delayMs": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 3600000
+            "maximum": 9007199254740991
           },
           "retryCount": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000
+            "maximum": 9007199254740991
           },
           "originalFailure": {
             "$ref": "#/components/schemas/ModelFailure"
@@ -20312,7 +20441,7 @@
           "retryCount": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000
+            "maximum": 9007199254740991
           },
           "requests": {
             "type": "array",
@@ -21040,14 +21169,9 @@
       "MinionMaxDepth": {
         "type": "integer",
         "minimum": 0,
-        "maximum": 2,
+        "maximum": 9007199254740991,
         "default": 1,
-        "description": "Maximum nesting from the depth-zero root. 0 disables spawning; 1 permits direct children; 2 also permits grandchildren. The spawn tool is absent at an allowed leaf.",
-        "enum": [
-          0,
-          1,
-          2
-        ]
+        "description": "Configured maximum nesting from the depth-zero root. Nonnegative safe integer, default 1. 0 disables spawning; each child inherits the saved budget and cannot spawn at that depth. No additional absolute nesting clamp."
       },
       "AgentMinionSettingsUpdate": {
         "type": "object",
@@ -21549,13 +21673,8 @@
           "depth": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2,
-            "description": "Root is 0, direct children are 1, grandchildren are 2. Historical children without a depth marker remain depth 1.",
-            "enum": [
-              0,
-              1,
-              2
-            ]
+            "maximum": 9007199254740991,
+            "description": "Runtime-owned nesting depth. Root is 0; each child adds one. Historical children without a marker remain depth 1."
           },
           "maxDepth": {
             "$ref": "#/components/schemas/MinionMaxDepth",
@@ -21653,13 +21772,8 @@
           "depth": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2,
-            "description": "Root is 0, direct children are 1, grandchildren are 2. Historical children without a depth marker remain depth 1.",
-            "enum": [
-              0,
-              1,
-              2
-            ]
+            "maximum": 9007199254740991,
+            "description": "Runtime-owned nesting depth. Root is 0; each child adds one. Historical children without a marker remain depth 1."
           },
           "maxDepth": {
             "$ref": "#/components/schemas/MinionMaxDepth",
@@ -23992,7 +24106,7 @@
           "maxImages": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 6
+            "description": "Maximum combined image references for this model workflow, supplied by the provider capability contract."
           },
           "durationSeconds": {
             "type": "object",
@@ -25729,6 +25843,103 @@
           }
         },
         "additionalProperties": false
+      },
+      "ClientBudgets": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "attachmentFileBytes",
+          "attachmentBatchBytes",
+          "attachmentCount",
+          "conversationCacheEntries",
+          "conversationCacheTurnsPerEntry",
+          "conversationCacheTextBytesPerTurn",
+          "conversationCacheTotalTextBytes",
+          "archiveSessionCacheEntries",
+          "archiveSessionRowsPerQuery",
+          "requestDeadlineMs",
+          "sessionResetDeadlineMs"
+        ],
+        "properties": {
+          "attachmentFileBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 8388608
+          },
+          "attachmentBatchBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 16777216
+          },
+          "attachmentCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 8
+          },
+          "conversationCacheEntries": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 24
+          },
+          "conversationCacheTurnsPerEntry": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 500
+          },
+          "conversationCacheTextBytesPerTurn": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 262144
+          },
+          "conversationCacheTotalTextBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 8388608
+          },
+          "archiveSessionCacheEntries": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 12
+          },
+          "archiveSessionRowsPerQuery": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "default": 500
+          },
+          "requestDeadlineMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "default": 30000
+          },
+          "sessionResetDeadlineMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "default": 120000
+          }
+        }
+      },
+      "ClientBudgetsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "clientBudgets"
+        ],
+        "properties": {
+          "clientBudgets": {
+            "$ref": "#/components/schemas/ClientBudgets"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -25742,6 +25953,29 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Operator-created Burrow API token with the reporting:read scope."
+      },
+      "UiBasicAuth": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "Normal server UI Basic authentication when configured."
+      },
+      "UiBasicSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "hc_basic_session",
+        "description": "Normal signed Basic session cookie; established by successful Basic authentication."
+      },
+      "UiOidcSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "burrow_oidc_session",
+        "description": "Normal OIDC session cookie established through the server login flow."
+      },
+      "UiTrustedProxy": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-forwarded-user",
+        "description": "Default trusted-proxy user header; deployment may configure another header. Accepted only from a configured allowed proxy address."
       }
     }
   },

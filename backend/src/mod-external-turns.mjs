@@ -18,7 +18,7 @@ function boundedReceiptString(value, limit) {
 function boundedResult(result = {}, attachments = []) {
   return {
     attachments,
-    answerText: typeof result.answerText === 'string' ? boundedReceiptString(result.answerText, 24_000) : null,
+    answerText: typeof result.answerText === 'string' ? boundedReceiptString(result.answerText, Infinity) : null,
     decision: typeof result.decision === 'string' ? boundedReceiptString(result.decision, 128) : null,
     blockers: Array.isArray(result.blockers) ? result.blockers.slice(0, 20).map(value => boundedReceiptString(String(value), 512)) : [],
     verification: result.verification ? {

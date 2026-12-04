@@ -1,10 +1,16 @@
 import { normalizeRetentionPolicy } from '../../src/retention-settings.mjs';
+import { clientBudgets } from '../../src/client-budgets.mjs';
 export function createGeneralSettingsRoutes({ readJsonBody, sendJson, chatIdentities, saveChatIdentity, curatorSettings, saveCuratorSettings, tiddleSettings, tiddleCards, tiddleHistory, uiAuthSettings, saveUiAuthSettings, browserTabSettings, saveBrowserTabSettings, uiPreferences, saveUiPreferences, otelSettings, saveOtelSettings, executionBoundarySettings, saveExecutionBoundarySettings, retentionPolicySettings, saveRetentionPolicySettings, retentionCleanup } = {}) {
   const resultResponse = (res, result, success = 200) => {
     sendJson(res, result.ok === false ? (result.status || 500) : success, result);
     return true;
   };
   return async function handleGeneralSettingsRoute({ req, res, url } = {}) {
+    if (req.method === 'GET' && url.pathname === '/api/client-budgets') {
+      res.setHeader('cache-control', 'private, no-store');
+      sendJson(res, 200, { clientBudgets: clientBudgets() });
+      return true;
+    }
     if (url.pathname === '/api/settings/identities') {
       if (req.method === 'GET') { sendJson(res, 200, await chatIdentities()); return true; }
       if (req.method === 'PUT') return resultResponse(res, await saveChatIdentity(await readJsonBody(req)));

@@ -443,7 +443,7 @@ function followupPromptWithEvidence({ prompt, toolResults = [], latestResults = 
   return [
     prompt,
     '',
-    'Evidence ledger (retained executed evidence references; full output remains in child trace artifacts):',
+    'Evidence ledger (retained executed evidence references; producer captures remain in child trace artifacts; inspect source truncation flags):',
     toolResults.omittedToolResults ? `${toolResults.omittedToolResults} older receipts omitted from the retained window; all-run consequences remain aggregated.` : null,
     boundedEvidenceLedger(toolResults) || '(no evidence)',
     '',

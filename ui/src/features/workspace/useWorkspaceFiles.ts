@@ -12,6 +12,11 @@ import type { FileNode, Tab } from '../../app/types';
 import { usePolling } from '../../app/usePolling';
 
 type WorkspaceFile = { path: string; type: 'file' | 'directory' };
+type WorkspaceFilesPage = {
+  files: WorkspaceFile[];
+  complete: boolean;
+  nextCursor: string | null;
+};
 type UseWorkspaceFilesOptions = {
   tabs?: Tab[];
   selectedAgentId: string;
@@ -31,20 +36,66 @@ export function useWorkspaceFiles({
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const [workspaceFiles, setWorkspaceFiles] = useState<FileNode[]>([]);
+  const [workspaceListingError, setWorkspaceListingError] = useState<string | null>(null);
+  const [workspaceListingStale, setWorkspaceListingStale] = useState(false);
+  const hasCompleteListing = useRef(false);
+  const selectedAgentRef = useRef(selectedAgentId);
+  selectedAgentRef.current = selectedAgentId;
   const workspaceListingRef = useRef<WorkspaceFile[]>([]);
   useEffect(() => {
     workspaceListingRef.current = [];
+    hasCompleteListing.current = false;
+    setWorkspaceListingError(null);
+    setWorkspaceListingStale(false);
     setWorkspaceFiles([]);
   }, [selectedAgentId]);
   const refreshWorkspaceFiles = useCallback(
     async (agentId: string, shouldCommit: () => boolean = () => true, signal?: AbortSignal) => {
-      const { files } = await api<{ files: WorkspaceFile[] }>(
-        `/api/workspace/files?agentId=${encodeURIComponent(agentId)}&scope=agent`,
-        { signal },
-      );
-      if (!shouldCommit() || sameWorkspaceListing(workspaceListingRef.current, files)) return;
-      workspaceListingRef.current = files;
-      setWorkspaceFiles(fileTreeFromPaths(files));
+      const canCommit = () => shouldCommit() && selectedAgentRef.current === agentId;
+      try {
+        const files: WorkspaceFile[] = [];
+        const seenCursors = new Set<string>();
+        let cursor: string | null = null;
+        do {
+          if (signal?.aborted || !canCommit()) return;
+          const query = new URLSearchParams({ agentId, scope: 'agent', limit: '1000' });
+          if (cursor !== null) query.set('cursor', cursor);
+          const page = await api<WorkspaceFilesPage>(`/api/workspace/files?${query}`, { signal });
+          if (signal?.aborted || !canCommit()) return;
+          if (!Array.isArray(page.files) || typeof page.complete !== 'boolean') {
+            throw new Error('Invalid workspace listing page.');
+          }
+          files.push(...page.files);
+          if (page.complete) {
+            if (page.nextCursor !== null) throw new Error('Invalid completed workspace listing.');
+            break;
+          }
+          if (
+            !page.files.length ||
+            typeof page.nextCursor !== 'string' ||
+            !page.nextCursor.trim() ||
+            seenCursors.has(page.nextCursor)
+          ) {
+            throw new Error('Workspace listing continuation did not advance.');
+          }
+          seenCursors.add(page.nextCursor);
+          cursor = page.nextCursor;
+        } while (true);
+        if (!canCommit()) return;
+        hasCompleteListing.current = true;
+        setWorkspaceListingError(null);
+        setWorkspaceListingStale(false);
+        if (sameWorkspaceListing(workspaceListingRef.current, files)) return;
+        workspaceListingRef.current = files;
+        setWorkspaceFiles(fileTreeFromPaths(files));
+      } catch (error) {
+        if (canCommit()) {
+          // Never expose response bodies, server paths or raw transport errors.
+          setWorkspaceListingError('Could not refresh workspace files.');
+          setWorkspaceListingStale(hasCompleteListing.current);
+        }
+        throw error;
+      }
     },
     [],
   );
@@ -170,7 +221,14 @@ export function useWorkspaceFiles({
     },
     [setTabs],
   );
-  return { workspaceFiles, refreshWorkspaceFiles, openFile, saveFile };
+  return {
+    workspaceFiles,
+    workspaceListingError,
+    workspaceListingStale,
+    refreshWorkspaceFiles,
+    openFile,
+    saveFile,
+  };
 }
 function sameWorkspaceListing(current: WorkspaceFile[], next: WorkspaceFile[]) {
   return (

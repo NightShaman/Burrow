@@ -14,8 +14,6 @@ import {
   contextUsageFromRequest,
   contextUsageFromResponse,
   MAX_MODEL_TEXT_CHARS,
-  MAX_SSE_CARRY_CHARS,
-  MAX_SSE_EVENT_CHARS,
   DEFAULT_MAX_RESPONSE_BYTES,
 } from './model-adapters/adapter-primitives.mjs';
 
@@ -60,8 +58,6 @@ export const __test__ = {
   anthropicThinkingConfig: anthropicTest.anthropicThinkingConfig,
   defaultMaxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
   maxModelTextChars: MAX_MODEL_TEXT_CHARS,
-  maxSseCarryChars: MAX_SSE_CARRY_CHARS,
-  maxSseEventChars: MAX_SSE_EVENT_CHARS,
   mergeStreamToolCall,
   generatedArtifactKind,
   generatedArtifactEndpoint: generatedArtifactTest.endpoint,

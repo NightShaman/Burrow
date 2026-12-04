@@ -1,5 +1,5 @@
 import { responseReasoningItem, isResponsesReasoning } from './openai-reasoning.mjs';
-import { DEFAULT_MAX_RESPONSE_BYTES, MAX_MODEL_TEXT_CHARS, MAX_SSE_CARRY_CHARS, MAX_SSE_EVENT_CHARS, boundedText, normalizeToolCall, jsonText, providerResponseModel, providerResponseIdentifier } from './adapter-primitives.mjs';
+import { DEFAULT_MAX_RESPONSE_BYTES, MAX_MODEL_TEXT_CHARS, boundedText, normalizeToolCall, jsonText, providerResponseModel, providerResponseIdentifier } from './adapter-primitives.mjs';
 import { isGoogleOpenAICompatible } from './google-wire.mjs';
 import { readProviderChunk } from './provider-fetch.mjs';
 import { markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
@@ -11,7 +11,6 @@ export function openAIEnvelopeError(data, mode) {
   if (mode === 'openai-responses') {
     if (data.status !== 'completed') return `model_response_${data.status || 'missing_status'}`;
     if (!Array.isArray(data.output) && typeof data.output_text !== 'string') return 'model_response_malformed_envelope';
-    if (responsesTextOverBudget(data)) return 'model_response_text_budget_exceeded';
     const choice = normalizeResponseChoice(data);
     if (choice.toolCalls.some(call => call.argumentsError)) return 'model_tool_call_arguments_invalid';
     const media = (data.output || []).some(item => item?.type === 'image_generation_call' && typeof item.result === 'string' && item.result.length);
@@ -43,7 +42,7 @@ export { trimSlash };
 
 function normalizeChoice(data = {}) {
   const choice = data.choices?.[0] || null;
-  const text = boundedText(choice?.message?.content ?? choice?.text ?? '', MAX_MODEL_TEXT_CHARS);
+  const text = String(choice?.message?.content ?? choice?.text ?? '');
   return {
     index: choice?.index ?? 0,
     finishReason: choice?.finish_reason ?? choice?.finishReason ?? null,
@@ -53,18 +52,6 @@ function normalizeChoice(data = {}) {
     text,
     toolCalls: (choice?.message?.tool_calls || []).map(normalizeToolCall),
   };
-}
-
-function responsesTextOverBudget(data = {}) {
-  if (typeof data.output_text === 'string') return data.output_text.length > MAX_MODEL_TEXT_CHARS;
-  let length = 0;
-  for (const item of (Array.isArray(data.output) ? data.output : [])) {
-    for (const part of (Array.isArray(item?.content) ? item.content : [])) {
-      if (typeof part?.text === 'string') length += part.text.length;
-      if (length > MAX_MODEL_TEXT_CHARS) return true;
-    }
-  }
-  return false;
 }
 
 function textFromResponses(data = {}) {
@@ -88,10 +75,10 @@ function compactResponseToolOutput(output = []) {
     .filter((item) => item?.type === 'function_call' || item?.type === 'tool_call')
     .map((item, index) => ({
       type: item.type === 'tool_call' ? 'tool_call' : 'function_call',
-      id: boundedText(item.call_id || item.id || `tool-call-${index}`, 256),
-      call_id: boundedText(item.call_id || item.id || `tool-call-${index}`, 256),
-      providerItemId: boundedText(item.providerItemId || item.id || item.call_id || `tool-call-${index}`, 256),
-      name: boundedText(item.name || item.function?.name, 256),
+      id: String((item.call_id || item.id || `tool-call-${index}`) ?? ''),
+      call_id: String((item.call_id || item.id || `tool-call-${index}`) ?? ''),
+      providerItemId: String((item.providerItemId || item.id || item.call_id || `tool-call-${index}`) ?? ''),
+      name: String((item.name || item.function?.name) ?? ''),
       arguments: typeof item.arguments === 'string' ? item.arguments : jsonText(item.arguments !== undefined ? item.arguments : item.function?.arguments),
     }));
 }
@@ -122,10 +109,10 @@ function mergeResponseFunctionCall(calls, fragment = {}) {
   const nextArguments = replaceArguments ? argumentFragment : `${prior.arguments || ''}${argumentFragment}`;
   calls[outputIndex] = {
     type: 'function_call',
-    id: boundedText(prior.call_id || callId, 256),
-    call_id: boundedText(prior.call_id || callId, 256),
-    providerItemId: boundedText(prior.providerItemId || providerItemId, 256),
-    name: boundedText(name, 256),
+    id: String((prior.call_id || callId) ?? ''),
+    call_id: String((prior.call_id || callId) ?? ''),
+    providerItemId: String((prior.providerItemId || providerItemId) ?? ''),
+    name: String((name) ?? ''),
     arguments: nextArguments,
   };
   return true;
@@ -173,7 +160,7 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
           const call = calls[callIndex++];
           if (!call) continue;
           const fn = call.function || call;
-          input.push({ type: 'function_call', call_id: String(call.id || call.call_id).slice(0, 256), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
+          input.push({ type: 'function_call', call_id: String(call.id || call.call_id), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
         } else if (part.kind === 'reasoning' && (estimate || message.responsesOutputOwner === reasoningOwner)) {
           const state = message.responsesReasoning?.items?.find(item => item.id === part.id);
           if (state) input.push(responseReasoningItem({ ...state, type: 'reasoning' }));
@@ -181,7 +168,7 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
       }
       for (; callIndex < calls.length; callIndex++) {
         const call = calls[callIndex], fn = call.function || call;
-        input.push({ type: 'function_call', call_id: String(call.id || call.call_id).slice(0, 256), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
+        input.push({ type: 'function_call', call_id: String(call.id || call.call_id), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
       }
       continue;
     }
@@ -205,8 +192,8 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
         const fn = call.function || call;
         input.push({
           type: 'function_call',
-          call_id: String(call.id || call.call_id || `tool-call-${input.length}`).slice(0, 256),
-          name: String(fn.name || call.name || '').slice(0, 256),
+          call_id: String(call.id || call.call_id || `tool-call-${input.length}`),
+          name: String(fn.name || call.name || ''),
           arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? call.arguments ?? {}),
         });
         emitReasoning(index + 1);
@@ -216,7 +203,7 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
     if (message?.role === 'tool') {
       input.push({
         type: 'function_call_output',
-        call_id: String(message.tool_call_id || message.id || `tool-call-${input.length}`).slice(0, 256),
+        call_id: String(message.tool_call_id || message.id || `tool-call-${input.length}`),
         output: typeof message.content === 'string' ? message.content : JSON.stringify(message.content || ''),
       });
       continue;
@@ -248,11 +235,6 @@ function toolNames(tools = []) {
   return tools.map((tool) => tool?.function?.name || tool?.name).filter(Boolean);
 }
 
-function boundedAppend(current, value, maxChars = MAX_MODEL_TEXT_CHARS) {
-  const remaining = Math.max(0, maxChars - String(current || '').length);
-  return remaining ? String(value || '').slice(0, remaining) : '';
-}
-
 async function notifyStreamDelta(callback, delta, totalChars) {
   if (!delta || typeof callback !== 'function') return;
   // Delivery is advisory. A client transport failure must not invalidate a
@@ -278,11 +260,11 @@ function mergeStreamToolCall(calls, fragment = {}) {
   const priorArguments = String(prior.function?.arguments || '');
   calls[index] = {
     ...prior,
-    id: boundedText(fragment.id || prior.id, 256),
+    id: String((fragment.id || prior.id) ?? ''),
     type: boundedText(fragment.type || prior.type || 'function', 64),
     function: {
       ...prior.function,
-      ...(fragment.function?.name ? { name: boundedText(fragment.function.name, 256) } : {}),
+      ...(fragment.function?.name ? { name: String((fragment.function.name) ?? '') } : {}),
       arguments: priorArguments + argumentFragment,
     },
   };
@@ -320,7 +302,7 @@ function compactResponseCompletion(response = {}) {
   // terminal identifiers and usage telemetry it actually needs.
   const usage = compactUsage(response?.usage);
   const outputText = typeof response?.output_text === 'string'
-    ? boundedText(response.output_text, MAX_MODEL_TEXT_CHARS)
+    ? response.output_text
     : '';
   const toolOutput = compactResponseToolOutput(response?.output);
   return {
@@ -334,6 +316,21 @@ function compactResponseCompletion(response = {}) {
 }
 
 async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_RESPONSE_BYTES, onTextDelta = null, onThoughtDelta = null, onToolDelta = null } = {}) {
+  // The existing transport allocation owns each parser envelope as well as
+  // retained answer text. Preserve the prior 1 MiB parser allocation floor
+  // for small answer budgets, which must still report text-budget overflow.
+  // A separate 1 MiB ceiling rejected valid terminal snapshots even when they
+  // fit that configured allocation. Count UTF-8 bytes.
+  maxBytes = Number(maxBytes);
+  if (maxBytes !== Infinity && (!Number.isSafeInteger(maxBytes) || maxBytes < 0)) {
+    try { await response?.body?.cancel?.(); } catch {}
+    return { ok: false, bytes: 0, error: 'invalid_model_response_budget', data: null, streamedTextChars: 0 };
+  }
+  if (maxBytes === 0) {
+    try { await response?.body?.cancel?.(); } catch {}
+    return { ok: false, bytes: 0, error: 'model_response_budget_exhausted', data: null, streamedTextChars: 0 };
+  }
+  const parserBytes = Math.max(1024 * 1024, maxBytes);
   // A provider terminal owns the result; transport teardown is best effort and
   // must not keep a completed/failed generation waiting for the peer's EOF.
   const cancelStream = (stream) => {
@@ -347,6 +344,7 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
   let buffer = '';
   let bytes = 0;
   let text = '';
+  let textBytes = 0;
   let thoughtChars = 0;
   let finalData = null;
   let streamError = null;
@@ -377,15 +375,17 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
     if (!toolCallFailure && failure) toolCallFailure = failure;
   };
   let dataLines = [];
-  let dataChars = 0;
+  let dataBytes = 0;
   const emit = async (delta, terminalSnapshot = false) => {
-    if (mode === 'openai-responses' && text.length + String(delta || '').length > MAX_MODEL_TEXT_CHARS) {
+    const deltaBytes = Buffer.byteLength(String(delta || ''));
+    if (textBytes + deltaBytes > maxBytes) {
       streamError = 'model_response_text_budget_exceeded';
       return;
     }
-    const safe = boundedAppend(text, delta);
+    const safe = String(delta || '');
     if (!safe) return;
     text += safe;
+    textBytes += deltaBytes;
     if (terminalSnapshot) { try { await onTextDelta?.({ delta: safe, totalChars: text.length }, true); } catch {} }
     else await notifyStreamDelta(onTextDelta, safe, text.length);
   };
@@ -400,7 +400,7 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
     if (!dataLines.length) return;
     const raw = dataLines.join('\n');
     dataLines = [];
-    dataChars = 0;
+    dataBytes = 0;
     if (!raw) return;
     if (raw === '[DONE]') {
       if (mode !== 'openai-responses') terminalSeen = terminalEventSeen = true;
@@ -435,7 +435,7 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
       if (event?.type === 'response.completed') terminalEventSeen = true;
       if (event?.type === 'response.completed' && event.response && typeof event.response === 'object') {
         terminalSeen = event.response.status === 'completed';
-        if (responsesTextOverBudget(event.response)) { streamError = 'model_response_text_budget_exceeded'; return; }
+        if (Buffer.byteLength(textFromResponses(event.response)) > maxBytes) { streamError = 'model_response_text_budget_exceeded'; return; }
         finalData = compactResponseCompletion(event.response);
         if (!text && !finalData.output_text) {
           const snapshotText = textFromResponses(event.response);
@@ -527,10 +527,10 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
         }
         else if (line.startsWith('data:')) {
           const dataLine = line.slice(5).trimStart();
-          dataChars += dataLine.length;
-          if (dataChars > MAX_SSE_EVENT_CHARS) {
+          dataBytes += Buffer.byteLength(dataLine) + (dataLines.length ? 1 : 0);
+          if (dataBytes > parserBytes) {
             cancelStream(reader);
-            return { ok: false, bytes, error: `model_stream_event_too_large:${dataChars}>${MAX_SSE_EVENT_CHARS}`, data: null, streamedTextChars: text.length };
+            return { ok: false, bytes, error: `model_stream_event_too_large:${dataBytes}>${parserBytes}`, data: null, streamedTextChars: text.length };
           }
           dataLines.push(dataLine);
         }
@@ -545,20 +545,20 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
       }
       // A missing newline must not turn buffer concatenation into an unbounded
       // rope. This protects against malformed SSE without storing raw output.
-      if (buffer.length > MAX_SSE_CARRY_CHARS) {
+      if (Buffer.byteLength(buffer) > parserBytes) {
         cancelStream(reader);
-        return { ok: false, bytes, error: `model_stream_line_too_large:${buffer.length}>${MAX_SSE_CARRY_CHARS}`, data: null, streamedTextChars: text.length };
+        return { ok: false, bytes, error: `model_stream_line_too_large:${Buffer.byteLength(buffer)}>${parserBytes}`, data: null, streamedTextChars: text.length };
       }
     }
     // Only EOF may finalize an unterminated SSE event. Bytes after a semantic
     // terminal do not belong to this generation and must not replace its result.
     if (!terminalEventSeen && !streamError) {
       buffer += decoder.decode();
-      if (buffer.length > MAX_SSE_CARRY_CHARS) return { ok: false, bytes, error: `model_stream_line_too_large:${buffer.length}>${MAX_SSE_CARRY_CHARS}`, data: null, streamedTextChars: text.length };
+      if (Buffer.byteLength(buffer) > parserBytes) return { ok: false, bytes, error: `model_stream_line_too_large:${Buffer.byteLength(buffer)}>${parserBytes}`, data: null, streamedTextChars: text.length };
       if (buffer.startsWith('data:')) {
         const dataLine = buffer.slice(5).trimStart();
-        dataChars += dataLine.length;
-        if (dataChars > MAX_SSE_EVENT_CHARS) return { ok: false, bytes, error: `model_stream_event_too_large:${dataChars}>${MAX_SSE_EVENT_CHARS}`, data: null, streamedTextChars: text.length };
+        dataBytes += Buffer.byteLength(dataLine) + (dataLines.length ? 1 : 0);
+        if (dataBytes > parserBytes) return { ok: false, bytes, error: `model_stream_event_too_large:${dataBytes}>${parserBytes}`, data: null, streamedTextChars: text.length };
         dataLines.push(dataLine);
       }
       await consumeEvent();

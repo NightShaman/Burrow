@@ -9,16 +9,12 @@ import { normalizeProviderMessage, normalizeProviderMessages, providerMessageMan
 // A provider response is transport data, not retained runtime state. Do not
 // turn a valid long/verbose response into a failed turn merely because its wire
 // envelope exceeds the compact normalized-answer budget below. Keep a generous
-// transport guard for genuinely pathological upstreams; normalized text,
-// thought, tool arguments, and continuation receipts remain bounded.
+// transport guard for genuinely pathological upstreams. Accepted answer text is
+// preserved in full; thought previews and continuation receipts remain bounded.
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
-// Match the adapter transport budget rather than silently clipping successful
-// model generations at 64K characters (notably JSON accounts from mods).
+// Legacy test-facing constant and advisory thought-preview budget. Successful
+// OpenAI answer normalization does not clip to this value.
 const MAX_MODEL_TEXT_CHARS = DEFAULT_MAX_RESPONSE_BYTES;
-// SSE needs only a short unfinished line/event carry. Provider events are
-// normalized immediately; never build a response-sized string just to parse it.
-const MAX_SSE_CARRY_CHARS = 1024 * 1024;
-const MAX_SSE_EVENT_CHARS = 1024 * 1024;
 // Tool results are already persisted as trace artifacts. Native continuation
 // messages need enough evidence for the next decision, not another full copy
 // of every raw result in the live provider transcript.
@@ -68,6 +64,7 @@ function contextUsageFromRequest({ promptChars = 0, bodyChars = 0, imageCount = 
   const imageEstimatedTokens = normalizedImageCount * DEFAULT_IMAGE_INPUT_TOKEN_ESTIMATE;
   return {
     source: 'provider-request-estimate',
+    estimation: { method: 'characters-divided-by-four-plus-image-allowance', textCharsPerToken: 4, imageTokensPerImage: DEFAULT_IMAGE_INPUT_TOKEN_ESTIMATE, exact: false, upperBound: false },
     estimatedTokens: textEstimatedTokens + imageEstimatedTokens,
     estimatedChars: Math.max(0, Number(promptChars) || 0),
     transportChars: Math.max(0, Number(bodyChars) || 0),
@@ -184,10 +181,10 @@ function normalizeToolCall(call = {}, index = 0) {
   }
   if (argumentsError) parsedArguments = null;
   return {
-    id: boundedText(call.id || call.call_id || `tool-call-${index}`, 256),
+    id: String((call.id || call.call_id || `tool-call-${index}`) ?? ''),
     type: boundedText(call.type || 'function', 64),
-    name: boundedText(name, 256) || null,
-    ...(call.providerItemId ? { providerItemId: boundedText(call.providerItemId, 256) } : {}),
+    name: String((name) ?? '') || null,
+    ...(call.providerItemId ? { providerItemId: String((call.providerItemId) ?? '') } : {}),
     // Incoming calls must contain a JSON object. Keep the permissive history
     // parser separate: malformed outbound history must not throw here.
     arguments: parsedArguments,
@@ -297,6 +294,8 @@ function nativeToolReceipt(result = {}) {
       size: Number.isFinite(Number(attachment.size)) ? Number(attachment.size) : null,
       kind: typeof attachment.kind === 'string' ? attachment.kind : null,
       ...(typeof attachment.text === 'string' ? { text: attachment.text } : {}),
+      ...(typeof attachment.unsupportedReason === 'string' ? { unsupportedReason: attachment.unsupportedReason } : {}),
+      ...(attachment.contentOmitted === true ? { contentOmitted: true, maxBytes: attachment.maxBytes } : {}),
     };
   }
   // These are explicit tool-returned evidence collections. Preserve them whole
@@ -333,7 +332,7 @@ function nativeToolReceipt(result = {}) {
     workflow_wait_status: ['wait'],
     workflow_wait_cancel: ['wait'],
     tasks_list_workflow_waits: ['waits', 'hasMore', 'nextCursor'],
-    runtime_context_inspect: ['section', 'environment', 'references'],
+    runtime_context_inspect: ['section', 'environment', 'references', 'hasMore', 'nextCursor'],
     run_evidence_search: ['agentId', 'query', 'count', 'totalMatches', 'results', 'diagnostics', 'authority'],
     brain_search: ['agentId', 'result'],
     brain_read: ['agentId', 'result'],
@@ -358,7 +357,7 @@ function nativeToolReceipt(result = {}) {
     files_edit: ['replaced', 'changedFiles'],
     files_patch: ['touchedFiles', 'changedFiles', 'sideEffectsApplied', 'failureClass', 'gitApplyExitCode'],
     files_inspect: ['exists', 'type', 'size', 'modifiedAt', 'symlinkTarget'],
-    shell_exec: ['cwd', 'exitCode', 'signal', 'timedOut', 'cancelled', 'killed', 'stdoutTruncated', 'stderrTruncated', 'stdoutOriginalChars', 'stderrOriginalChars'],
+    shell_exec: ['artifactOutputComplete', 'stdoutArtifactBytes', 'stderrArtifactBytes', 'stdoutOriginalBytes', 'stderrOriginalBytes', 'stdoutCapturedBytes', 'stderrCapturedBytes', 'cwd', 'exitCode', 'signal', 'timedOut', 'cancelled', 'killed', 'stdoutTruncated', 'stderrTruncated', 'stdoutOriginalChars', 'stderrOriginalChars'],
     git_status: ['exitCode'],
     git_diff: ['exitCode'],
     spawn_subagent: ['changedFiles', 'sideEffectsApplied', 'status', 'spawned', 'reused', 'evidence', 'blockers', 'verification', 'verificationTarget', 'childRun', 'target', 'childSessionId'],
@@ -384,7 +383,7 @@ function toolOutputText(result = {}) {
 
 function attachmentViewUserMessage(result = {}, call = {}, index = 0, attachment = result?.attachment) {
   if (attachment?.kind !== 'image' || !attachment?.dataUrl) return null;
-  const callId = String(call?.id || call?.call_id || `tool-call-${index}`).slice(0, 256);
+  const callId = String(call?.id || call?.call_id || `tool-call-${index}`);
   const name = typeof attachment.name === 'string' ? attachment.name : 'attachment';
   const type = typeof attachment.type === 'string' ? attachment.type : 'image';
   const id = typeof attachment.id === 'string' ? attachment.id : (typeof result.attachmentId === 'string' ? result.attachmentId : null);
@@ -403,10 +402,10 @@ export function nativeToolCall(call = {}, index = 0) {
     ? call.rawArguments
     : jsonText(call?.arguments ?? {});
   return {
-    id: boundedText(call?.id || `tool-call-${index}`, 256),
+    id: String((call?.id || `tool-call-${index}`) ?? ''),
     type: 'function',
     function: {
-      name: boundedText(call?.name, 256),
+      name: String((call?.name) ?? ''),
       arguments: rawArguments,
     },
   };
@@ -522,8 +521,6 @@ export { randomUUID, normalizeProviderMessage, normalizeProviderMessages, buildP
 export {
   DEFAULT_MAX_RESPONSE_BYTES,
   MAX_MODEL_TEXT_CHARS,
-  MAX_SSE_CARRY_CHARS,
-  MAX_SSE_EVENT_CHARS,
   providerInputAccounting,
   contextUsageFromRequest,
   contextUsageFromResponse,

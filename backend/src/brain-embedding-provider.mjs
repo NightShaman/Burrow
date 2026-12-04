@@ -1,3 +1,4 @@
+import { MAX_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { recordObservedWork, captureObservedUsage } from './model-usage-recording.mjs';
 import { providerUsageValues } from './model-adapters/provider-responsiveness.mjs';
 import { sanitizeProviderMessage, providerErrorSecrets } from './model-failure.mjs';
@@ -7,7 +8,7 @@ import { googleNativeBase, discoverGoogleModels } from './model-adapters/google-
 const OPENAI_EMBEDDING_MODELS = new Set(['text-embedding-3-large','text-embedding-3-small','text-embedding-ada-002']);
 export function embeddingTimeout(value=process.env.BURROW_BRAIN_EMBEDDING_TIMEOUT_MS) {
  const n=Number(value ?? 30000);
- if(!Number.isSafeInteger(n) || n<1 || n>300000) throw new Error('brain_embedding_timeout_invalid');
+ if(!Number.isSafeInteger(n) || n<1 || n>MAX_PROCESS_TIMEOUT_MS) throw new Error('brain_embedding_timeout_invalid');
  return n;
 }
 export function embeddingFailure(error) {

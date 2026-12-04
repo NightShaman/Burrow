@@ -29,7 +29,9 @@ Output defaults to `/tmp/forge-video-evidence`; override `FORGE_EVIDENCE_DIR`.
 The preserved historical before screenshot used the original Veo mock catalog;
 current after screenshots use Omni and are not an identical-catalog comparison.
 These are API-fixture UI observations, not evidence of live provider generation.
-The UI caps combined saved-portrait/artifact references at six; backend validation
-is still authoritative. The fixture records request payloads but does not validate
+The UI uses catalog model and inferred reference-workflow limits for combined
+saved-portrait/artifact references; backend validation is still authoritative.
+`?capacity=14`, `7`, `1`, or `6` enables synthetic capacity/portrait variants for
+UI boundary checks (not evidence of actual provider support). The fixture records request payloads but does not validate
 provider dispatch or ownership. Final capture requires a refreshed actual backend
 catalog with explicit per-model referenceArtifacts capability.
