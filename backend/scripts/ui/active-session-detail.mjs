@@ -1,3 +1,4 @@
+import { isReplyEligibleChatMessage } from '../../src/chat-message-reply.mjs';
 import { isDisplayChatMessage } from '../../src/session-entry.mjs';
 import { compactChatTurn } from '../../src/compact-chat-turn.mjs';
 
@@ -16,7 +17,9 @@ export async function activeSessionDetail({ store, agentId, sessionId, cursorSec
     const at = merged.findIndex(other => String(other.ts || '') > String(entry.ts || ''));
     merged.splice(at < 0 ? merged.length : at, 0, entry);
   }
-  const turns = merged.map(compactChatTurn);
+  const turns = merged.map(entry => ({ ...compactChatTurn(entry),
+    ...(isReplyEligibleChatMessage(entry) ? { replyEligible: true } : {}),
+  }));
   return { id: sessionId, turnCount: page.turnCount, metadata: page.metadata,
     summary: page.metadata.summary || summarizeSessionTurns(page.entries, { maxChars: 2000 }), turns,
     activities: activity.filter(turn => turn.metadata?.toolActivity).map(turn => ({ ...turn.metadata.toolActivity, runId: turn.runId || null })),

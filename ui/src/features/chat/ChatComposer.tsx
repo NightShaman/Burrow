@@ -1,6 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
-import { api, textFromChatValue, type ChatAttachment, type SessionTurn } from '../../app/api';
+import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, RefObject } from 'react';
+import {
+  api,
+  textFromChatValue,
+  type ChatAttachment,
+  type ChatReplyReference,
+  type SessionTurn,
+} from '../../app/api';
 const EmojiPicker = lazy(() =>
   import('./EmojiPicker').then(({ EmojiPicker }) => ({ default: EmojiPicker })),
 );
@@ -8,6 +14,7 @@ const EmojiPicker = lazy(() =>
 import { intentLabels, type BusyIntent } from './chatInputs';
 import { ComposerInput, type ComposerInputHandle } from './ComposerInput';
 import { composerHasContent } from './composerBlocks';
+import { ChatReplyQuote } from './ChatReplyQuote';
 
 type ProjectOption = { id: string; name: string; description?: string };
 
@@ -24,6 +31,11 @@ const CHAT_COMMANDS = [
   { name: 'stop', usage: '/stop', description: 'Cancel the active run in this session.' },
 ] as const;
 
+export function isComposerSlashCommand(value: string) {
+  const name = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+(.*))?\s*$/u.exec(value.trim())?.[1];
+  return Boolean(name && CHAT_COMMANDS.some((command) => command.name === name.toLowerCase()));
+}
+
 function commandQuery(value: string) {
   const match = value.match(/^\/([A-Za-z0-9_-]*)$/u);
   return match ? match[1].toLowerCase() : null;
@@ -35,6 +47,10 @@ export function projectContextQuery(value: string): string | null {
 }
 
 type ChatComposerProps = {
+  inputRef?: RefObject<ComposerInputHandle | null>;
+  reply?: ChatReplyReference;
+  replyBlockedReason?: string;
+  onDismissReply?: () => void;
   draft: string;
   setDraft: (value: string) => void;
   attached: ChatAttachment[];
@@ -65,6 +81,10 @@ type ChatComposerProps = {
 };
 
 export function ChatComposer({
+  inputRef,
+  reply,
+  replyBlockedReason,
+  onDismissReply,
   draft,
   setDraft,
   attached,
@@ -107,7 +127,8 @@ export function ChatComposer({
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiArea = useRef<HTMLDivElement>(null);
-  const messageInput = useRef<ComposerInputHandle>(null);
+  const ownInputRef = useRef<ComposerInputHandle>(null);
+  const messageInput = inputRef ?? ownInputRef;
   useEffect(() => {
     if (!emojiOpen) return;
     const outside = (event: PointerEvent) => {
@@ -255,6 +276,30 @@ export function ChatComposer({
       onDragOver={(event) => event.preventDefault()}
       onDrop={dropFiles}
     >
+      {reply && (
+        <div className="composer-reply">
+          <ChatReplyQuote reference={reply} />
+          {replyBlockedReason && (
+            <span className="chat-reply-status" role="status">
+              {replyBlockedReason}
+            </span>
+          )}
+          <button
+            type="button"
+            className="copy-message"
+            aria-label="Remove reply"
+            title="Remove reply"
+            onClick={() => {
+              onDismissReply?.();
+              messageInput.current?.focus();
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+      )}
       {attached.length > 0 && (
         <div
           className="attachment-list"

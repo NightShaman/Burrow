@@ -6,11 +6,18 @@ import {
 import type { ChatLiveStage } from './chatLiveStage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../app/api';
-import type { ChatAttachment, ProgressEntry, SessionTurn, ToolActivity } from '../../app/api';
+import type {
+  ChatAttachment,
+  ChatReplyReference,
+  ProgressEntry,
+  SessionTurn,
+  ToolActivity,
+} from '../../app/api';
 import type { Agent, Subagent } from '../../app/types';
 import { useComposerHistory } from './useComposerHistory';
 import { ChatTranscript } from './ChatTranscript';
-import { ChatComposer } from './ChatComposer';
+import { ChatComposer, isComposerSlashCommand } from './ChatComposer';
+import type { ComposerInputHandle } from './ComposerInput';
 import { useLiveSteering } from './useLiveSteering';
 import { useChatInputs } from './useChatInputs';
 import { pendingChatInput, reconcileChatInputs, type BusyIntent } from './chatInputs';
@@ -91,7 +98,7 @@ export function Chat({
   isLoadingOlder?: boolean;
   runtimeUserMessage?: string;
   runtimeUserMessageMetadata?: SessionTurn['metadata'];
-  onSend: (draft?: string, onAccepted?: () => void) => void;
+  onSend: (draft?: string, onAccepted?: () => void, reply?: ChatReplyReference) => void;
   onCancel: () => void;
   selectedAgentId?: string;
   resourceAgentId?: string;
@@ -229,6 +236,21 @@ export function Chat({
     () => ({ key: JSON.stringify([draftContext, composerResetGeneration]) }),
     [draftContext, composerResetGeneration],
   );
+  const composerInput = useRef<ComposerInputHandle>(null);
+  const [stagedReply, setStagedReply] = useState<{
+    context: typeof context;
+    reference: ChatReplyReference;
+  } | null>(null);
+  const reply = stagedReply?.context === context ? stagedReply.reference : undefined;
+  const stageReply = useCallback(
+    (reference: ChatReplyReference) => {
+      setStagedReply({ context, reference });
+      setIntent('queue_next');
+      setIntentRunId('');
+      composerInput.current?.focus();
+    },
+    [context],
+  );
   const currentContext = useRef(context);
   currentContext.current = context;
   useEffect(() => {
@@ -236,6 +258,7 @@ export function Chat({
     setIntent('queue_next');
     setIntentRunId('');
     setPromotion(null);
+    setStagedReply(null);
     setSteeringError('');
     setSubmitting(false);
     submittingRef.current = false;
@@ -247,6 +270,15 @@ export function Chat({
     (input) => input.intent === 'queue_next' && pendingChatInput(input),
   );
   const explicitDelivery = isSending || backlog || intent !== 'queue_next';
+  const replyBlockedReason = !reply
+    ? undefined
+    : isComposerSlashCommand(localDraft)
+      ? 'Remove the reply to run a chat command.'
+      : isSending || backlog
+        ? 'You can send this reply when the conversation is idle.'
+        : promotion
+          ? 'Remove the side-answer link to send this reply.'
+          : undefined;
   const exactTargetAvailable = Boolean(
     isSending && activeRunId && (!intentRunId || intentRunId === activeRunId),
   );
@@ -268,6 +300,7 @@ export function Chat({
   const sendLocalDraft = useCallback(() => {
     if (submittingRef.current || (intent !== 'queue_next' && !exactTargetAvailable)) return;
     const value = localDraftRef.current;
+    if (reply && (explicitDelivery || promotion || isComposerSlashCommand(value))) return;
     const accepted = () => {
       if (currentContext.current !== context) return;
       if (localDraftRef.current === value) {
@@ -276,6 +309,7 @@ export function Chat({
       }
       setIntent('queue_next');
       setPromotion(null);
+      if (reply) setStagedReply((staged) => (staged?.reference === reply ? null : staged));
       for (let index = attachmentsRef.current.length - 1; index >= 0; index--) {
         if (attached.includes(attachmentsRef.current[index])) onRemoveAttachment(index);
       }
@@ -315,7 +349,10 @@ export function Chat({
         });
       return;
     }
-    if (!selectionBlocked) onSend(value, accepted);
+    if (!selectionBlocked) {
+      if (reply) onSend(value, accepted, reply);
+      else onSend(value, accepted);
+    }
   }, [
     onSend,
     setDraft,
@@ -330,6 +367,7 @@ export function Chat({
     context,
     updateLocalDraft,
     exactTargetAvailable,
+    reply,
     selectionBlocked,
   ]);
   const inputAction = useCallback(
@@ -379,6 +417,7 @@ export function Chat({
         attachmentAgentId={resourceAgentId ?? selected.id}
         chatInputs={inputs.inputs}
         onPromote={promote}
+        onReply={!selectionBlocked && sessionId && !('stream' in selected) ? stageReply : undefined}
         onInputAction={inputAction}
         showInputResume={inputs.holdMain === undefined}
         inputActionPending={inputs.pending}
@@ -407,6 +446,10 @@ export function Chat({
         </p>
       )}
       <ChatComposer
+        inputRef={composerInput}
+        reply={reply}
+        replyBlockedReason={replyBlockedReason}
+        onDismissReply={() => setStagedReply(null)}
         draft={localDraft}
         setDraft={composerHistory.setDraft}
         attached={attached}
@@ -419,6 +462,7 @@ export function Chat({
         sendDisabled={
           selectionBlocked ||
           submitting ||
+          Boolean(replyBlockedReason) ||
           (explicitDelivery &&
             ((intent !== 'steer' && Boolean(inputs.pending)) ||
               (intent === 'steer'
@@ -431,7 +475,7 @@ export function Chat({
         steeringActive={isSending}
         onResumeQueue={inputs.holdMain === true ? () => inputAction(null, 'resume') : undefined}
         resumeQueueDisabled={selectionBlocked || Boolean(inputs.pending)}
-        showIntent={explicitDelivery}
+        showIntent={explicitDelivery && !reply}
         busyIntent={intent}
         onIntentChange={chooseIntent}
         canSteer={Boolean(isSending && activeRunId && steeringReady)}

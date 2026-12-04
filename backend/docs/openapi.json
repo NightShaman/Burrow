@@ -12603,6 +12603,11 @@
           "message"
         ],
         "properties": {
+          "replyToEntryId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Durable id of a visible message in this direct chat's active history. Core resolves the quoted text and records the link on the new operator turn as metadata.replyTo. Do not send a displayId or a runId."
+          },
           "agentId": {
             "type": "string"
           },
@@ -16124,6 +16129,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "replyEligible": {
+            "type": "boolean",
+            "description": "True when this active direct chat entry has a durable id that can be sent as replyToEntryId."
           },
           "parentId": {
             "type": [

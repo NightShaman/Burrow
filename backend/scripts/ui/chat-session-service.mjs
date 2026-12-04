@@ -333,6 +333,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
   const streaming = acceptsNdjson(req);
   const command = parseChatCommand(body.message);
   if (command) {
+    if (body.replyToEntryId !== undefined) return sendJson(res, 400, { ok: false, error: 'chat_commands_do_not_support_reply' });
     const runId = body.runId ? String(body.runId) : createChatTurnRunIdImpl({ sessionId, prefix: 'command' });
     correlateHttpRun(res, { runId, sessionId, agentId: agentRuntime.agentId });
     // Manual compaction is real session work, not an invisible command.
@@ -380,10 +381,14 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
   const headKey = sessionContinuityHeadKey(agentRuntime.agentId, sessionId);
   sessionContinuityHeads.set(headKey, record);
   activeChatRuns.set(activeChatRunKey(agentRuntime.agentId, runId), record);
-  if (streaming) {
+  const startStream = () => {
+    if (!streaming) return;
     beginNdjson(res);
     writeNdjson(res, { type: 'run.started', runId, sessionId, ts: record.startedAt, data: { command: 'chat' } });
-  }
+  };
+  // Reply lookup runs under the runtime's session admission. Do not announce
+  // acceptance (or send HTTP 200) if that admission rejects a stale target.
+  if (body.replyToEntryId === undefined) startStream();
   req.on('close', () => {
     if (!res.writableEnded && !controller.signal.aborted) record.detached = true;
   });
@@ -398,6 +403,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
       stores: postgresApplication.stores,
       resolveAgentRuntime,
       latencyTiming,
+      onChatReplyValidated: startStream,
       telemetry: otelRuntime,
       runSource: coreApiCaller(req) ? 'backdoor-api' : 'operator-chat',
       cancellationGraceMs: RUN_CANCELLATION_GRACE_MS,
@@ -472,7 +478,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
   } catch (error) {
     if (controller.signal.aborted) {
       const response = { ...chatResultMetadata({ ok: false, decision: 'cancelled' }), ok: false, error: String(record.reason || error?.message || 'agent_stopped'), runId };
-      if (streaming) { writeNdjson(res, { type: 'run.cancelled', runId, sessionId, ts: new Date().toISOString(), data: { response } }); return res.end(); }
+      if (streaming && res.headersSent) { writeNdjson(res, { type: 'run.cancelled', runId, sessionId, ts: new Date().toISOString(), data: { response } }); return res.end(); }
       return sendJson(res, 499, response);
     }
     const modelFailure = classifyModelFailure(error);
@@ -480,11 +486,11 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
     const errorResponse = chatTurnErrorResponse(error);
     if (errorResponse) {
       const response = { ...errorResponse.body, ...failureMetadata };
-      if (streaming) { writeNdjson(res, { type: 'run.failed', runId, sessionId, ts: new Date().toISOString(), data: { response } }, { status: errorResponse.status }); return res.end(); }
+      if (streaming && res.headersSent) { writeNdjson(res, { type: 'run.failed', runId, sessionId, ts: new Date().toISOString(), data: { response } }, { status: errorResponse.status }); return res.end(); }
       return sendJson(res, errorResponse.status, response);
     }
     recordHttpFailure(res, { error, status: 500, event: 'run_failed', errorCode: 'chat_run_failed' });
-    if (streaming) { writeNdjson(res, { type: 'run.failed', runId, sessionId, ts: new Date().toISOString(), data: { response: { ...failureMetadata, ok: false, error: modelFailure.message || modelFailure.code, runId } } }); return res.end(); }
+    if (streaming && res.headersSent) { writeNdjson(res, { type: 'run.failed', runId, sessionId, ts: new Date().toISOString(), data: { response: { ...failureMetadata, ok: false, error: modelFailure.message || modelFailure.code, runId } } }); return res.end(); }
     return sendJson(res, 500, { ...failureMetadata, ok: false, error: modelFailure.message || modelFailure.code, runId });
   } finally {
     if (activeChatRuns.get(activeChatRunKey(agentRuntime.agentId, runId)) === record) activeChatRuns.delete(activeChatRunKey(agentRuntime.agentId, runId));

@@ -10,6 +10,7 @@ import {
   type ProgressEntry,
   type RunProgress,
   type SessionTurn,
+  type ChatReplyReference,
   type ToolActivityItem,
 } from '../../app/api';
 import type { Agent, SavedProvider } from '../../app/types';
@@ -164,7 +165,11 @@ export function useChatRun({
   ]);
 
   // Composer acceptance follows HTTP success; the returned promise tracks run completion.
-  const sendMessage = async (draftOverride?: string, onAccepted?: () => void) => {
+  const sendMessage = async (
+    draftOverride?: string,
+    onAccepted?: () => void,
+    reply?: ChatReplyReference,
+  ) => {
     const message = (draftOverride ?? session.draft).trim();
     if (
       (!message && !session.attached.length) ||
@@ -201,6 +206,7 @@ export function useChatRun({
       sessionId: target.sessionId,
       runId,
       message,
+      ...(reply ? { replyToEntryId: reply.entryId } : {}),
       ...(attachments.length ? { attachments } : {}),
       reasoningEffort: selected?.effort,
       ...(isNativeThinkingProvider(provider)
@@ -238,17 +244,24 @@ export function useChatRun({
         content: message,
         ts: new Date().toISOString(),
         runId,
-        ...(attachments.length
+        ...(attachments.length || reply
           ? {
               metadata: {
-                attachments: attachments.map(({ name, type, size }, index) => ({
-                  index,
-                  name,
-                  type,
-                  size,
-                  encoding: 'data-url',
-                  ...(type.startsWith('image/') ? { preview: attachments[index].content } : {}),
-                })),
+                ...(reply ? { replyTo: reply } : {}),
+                ...(attachments.length
+                  ? {
+                      attachments: attachments.map(({ name, type, size }, index) => ({
+                        index,
+                        name,
+                        type,
+                        size,
+                        encoding: 'data-url',
+                        ...(type.startsWith('image/')
+                          ? { preview: attachments[index].content }
+                          : {}),
+                      })),
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -518,7 +531,14 @@ export function useChatRun({
         !(error instanceof DOMException && error.name === 'AbortError')
       ) {
         session.reportError(
-          error instanceof Error ? `Message failed: ${error.message}` : 'Message failed.',
+          reply &&
+            error instanceof Error &&
+            (error.message === 'reply_target_not_found' ||
+              ('code' in error && error.code === 'reply_target_not_found'))
+            ? 'That message is no longer available to reply to. Your draft was kept.'
+            : error instanceof Error
+              ? `Message failed: ${error.message}`
+              : 'Message failed.',
           target.agentId,
           target.sessionId,
         );

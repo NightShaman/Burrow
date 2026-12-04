@@ -1,3 +1,4 @@
+import { validateReplyTargetId } from './chat-message-reply.mjs';
 import { chatResultMetadata } from './chat-result-metadata.mjs';
 import { createChatTurnRunId } from './chat-turn-run-id.mjs';
 export { createChatTurnRunId } from './chat-turn-run-id.mjs';
@@ -81,6 +82,7 @@ export function chatTurnInputFromBody({ body = {}, rootDir, dataRoot, agentDataR
     message,
     runId: body.runId ? String(body.runId) : createChatTurnRunId({ sessionId }),
     noCallModel: body.noCallModel === true,
+    ...(body.replyToEntryId !== undefined ? { replyToEntryId: validateReplyTargetId(body.replyToEntryId) } : {}),
     args: {
       ...(body.noCallModel === true ? { no_call_model: true } : {}),
       ...(agentRuntime ? {} : (agentDataRoot ? { agent_data_root: agentDataRoot } : { data_root: dataRoot })),
@@ -98,11 +100,11 @@ export function chatTurnInputFromBody({ body = {}, rootDir, dataRoot, agentDataR
   };
 }
 
-export async function runChatTurnFromBody({ contextBoundary = null, attachmentInput = null, body = {}, rootDir, dataRoot, agentDataRoot, agentRuntime = null, resolveAgentRuntime = null, stores = null, groupChannelContext = null, turnSource = null, recoveryPolicy = null, externalTurnMetadata = null, completionEvent = null, taskWorkflowWait = null, followThrough = null, workflowFollowThrough = null, chatInput = null, latencyTiming = null, telemetry = null, parentTraceContext = null, runSource = null, onTraceRecord = null, onModelTextDelta = null, onModelThoughtDelta = null, onModelContextUsage = null, onSteeringReady = null, registerNestedAgentRun = null, cancellationGraceMs = null, onCancellationDeadline = null } = {}) {
+export async function runChatTurnFromBody({ contextBoundary = null, attachmentInput = null, body = {}, rootDir, dataRoot, agentDataRoot, agentRuntime = null, resolveAgentRuntime = null, stores = null, groupChannelContext = null, turnSource = null, recoveryPolicy = null, externalTurnMetadata = null, completionEvent = null, taskWorkflowWait = null, followThrough = null, workflowFollowThrough = null, chatInput = null, latencyTiming = null, onChatReplyValidated = null, telemetry = null, parentTraceContext = null, runSource = null, onTraceRecord = null, onModelTextDelta = null, onModelThoughtDelta = null, onModelContextUsage = null, onSteeringReady = null, registerNestedAgentRun = null, cancellationGraceMs = null, onCancellationDeadline = null } = {}) {
   // Internal group producer supplies validated byte-bearing attachments, not client references.
   const input = chatTurnInputFromBody({ body: attachmentInput ? { ...body, attachments: attachmentInput } : body, rootDir, dataRoot, agentDataRoot, agentRuntime });
   if (attachmentInput) input.args.attachments = attachmentInput;
-  return runChatTurn({ ...input, contextBoundary, agentRuntime, resolveAgentRuntime, stores, groupChannelContext, turnSource, recoveryPolicy, externalTurnMetadata, completionEvent, taskWorkflowWait, followThrough, workflowFollowThrough, chatInput, latencyTiming, telemetry, parentTraceContext, runSource, onTraceRecord, onModelTextDelta, onModelThoughtDelta, onModelContextUsage, onSteeringReady, registerNestedAgentRun, cancellationGraceMs, onCancellationDeadline });
+  return runChatTurn({ ...input, contextBoundary, agentRuntime, resolveAgentRuntime, stores, groupChannelContext, turnSource, recoveryPolicy, externalTurnMetadata, completionEvent, taskWorkflowWait, followThrough, workflowFollowThrough, chatInput, latencyTiming, onChatReplyValidated, telemetry, parentTraceContext, runSource, onTraceRecord, onModelTextDelta, onModelThoughtDelta, onModelContextUsage, onSteeringReady, registerNestedAgentRun, cancellationGraceMs, onCancellationDeadline });
 }
 
 

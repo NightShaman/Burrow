@@ -1,6 +1,7 @@
 import { McpAppCard } from './McpAppCard';
 import { mcpAppDescriptor } from './mcpApps';
 import { chatValuesEqual } from './chatValueEquality';
+import { ChatReplyQuote } from './ChatReplyQuote';
 import { BackgroundMinionList } from './BackgroundMinionList';
 import type { BackgroundMinion } from './chatActivityProjection';
 import { type ContextReport } from './contextReport';
@@ -25,6 +26,7 @@ import { markdownPlugins, MarkdownTable, MarkdownImage } from '../../app/markdow
 import {
   fetchApi,
   generatedArtifactPath,
+  type ChatReplyReference,
   type GeneratedArtifact,
   type ProgressEntry,
   type RunProgress,
@@ -598,6 +600,9 @@ export const ChatMessage = memo(function ChatMessage({
   onInputAction,
   inputActionPending,
   showInputResume = true,
+  replyTo,
+  replyTarget,
+  onReply,
 }: {
   chatInput?: ChatInputMetadata;
   input?: ChatInput;
@@ -605,6 +610,9 @@ export const ChatMessage = memo(function ChatMessage({
   onInputAction?: (id: string, action: 'cancel' | 'resume') => void;
   inputActionPending?: string;
   showInputResume?: boolean;
+  replyTo?: ChatReplyReference;
+  replyTarget?: ChatReplyReference;
+  onReply?: (reference: ChatReplyReference) => void;
   side: 'agent' | 'operator';
   name: string;
   avatar: string;
@@ -637,6 +645,19 @@ export const ChatMessage = memo(function ChatMessage({
     window.setTimeout(() => setCopyState('idle'), 1500);
   };
   const copyLabel = copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : '';
+  const reply =
+    replyTarget && onReply
+      ? () => {
+          const excerpt = text.replace(/\s+/gu, ' ').trim();
+          onReply({
+            ...replyTarget,
+            ...(excerpt
+              ? { excerpt: excerpt.length > 200 ? `${excerpt.slice(0, 200)}…` : excerpt }
+              : {}),
+          });
+        }
+      : undefined;
+  const sentQuote = replyTo?.entryId ? <ChatReplyQuote reference={replyTo} /> : null;
   const resultCount = followThroughMinions?.length ?? 0;
   return (
     <article className={`message ${side}${hasTerminalError ? ' model-error-message' : ''}`}>
@@ -647,6 +668,7 @@ export const ChatMessage = memo(function ChatMessage({
         <small>
           {name.toUpperCase()} · {time.toUpperCase()}
         </small>
+        {!text && !report && sentQuote}
         {chatInput && <span className="chat-input-label">{chatInputLabel(chatInput)}</span>}
         {attachments.length ? (
           <div
@@ -701,6 +723,7 @@ export const ChatMessage = memo(function ChatMessage({
         {hasTerminalError && terminal ? <TerminalErrorCard terminal={terminal} /> : null}
         {(text || report) && (
           <div className="message-bubble final-answer">
+            {sentQuote}
             {report ? <ContextCommandReport report={report} /> : <Markdown>{text}</Markdown>}
           </div>
         )}
@@ -748,25 +771,43 @@ export const ChatMessage = memo(function ChatMessage({
               Use in main conversation
             </button>
           )}
-        {copyText && (
-          <button
-            className="copy-message"
-            onClick={copy}
-            aria-label={`Copy ${name} message as Markdown`}
-            title={
-              copyState === 'copied'
-                ? 'Copied Markdown'
-                : copyState === 'failed'
-                  ? 'Copy failed'
-                  : 'Copy Markdown'
-            }
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="9" width="11" height="11" rx="2" />
-              <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
-            </svg>
-            <span aria-live="polite">{copyLabel}</span>
-          </button>
+        {(copyText || reply) && (
+          <div className="message-actions">
+            {reply && (
+              <button
+                type="button"
+                className="copy-message"
+                onClick={reply}
+                title="Reply"
+                aria-label={`Reply to ${name} message`}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m9 15-5-5 5-5M4 10h10a6 6 0 0 1 6 6v2" />
+                </svg>
+                <span>Reply</span>
+              </button>
+            )}
+            {copyText && (
+              <button
+                className="copy-message"
+                onClick={copy}
+                aria-label={`Copy ${name} message as Markdown`}
+                title={
+                  copyState === 'copied'
+                    ? 'Copied Markdown'
+                    : copyState === 'failed'
+                      ? 'Copy failed'
+                      : 'Copy Markdown'
+                }
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
+                </svg>
+                <span aria-live="polite">{copyLabel}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     </article>

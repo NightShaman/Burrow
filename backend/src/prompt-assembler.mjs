@@ -1,3 +1,4 @@
+import { renderChatMessageReply } from './chat-message-reply.mjs';
 import { renderObservationProvenance } from './read-evidence.mjs';
 import { historicalExecutionEvidence } from './historical-execution-evidence.mjs';
 import { renderRecoveryCheckpoint, renderRuntimeRecovery } from './recovery-prompt.mjs';
@@ -57,6 +58,7 @@ function sourceForSection(name) {
     'available-capabilities': 'skill-catalog-provider',
     'Interrupted Run Recovery': 'recovery-context-provider',
     'current-message': 'current-turn-provider',
+    'chat-reply-reference': 'current-turn-provider',
     task: 'current-turn-provider',
   };
   return sources[name] || 'unknown-provider';
@@ -564,6 +566,7 @@ export async function assemblePrompt({
   kernel = '',
   incomingAgentMessage = null,
   operatorTurn = false,
+  chatReply = null,
   recoveryManifest = null,
   selectedSkills = [],
   promptSkills = selectedSkills,
@@ -681,6 +684,7 @@ export async function assemblePrompt({
     ? renderRuntimeRecovery(task, recoveryManifest)
     : null;
   const workingContext = supportContext?.workingContext;
+  const renderedChatReply = recoveryContext ? '' : renderChatMessageReply(chatReply);
   const rawSections = [
     section('kernel', modContext ? '' : clampText(kernel, kernelLimit)),
     section('prompt-boundary', [modContext ? renderModPromptBoundary(modContext.ownerModId) : renderPromptBoundary({ availableModels: modelConfig?.availableModels || [] }), a2aReplyMechanics(incomingAgentMessage, supportContext?.groupChannel)].filter(Boolean).join('\n\n')),
@@ -722,6 +726,7 @@ export async function assemblePrompt({
       omittedItems: omittedSkillIds,
       omittedChars: omittedSkillChars,
     }),
+    section('chat-reply-reference', renderedChatReply),
     recoveryContext ? section('Interrupted Run Recovery', recoveryContext) : section('current-message', task),
   ];
   const sections = rawSections.filter((item) => item.text);
@@ -740,7 +745,7 @@ export async function assemblePrompt({
   const identitySectionNames = new Set(['profile-files', 'mod-profile-files', 'profile']);
   const identitySections = staticSections.filter((item) => identitySectionNames.has(item.name));
   const operatingSections = staticSections.filter((item) => !identitySectionNames.has(item.name));
-  const conversationSectionNames = new Set(['conversation', 'prior-conversation-summary', 'current-message', 'task', 'Interrupted Run Recovery', 'historical-execution-evidence']);
+  const conversationSectionNames = new Set(['chat-reply-reference', 'conversation', 'prior-conversation-summary', 'current-message', 'task', 'Interrupted Run Recovery', 'historical-execution-evidence']);
   const supportSections = volatileSections.filter((item) => !conversationSectionNames.has(item.name) && !['mod-shared-context', 'mod-context', 'attachment'].includes(item.name));
   // Operator-supplied text files belong with the current turn, not in the
   // higher-priority runtime channel. The rendered excerpt stays attributed.
@@ -762,6 +767,7 @@ export async function assemblePrompt({
     ...(renderedModContext?.text ? [{ role: 'user', content: `# mod-context\n\n${renderedModContext.text}`, metadata: { providerMessageSource: 'mod-agent-context-provider', providerSpeaker: 'mod' } }] : []),
     ...(historicalEvidence ? [{ role: 'user', content: historicalEvidence, metadata: { providerMessageSource: 'historical-execution-evidence', providerSpeaker: 'runtime' } }] : []),
     ...sharedModContextMessages(sharedContext, limits),
+    ...(renderedChatReply ? [{ role: 'user', content: `# chat-reply-reference\n\n${renderedChatReply}`, metadata: { providerMessageSource: 'chat-reply-reference', providerSpeaker: 'runtime' } }] : []),
     recoveryContext ? { role: 'developer', content: `# Interrupted Run Recovery\n\n${recoveryContext}`, metadata: { providerMessageSource: 'recovery-context-provider', providerSpeaker: 'runtime' } }
       : { role: 'user', content: `# current-message\n\n${incomingAgentMessage?.senderAgentId ? `[Peer message from ${incomingAgentMessage.senderAgentName || incomingAgentMessage.senderAgentId}]:\n${renderPeerSessionProvenance(incomingAgentMessage)}` : operatorTurn ? '[Operator message]:\n' : ''}${task.trim()}${currentAttachments}`, metadata: { providerMessageSource: 'current-task', ...(incomingAgentMessage?.senderAgentId ? { providerSpeaker: 'peer' } : operatorTurn ? { providerSpeaker: 'operator' } : { providerSpeaker: 'runtime' }) } },
   ]);

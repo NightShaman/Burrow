@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { visibleUserMessage } from './runtime-turn-input.mjs';
 import { performance } from 'node:perf_hooks';
 import { beginSessionAdmissionSupersession, finishSessionAdmissionSupersession, serializeSessionAdmission } from './session-admission.mjs';
+import { resolveChatMessageReply } from './chat-message-reply.mjs';
 import { operatorTimezone } from './timezone.mjs';
 import { postgresContinuity } from './postgres-continuity.mjs';
 import { promises as fs } from 'node:fs';
@@ -196,6 +197,8 @@ async function runAskChatUnserialized({
   recoveryPolicy = null,
   // Core-attested external ingress metadata; never taken from request body.
   externalTurnMetadata = null,
+  replyToEntryId = null,
+  onChatReplyValidated = null,
   completionEvent = null,
   taskWorkflowWait = null,
   followThrough = null, // Internal return; never derived from request fields.
@@ -276,6 +279,11 @@ async function runAskChatUnserialized({
   // session ID: scheduled/transport context selection must survive isolation.
   // Resolve owner identity once at the native-turn boundary, before any planner/model
   // request, reset or continuity claim. Missing owners never fall back to Core.
+  const chatReply = replyToEntryId === null ? null : await resolveChatMessageReply({
+    conversations: historyStores.conversations, agentId: runtimeState.agentId, sessionId: historySessionId,
+    entryId: replyToEntryId, agentName: agentRuntime?.agent?.name, signal: normalizedArgs.abort_signal,
+  });
+  if (chatReply) onChatReplyValidated?.();
   const modAgent = agentRuntime?.agent?.modAgent || null;
   const ownerProvider = modAgent ? activeModAgentProvider(agentRuntime.agent) : null;
   const assertOwnerStillCurrent = () => {
@@ -663,6 +671,7 @@ async function runAskChatUnserialized({
       metadata: {
         ...userTurnMetadata({ command, session, intent, attachments: turnAttachments, turnPlan, subjectScope: verifiedSubjectScope }),
         operatorInputAt: turnStartedAt,
+        ...(chatReply ? { replyTo: chatReply.reference } : {}),
         ...(turnSource ? { source: turnSource } : {}),
         ...(completionEvent ? { completionEvent } : {}),
         ...(taskWorkflowWait ? { taskWorkflowWait } : {}),
@@ -682,7 +691,7 @@ async function runAskChatUnserialized({
   const modelTask = message;
   let promptContext;
   try {
-    promptContext = await prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
+    promptContext = await prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
   } catch (error) {
     // Context preparation can reject before returning its final inspection.
     // Route that exact budget failure through the same durable blocked owner,

@@ -13,6 +13,7 @@ import { memo } from 'react';
 import { useTranscriptScroll } from './useTranscriptScroll';
 import {
   textFromChatValue,
+  type ChatReplyReference,
   type ProgressEntry,
   type SessionTurn,
   type ToolActivity,
@@ -35,6 +36,7 @@ function isHiddenChatCommand(value: string) {
 
 type ChatTranscriptProps = {
   chatInputs?: ChatInput[];
+  onReply?: (reference: ChatReplyReference) => void;
   onPromote?: (id: string, text: string) => void;
   onInputAction?: (id: string, action: 'cancel' | 'resume') => void;
   inputActionPending?: string;
@@ -99,6 +101,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   onOpenBackgroundMinion,
   attachmentAgentId,
   chatInputs = [],
+  onReply,
   onPromote,
   onInputAction,
   inputActionPending,
@@ -312,6 +315,19 @@ export const ChatTranscript = memo(function ChatTranscript({
               const messageName = isAgentMessage
                 ? `${senderName} → ${recipientName}`
                 : selected.name;
+              const text = textFromChatValue(turn.content);
+              const replyTarget =
+                onReply && turn.replyEligible === true && turn.id
+                  ? {
+                      entryId: turn.id,
+                      authorLabel:
+                        turn.role === 'user'
+                          ? userName
+                          : isAgentMessage
+                            ? senderName
+                            : selected.name,
+                    }
+                  : undefined;
               const persistedActivity = turn.metadata?.toolActivity;
               const followThroughMinions = recordedMinions(turn);
               const isPersistedTerminalTurn =
@@ -355,7 +371,10 @@ export const ChatTranscript = memo(function ChatTranscript({
                       ? `${formatTime(turn.ts)} · ${turn.metadata.steering.status === 'pending' ? 'Pending — next model boundary' : turn.metadata.steering.status === 'delivered' ? 'Delivered to run' : 'Not delivered — retained as follow-up'}`
                       : formatTime(turn.ts)
                   }
-                  text={textFromChatValue(turn.content)}
+                  text={text}
+                  replyTo={turn.metadata?.replyTo}
+                  replyTarget={replyTarget}
+                  onReply={replyTarget ? onReply : undefined}
                   activity={
                     turn.role === 'assistant' &&
                     (!turn.runId || activityOwner.get(turn.runId) === turn)

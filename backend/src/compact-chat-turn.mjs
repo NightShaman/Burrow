@@ -40,6 +40,13 @@ export function compactChatTurn(turn = {}) {
     const attachments = turn.metadata.attachments.map(compactAttachmentMetadata).filter(Boolean);
     if (attachments.length) metadata.attachments = attachments;
   }
+  const replyTo = turn.metadata?.replyTo;
+  if (typeof replyTo?.entryId === 'string' && replyTo.entryId) {
+    metadata.replyTo = { entryId: replyTo.entryId };
+    for (const key of ['authorLabel', 'excerpt']) {
+      if (typeof replyTo[key] === 'string') metadata.replyTo[key] = replyTo[key];
+    }
+  }
   for (const key of ['fromAgentName', 'fromAgentId', 'toAgentId', 'messageMode', 'direction', 'chatInput', 'lane', 'steering']) {
     if (turn.metadata?.[key] !== undefined) metadata[key] = turn.metadata[key];
   }

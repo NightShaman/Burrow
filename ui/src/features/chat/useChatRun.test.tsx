@@ -39,6 +39,64 @@ beforeEach(() => {
 });
 
 describe('useChatRun', () => {
+  it('sends only the durable reply ID and projects the quote on the accepted user turn', async () => {
+    streamChatMock.mockImplementation(async ({ onAccepted }) => {
+      onAccepted?.();
+      return { terminalType: 'run.completed', finalResult: {} };
+    });
+    const session = createSession();
+    const onAccepted = vi.fn();
+    const reference = { entryId: 'old-entry', authorLabel: 'Agent', excerpt: 'Previous text' };
+    const { result } = renderHook(() =>
+      useChatRun({
+        selectedAgentId: 'nigel',
+        selected: undefined,
+        savedProviders: [],
+        session,
+        setAgentActivity: vi.fn(),
+      }),
+    );
+    await act(async () => result.current.sendMessage('A follow-up', onAccepted, reference));
+    const request = streamChatMock.mock.calls[0][0].requestBody;
+    expect(request).toMatchObject({ message: 'A follow-up', replyToEntryId: 'old-entry' });
+    expect(request).not.toHaveProperty('replyTo');
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(session.appendTurn).toHaveBeenCalledWith(
+      'nigel',
+      'session-1',
+      expect.objectContaining({
+        role: 'user',
+        content: 'A follow-up',
+        metadata: { replyTo: reference },
+      }),
+    );
+  });
+
+  it('does not accept a stale reply or append a phantom user turn', async () => {
+    streamChatMock.mockRejectedValue(new Error('reply_target_not_found'));
+    const session = createSession();
+    const onAccepted = vi.fn();
+    const { result } = renderHook(() =>
+      useChatRun({
+        selectedAgentId: 'nigel',
+        selected: undefined,
+        savedProviders: [],
+        session,
+        setAgentActivity: vi.fn(),
+      }),
+    );
+    await act(async () =>
+      result.current.sendMessage('A follow-up', onAccepted, { entryId: 'stale' }),
+    );
+    expect(onAccepted).not.toHaveBeenCalled();
+    expect(session.appendTurn).not.toHaveBeenCalled();
+    expect(session.reportError).toHaveBeenCalledWith(
+      'That message is no longer available to reply to. Your draft was kept.',
+      'nigel',
+      'session-1',
+    );
+  });
+
   it('removes only meaningful exact stream overlap with the final answer', () => {
     expect(
       trimStreamedAnswer(

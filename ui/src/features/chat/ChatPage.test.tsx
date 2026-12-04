@@ -1238,3 +1238,79 @@ describe('agent-bar activity is not a composer lock', () => {
     },
   );
 });
+
+describe('message replies', () => {
+  const older = {
+    id: 'entry-older',
+    type: 'message',
+    role: 'assistant',
+    replyEligible: true,
+    content: 'The release check only verified the source tree.',
+  };
+  const quote = 'Replying to Smatchet';
+  const replyButton = 'Reply to Smatchet message';
+
+  it('stages a visible durable entry, focuses the composer, and only clears once accepted', () => {
+    const send = vi.fn<Parameters<typeof Chat>[0]['onSend']>();
+    renderChat({ turns: [older], draft: 'What about the image?', onSend: send });
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.click(screen.getByRole('button', { name: replyButton }));
+    expect(document.activeElement).toBe(composer);
+    expect(screen.getByText(quote)).toBeTruthy();
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    expect(send).toHaveBeenCalledWith('What about the image?', expect.any(Function), {
+      entryId: 'entry-older',
+      authorLabel: 'Smatchet',
+      excerpt: older.content,
+    });
+    expect(screen.getByText(quote)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove reply' }));
+    expect(screen.queryByText(quote)).toBeNull();
+    expect((composer as HTMLTextAreaElement).value).toBe('What about the image?');
+  });
+
+  it('guards busy delivery and clears the reply on acceptance or a generation change', () => {
+    const { props, onSend, rerender } = renderChat({
+      turns: [older],
+      draft: 'Can you verify the image?',
+      isSending: true,
+      activeRunId: 'running',
+    });
+    fireEvent.click(screen.getByRole('button', { name: replyButton }));
+    expect(screen.getByText(/send this reply when the conversation is idle/i)).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    rerender(<Chat {...props} isSending={false} activeRunId="" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(quote)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: replyButton }));
+    rerender(<Chat {...props} isSending={false} activeRunId="" composerResetGeneration={1} />);
+    expect(screen.queryByText(quote)).toBeNull();
+  });
+
+  it('shows a persisted reply without the source page and does not offer actions on ineligible or optimistic entries', () => {
+    renderChat({
+      turns: [
+        { ...older, id: undefined },
+        { ...older, replyEligible: false },
+        {
+          type: 'message',
+          role: 'user',
+          id: 'sent',
+          content: 'What about the image?',
+          metadata: {
+            replyTo: {
+              entryId: 'unloaded',
+              authorLabel: 'Smatchet',
+              excerpt: 'An older answer from another page.',
+            },
+          },
+        },
+      ],
+    });
+    expect(screen.getByText(quote)).toBeTruthy();
+    expect(screen.getByText('An older answer from another page.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: replyButton })).toBeNull();
+  });
+});

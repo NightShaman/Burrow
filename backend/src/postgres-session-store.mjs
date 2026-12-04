@@ -283,6 +283,27 @@ export class PostgresSessionStore {
     return result.rows.map(rowEntry);
   }
 
+  // Resolve a durable chat ID in the active history (including compaction,
+  // excluding older reset generations). One statement pins the reset view.
+  async readActiveEntryById({ agentId, sessionId, entryId, signal } = {}) {
+    const { rows } = await sessionReadQuery(this.pool, `SELECT sequence,entry FROM (
+      SELECT e.sequence,e.entry,0 AS priority,0::bigint AS generation,'' AS source FROM conversation_entries e
+      WHERE e.agent_id=$1 AND e.session_id=$2 AND (e.entry_id=$3 OR
+        (NULLIF(e.entry_id,'') IS NULL AND burrow_history_key(burrow_json_member(e.entry,'id')::text)=burrow_history_text($3)))
+      UNION ALL
+      SELECT e.ordinal,e.entry,1,a.generation,a.archive_id FROM conversation_archive_entries e
+      JOIN conversation_archives a ON a.agent_id=e.agent_id AND a.session_id=e.session_id AND a.archive_id=e.source_id
+      JOIN conversation_sessions s ON s.agent_id=e.agent_id AND s.session_id=e.session_id
+      WHERE e.agent_id=$1 AND e.session_id=$2 AND a.kind='compacted'
+        AND a.generation>=COALESCE((s.metadata->>'resetGeneration')::bigint,
+          (SELECT max(r.generation)+1 FROM conversation_archives r
+            WHERE r.agent_id=$1 AND r.session_id=$2 AND r.kind='reset'),0)
+        AND (e.entry_id=$3 OR (NULLIF(e.entry_id,'') IS NULL
+          AND burrow_history_key(burrow_json_member(e.entry,'id')::text)=burrow_history_text($3)))
+    ) matches ORDER BY priority,generation DESC,source DESC,sequence LIMIT 1`, [agentId, sessionId, entryId], { signal });
+    return rowEntry(rows[0]);
+  }
+
   async readMessageTail({ agentId: rawAgentId, sessionId: rawSessionId, limit = 200, before = null } = {}) {
     const agentId = required(rawAgentId, 'agentId'); const sessionId = required(rawSessionId, 'sessionId');
     const size = limitValue(limit); let cursor = before == null ? null : cursorValue(before).toString();

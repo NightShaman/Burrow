@@ -1607,3 +1607,55 @@
   outline: 1px solid var(--accent-border);
   outline-offset: -1px;
 }
+
+.message-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-reply-quote {
+  display: grid;
+  gap: 2px;
+  max-width: 100%;
+  min-width: 0;
+  border-inline-start: 2px solid var(--accent-border);
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 12px;
+}
+.chat-reply-quote > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-reply-quote span,
+.chat-reply-status {
+  color: var(--muted);
+}
+.message-content > .chat-reply-quote,
+.message-bubble > .chat-reply-quote {
+  margin-bottom: 5px;
+}
+.message-content > .chat-reply-quote span,
+.message-bubble > .chat-reply-quote span {
+  max-inline-size: 60ch;
+}
+.composer-reply {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+.composer-reply .copy-message {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+}
+.chat-reply-status {
+  grid-column: 1;
+  padding: 2px 8px;
+  font-size: 12px;
+}

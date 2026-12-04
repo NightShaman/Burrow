@@ -496,7 +496,10 @@ export type GeneratedArtifact = {
   };
 };
 
+export type ChatReplyReference = { entryId: string; authorLabel?: string; excerpt?: string };
+
 export type SessionTurn = {
+  replyEligible?: boolean;
   id?: string;
   type?: string;
   role?: string | null;
@@ -504,6 +507,7 @@ export type SessionTurn = {
   ts?: string;
   runId?: string | null;
   metadata?: {
+    replyTo?: ChatReplyReference;
     source?: 'workflow-event';
     completionEvent?: WorkflowCompletionEvent | null;
     lane?: 'main' | 'side_question';
