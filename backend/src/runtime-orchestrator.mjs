@@ -41,7 +41,7 @@ const finishGroupReplyTool = {
   type: 'function',
   function: {
     name: 'finish_group_reply',
-    description: 'Finish this turn without another room message. The addressed agent’s answer is already visible to everyone in the room. Use this if the answer resolves the request and you have nothing substantive to add.',
+    description: 'Finish this turn without another room message. A message or addressed agent’s answer has already been posted in this room. Use this when you have nothing substantive to add; do not duplicate the delivered message. A group send confirms admission, not that recipients have answered.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
 };
@@ -312,6 +312,8 @@ export async function runPlainModelTurn({
   let closePeerExchangeAfterReply = false;
   let canFinishGroupReply = false;
   let finishedByGroupReply = false;
+  let groupReplyContinuationTranscript = null;
+  let groupReplyFinishMethod = null;
   let finishedByWorkflowWait = false;
   const continuationToolSchemas = () => {
     const tools = closePeerExchangeAfterReply
@@ -420,7 +422,7 @@ export async function runPlainModelTurn({
     const observedEvidence = new Set();
     const semanticInspectionHistory = new Map();
     while (true) {
-    while (enableChatToolLoop && !outputOnlyArtifact && hasNativeToolCalls(model) && (!stopOnNoProgress || !toolLoopNoProgress)) {
+    while (!finishedByGroupReply && enableChatToolLoop && !outputOnlyArtifact && hasNativeToolCalls(model) && (!stopOnNoProgress || !toolLoopNoProgress)) {
       // This control call is offered only after a durable room reply. Consume it
       // here so it cannot become an ordinary action or require another model call.
       const [finishCall] = model.choice.toolCalls;
@@ -429,8 +431,10 @@ export async function runPlainModelTurn({
         && finishCall.arguments && typeof finishCall.arguments === 'object'
         && !Array.isArray(finishCall.arguments) && Object.keys(finishCall.arguments).length === 0
         && !finishCall.argumentsError) {
+        await executionContext?.groupChatContinuation?.assertCurrent?.();
         abortSignal?.throwIfAborted();
         finishedByGroupReply = true;
+        groupReplyFinishMethod = 'explicit';
         break;
       }
       const loopVerdict = exactRepeatVerdict(model.choice.toolCalls, completedToolCallHistory, { loopWarningThreshold, loopBlockThreshold });
@@ -596,16 +600,20 @@ export async function runPlainModelTurn({
       if (abortSignal?.aborted) throw abortSignal.reason || new Error('agent_stopped');
       await logChatToolLoopHeapStage(traceLogger, 'chat-tool-loop-before-model-call', { iteration, followupInput, chatToolLoop, promptEvidenceResults });
       const pendingSteering = waitingSteering ?? await steeringMessages(false);
-      // An incoming peer run still owes its own final reply to its caller.
-      // Limit silent completion to an operator room turn after a clean batch of
-      // room replies. A failed tool or new operator input can still need an answer.
+      // An async peer wake is an independent room turn, not a private caller
+      // awaiting a final answer. Its own same-room post can conclude it. Keep
+      // synchronous recipient and scheduled final-answer contracts unchanged.
+      // Eligibility is from this clean batch, not stale success in run history.
       canFinishGroupReply = Boolean(executionContext?.groupChannelContext
-        && !executionContext.groupChannelContext.scheduledJobId && !executionContext.groupChannelContext.peerMessage
+        && !executionContext.groupChannelContext.scheduledJobId
         && !executionContext.agentMessageReplyTo && !pendingSteering.length
-        && !toolLoopNoProgress && rawToolResults.length
-        && rawToolResults.every(result => result.tool === 'agent_send_message'
-          && result.ok && result.reply?.ok && result.reply.roomEntryId
-          && result.channelId === executionContext.groupChannelContext.channelId));
+        && !toolLoopNoProgress && !skipped.length && rawToolResults.length
+        && rawToolResults.every(result => result.ok
+          && result.channelId === executionContext.groupChannelContext.channelId
+          && (result.tool === 'group_chats_send' && result.entryId && result.deliveryId
+            && ['accepted', 'delivered'].includes(result.status)
+            || result.tool === 'agent_send_message' && !executionContext.groupChannelContext.peerMessage
+              && result.reply?.ok && result.reply.roomEntryId)));
       // The compatibility prompt carries the repeat warning as a runtime notice.
       // Native continuations need it in the matching call output, before the
       // provider budget is applied, without changing the recorded tool outcome.
@@ -641,6 +649,12 @@ export async function runPlainModelTurn({
         estimatedTokens: nativeContinuation.inspection?.estimatedTokens ?? null,
         contextTokens: nativeContinuation.inspection?.contextTokens ?? null,
       });
+      // Preserve the paired send receipts without the transient finish control.
+      // If an operator steers at terminal settlement, resume from this input
+      // rather than replaying an unpaired intercepted finish tool call.
+      groupReplyContinuationTranscript = canFinishGroupReply
+        ? nativeContinuation?.messages || followupInput.messages || [{ role: 'user', content: followupInput.prompt }]
+        : null;
       model = useNativeContinuation
         ? await adapter.continueWithToolResults({
             previousModel: model,
@@ -650,6 +664,7 @@ export async function runPlainModelTurn({
             preparedMessages: nativeContinuation.messages,
             tools: continuationToolSchemas(),
             toolChoice: 'auto',
+            ...(canFinishGroupReply ? { allowEmptyResponse: true } : {}),
             traceLogger,
             signal: abortSignal || undefined,
             ...(emitTextDelta ? { onTextDelta: emitTextDelta } : {}),
@@ -660,6 +675,7 @@ export async function runPlainModelTurn({
             prompt: followupInput.prompt || undefined,
             messages: followupInput.messages || undefined,
             ...(toolLoopNoProgress ? {} : { tools: continuationToolSchemas(), toolChoice: 'auto' }),
+            ...(canFinishGroupReply ? { allowEmptyResponse: true } : {}),
             traceLogger,
             signal: abortSignal || undefined,
             ...(emitTextDelta ? { onTextDelta: emitTextDelta } : {}),
@@ -677,6 +693,23 @@ export async function runPlainModelTurn({
       executed = null;
       if (useNativeContinuation) {
         nativeTranscript = normalizeProviderMessages(Array.isArray(model?.nativeTranscript) ? model.nativeTranscript : nativeContinuation.messages);
+      }
+      // Providers reconcile opaque/signed assistant calls after generic
+      // preparation. Retain that actual input, not an unsigned duplicate shell,
+      // for terminal steering. The optional last assistant is this response
+      // (including an intercepted finish control), not part of the paired input.
+      if (canFinishGroupReply && Array.isArray(model?.nativeTranscript) && model.nativeTranscript.length) {
+        groupReplyContinuationTranscript = model.nativeTranscript.at(-1)?.role === 'assistant'
+          ? model.nativeTranscript.slice(0, -1) : model.nativeTranscript;
+      }
+      // Only adapters may recognize a well-formed, normally completed empty
+      // response. The opt-in belongs to this exact post-delivery continuation;
+      // never convert a failed envelope by matching its error text.
+      if (canFinishGroupReply && model?.ok && model.emptyResponse === true) {
+        await executionContext?.groupChatContinuation?.assertCurrent?.();
+        abortSignal?.throwIfAborted();
+        finishedByGroupReply = true;
+        groupReplyFinishMethod = 'empty-after-delivery';
       }
       await logChatToolLoopHeapStage(traceLogger, 'chat-tool-loop-after-model-response', {
         iteration,
@@ -728,7 +761,8 @@ export async function runPlainModelTurn({
     const finalSteering = await steeringMessages(true);
     if (!finalSteering.length) break;
     canFinishGroupReply = false;
-    const preceding = Array.isArray(model.nativeTranscript) ? model.nativeTranscript : nativeTranscript;
+    const preceding = finishedByGroupReply ? groupReplyContinuationTranscript
+      : Array.isArray(model.nativeTranscript) ? model.nativeTranscript : nativeTranscript;
     const assistantPresent = preceding?.at(-1)?.role === 'assistant' && messageTextContent(preceding.at(-1).content) === (model.choice?.text || '');
     nativeTranscript = [...(preceding || []), ...(!assistantPresent && !finishedByGroupReply ? [{ role: 'assistant', content: model.choice?.text || '' }] : []), ...finalSteering];
     finishedByGroupReply = false;
@@ -750,7 +784,7 @@ export async function runPlainModelTurn({
   // not relabel a successful model merely because cancellation arrived later.
   if (model?.ok === false && abortSignal?.aborted) model = { ...model, cancelled: true };
   if (finishedByGroupReply && model?.ok) {
-    await traceLogger?.event?.('group-reply-finished', {});
+    await traceLogger?.event?.('group-reply-finished', { method: groupReplyFinishMethod });
   }
   if (finishedByWorkflowWait && model?.ok) await traceLogger?.event?.('workflow-wait-yielded', {});
   const proposal = (finishedByGroupReply || finishedByWorkflowWait) && model?.ok ? null : model ? parseActionProposal(model.choice?.text ?? '', executionContext) : null;

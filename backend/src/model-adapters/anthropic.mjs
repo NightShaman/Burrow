@@ -390,6 +390,10 @@ async function readAnthropicSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_BYTE
   let dataLines = [];
   let sawEvent = false;
   let sawMessageStop = false;
+  let sawMessageStart = false;
+  let sawStopReason = false;
+  let validEmptyStream = true;
+  const openBlocks = new Set();
   let failure = null;
 
   const fail = (error, details = {}) => {
@@ -422,7 +426,28 @@ async function readAnthropicSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_BYTE
       fail('model_stream_event_type_mismatch', { eventType: boundedText(declaredType, 64), payloadType: boundedText(event.type, 64) });
       return;
     }
-    if (type === 'message_stop') sawMessageStop = true;
+    if (type === 'message_start') {
+      validEmptyStream &&= !sawMessageStart && event?.message?.type !== 'error'
+        && Array.isArray(event?.message?.content) && event.message.content.length === 0;
+      sawMessageStart = true;
+    } else if (type === 'content_block_start') {
+      validEmptyStream &&= sawMessageStart && !sawStopReason && Number.isInteger(event.index)
+        && event.index >= 0 && !state.blocks[event.index];
+      openBlocks.add(event.index);
+    } else if (type === 'content_block_delta') {
+      validEmptyStream &&= openBlocks.has(event.index) && (
+        (event.delta?.type === 'text_delta' && typeof event.delta.text === 'string' && state.blocks[event.index]?.type === 'text') ||
+        (['thinking_delta', 'signature_delta'].includes(event.delta?.type) && state.blocks[event.index]?.type === 'thinking')
+      );
+    } else if (type === 'content_block_stop') {
+      validEmptyStream &&= openBlocks.has(event.index);
+      openBlocks.delete(event.index);
+    } else if (type === 'message_delta' && event.delta?.stop_reason) {
+      validEmptyStream &&= sawMessageStart && !sawStopReason && openBlocks.size === 0;
+      sawStopReason = true;
+    } else if (type === 'message_stop') {
+      sawMessageStop = true;
+    }
     if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
       const delta = event.delta.text || '';
       textChars += delta.length;
@@ -536,7 +561,7 @@ async function readAnthropicSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_BYTE
   if (!sawEvent) return markProviderStreamTruncated({ ok: false, text, bytes, data: null, error: 'model_stream_empty', errorDetails: { status: response?.status || null }, eventSequence });
   if (!sawMessageStop) return markProviderStreamTruncated({ ok: false, text, bytes, data, error: 'model_stream_truncated', errorDetails: { lastEventType: eventSequence.at(-1) || null }, eventSequence });
   if (!data.stop_reason) return { ok: false, text, bytes, data, error: 'model_stream_missing_stop_reason', eventSequence };
-  return { ok: true, text, bytes, data, eventSequence };
+  return { ok: true, text, bytes, data, eventSequence, validEmptyStream: validEmptyStream && sawStopReason };
 }
 
 export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = globalThis.fetch, clock = () => new Date().toISOString(), idFactory = randomUUID } = {}) {
@@ -572,6 +597,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
       ...(thinking.outputConfig ? { output_config: thinking.outputConfig } : {}),
       ...(streaming ? { stream: true } : {}),
     };
+    delete body.allowEmptyResponse;
     const serializedBody = JSON.stringify(body);
     const { promptChars, imageCount } = providerInputAccounting([body.system, body.messages, body.tools]);
     return { body, serializedBody, promptChars, imageCount, sourceTranscript, resolvedTools, promptCaching, thinking, providerMessageManifest: anthropicMessageManifest(body.messages) };
@@ -582,7 +608,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
     return { ...contextUsageFromRequest({ promptChars: request.promptChars, bodyChars: request.serializedBody.length, imageCount: request.imageCount, model, api: 'anthropic-messages', modelCall: options.modelCall, clock }), requestedOutputTokens: request.body.max_tokens };
   };
 
-  const complete = async ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, tools = null, traceLogger, signal = null, onTextDelta = null, onThoughtDelta = null, onContextUsage = null, modelCall = null, recoveryContext = null } = {}) => {
+  const complete = async ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, tools = null, traceLogger, signal = null, onTextDelta = null, onThoughtDelta = null, onContextUsage = null, modelCall = null, recoveryContext = null, allowEmptyResponse = false } = {}) => {
     if (recoveryContext?.nextModelCall) modelCall = await recoveryContext.nextModelCall();
     const requestId = idFactory();
     const identity = providerIdentity(config);
@@ -614,7 +640,10 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
         catch { data = { raw: responseBody.text }; }
       }
       const providerErrorEnvelope = responseBody.ok ? data?.error : null;
-      const envelopeError = responseBody.ok ? anthropicEnvelopeError(data) : null;
+      const validation = responseBody.ok
+        ? validateAnthropicEnvelope(data, allowEmptyResponse === true && (!streaming || responseBody.validEmptyStream))
+        : {};
+      const envelopeError = validation.error;
       if (envelopeError) data = { ...data, error: { message: envelopeError } };
       const ok = Boolean(response.ok) && responseBody.ok && !envelopeError;
       const candidateChoice = ok ? normalizeAnthropicChoice(data) : null;
@@ -636,7 +665,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
       const failureMessage = maxTokensIncomplete ? (candidateChoice?.text || (candidateChoice?.toolCalls || []).length ? 'model_max_tokens_incomplete' : 'model_max_tokens_empty') : (responseBody.error || data?.error?.message || `HTTP ${response.status}`);
       const failureDetails = responseBody.errorDetails || ((data?.error || data?.type) ? { ...(data?.error?.type ? { type: boundedText(data.error.type, 128) } : data?.type ? { type: boundedText(data.type, 128) } : {}), ...(data?.error?.code ? { code: boundedText(data.error.code, 128) } : {}), status: response.status } : null);
       const normalizedUsage = providerUsageValues(data?.usage, { provider:'anthropic', api:'anthropic-messages' });
-      const result = { ok: success, requestId, provider: 'anthropic', api: 'anthropic-messages', model, status: response.status, choice, modelCall, responseId: providerResponseIdentifier(data?.id), responseModel: providerResponseModel(data?.model), usage: data?.usage || null, normalizedUsage, contextUsage: normalizedUsage.input === null ? requestContextUsage : contextUsageFromResponse(requestContextUsage, { input_tokens:normalizedUsage.input }, clock), error: success ? null : failureMessage, raw: success ? { responseBytes: responseBody.bytes, ...(streaming ? { streamedTextChars: choice?.text?.length || 0 } : {}) } : { error: { message: failureMessage, ...(failureDetails ? { details: failureDetails } : {}) } }, nativeTranscript, ...(choice?.anthropic?.assistantBlocks?.length ? { anthropicContinuation: { assistantBlocks: choice.anthropic.assistantBlocks } } : {}) };
+      const result = { ok: success, ...(success && validation.emptyResponse ? { emptyResponse: true } : {}), requestId, provider: 'anthropic', api: 'anthropic-messages', model, status: response.status, choice, modelCall, responseId: providerResponseIdentifier(data?.id), responseModel: providerResponseModel(data?.model), usage: data?.usage || null, normalizedUsage, contextUsage: normalizedUsage.input === null ? requestContextUsage : contextUsageFromResponse(requestContextUsage, { input_tokens:normalizedUsage.input }, clock), error: success ? null : failureMessage, raw: success ? { responseBytes: responseBody.bytes, ...(streaming ? { streamedTextChars: choice?.text?.length || 0 } : {}) } : { error: { message: failureMessage, ...(failureDetails ? { details: failureDetails } : {}) } }, nativeTranscript, ...(choice?.anthropic?.assistantBlocks?.length ? { anthropicContinuation: { assistantBlocks: choice.anthropic.assistantBlocks } } : {}) };
       if (!success && !responseBody.ok) result.modelFailure = classifyModelFailure(responseBody, { signal });
       if (!success && providerErrorEnvelope) result.modelFailure = classifyModelFailure(markProviderEnvelopeFailure({}, providerErrorEnvelope));
       if (!success && signal?.aborted) result.cancelled = true;
@@ -690,13 +719,26 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
 export const __test__ = { anthropicUrl, normalizeAnthropicChoice, anthropicCachedTokens, anthropicThinkingConfig, supportsAnthropicThinking, supportsAdaptiveAnthropicThinking };
 
 
-function anthropicEnvelopeError(data) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'model_response_malformed_envelope';
-  if (data.error || data.type === 'error') return data.error?.message || 'model_response_provider_error';
-  if (!Array.isArray(data.content)) return 'model_response_malformed_envelope';
+function validateAnthropicEnvelope(data, allowEmptyResponse) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'model_response_malformed_envelope' };
+  if (data.error || data.type === 'error') return { error: data.error?.message || 'model_response_provider_error' };
+  if (!Array.isArray(data.content)) return { error: 'model_response_malformed_envelope' };
   // max_tokens keeps the established bounded partial-result diagnostics.
-  if (data.stop_reason === 'max_tokens') return null;
-  if (!['end_turn', 'tool_use', 'stop_sequence'].includes(data.stop_reason)) return `model_response_${data.stop_reason || 'missing_stop_reason'}`;
-  const usable = data.content.some(block => (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) || (block?.type === 'tool_use' && typeof block.name === 'string' && block.name && typeof block.id === 'string' && block.input && typeof block.input === 'object') || (block?.type === 'image' && block.source));
-  return usable ? null : 'model_response_empty';
+  if (data.stop_reason === 'max_tokens') return {};
+  if (!['end_turn', 'tool_use', 'stop_sequence'].includes(data.stop_reason)) return { error: `model_response_${data.stop_reason || 'missing_stop_reason'}` };
+  // Preserve the established tool path: normalized invalid arguments become
+  // paired tool errors so the model can correct them. Empty completion must
+  // never swallow those calls or promote a malformed block to a no-op.
+  const usable = data.content.some(block =>
+    (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) ||
+    (block?.type === 'tool_use' && typeof block.name === 'string' && block.name &&
+      typeof block.id === 'string' && block.input && typeof block.input === 'object') ||
+    (block?.type === 'image' && block.source));
+  if (usable) return {};
+  const empty = data.content.every(block =>
+    (block?.type === 'text' && typeof block.text === 'string' && !block.text.trim()) ||
+    (block?.type === 'thinking' && typeof block.thinking === 'string' && typeof block.signature === 'string') ||
+    (block?.type === 'redacted_thinking' && typeof block.data === 'string'));
+  return allowEmptyResponse && data.stop_reason !== 'tool_use' && empty
+    ? { emptyResponse: true } : { error: 'model_response_empty' };
 }

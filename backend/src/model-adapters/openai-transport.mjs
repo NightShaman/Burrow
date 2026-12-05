@@ -5,26 +5,65 @@ import { readProviderChunk } from './provider-fetch.mjs';
 import { markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
 function trimSlash(value) { return String(value || '').replace(/\/+$/, ''); }
 
-export function openAIEnvelopeError(data, mode) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'model_response_malformed_envelope';
-  if (data.error) return data.error.message || 'model_response_provider_error';
+function isEmptyResponsesText(part) {
+  return part?.type === 'output_text' && typeof part.text === 'string' && !part.text.trim();
+}
+
+function isEmptyResponsesOutput(data) {
+  if (data.incomplete_details != null || (data.output_text != null && (
+    typeof data.output_text !== 'string' || data.output_text.trim()
+  ))) return false;
+  if (data.output === undefined) return typeof data.output_text === 'string';
+  return Array.isArray(data.output) && data.output.every(item =>
+    (item?.status == null || item.status === 'completed') && (
+      item?.type === 'reasoning' ||
+      (item?.type === 'message' && (item.role == null || item.role === 'assistant') &&
+        Array.isArray(item.content) && item.content.every(isEmptyResponsesText))
+    ));
+}
+
+function isEmptyChatMessage(message) {
+  return (message.role == null || message.role === 'assistant') &&
+    (message.content == null || (typeof message.content === 'string' && !message.content.trim())) &&
+    message.refusal == null && message.audio == null && message.function_call == null &&
+    (message.tool_calls == null || (Array.isArray(message.tool_calls) && !message.tool_calls.length));
+}
+
+export function validateOpenAIEnvelope(data, mode, allowEmptyResponse = false) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'model_response_malformed_envelope' };
+  if (data.error) return { error: data.error.message || 'model_response_provider_error' };
   if (mode === 'openai-responses') {
-    if (data.status !== 'completed') return `model_response_${data.status || 'missing_status'}`;
-    if (!Array.isArray(data.output) && typeof data.output_text !== 'string') return 'model_response_malformed_envelope';
+    if (data.status !== 'completed') return { error: `model_response_${data.status || 'missing_status'}` };
+    if (!Array.isArray(data.output) && typeof data.output_text !== 'string') return { error: 'model_response_malformed_envelope' };
+    if (Array.isArray(data.output) && data.output.some(item => Array.isArray(item?.content) && item.content.some(part => part?.type === 'refusal'))) {
+      return { error: 'model_response_refusal' };
+    }
     const choice = normalizeResponseChoice(data);
-    if (choice.toolCalls.some(call => call.argumentsError)) return 'model_tool_call_arguments_invalid';
-    const media = (data.output || []).some(item => item?.type === 'image_generation_call' && typeof item.result === 'string' && item.result.length);
-    return choice.text.trim() || choice.toolCalls.length || media ? null : 'model_response_empty';
+    if (choice.toolCalls.some(call => call.argumentsError)) return { error: 'model_tool_call_arguments_invalid' };
+    const media = Array.isArray(data.output) && data.output.some(item => item?.type === 'image_generation_call' && typeof item.result === 'string' && item.result.length);
+    if (choice.text.trim() || choice.toolCalls.length || media) return {};
+    return allowEmptyResponse === true && isEmptyResponsesOutput(data) ? { emptyResponse: true } : { error: 'model_response_empty' };
   }
   const choice = data.choices?.[0];
-  if (!Array.isArray(data.choices) || !choice || !choice.message || typeof choice.message !== 'object') return 'model_response_malformed_envelope';
-  if (!['stop', 'tool_calls', 'function_call'].includes(choice.finish_reason)) return `model_response_${choice.finish_reason || 'missing_finish_reason'}`;
-  if (choice.message.tool_calls != null && !Array.isArray(choice.message.tool_calls)) return 'model_response_malformed_envelope';
+  if (!Array.isArray(data.choices) || !choice || !choice.message || typeof choice.message !== 'object' || Array.isArray(choice.message)) {
+    return { error: 'model_response_malformed_envelope' };
+  }
+  if (!['stop', 'tool_calls', 'function_call'].includes(choice.finish_reason)) return { error: `model_response_${choice.finish_reason || 'missing_finish_reason'}` };
+  if (choice.message.content != null && typeof choice.message.content !== 'string') {
+    return { error: 'model_response_malformed_envelope' };
+  }
+  if (choice.message.refusal != null) return { error: 'model_response_refusal' };
+  if (choice.message.tool_calls != null && (!Array.isArray(choice.message.tool_calls) || choice.message.tool_calls.some(call => !call || typeof call !== 'object'))) {
+    return { error: 'model_response_malformed_envelope' };
+  }
   const normalized = normalizeChoice(data);
-  if (normalized.toolCalls.some(call => call.argumentsError)) return 'model_tool_call_arguments_invalid';
+  if (normalized.toolCalls.some(call => call.argumentsError)) return { error: 'model_tool_call_arguments_invalid' };
   const media = choice.message.audio && typeof choice.message.audio === 'object'
     && (typeof choice.message.audio.data === 'string' || typeof choice.message.audio.id === 'string');
-  return normalized.text.trim() || normalized.toolCalls.length || media ? null : 'model_response_empty';
+  if (normalized.text.trim() || normalized.toolCalls.length || media) return {};
+  return allowEmptyResponse === true && choice.finish_reason === 'stop' && isEmptyChatMessage(choice.message) &&
+    (choice.message.role === 'assistant' || Object.hasOwn(choice.message, 'content'))
+    ? { emptyResponse: true } : { error: 'model_response_empty' };
 }
 export function isChatGptBackendBaseUrl(value) { const raw=trimSlash(value); if (!raw) return false; try { const url=new URL(raw); const pathname=url.pathname.replace(/\/+$/,''); return url.hostname.toLowerCase()==='chatgpt.com' && ['/backend-api','/backend-api/v1','/backend-api/codex','/backend-api/codex/v1'].includes(pathname); } catch { return false; } }
 
@@ -315,7 +354,7 @@ function compactResponseCompletion(response = {}) {
   };
 }
 
-async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_RESPONSE_BYTES, onTextDelta = null, onThoughtDelta = null, onToolDelta = null } = {}) {
+async function readResponseSseBounded(response, { mode, allowEmptyResponse = false, maxBytes = DEFAULT_MAX_RESPONSE_BYTES, onTextDelta = null, onThoughtDelta = null, onToolDelta = null } = {}) {
   // The existing transport allocation owns each parser envelope as well as
   // retained answer text. Preserve the prior 1 MiB parser allocation floor
   // for small answer budgets, which must still report text-budget overflow.
@@ -347,6 +386,8 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
   let textBytes = 0;
   let thoughtChars = 0;
   let finalData = null;
+  let emptyTerminal = false;
+  let emptyStream = true;
   let streamError = null;
   let streamErrorDetails = null;
   let providerErrorEnvelope = null;
@@ -408,11 +449,40 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
     }
     let event;
     try { event = JSON.parse(raw); } catch { streamError = 'model_stream_malformed_event'; return; }
+    if (!event || typeof event !== 'object' || Array.isArray(event)) {
+      streamError = 'model_stream_malformed_event';
+      return;
+    }
     if (mode === 'openai-responses') {
+      if (typeof event.type !== 'string') emptyStream = false;
+      // Failure evidence can arrive on an in-progress snapshot before an
+      // apparently clean terminal. It cannot be erased by a later completion.
+      if ((event.response?.error || event.error) && !['response.failed', 'response.incomplete', 'error'].includes(event.type)) {
+        providerErrorEnvelope = event.response?.error || event.error;
+        streamError = boundedText(providerErrorEnvelope.message || 'model_response_provider_error', 500);
+        streamErrorDetails = { eventType: event.type, ...(providerErrorEnvelope.type ? { type: boundedText(providerErrorEnvelope.type, 128) } : {}),
+          ...(providerErrorEnvelope.code ? { code: boundedText(providerErrorEnvelope.code, 128) } : {}),
+          ...(providerErrorEnvelope.param ? { param: boundedText(providerErrorEnvelope.param, 128) } : {}) };
+        return;
+      }
       if (event?.type === 'response.created' || event?.type === 'response.in_progress') {
         if (providerResponseModel(event.response?.model)) responsesModel = providerResponseModel(event.response.model);
         if (providerResponseIdentifier(event.response?.id)) responsesId = providerResponseIdentifier(event.response.id);
       }
+      if ((typeof event.type === 'string' && event.type.startsWith('response.refusal.')) ||
+        (['response.content_part.added', 'response.content_part.done'].includes(event.type) && event.part?.type === 'refusal')) { streamError = 'model_response_refusal'; return; }
+      if (allowEmptyResponse === true && emptyStream &&
+        (event.type === 'response.output_item.added' || event.type === 'response.output_item.done')) {
+        const item = event.type === 'response.output_item.added' && event.item
+          ? { ...event.item, status: null }
+          : event.item;
+        emptyStream = isEmptyResponsesOutput({ output: [item] });
+      }
+      if (event.type === 'response.content_part.added' || event.type === 'response.content_part.done') {
+        emptyStream &&= isEmptyResponsesText(event.part);
+      }
+      if (event?.type === 'response.output_text.delta' && typeof event.delta !== 'string') emptyStream = false;
+      if (event?.type === 'response.output_text.done' && (typeof event.text !== 'string' || event.text.trim())) emptyStream = false;
       if (event?.type === 'response.output_text.delta' && typeof event.delta === 'string') await emit(event.delta);
       if ((event?.type === 'response.reasoning.delta' || event?.type === 'response.reasoning_summary_text.delta') && typeof event.delta === 'string') await emitThought(event.delta);
       if (event?.type === 'response.output_item.added' || event?.type === 'response.output_item.done') collectReasoning(event.item, event.output_index);
@@ -435,6 +505,12 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
       if (event?.type === 'response.completed') terminalEventSeen = true;
       if (event?.type === 'response.completed' && event.response && typeof event.response === 'object') {
         terminalSeen = event.response.status === 'completed';
+        emptyTerminal = allowEmptyResponse === true && isEmptyResponsesOutput(event.response);
+        if (Array.isArray(event.response.output) && event.response.output.some(item =>
+          Array.isArray(item?.content) && item.content.some(part => part?.type === 'refusal'))) {
+          streamError = 'model_response_refusal';
+          return;
+        }
         if (Buffer.byteLength(textFromResponses(event.response)) > maxBytes) { streamError = 'model_response_text_budget_exceeded'; return; }
         finalData = compactResponseCompletion(event.response);
         if (!text && !finalData.output_text) {
@@ -496,8 +572,17 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
     if (event?.error && ['object', 'string'].includes(typeof event.error)) {
       providerErrorEnvelope = event.error; streamError = boundedText(event.error.message || 'model_stream_failed', 500); return;
     }
-    const choice = event?.choices?.[0];
-    if (!choice) return;
+    if (!Array.isArray(event.choices)) emptyStream = false;
+    const choice = event.choices?.[0];
+    if (!choice) {
+      if (event.choices?.length) emptyStream = false;
+      return;
+    }
+    if (typeof choice !== 'object' || Array.isArray(choice)) emptyStream = false;
+    const delta = choice.delta;
+    if (delta?.refusal != null) { streamError = 'model_response_refusal'; return; }
+    if (delta != null && (typeof delta !== 'object' || Array.isArray(delta) || !isEmptyChatMessage(delta))) emptyStream = false;
+    if (delta?.tool_calls != null && !Array.isArray(delta.tool_calls)) { streamError = 'model_stream_malformed_event'; return; }
     if (typeof choice.delta?.content === 'string') await emit(choice.delta.content);
     // OpenAI-compatible chat streams use these vendor-compatible
     // fields for the transient work/reasoning channel.
@@ -508,7 +593,17 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
       if (!toolCallFailure && !mergeStreamToolCall(toolCalls, call)) recordToolCallFailure('model_tool_call_conflict');
       if (!toolCallFailure && typeof call?.function?.arguments === 'string' && call.function.arguments.length) await onToolDelta?.();
     }
-    if (choice.finish_reason) finishReason = choice.finish_reason;
+    if (choice.finish_reason) {
+      if (!['stop', 'tool_calls', 'function_call'].includes(choice.finish_reason)) {
+        streamError = `model_response_${choice.finish_reason}`;
+        return;
+      }
+      if (finishReason && finishReason !== choice.finish_reason) {
+        streamError = 'model_stream_conflicting_finish_reason';
+        return;
+      }
+      finishReason = choice.finish_reason;
+    }
   };
   try {
     while (true) {
@@ -588,11 +683,12 @@ async function readResponseSseBounded(response, { mode, maxBytes = DEFAULT_MAX_R
   // responses. Do this before returning any data so callers cannot execute
   // tool calls or persist a transcript from length/content-filter/refusal,
   // incomplete, malformed, or empty terminals.
-  const terminalError = mode === 'openai-responses' && Array.isArray(data?.output) && data.output.length === 0 && !data.output_text
-    ? 'model_response_malformed_envelope'
-    : openAIEnvelopeError(data, mode);
-  if (terminalError) return { ok: false, bytes, error: terminalError, data: null, streamedTextChars: text.length };
-  return { ok: !streamError, bytes, error: streamError, errorDetails: streamErrorDetails, data, streamedTextChars: text.length };
+  const allowEmptyTerminal = allowEmptyResponse === true && emptyStream && (mode !== 'openai-responses' || emptyTerminal);
+  const validation = mode === 'openai-responses' && !allowEmptyTerminal && data.output.length === 0 && !data.output_text
+    ? { error: 'model_response_malformed_envelope' }
+    : validateOpenAIEnvelope(data, mode, allowEmptyTerminal);
+  if (validation.error) return { ok: false, bytes, error: validation.error, data: null, streamedTextChars: text.length };
+  return { ok: true, bytes, error: null, errorDetails: streamErrorDetails, data, streamedTextChars: text.length, ...validation };
 }
 
 

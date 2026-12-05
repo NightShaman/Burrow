@@ -3,7 +3,7 @@ import { providerIdentity, providerUsageValues } from './provider-responsiveness
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback } from './provider-fetch.mjs';
 import { providerErrorSecrets, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult } from '../model-failure.mjs';
 import { apiMode, isChatGptBackendBaseUrl, isCodexBackendConfig, responsesUrl, completionUrl } from './openai-transport.mjs';
-import { toolNames, responseApiTool, messagesToResponsesInput, readResponseSseBounded, normalizeResponseChoice, normalizeChoice, openAIEnvelopeError } from './openai-transport.mjs';
+import { toolNames, responseApiTool, messagesToResponsesInput, readResponseSseBounded, normalizeResponseChoice, normalizeChoice, validateOpenAIEnvelope } from './openai-transport.mjs';
 import { responseReasoningMessage, isResponsesReasoning } from './openai-reasoning.mjs';
 import { redactStructuredJsonText, redactProtectedText } from '../redaction.mjs';
 import { googleCompatibleWireModel } from './google-wire.mjs';
@@ -147,6 +147,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       ? textPromptCharsFor(providerMessages)
       : String(providerMessages || '').length)
       + providerInputAccounting([body.tools, body.instructions, body.response_format, body.text]).promptChars;
+    delete body.allowEmptyResponse;
     const serializedBody = JSON.stringify(body);
     return { body, providerMessages, providerMessageCount, providerMessageManifest, providerPromptChars, serializedBody, resolvedTools, resolvedToolNames, stablePrefixHash: serializedMessageHash(stablePrefixMessage), continuation: isToolContinuation, nativeTranscript: mode === 'openai-responses' ? transcript : continuationMessages };
   };
@@ -156,7 +157,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     return { ...contextUsageFromRequest({ promptChars: request.providerPromptChars, bodyChars: request.serializedBody.length, imageCount: imageCountFor(request.providerMessages), model, api: mode, continuation: request.continuation, modelCall: options.modelCall, clock }), requestedOutputTokens: Number(request.body.max_output_tokens || request.body.max_completion_tokens || request.body.max_tokens) || 0 };
   };
 
-  const complete = async ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens, tools = null, toolChoice = 'auto', traceLogger, signal = null, toolContinuation = null, onTextDelta = null, onThoughtDelta = null, onContextUsage = null, modelCall = null, recoveryContext = null } = {}) => {
+  const complete = async ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens, tools = null, toolChoice = 'auto', traceLogger, signal = null, toolContinuation = null, onTextDelta = null, onThoughtDelta = null, onContextUsage = null, modelCall = null, recoveryContext = null, allowEmptyResponse = false } = {}) => {
     if (recoveryContext?.nextModelCall) modelCall = await recoveryContext.nextModelCall();
     const requestId = idFactory();
     const identity = providerIdentity(config);
@@ -230,7 +231,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       // answer into an empty streamed one.
       const providerReturnedJson = streaming && /application\/json/i.test(String(response?.headers?.get?.('content-type') || ''));
       const responseBody = streaming && response.ok && !providerReturnedJson
-        ? await readResponseSseBounded(response, { mode, maxBytes: config.maxResponseBytes, onTextDelta: timing.wrap(onTextDelta, 'text'), onThoughtDelta: timing.wrap(onThoughtDelta, 'thought'), onToolDelta: () => { try { timing.stream('tool'); } catch {} } })
+        ? await readResponseSseBounded(response, { mode, allowEmptyResponse, maxBytes: config.maxResponseBytes, onTextDelta: timing.wrap(onTextDelta, 'text'), onThoughtDelta: timing.wrap(onThoughtDelta, 'thought'), onToolDelta: () => { try { timing.stream('tool'); } catch {} } })
         : await readResponseTextBounded(response, config.maxResponseBytes);
       const text = responseBody.text || '';
       let data = streaming && response.ok && !providerReturnedJson ? responseBody.data : null;
@@ -245,7 +246,8 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       // HTTP success alone is not a completed provider generation. Apply the
       // nonstream schema gate also when a proxy ignores the streaming request.
       const providerErrorEnvelope = responseBody.ok ? data?.error : null;
-      const envelopeError = (!streaming || providerReturnedJson) ? openAIEnvelopeError(data, mode) : null;
+      const validation = (!streaming || providerReturnedJson) && responseBody.ok ? validateOpenAIEnvelope(data, mode, allowEmptyResponse) : responseBody;
+      const envelopeError = (!streaming || providerReturnedJson) ? validation.error : null;
       if (envelopeError) data = { ...data, error: { message: envelopeError } };
       const ok = Boolean(response.ok) && responseBody.ok && !envelopeError;
       const choice = ok ? (mode === 'openai-responses' ? normalizeResponseChoice(data) : normalizeChoice(data)) : null;
@@ -264,6 +266,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       }
       const result = {
         ok,
+        ...(ok && validation.emptyResponse ? { emptyResponse: true } : {}),
         requestId,
         modelCall,
         provider: 'openai-compatible',
