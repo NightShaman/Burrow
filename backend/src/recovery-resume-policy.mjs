@@ -30,6 +30,7 @@ export async function readRecoveryTranscriptTail({ rootDir, sessionId, readChatM
 // same-session runtime turn with the manifest and bounded transcript available.
 export function decideInterruptedRunRecovery({ manifest = null, transcript = [] } = {}) {
   if (['mod-follow-through', 'workflow-follow-through'].includes(manifest?.recoveryPolicy)) return { action: 'needs_user_input', autoResume: false, reason: manifest.recoveryPolicy === 'workflow-follow-through' ? 'workflow_follow_through_interrupted' : 'mod_follow_through_interrupted', transcriptMessages: transcript.length };
+  if (manifest?.recoveryPolicy === 'group-chat') return { action: 'needs_user_input', autoResume: false, reason: 'group_chat_requires_room_retry', transcriptMessages: transcript.length };
   if (manifest?.recoveryPolicy === 'scheduled-task') return { action: 'needs_user_input', autoResume: false, reason: 'scheduled_task_requires_explicit_retry', transcriptMessages: transcript.length };
   const objective = boundedText(manifest?.objective, 2_000);
   // A2A ingress is a durable attributed transcript turn, not a user turn, but

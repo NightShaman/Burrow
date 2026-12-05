@@ -636,7 +636,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum display transcript turns per page (1–500; default 200).",
+            "description": "Maximum display transcript turns per page (1\u2013500; default 200).",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -1674,7 +1674,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "description": "List retained active/archived conversations and independent reset documents. Date and session-calendar discovery match retained visible message occurrence days (including compacted generations in the document’s canonical generation window), plus catalog update/reset-creation dates. Unknown message clocks are not inferred. Date-filtered rows include matchedDate in the requested timezone; clients must retain these matches even when the catalog timestamp differs. Search matches identity, names, titles and human-facing summaries, not internal run evidence. Opaque cursors preserve exact catalog ordering and must keep filters unchanged."
+        "description": "List retained active/archived conversations and independent reset documents. Date and session-calendar discovery match retained visible message occurrence days (including compacted generations in the document\u2019s canonical generation window), plus catalog update/reset-creation dates. Unknown message clocks are not inferred. Date-filtered rows include matchedDate in the requested timezone; clients must retain these matches even when the catalog timestamp differs. Search matches identity, names, titles and human-facing summaries, not internal run evidence. Opaque cursors preserve exact catalog ordering and must keep filters unchanged."
       }
     },
     "/api/archive/sessions/{agentId}/{sessionId}": {
@@ -1700,7 +1700,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Page size (clamped to 1–500, default 100).",
+            "description": "Page size (clamped to 1\u2013500, default 100).",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -3930,7 +3930,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum rows in this page (1–500, default 100). Invalid or out-of-range values return 400 archive_limit_invalid.",
+            "description": "Maximum rows in this page (1\u2013500, default 100). Invalid or out-of-range values return 400 archive_limit_invalid.",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -4411,7 +4411,7 @@
           "Agents"
         ],
         "summary": "Read bulk agent UI overview",
-        "description": "Return registered agents with identities, requested-session/descendant status, context usage, and model selections in one request. The optional sessions map selects each agent’s session. Status uses the same runtime-owned ancestry as /api/agent-status, including metadata-only live descendants and honest orphans. Context inspection is bounded to the requested session plus 12 descendants per agent; contextHydration.truncated reports omitted contexts, not a truncated status tree. Opt in to agent-wide minions with minionScope: agent (session is the default). status.minionScope: agent confirms a successful all-origin scan for that agent; disabled/error entries do not claim coverage. The anchor session and its session-row status remain independent. The additive status.activity enum (working, waiting, idle) summarizes all live admitted execution and authorized durable continuations for that agent, regardless of anchor or minionScope. When working, status.workingSessionIds is the complete set of currently executing session IDs across authoritative live sources; it is omitted for waiting/idle or if a complete snapshot cannot be read. Working outranks waiting; terminal, fenced and unregistered passive waits do not contribute. Disabled agents can retain truthful activity without claiming minion-scope coverage. On a failed status read activity is omitted, not assumed idle. This summary is presentation-only and never changes composer eligibility, recovery or cancellation scope. Ordinary unrelated chats are not minions; requested child anchors retain depth and appear once. Depth-two orphans without root metadata keep unknown roots. Context hydration remains bounded to the anchor plus 12 distinct minion sessions; session recovery and cancellation stay scoped. Set includeSubagents: false for an anchor-only startup response: summary discovery, live descendant metadata reads, descendant projection and descendant context inspection are skipped entirely. Agent identity, model selection, anchor status/context and agent-wide status.activity are retained. An explicitly selected Minion anchor may read its single record by saved ID to retain durable status/label/run identity, without listing Minion history. Such entries carry status.subagentsIncluded: false and omit status.minionScope because no scan coverage is claimed; disabled and failed entries also report the opt-out without claiming coverage. The includeSubagents boolean defaults to true; omitted or true preserves the existing response shape and full discovery, and explicit/lazy Minion endpoints are unchanged.",
+        "description": "Return registered agents with identities, requested-session/descendant status, context usage, and model selections in one request. The optional sessions map selects each agent\u2019s session. Status uses the same runtime-owned ancestry as /api/agent-status, including metadata-only live descendants and honest orphans. Context inspection is bounded to the requested session plus 12 descendants per agent; contextHydration.truncated reports omitted contexts, not a truncated status tree. Opt in to agent-wide minions with minionScope: agent (session is the default). status.minionScope: agent confirms a successful all-origin scan for that agent; disabled/error entries do not claim coverage. The anchor session and its session-row status remain independent. The additive status.activity enum (working, waiting, idle) summarizes all live admitted execution and authorized durable continuations for that agent, regardless of anchor or minionScope. When working, status.workingSessionIds is the complete set of currently executing session IDs across authoritative live sources; it is omitted for waiting/idle or if a complete snapshot cannot be read. Working outranks waiting; terminal, fenced and unregistered passive waits do not contribute. Disabled agents can retain truthful activity without claiming minion-scope coverage. On a failed status read activity is omitted, not assumed idle. This summary is presentation-only and never changes composer eligibility, recovery or cancellation scope. Ordinary unrelated chats are not minions; requested child anchors retain depth and appear once. Depth-two orphans without root metadata keep unknown roots. Context hydration remains bounded to the anchor plus 12 distinct minion sessions; session recovery and cancellation stay scoped. Set includeSubagents: false for an anchor-only startup response: summary discovery, live descendant metadata reads, descendant projection and descendant context inspection are skipped entirely. Agent identity, model selection, anchor status/context and agent-wide status.activity are retained. An explicitly selected Minion anchor may read its single record by saved ID to retain durable status/label/run identity, without listing Minion history. Such entries carry status.subagentsIncluded: false and omit status.minionScope because no scan coverage is claimed; disabled and failed entries also report the opt-out without claiming coverage. The includeSubagents boolean defaults to true; omitted or true preserves the existing response shape and full discovery, and explicit/lazy Minion endpoints are unchanged.",
         "operationId": "getAgentOverview",
         "requestBody": {
           "required": true,
@@ -10803,7 +10803,7 @@
         ],
         "summary": "Load a chat MCP App resource",
         "operationId": "loadMcpAppResource",
-        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent’s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. Issues a short-lived capability for the relay on the dedicated sandbox listener and a bound bootstrap ID.",
+        "description": "Requires an authenticated Core operator on the checked UI origin and the originating agent\u2019s current grant. Reads the original UI resource through the bound provider. Returns the durable original safe tool input and result without re-executing the original tool. Issues a short-lived capability for the relay on the dedicated sandbox listener and a bound bootstrap ID.",
         "parameters": [
           {
             "name": "appId",
@@ -22671,6 +22671,13 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "groupChannelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Immutable group destination for this claimed occurrence; null for individual or task runs."
           }
         },
         "additionalProperties": true,
@@ -22763,9 +22770,16 @@
             "type": "string",
             "description": "Authoritative operator IANA timezone."
           },
+          "groupChannelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Group room for a prompt job, or null for an individual destination."
+          },
           "sessionId": {
             "type": "string",
-            "description": "Always default for task jobs."
+            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session."
           },
           "contextMode": {
             "type": "string",
@@ -22773,7 +22787,7 @@
               "continue",
               "fresh"
             ],
-            "description": "Always continue for task jobs."
+            "description": "Group and task jobs use continue. Individual prompt jobs may use fresh in a named, non-default session."
           },
           "modelConnectionId": {
             "type": [
@@ -22962,10 +22976,16 @@
             ],
             "description": "Deprecated compatibility field; accepted and ignored. All schedules use operator_timezone."
           },
+          "groupChannelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional group room for a prompt job. The owning agent must be enabled and a member of the room. Omit or pass null for an individual destination."
+          },
           "sessionId": {
             "type": "string",
-            "default": "default",
-            "description": "Task jobs always use the assigned agent’s default session; prompt jobs retain their selected session."
+            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session."
           },
           "enabled": {
             "type": "boolean"
@@ -22989,7 +23009,7 @@
               "fresh"
             ],
             "default": "continue",
-            "description": "Prompt jobs may use fresh only in a named non-default session. Task jobs are fixed to continue in the default session."
+            "description": "Group and task jobs use continue. Individual prompt jobs may use fresh in a named, non-default session."
           },
           "jobKind": {
             "type": "string",
@@ -23010,7 +23030,7 @@
           "extraInstructions": {
             "type": "string",
             "default": "",
-            "description": "Optional additional task instructions; task execution reuses the task’s existing instructions and appends only these extras, never a replacement prompt."
+            "description": "Optional additional task instructions; task execution reuses the task\u2019s existing instructions and appends only these extras, never a replacement prompt."
           },
           "scheduleKind": {
             "type": "string",
@@ -23105,6 +23125,31 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "required": [
+                "groupChannelId"
+              ],
+              "properties": {
+                "groupChannelId": {
+                  "type": "string"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "jobKind": {
+                  "const": "prompt"
+                },
+                "taskId": {
+                  "type": "null"
+                },
+                "contextMode": {
+                  "const": "continue"
+                }
+              }
+            }
           }
         ],
         "description": "New task targets must exist, be ToDo, and be assigned to agentId. Prompt and cron remain the defaults. Set enabled:true explicitly to activate. Legacy timezone is accepted and ignored.",
@@ -23158,9 +23203,16 @@
             ],
             "description": "Deprecated compatibility field; accepted and ignored. All schedules use operator_timezone."
           },
+          "groupChannelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to retain the destination. Pass null to leave a group and reset to the default session with continuing context. An unchanged room and agent can be paused with enabled:false even if that destination is no longer available."
+          },
           "sessionId": {
             "type": "string",
-            "description": "Task jobs always use the assigned agent’s default session; prompt jobs retain their selected session."
+            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session."
           },
           "enabled": {
             "type": "boolean"
@@ -23183,7 +23235,7 @@
               "continue",
               "fresh"
             ],
-            "description": "Prompt jobs may use fresh only in a named non-default session. Task jobs are fixed to continue in the default session."
+            "description": "Group and task jobs use continue. Individual prompt jobs may use fresh in a named, non-default session."
           },
           "jobKind": {
             "type": "string",
@@ -23202,7 +23254,7 @@
           },
           "extraInstructions": {
             "type": "string",
-            "description": "Optional additional task instructions; task execution reuses the task’s existing instructions and appends only these extras, never a replacement prompt."
+            "description": "Optional additional task instructions; task execution reuses the task\u2019s existing instructions and appends only these extras, never a replacement prompt."
           },
           "scheduleKind": {
             "type": "string",
@@ -23221,7 +23273,34 @@
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$"
           }
         },
-        "additionalProperties": true
+        "additionalProperties": true,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "groupChannelId"
+              ],
+              "properties": {
+                "groupChannelId": {
+                  "type": "string"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "jobKind": {
+                  "const": "prompt"
+                },
+                "taskId": {
+                  "type": "null"
+                },
+                "contextMode": {
+                  "const": "continue"
+                }
+              }
+            }
+          }
+        ]
       },
       "ModelSelectionWrite": {
         "type": "object",
@@ -24798,7 +24877,7 @@
           "body": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Present only for an available capture. Uses Burrow’s existing redaction boundary; may contain private prompt content."
+            "description": "Present only for an available capture. Uses Burrow\u2019s existing redaction boundary; may contain private prompt content."
           }
         }
       },

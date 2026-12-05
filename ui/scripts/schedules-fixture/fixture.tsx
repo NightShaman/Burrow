@@ -11,6 +11,20 @@ import { TIMEZONE, normalizeRunAt, taskSelectionProblem } from './contract';
 
 // Everything below is synthetic and lives only in this document's memory.
 const AGENT = 'smatchet';
+const roomMode = new URLSearchParams(window.location.search).get('rooms');
+const channels = [
+  {
+    id: 'coffee-room',
+    name: 'Morning coffee · Smatchet & Fringe',
+    participantAgentIds: [AGENT, 'fringe'],
+  },
+  {
+    id: 'design-room',
+    name: 'Workshop · a deliberately long room name for shared design reviews and practical experiments',
+    participantAgentIds: [AGENT, 'hatchet'],
+  },
+  { id: 'other-room', name: 'Other agents only', participantAgentIds: ['hatchet', 'fringe'] },
+];
 
 const FIXTURE_TASK = 'task-weekly-review';
 const timestamp = '2026-10-20T14:00:00.000Z';
@@ -108,6 +122,7 @@ type Job = {
   jobKind: 'prompt' | 'task';
   prompt: string;
   taskId: string | null;
+  groupChannelId: string | null;
   extraInstructions: string;
   scheduleKind: 'cron' | 'once';
   cron: string | null;
@@ -132,6 +147,7 @@ function job(id: string, overrides: Partial<Job>): Job {
     jobKind: 'prompt',
     prompt: '',
     taskId: null,
+    groupChannelId: null,
     extraInstructions: '',
     scheduleKind: 'cron',
     cron: '0 9 * * 1',
@@ -150,6 +166,30 @@ function job(id: string, overrides: Partial<Job>): Job {
   };
 }
 const initialJobs: Job[] = [
+  job('job-coffee', {
+    name: 'Morning coffee together',
+    prompt: 'Invite Fringe to morning coffee and continue our conversation.',
+    groupChannelId: 'coffee-room',
+    sessionId: 'group-coffee-room',
+    contextMode: 'continue',
+    cron: '0 8 * * *',
+    lastRun: {
+      status: 'completed',
+      error: null,
+      completedAt: timestamp,
+      sessionId: 'group-coffee-room',
+      agentId: AGENT,
+      runId: 'fixture-coffee-run',
+    },
+  }),
+  job('job-missing-room', {
+    name: 'Unavailable room — retained schedule',
+    prompt: 'Continue our conversation.',
+    groupChannelId: 'deleted-room',
+    sessionId: 'group-deleted-room',
+    contextMode: 'continue',
+    enabled: false,
+  }),
   job('job-prompt', {
     name: 'Morning briefing',
     prompt: 'Summarize the release board and highlight blockers.',
@@ -224,6 +264,9 @@ const initialJobs: Job[] = [
   job('job-managed', {
     name: 'Managed nightly digest',
     ownerModId: 'fixture-release-mod',
+    groupChannelId: 'coffee-room',
+    sessionId: 'group-coffee-room',
+    contextMode: 'continue',
     prompt: 'Summarize fixture activity for the release mod.',
     cron: '0 3 * * *',
     enabled: true,
@@ -287,7 +330,7 @@ function reset() {
   redraw();
   renderEvidence();
 }
-const snapshot = () => copy({ timezone: TIMEZONE, projects, tasks, jobs, chatOpens });
+const snapshot = () => copy({ timezone: TIMEZONE, projects, tasks, jobs, channels, chatOpens });
 const fixture = {
   requests,
   chatOpens,
@@ -328,6 +371,7 @@ const writableFields = [
   'prompt',
   'jobKind',
   'taskId',
+  'groupChannelId',
   'extraInstructions',
   'sessionId',
   'contextMode',
@@ -368,10 +412,19 @@ function saveJob(body: Record<string, unknown>, previous?: Job): Job {
   if (saved.jobKind === 'prompt') {
     saved.taskId = null;
     saved.extraInstructions = '';
-    saved.sessionId = null;
-    saved.contextMode = null;
+    if (saved.groupChannelId) {
+      const room = channels.find((channel) => channel.id === saved.groupChannelId);
+      if (roomMode === 'empty' || !room?.participantAgentIds.includes(AGENT))
+        throw new Error('Group chat unavailable or agent is not a participant');
+      if (saved.sessionId !== `group-${saved.groupChannelId}` || saved.contextMode !== 'continue')
+        throw new Error('Group jobs require the canonical continuing room context');
+    } else if (previous?.groupChannelId) {
+      saved.sessionId = 'default';
+      saved.contextMode = 'continue';
+    }
   } else {
     saved.prompt = '';
+    if (saved.groupChannelId) throw new Error('Group chats support prompt jobs only');
     if (typeof saved.taskId !== 'string' || !saved.taskId)
       throw new Error('A task job requires a taskId');
     // The integrated task form always sends these defaults. The mock also
@@ -463,6 +516,11 @@ window.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
   }
   if (url.origin !== window.location.origin) return block();
 
+  if (method === 'GET' && url.pathname === '/api/group-channels' && !url.search) {
+    if (roomMode === 'error')
+      return reply({ ok: false, error: 'Synthetic group chat list unavailable' }, 503);
+    return reply({ ok: true, channels: roomMode === 'empty' ? [] : channels });
+  }
   if (method === 'GET' && url.pathname === '/api/settings/timezone' && !url.search)
     return reply({ ok: true, timezone: TIMEZONE });
   if (method === 'GET' && url.pathname === '/api/task-board/projects' && !url.search)

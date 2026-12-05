@@ -307,9 +307,15 @@ export function providerMessageManifest(messages = []) {
 // just before the current task, after reusable history/support, never ahead of
 // the conversation or inside an assistant/tool-result protocol round.
 export function replaceSharedContextMessages(messages = [], sharedMessages = []) {
+  return replaceContextMessages(messages, sharedMessages, 'mod-shared-context-provider');
+}
+export function replaceGroupChannelMessages(messages = [], groupMessages = []) {
+  return replaceContextMessages(messages, groupMessages, 'group-channel-provider');
+}
+function replaceContextMessages(messages, sharedMessages, source) {
   const normalized = normalizeProviderMessages(messages);
-  const existing = normalized.findIndex(message => message.metadata?.providerMessageSource === 'mod-shared-context-provider');
-  const retained = normalized.filter(message => message.metadata?.providerMessageSource !== 'mod-shared-context-provider');
+  const existing = normalized.findIndex(message => message.metadata?.providerMessageSource === source);
+  const retained = normalized.filter(message => message.metadata?.providerMessageSource !== source);
   const current = retained.findIndex(message => message.metadata?.providerMessageSource === 'current-task');
   const firstDialogue = retained.findIndex(message => !['system', 'developer'].includes(message.role));
   const index = existing >= 0 ? existing : current >= 0 ? current : firstDialogue >= 0 ? firstDialogue : retained.length;

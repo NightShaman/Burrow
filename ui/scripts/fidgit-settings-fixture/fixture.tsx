@@ -416,6 +416,7 @@ window.fetch = (async (input, init) => {
   else if (path === '/api/setup/status') data = { wizardStep: 'ready' };
   else if (path === '/api/settings/identities')
     data = { operator: { name: 'Goblin King', avatar: '' } };
+  else if (path === '/api/group-channels') data = { channels: [] };
   else if (path === '/api/settings/timezone') data = { timezone: 'America/Chicago' };
   else if (path === '/api/settings/browser-tab') {
     if (method === 'PUT') browserTabSuffix = body.suffix.trim();

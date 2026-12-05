@@ -1,3 +1,6 @@
+import { resolveRuntimeStateConfig } from './config.mjs';
+import { PostgresGroupChatWakeStore } from './postgres-group-chat-wake-store.mjs';
+import { groupChatServiceForStores } from './group-chat-service.mjs';
 import { BrainEmbeddingProvider } from './brain-embedding-provider.mjs';
 import { PostgresTaskWorkflowWaitStore } from './postgres-task-workflow-wait-store.mjs';
 import { PostgresWorkflowFollowThroughStore } from './postgres-workflow-follow-through-store.mjs';
@@ -61,6 +64,7 @@ export async function createPostgresApplication({
   encryptionKey,
   retention,
   runtimeRoot,
+  groupChannelRoot = null,
   resolveAgent,
   resolveOperator,
   connections,
@@ -95,7 +99,8 @@ export async function createPostgresApplication({
     minions: new PostgresModMinionStore({ ...common, ...(clock ? { clock } : {}) }),
     followThrough: new PostgresModFollowThroughStore(common),
     externalTurns: new PostgresModExternalTurnStore({ ...common, ...(clock ? { clock } : {}) }),
-    scheduledJobs: new PostgresScheduledJobStore({ ...common, ...(clock ? { clock } : {}) }),
+    scheduledJobs: new PostgresScheduledJobStore({ ...common, rootDir: groupChannelRoot || (() => resolveRuntimeStateConfig({ args: { agent_id: 'hatchet', ...(runtimeRoot ? { runtime_root: runtimeRoot } : {}) } }).agentDataRoot), ...(clock ? { clock } : {}) }),
+    groupChatWakes: new PostgresGroupChatWakeStore(common),
     dreamSettings: new PostgresDreamSettingsStore(common),
     dreamExtractions: new PostgresDreamExtractionStore(common),
     dreamDiary: new PostgresDreamDiaryStore(common),
@@ -146,6 +151,7 @@ export async function createPostgresApplication({
     stores: Object.freeze(stores),
     close() {
       closePromise ||= attemptResourceClosers([
+        () => groupChatServiceForStores(stores)?.close(),
         () => archiveChatBackfill.close(),
         () => operatorBackfill.close(),
         () => stores.sessionRecallBackfill.close(),

@@ -11,7 +11,7 @@ import { createRuntimeTurnResult, assertRuntimeTurnContract } from './chat-runti
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
 import { accumulateToolConsequences, summarizeToolResults } from './runtime-result-shapes.mjs';
 import { inspectRuntimeObject } from './runtime-heap-diagnostics.mjs';
-import { normalizeNativeToolCalls, normalizeProviderMessage, normalizeProviderMessages, replaceSharedContextMessages } from './provider-messages.mjs';
+import { normalizeNativeToolCalls, normalizeProviderMessage, normalizeProviderMessages, replaceSharedContextMessages, replaceGroupChannelMessages } from './provider-messages.mjs';
 import './continuation-evidence.mjs';
 import { inspectionResultSummary, shouldFollowReadOnlyInspection, hasExecutedInspectionEvidence, hasExecutedReadFileEvidence, missingInspectionTargets, shouldForceInspectionEvidence, defaultInspectionFileList, runDefaultReadOnlyInspection, pendingInspectionFallback } from './inspection-evidence.mjs';
 import { CHAT_TOOL_HISTORY_LIMIT, CHAT_TOOL_RESULT_HISTORY_LIMIT, CHAT_TOOL_CALL_HISTORY_LIMIT, compactToolCalls, boundedToolArgumentValue, stableJson, fingerprint, toolPlanFingerprint, exactRepeatVerdict, loopReceiptText, appendBoundedChatHistory, appendBoundedMapEntry, compactPromptEvidenceResult, runtimeObservationFacts, materialEvidenceKeys, recordMaterialProgress, repeatedToolCallObservations, semanticInspectionObservations, logChatToolLoopHeapStage, normalizedToolOutcome } from './tool-loop-detection.mjs';
@@ -575,6 +575,11 @@ export async function runPlainModelTurn({
       // All calls in this batch have completed (including provider-native parallel
       // calls). Refresh the sender's volatile guidance before either native
       // or compatibility continuation is budgeted/serialized.
+      const groupMessages = await executionContext?.groupChatContinuation?.refresh();
+      if (groupMessages) {
+        modelInput = { ...modelInput, prompt: null, messages: replaceGroupChannelMessages(modelInput.messages || [], groupMessages) };
+        if (nativeTranscript) nativeTranscript = replaceGroupChannelMessages(nativeTranscript, groupMessages);
+      }
       const sharedMessages = await executionContext?.sharedContextContinuation?.refresh();
       if (sharedMessages !== null && sharedMessages !== undefined) {
         modelInput = { ...modelInput, prompt: null, messages: replaceSharedContextMessages(modelInput.messages || [{ role: 'user', content: modelInput.prompt || prompt.text }], sharedMessages) };
@@ -595,6 +600,7 @@ export async function runPlainModelTurn({
       // Limit silent completion to an operator room turn after a clean batch of
       // room replies. A failed tool or new operator input can still need an answer.
       canFinishGroupReply = Boolean(executionContext?.groupChannelContext
+        && !executionContext.groupChannelContext.scheduledJobId && !executionContext.groupChannelContext.peerMessage
         && !executionContext.agentMessageReplyTo && !pendingSteering.length
         && !toolLoopNoProgress && rawToolResults.length
         && rawToolResults.every(result => result.tool === 'agent_send_message'

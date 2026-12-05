@@ -5,6 +5,8 @@ import { ConfirmProvider } from './app/ConfirmDialog';
 import { api } from './app/api';
 
 const mocks = vi.hoisted(() => ({
+  setTabs: vi.fn(),
+  tabs: [{ id: 'chat', label: 'Chat', kind: 'chat' }] as import('./app/types').Tab[],
   selectParentStream: vi.fn(),
   selectChatSession: vi.fn(),
   setActiveTabId: vi.fn(),
@@ -25,8 +27,8 @@ vi.mock('./app/modPanels', async (original) => ({
 }));
 vi.mock('./app/useAppTabs', () => ({
   useAppTabs: () => ({
-    tabs: [{ id: 'chat', label: 'Chat', kind: 'chat' }],
-    setTabs: vi.fn(),
+    tabs: mocks.tabs,
+    setTabs: mocks.setTabs,
     activeTabId: 'chat',
     setActiveTabId: mocks.setActiveTabId,
   }),
@@ -171,10 +173,22 @@ vi.mock('./app/AppChrome', () => ({ AppStatusBar: () => null, DocumentTabs: () =
 // captures the callback injected into it and verifies resource-to-UI identity
 // translation before exact-session selection.
 vi.mock('./features/settings/SettingsPage', () => ({
-  Settings: ({ onOpenChat }: { onOpenChat?: (sessionId: string, agentId: string) => void }) => (
-    <button type="button" onClick={() => onOpenChat?.('receipt-session', 'runtime-target')}>
-      Open scheduled receipt
-    </button>
+  Settings: ({
+    onOpenChat,
+  }: {
+    onOpenChat?: (sessionId: string, agentId: string, groupName?: string) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onOpenChat?.('receipt-session', 'runtime-target')}>
+        Open scheduled receipt
+      </button>
+      <button
+        type="button"
+        onClick={() => onOpenChat?.('group-coffee-room', 'runtime-target', 'Morning coffee')}
+      >
+        Open scheduled room
+      </button>
+    </>
   ),
 }));
 
@@ -182,6 +196,7 @@ describe('App scheduled-chat navigation', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    mocks.tabs = [{ id: 'chat', label: 'Chat', kind: 'chat' }];
     vi.mocked(api).mockImplementation(async (path) => {
       if (path === '/api/health') return { version: 'test' };
       if (path === '/api/setup/status') return { wizardStep: 'ready', configured: true };
@@ -190,6 +205,44 @@ describe('App scheduled-chat navigation', () => {
   });
 
   afterEach(cleanup);
+
+  it.each([false, true])(
+    'opens a scheduled room in a group tab (existing: %s), never in the agent’s private session',
+    async (existing) => {
+      if (existing)
+        mocks.tabs.push({
+          id: 'persisted-room-tab',
+          kind: 'group',
+          label: 'Morning coffee',
+          channelId: 'coffee-room',
+        });
+      render(
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'settings' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Open scheduled room' }));
+      expect(mocks.setActiveTabId).toHaveBeenCalledWith(
+        existing ? 'persisted-room-tab' : 'group:coffee-room',
+      );
+      const update = mocks.setTabs.mock.calls.at(-1)![0];
+      const next = update(mocks.tabs);
+      expect(
+        next.filter((tab: import('./app/types').Tab) => tab.channelId === 'coffee-room'),
+      ).toEqual([
+        {
+          id: existing ? 'persisted-room-tab' : 'group:coffee-room',
+          kind: 'group',
+          label: 'Morning coffee',
+          channelId: 'coffee-room',
+        },
+      ]);
+      expect(mocks.selectParentStream).not.toHaveBeenCalled();
+      expect(mocks.selectChatSession).not.toHaveBeenCalled();
+      expect(mocks.refreshConversation).not.toHaveBeenCalled();
+    },
+  );
 
   it('maps the receipt resource agent to its parent UI row and opens its exact saved session', async () => {
     render(

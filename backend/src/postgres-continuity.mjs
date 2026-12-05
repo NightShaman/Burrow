@@ -111,7 +111,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
       [agentId,sessionId,Number(metadata.resetGeneration||0)]);
      signal?.throwIfAborted();
     }
-    const head={version:1,sessionId,ownerId,ownershipProtocol:'postgres-session-lock-v1',objective,...(['scheduled-task','mod-follow-through','workflow-follow-through'].includes(recoveryPolicy)?{recoveryPolicy}:{}),processId:process.pid,generation:Number(prior?.generation||0)+1,runId:String(runId),latestRunId:prior?.latestRunId||metadata.lastRunId||null,state:'running',claimedAt:clock(),completedAt:null};
+    const head={version:1,sessionId,ownerId,ownershipProtocol:'postgres-session-lock-v1',objective,...(['scheduled-task','group-chat','mod-follow-through','workflow-follow-through'].includes(recoveryPolicy)?{recoveryPolicy}:{}),processId:process.pid,generation:Number(prior?.generation||0)+1,runId:String(runId),latestRunId:prior?.latestRunId||metadata.lastRunId||null,state:'running',claimedAt:clock(),completedAt:null};
     const recoveryManifest=metadata.interruptedRun?.status==='interrupted' && (recovery?.status==='pending' || ownsCurrentRecovery)
      ? metadata.interruptedRun : null;
     if (typeof objective === 'string' && objective.trim()) head.objectiveProvenance={kind:'continuity-claim-v1',sessionId,runId:String(runId),generation:head.generation};
@@ -145,7 +145,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
    let result={ok:false};
    await updateMetadata({...scope(sessionId),update:metadata=>{
     const queue=metadata.recoveryQueue,manifest=metadata.interruptedRun;
-    if(manifest?.recoveryPolicy==='scheduled-task' || ['running','finalizing'].includes(metadata.continuityHead?.state) || !manifest || !queue?.autoResume || queue.status!=='pending')return metadata;
+    if(['scheduled-task','group-chat'].includes(manifest?.recoveryPolicy) || ['running','finalizing'].includes(metadata.continuityHead?.state) || !manifest || !queue?.autoResume || queue.status!=='pending')return metadata;
     const continuation={...queue,status:'running',ownershipProtocol:'postgres-session-lock-v1',claimedAt:clock(),claimedByRunId:recoveryRunId,ownerId,attempts:Number(queue.attempts||0)+1};
     result={ok:true,manifest,continuation};return {...metadata,recoveryQueue:continuation};
    }});return result;

@@ -100,9 +100,9 @@ export class PostgresSessionStore {
   async claimAgentMessageDelivery({ deliveryId, request } = {}) {
     return this.agentDeliveries.claim({ deliveryId: required(deliveryId, 'deliveryId'), request: request && typeof request === 'object' ? request : {} });
   }
-  async completeAgentMessageDelivery(args = {}) {
+  async completeAgentMessageDelivery(args = {}, transaction = {}) {
     required(args.deliveryId, 'deliveryId');
-    return this.agentDeliveries.complete(args);
+    return this.agentDeliveries.complete(args, transaction);
   }
   async readAgentMessageDelivery({ deliveryId } = {}) {
     return this.agentDeliveries.read(required(deliveryId, 'deliveryId'));

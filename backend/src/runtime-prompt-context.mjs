@@ -64,7 +64,7 @@ export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolv
     contextOptions: { stores, agentId: runtimeState.agentId },
     modAgentContext,
     sharedModContext,
-    incomingAgentMessage,
+    incomingAgentMessage: incomingAgentMessage || groupChannelContext?.peerMessage || null,
     operatorTurn,
     chatReply,
     recoveryManifest,

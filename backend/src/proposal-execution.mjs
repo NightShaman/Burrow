@@ -11,6 +11,8 @@ import { PROJECT_TOOLS, executeProjectTool } from './project-tools.mjs';
 import { executeBrainTool } from './brain-tool-executor.mjs';
 import { executeSpawnSubagentTool } from './subagent-spawn-execution.mjs';
 import { listAgentPeers } from './agent-directory-tool.mjs';
+import { GROUP_CHAT_TOOLS } from './group-chat-contract.mjs';
+import { executeGroupChatTool } from './group-chat-tools.mjs';
 import { sendAgentMessage } from './agent-chat-tool.mjs';
 import { updateOwnToolsProfile } from './agent-profile-tool.mjs';
 import { createAgentScheduledJob, executeAgentScheduledJobTool } from './agent-scheduled-job-tool.mjs';
@@ -201,7 +203,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
 
     if (action.tool === 'scheduled_jobs_create') {
       const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null });
-      const result = await createAgentScheduledJob({ action, agentId, sessionId, store: executionContext?.stores?.scheduledJobs });
+      const result = await createAgentScheduledJob({ action, agentId, sessionId, groupChannelContext: executionContext?.groupChannelContext, store: executionContext?.stores?.scheduledJobs });
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: action.tool, ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, jobId: result.job?.id || null, error: result.error || null });
       continue;
@@ -492,6 +494,18 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       continue;
     }
 
+    if (GROUP_CHAT_TOOLS.includes(action.tool)) {
+      const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null });
+      const result = await executeGroupChatTool({ action, agentId, sessionId: sessionId || executionContext?.sessionId,
+        stores: executionContext?.stores, rootDir, resolveAgentRuntime: executionContext?.resolveAgentRuntime || resolveAgentRuntime,
+        runId: traceLogger?.runId || executionContext?.parentRunId, abortSignal });
+      toolResults.push(result);
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: action.tool, toolCallId: action.toolCallId || null,
+        ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok,
+        channelId: result.channelId || result.channel?.id || null, error: result.error || null });
+      continue;
+    }
+
     if (action.tool === 'agents_list') {
       const started = await traceLogger?.toolStart?.({ tool: 'agents_list', toolCallId: action.toolCallId || null });
       let result;
@@ -512,7 +526,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
         // Resolve only after toolStart's observer opens the sender's tool span.
         // This is internal transport context, never authority from action/content.
         const parentTraceContext = executionContext?.telemetry?.traceContextForTool?.(traceLogger?.runId || executionContext?.parentRunId, started?.payload?.activityId || action.toolCallId) || executionContext?.traceContext || null;
-        result = await sendAgentMessage({ conversationStore: conversationStore || executionContext?.conversationStore || executionContext?.stores?.conversations, senderRuntime: agentRuntime || executionContext?.agentRuntime, resolveRecipientRuntime: resolveAgentRuntime || executionContext?.resolveAgentRuntime, runRecipientReply: runAgentReply || executionContext?.runAgentReply, recipientAgentId: action.recipientAgentId, targetSessionId: action.targetSessionId, replyTo: executionContext?.agentMessageReplyTo, content: action.content, messageMode: action.messageMode || 'request_reply', runId: traceLogger?.runId || null, sourceSessionId: sessionId || executionContext?.sessionId, parentTraceContext, abortSignal, onAddressedParticipant: executionContext?.sharedContextContinuation?.addressed, groupChannelContext: executionContext?.groupChannelContext });
+        result = await sendAgentMessage({ conversationStore: conversationStore || executionContext?.conversationStore || executionContext?.stores?.conversations, senderRuntime: agentRuntime || executionContext?.agentRuntime, resolveRecipientRuntime: resolveAgentRuntime || executionContext?.resolveAgentRuntime, runRecipientReply: runAgentReply || executionContext?.runAgentReply, recipientAgentId: action.recipientAgentId, targetSessionId: action.targetSessionId, replyTo: executionContext?.agentMessageReplyTo, content: action.content, messageMode: action.messageMode || 'request_reply', runId: traceLogger?.runId || null, sourceSessionId: sessionId || executionContext?.sessionId, parentTraceContext, abortSignal, onAddressedParticipant: executionContext?.sharedContextContinuation?.addressed, groupChannelContext: executionContext?.groupChannelContext, groupSessionRoot: executionContext?.stores?.scheduledJobs?.rootDir });
       } catch (error) {
         result = { tool: 'agent_send_message', ok: false, recipientAgentId: action.recipientAgentId || null, targetSessionId: action.targetSessionId || null, error: error?.message || String(error), autoExecuted: false };
       }

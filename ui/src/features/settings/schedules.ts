@@ -17,6 +17,7 @@ export type ScheduledJob = JobModel & {
   jobKind?: JobKind;
   prompt: string;
   taskId?: string | null;
+  groupChannelId?: string | null;
   extraInstructions?: string;
   scheduleKind?: ScheduleKind;
   cron: string | null;
@@ -39,11 +40,13 @@ export type ScheduleTask = {
   archived?: boolean;
 };
 export type ScheduleProject = { id: string; name: string };
+export type ScheduleRoom = { id: string; name: string; participantAgentIds: string[] };
 export type ScheduleDraft = {
   name: string;
   jobKind: JobKind;
   prompt: string;
   taskId: string;
+  groupChannelId: string | null;
   extraInstructions: string;
   scheduleKind: ScheduleKind;
   cron: string;
@@ -59,6 +62,7 @@ export function scheduleDraft(job?: ScheduledJob): ScheduleDraft {
     jobKind: job?.jobKind ?? 'prompt',
     prompt: job?.prompt ?? '',
     taskId: job?.taskId ?? '',
+    groupChannelId: job?.jobKind === 'task' ? null : (job?.groupChannelId ?? null),
     extraInstructions: job?.extraInstructions ?? '',
     scheduleKind: job?.scheduleKind ?? 'cron',
     cron: job?.cron ?? '0 9 * * *',
@@ -76,8 +80,13 @@ export function schedulePayload(draft: ScheduleDraft) {
     jobKind: draft.jobKind,
     prompt: draft.jobKind === 'prompt' ? draft.prompt.trim() : '',
     taskId: draft.jobKind === 'task' ? draft.taskId : null,
+    groupChannelId: draft.jobKind === 'prompt' ? draft.groupChannelId : null,
     extraInstructions: draft.jobKind === 'task' ? draft.extraInstructions.trim() : '',
-    ...(draft.jobKind === 'task' ? { sessionId: 'default', contextMode: 'continue' } : {}),
+    ...(draft.jobKind === 'task'
+      ? { sessionId: 'default', contextMode: 'continue' }
+      : draft.groupChannelId
+        ? { sessionId: `group-${draft.groupChannelId}`, contextMode: 'continue' }
+        : {}),
     scheduleKind: draft.scheduleKind,
     cron: draft.scheduleKind === 'cron' ? draft.cron.trim() : null,
     // An untouched saved ISO instant stays intact, including its DST offset.

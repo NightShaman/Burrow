@@ -106,6 +106,7 @@ describe('AgentSchedules integration', () => {
       project({ id: 'quality', name: 'Quality' }),
     ];
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: [] };
       if (path === '/api/task-board/tasks') return { tasks };
@@ -176,6 +177,7 @@ describe('AgentSchedules integration', () => {
   it('drops stale task state when switching to a prompt and drops cron state when switching to once', async () => {
     const tasks = [task({ id: 'todo-1', title: 'Task state that must not leak' })];
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: [] };
       if (path === '/api/task-board/tasks') return { tasks };
@@ -219,6 +221,7 @@ describe('AgentSchedules integration', () => {
 
   it('drops a stale one-time datetime when switching back to a recurring prompt', async () => {
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: [] };
       if (path === '/api/scheduled-jobs' && init?.method === 'POST') return { ok: true };
@@ -258,6 +261,7 @@ describe('AgentSchedules integration', () => {
       effectiveTimezone: 'America/New_York',
     });
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'America/New_York' };
       if (path === schedulePath()) return { jobs: [onceJob] };
       if (path === '/api/scheduled-jobs/once-job' && init?.method === 'PATCH') return { ok: true };
@@ -311,6 +315,7 @@ describe('AgentSchedules integration', () => {
     delete legacy.extraInstructions;
     delete legacy.runAt;
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: [legacy] };
       if (path === '/api/scheduled-jobs/legacy-job' && init?.method === 'PATCH')
@@ -366,6 +371,7 @@ describe('AgentSchedules integration', () => {
         enabled: true,
       });
       apiMock.mockImplementation(async (path, init) => {
+        if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
         if (path === '/api/settings/timezone') return { timezone: 'UTC' };
         if (path === schedulePath()) return { jobs: [retained] };
         if (path === '/api/task-board/tasks')
@@ -411,6 +417,7 @@ describe('AgentSchedules integration', () => {
     const refreshed = job({ id: 'skip-job', name: 'Eligibility guard refreshed', enabled: false });
     let reads = 0;
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: ++reads === 1 ? [initial] : [refreshed] };
       if (path === '/api/scheduled-jobs/skip-job/trigger' && init?.method === 'POST')
@@ -442,6 +449,7 @@ describe('AgentSchedules integration', () => {
         },
       });
       apiMock.mockImplementation(async (path, init) => {
+        if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
         if (path === '/api/settings/timezone') return { timezone: 'UTC' };
         if (path === schedulePath()) return { jobs: [chatJob] };
         if (path === '/api/scheduled-jobs/chat-guard-job' && init?.method === 'PATCH')
@@ -511,6 +519,7 @@ describe('AgentSchedules integration', () => {
       },
     });
     apiMock.mockImplementation(async (path) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: [completed, skipped] };
       throw new Error(`Unexpected offline API request: ${path}`);
@@ -543,6 +552,7 @@ describe('AgentSchedules integration', () => {
       taskId: 'b-task',
     });
     apiMock.mockImplementation((path) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return Promise.resolve({ timezone: 'UTC' });
       if (path === schedulePath(AGENT_A)) return Promise.resolve({ jobs: [aJob] });
       if (path === schedulePath(AGENT_B)) return Promise.resolve({ jobs: [bJob] });
@@ -589,6 +599,7 @@ describe('AgentSchedules integration', () => {
     const aJob = job({ id: 'a-trigger-job', name: 'A trigger job' });
     const bJob = job({ id: 'b-trigger-job', agentId: AGENT_B, name: 'B trigger job' });
     apiMock.mockImplementation((path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return Promise.resolve({ timezone: 'UTC' });
       if (path === schedulePath(AGENT_A)) return Promise.resolve({ jobs: [aJob] });
       if (path === schedulePath(AGENT_B)) return Promise.resolve({ jobs: [bJob] });
@@ -630,6 +641,7 @@ describe('AgentSchedules integration', () => {
   it('shows a task-board read failure and makes Retry tasks populate the picker', async () => {
     let boardAvailable = false;
     apiMock.mockImplementation(async (path) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) return { jobs: [] };
       if (path === '/api/task-board/tasks') {
@@ -657,6 +669,7 @@ describe('AgentSchedules integration', () => {
   it('disables one-time scheduling while the operator timezone is unavailable and enables it after retry', async () => {
     let timezoneAttempts = 0;
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') {
         timezoneAttempts += 1;
         if (timezoneAttempts === 1) throw new Error('timezone offline');
@@ -702,6 +715,7 @@ describe('AgentSchedules integration', () => {
     const older = deferred<{ tasks: ScheduleTask[] }>();
     let taskReads = 0;
     apiMock.mockImplementation(async (path) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath())
         return { jobs: [job({ jobKind: 'task', taskId: 'task-1', prompt: '' })] };
@@ -728,6 +742,7 @@ describe('AgentSchedules integration', () => {
     let created = false;
     let refreshAvailable = false;
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath()) {
         if (created && !refreshAvailable) throw new Error('read unavailable');
@@ -764,6 +779,7 @@ describe('AgentSchedules integration', () => {
     let reads = 0;
     const initial = job();
     apiMock.mockImplementation(async (path, init) => {
+      if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') return { timezone: 'UTC' };
       if (path === schedulePath())
         return ++reads === 2

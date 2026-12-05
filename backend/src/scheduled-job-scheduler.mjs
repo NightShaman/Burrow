@@ -13,7 +13,7 @@ function boundedResult(result = {}) {
   };
 }
 
-export function createScheduledJobScheduler({ storeFactory, closeStore: closeStoreOverride, resolveAgentRuntime, rootDir, stores = null, executeTurn, executeTask = null, createRunId, telemetry = null, intervalMs = 30_000, retryDelayMs = intervalMs, activeOwnerModIds = () => [], clock = () => new Date().toISOString() } = {}) {
+export function createScheduledJobScheduler({ storeFactory, closeStore: closeStoreOverride, resolveAgentRuntime, rootDir, stores = null, executeTurn, executeGroupTurn = null, executeTask = null, createRunId, telemetry = null, intervalMs = 30_000, retryDelayMs = intervalMs, activeOwnerModIds = () => [], clock = () => new Date().toISOString() } = {}) {
   if (typeof storeFactory !== 'function' || typeof resolveAgentRuntime !== 'function' || typeof executeTurn !== 'function' || typeof createRunId !== 'function') throw new Error('scheduled_job_scheduler_dependencies_required');
   const lifecycle = createBackgroundLifecycle({ name: 'scheduled_job_scheduler', clock });
   const active = new Map(), receipts = new Map();
@@ -103,11 +103,15 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
       if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
       controller.signal.throwIfAborted();
       if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
+      const grouped = job.groupChannelId != null;
       const validate = async () => {
         const validationStore = await openStore();
-        try { await validationStore.validateModel(job); } finally { await closeStore(validationStore); }
+        try {
+          if (grouped) await validationStore.validateGroupTarget(job);
+          await validationStore.validateModel(job);
+        } finally { await closeStore(validationStore); }
       };
-      if (job.jobKind !== 'task') await validate();
+      if (grouped || job.jobKind !== 'task') await validate();
       if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
       controller.signal.throwIfAborted();
       if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
@@ -139,21 +143,29 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
       }
       const dispatchStore = await openStore();
       try { await dispatchStore.markDispatched?.(run.id, { chatRunId: runId, at: record.startedAt }); } finally { await closeStore(dispatchStore); }
-      const agentRuntime = await resolveAgentRuntime(job.agentId);
-      if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
-      controller.signal.throwIfAborted();
-      if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
-      const result = await executeTurn({
-        body: { message: job.prompt, sessionId: job.sessionId, runId, abortSignal: controller.signal, ...(job.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
-        contextBoundary: job.contextMode === 'fresh' ? { key: `scheduled:${run.id}`, resetHistory: true } : null,
-        rootDir,
-        stores,
-        agentRuntime,
-        resolveAgentRuntime,
-        turnSource: 'scheduled',
-        telemetry,
-        runSource: 'scheduled',
-      });
+      let result;
+      if (grouped) {
+        controller.signal.throwIfAborted();
+        if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
+        if (typeof executeGroupTurn !== 'function') throw new Error('scheduled_job_group_executor_required');
+        result = await executeGroupTurn({ job, runId, scheduledRunId: run.id, abortSignal: controller.signal });
+      } else {
+        const agentRuntime = await resolveAgentRuntime(job.agentId);
+        if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
+        controller.signal.throwIfAborted();
+        if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
+        result = await executeTurn({
+          body: { message: job.prompt, sessionId: job.sessionId, runId, abortSignal: controller.signal, ...(job.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
+          contextBoundary: job.contextMode === 'fresh' ? { key: `scheduled:${run.id}`, resetHistory: true } : null,
+          rootDir,
+          stores,
+          agentRuntime,
+          resolveAgentRuntime,
+          turnSource: 'scheduled',
+          telemetry,
+          runSource: 'scheduled',
+        });
+      }
       // A scheduled claim owns only its dispatched chat run; a different run's
       // success must never be staged as this claim's completed receipt.
       if (result.runId && result.runId !== runId) throw new Error('scheduled_job_chat_run_mismatch');
@@ -193,18 +205,19 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     if (lifecycle.stopped) return Promise.resolve({ ok: false, error: 'scheduled_job_scheduler_stopped' });
     return lifecycle.track(() => runTrigger(jobId, options), 'trigger');
   }
-  async function runTrigger(jobId, { ownerModId = undefined } = {}) {
+  async function runTrigger(jobId, { ownerModId, expectedAgentId } = {}) {
     let job; let run;
     const lookupStore = await openStore();
-    try { job = ownerModId === undefined ? await lookupStore.getJob(jobId) : await lookupStore.getOwnedJob(ownerModId, jobId); }
+    try { job = ownerModId == null ? await lookupStore.getJob(jobId) : await lookupStore.getOwnedJob(ownerModId, jobId); }
     finally { await closeStore(lookupStore); }
-    if (!job) return { ok: false, error: 'scheduled_job_not_found' };
+    if (!job || (ownerModId === null && job.ownerModId !== null) ||
+        (expectedAgentId !== undefined && job.agentId !== expectedAgentId)) return { ok: false, error: 'scheduled_job_not_found' };
     if (!ownerAvailable(job)) return { ok: false, error: 'scheduled_job_owner_inactive' };
     await flushReceipts(job.id);
     if (lifecycle.stopped) return { ok: false, error: 'scheduled_job_scheduler_stopped' };
     const store = await openStore();
     try {
-      run = await store.createManualRun(job.id, { at: clock() });
+      run = await store.createManualRun(job.id, { at: clock(), ownerModId, expectedAgentId });
       if (!run) return { ok: false, error: 'scheduled_job_not_found' };
       job = run.job || job;
       if (run.onceConsumed) return { ok: false, error: 'scheduled_job_once_consumed', job };

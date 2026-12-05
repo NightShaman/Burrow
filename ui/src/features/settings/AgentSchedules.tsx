@@ -18,10 +18,11 @@ import {
   type ScheduledJob,
   type ScheduleProject,
   type ScheduleRun,
+  type ScheduleRoom,
   type ScheduleTask,
 } from './schedules';
 
-type OpenChat = (sessionId: string, agentId: string) => void;
+type OpenChat = (sessionId: string, agentId: string, groupName?: string) => void;
 function modelValue(connectionId: string, model: string) {
   return JSON.stringify([connectionId, model]);
 }
@@ -76,6 +77,10 @@ export function AgentSchedules({
   const [projects, setProjects] = useState<ScheduleProject[]>([]);
   const [boardState, setBoardState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [boardError, setBoardError] = useState('');
+  const [rooms, setRooms] = useState<ScheduleRoom[]>([]);
+  const [roomsState, setRoomsState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [roomsError, setRoomsError] = useState('');
+  const roomsVersion = useRef(0);
   const nameInput = useRef<HTMLInputElement>(null);
   const change = (patch: Partial<ScheduleDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -158,6 +163,44 @@ export function AgentSchedules({
       }
     }
   };
+  const loadRooms = async (signal: AbortSignal | undefined, version: number) => {
+    const roomRequest = ++roomsVersion.current;
+    setRoomsState('loading');
+    setRoomsError('');
+    try {
+      const result = await api<{ channels: ScheduleRoom[] }>('/api/group-channels', { signal });
+      if (
+        !Array.isArray(result.channels) ||
+        result.channels.some(
+          (room) =>
+            !room ||
+            typeof room.id !== 'string' ||
+            !room.id ||
+            typeof room.name !== 'string' ||
+            !Array.isArray(room.participantAgentIds) ||
+            room.participantAgentIds.some((id) => typeof id !== 'string'),
+        )
+      )
+        throw new Error('Invalid group chat response');
+      if (
+        !signal?.aborted &&
+        version === requestVersion.current &&
+        roomRequest === roomsVersion.current
+      ) {
+        setRooms(result.channels);
+        setRoomsState('ready');
+      }
+    } catch (cause) {
+      if (
+        !signal?.aborted &&
+        version === requestVersion.current &&
+        roomRequest === roomsVersion.current
+      ) {
+        setRoomsState('error');
+        setRoomsError(`Could not load group chats: ${(cause as Error).message}`);
+      }
+    }
+  };
   useEffect(() => {
     const version = ++requestVersion.current;
     const controller = new AbortController();
@@ -178,6 +221,10 @@ export function AgentSchedules({
     setProjects([]);
     setBoardState('idle');
     setBoardError('');
+    setRooms([]);
+    setRoomsState('loading');
+    setRoomsError('');
+    void loadRooms(controller.signal, version);
     void loadTimezone(controller.signal, version);
     void load(controller.signal, version).finally(() => {
       if (!controller.signal.aborted && version === requestVersion.current) setState('idle');
@@ -219,6 +266,19 @@ export function AgentSchedules({
     if (viewingManagedId) nameInput.current?.focus();
   }, [viewingManagedId]);
   const selectedJob = jobs.find((job) => job.id === editingId);
+  const eligibleRooms = rooms.filter((room) => room.participantAgentIds.includes(resourceId));
+  const selectedRoom = eligibleRooms.find((room) => room.id === draft.groupChannelId);
+  const roomProblem = Boolean(
+    draft.jobKind === 'prompt' && draft.groupChannelId && roomsState === 'ready' && !selectedRoom,
+  );
+  const groupBlocked = Boolean(
+    draft.jobKind === 'prompt' && draft.groupChannelId && (roomsState !== 'ready' || roomProblem),
+  );
+  const conversationLabel = (job: ScheduledJob) =>
+    job.groupChannelId
+      ? (rooms.find((room) => room.id === job.groupChannelId)?.name ??
+        `Unavailable group chat · ${job.groupChannelId}`)
+      : 'Individual chat';
   const selectedTask = tasks.find((task) => task.id === draft.taskId);
   const retainingTask = Boolean(
     selectedJob?.jobKind === 'task' && selectedJob.taskId === draft.taskId,
@@ -267,6 +327,10 @@ export function AgentSchedules({
         (!retainingTask && (boardState !== 'ready' || !selectedTask || taskProblem)))
     ) {
       setError('Choose a saved ToDo task assigned to this agent.');
+      return false;
+    }
+    if (groupBlocked) {
+      setError('Choose an available group chat containing this agent, or Individual chat.');
       return false;
     }
     if (draft.scheduleKind === 'cron' && !draft.cron.trim()) {
@@ -336,7 +400,10 @@ export function AgentSchedules({
     setError('');
     if ((await load(undefined, version)) && version === requestVersion.current && committed.current)
       reset();
-    if (needsBoard && version === requestVersion.current) void loadBoard(undefined, version);
+    if (version === requestVersion.current) {
+      if (needsBoard) void loadBoard(undefined, version);
+      void loadRooms(undefined, version);
+    }
   };
   const runNow = async (job: ScheduledJob) => {
     if (triggeringId || state !== 'idle') return;
@@ -493,7 +560,14 @@ export function AgentSchedules({
                           className="schedule-chat-link"
                           type="button"
                           onClick={() =>
-                            navigate(() => onOpenChat(last.sessionId!, last.agentId || job.agentId))
+                            navigate(() => {
+                              const groupName = rooms.find(
+                                (room) => `group-${room.id}` === last.sessionId,
+                              )?.name;
+                              if (groupName)
+                                onOpenChat(last.sessionId!, last.agentId || job.agentId, groupName);
+                              else onOpenChat(last.sessionId!, last.agentId || job.agentId);
+                            })
                           }
                         >
                           Open chat<span className="sr-only"> for {job.name}</span>
@@ -542,7 +616,10 @@ export function AgentSchedules({
             <select
               value={draft.jobKind}
               onChange={(event) =>
-                change({ jobKind: event.target.value as ScheduleDraft['jobKind'] })
+                change({
+                  jobKind: event.target.value as ScheduleDraft['jobKind'],
+                  groupChannelId: null,
+                })
               }
             >
               <option value="prompt">Prompt</option>
@@ -561,6 +638,72 @@ export function AgentSchedules({
             </select>
           </Field>
         </div>
+        {draft.jobKind === 'prompt' && (
+          <div>
+            <Field label="Conversation">
+              <select
+                value={draft.groupChannelId ?? ''}
+                onChange={(event) => change({ groupChannelId: event.target.value || null })}
+              >
+                <option value="">Individual chat</option>
+                {draft.groupChannelId && (roomsState !== 'ready' || !selectedRoom) && (
+                  <option value={draft.groupChannelId} disabled>
+                    {selectedRoom?.name ??
+                      (roomsState === 'loading'
+                        ? 'Loading saved group chat…'
+                        : `Unavailable group chat · ${draft.groupChannelId}`)}
+                  </option>
+                )}
+                {roomsState === 'ready' ? (
+                  eligibleRooms.length ? (
+                    eligibleRooms.map((room) => (
+                      <option key={room.id} value={room.id}>
+                        {room.name}
+                      </option>
+                    ))
+                  ) : (
+                    <option disabled>No group chats include this agent</option>
+                  )
+                ) : (
+                  <option disabled>
+                    {roomsState === 'loading' ? 'Loading group chats…' : 'Group chats unavailable'}
+                  </option>
+                )}
+              </select>
+            </Field>
+            {draft.groupChannelId ? (
+              <small className="field-hint">Continues the room’s existing conversation.</small>
+            ) : (
+              selectedJob && (
+                <small className="field-hint">
+                  Session ·{' '}
+                  {selectedJob.groupChannelId ? 'default' : selectedJob.sessionId || 'default'} ·{' '}
+                  {!selectedJob.groupChannelId && selectedJob.contextMode === 'fresh'
+                    ? 'Fresh context'
+                    : 'Continuing context'}
+                </small>
+              )
+            )}
+            {roomProblem && (
+              <p className="settings-request-error" role="alert">
+                This group chat is unavailable or no longer includes this agent. Choose another
+                conversation before saving.
+              </p>
+            )}
+            {roomsError && (
+              <p className="settings-request-error" role="alert">
+                {roomsError}{' '}
+                <button
+                  className="secondary"
+                  type="button"
+                  onClick={() => void loadRooms(undefined, requestVersion.current)}
+                >
+                  Retry group chats
+                </button>
+              </p>
+            )}
+          </div>
+        )}
         {draft.jobKind === 'task' && (
           <div>
             <Field label="Task">
@@ -725,6 +868,7 @@ export function AgentSchedules({
               onClick={() => void save()}
               disabled={
                 persistedOverrideUnavailable ||
+                groupBlocked ||
                 triggeringId !== null ||
                 (draft.scheduleKind === 'once' && !operatorTimezone) ||
                 (draft.jobKind === 'task' && !retainingTask && boardState !== 'ready')
@@ -767,6 +911,14 @@ export function AgentSchedules({
           <textarea value={managedJob.prompt} rows={3} readOnly />
         </Field>
       )}
+      <Field label="Conversation">
+        <input value={conversationLabel(managedJob)} readOnly />
+      </Field>
+      <small className="field-hint">
+        {managedJob.groupChannelId
+          ? 'Continues the room’s existing conversation.'
+          : `Session · ${managedJob.sessionId || 'default'} · ${managedJob.contextMode === 'fresh' ? 'Fresh context' : 'Continuing context'}`}
+      </small>
       <Field label="Schedule">
         <input
           value={`${scheduleLabel(managedJob)} · ${zoneFor(managedJob) || 'Operator timezone unavailable'}`}

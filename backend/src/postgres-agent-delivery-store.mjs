@@ -86,8 +86,8 @@ export class PostgresAgentDeliveryStore {
       await active.owner.close();
     }
   }
-  async complete({ deliveryId, ownerId, result }) {
-    return withPostgresTransaction(this.pool, async client => {
+  async complete({ deliveryId, ownerId, result }, { pool = this.pool } = {}) {
+    return withPostgresTransaction(pool, async client => {
       const { rows } = await client.query('SELECT status,result,owner_id,ownership_protocol FROM agent_message_deliveries WHERE delivery_id=$1 FOR UPDATE', [deliveryId]);
       const row = rows[0];
       if (!row) throw new Error('agent_message_delivery_claim_missing');

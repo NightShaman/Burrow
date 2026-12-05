@@ -28,6 +28,7 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
       beforeModelAttempt: async () => {
         const current = await continuityAuthority.current({ rootDir: sessionRoot, sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation });
         if (!current) throw new Error('superseded_by_newer_session_run');
+        await executionContext?.groupChatContinuation?.assertCurrent();
         await beforeProviderAttempt?.();
       },
       contextThreshold: runtimeConfig.contextConfig.contextThreshold,

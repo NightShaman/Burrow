@@ -1,3 +1,4 @@
+import { groupChatContinuation } from './group-chat-continuation.mjs';
 import { modToolConnections } from './mod-agent-tools.mjs';
 import { nativeToolSchemas } from './action-proposal.mjs';
 import { createExecutionContext } from './execution-context.mjs';
@@ -84,6 +85,8 @@ export function createRuntimeExecutionContext({ stores = null, runtimeState, res
       sessionId: agentMessageReplyTo.sessionId,
     }) : null, enumerable: false },
     groupChannelContext: { value: groupChannelContext, enumerable: false },
+    groupChatContinuation: { value: groupChatContinuation({ context: groupChannelContext, agentId: runtimeState.agentId,
+      conversationStore: stores?.conversations, resolveAgentRuntime, signal: abortSignal }), enumerable: false },
     followThroughProgress: { value: followThroughProgress, enumerable: false },
     workflowFollowThrough: { value: workflowFollowThrough, enumerable: false },
     followThroughOrigin: { value: followThroughOrigin && Object.freeze({ ...followThroughOrigin }), enumerable: false },

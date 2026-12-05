@@ -26,7 +26,7 @@ npm test -- scripts/schedules-fixture/fixture-contract.test.ts
 
 ## Isolation and fail-closed behavior
 
-All application `fetch` calls are intercepted in document memory. The fixture implements only the schedule/timezone and task-board reads needed by this integrated component. Unknown methods, paths, query shapes, and origins are recorded and throw; they never fall through to a network. The server CSP provides a second boundary with `connect-src 'none'`.
+All application `fetch` calls are intercepted in document memory. The fixture implements only the schedule/timezone, group-room and task-board reads needed by this integrated component. Unknown methods, paths, query shapes, and origins are recorded and throw; they never fall through to a network. The server CSP provides a second boundary with `connect-src 'none'`.
 
 Schedule POST/PATCH/DELETE changes exist only in that tab until page reload. Saving only canonicalizes in-memory synthetic data; it never executes a task or starts a run. `POST /api/scheduled-jobs/:id/trigger` is explicitly refused with **403** and `fixture_execution_disabled`. A mod-managed job is read-only at the synthetic endpoint.
 
@@ -70,3 +70,9 @@ window.__schedulesFixture.clearChatOpens()
 ```
 
 These helpers act directly; use visible controls when testing the unsaved-changes guard. Status choices are `backlog`, `todo`, `in_progress`, `review`, and `done`. Unsupported behavior is deliberately blocked and visible in the evidence panel rather than proxied or masked.
+
+## Group schedule acceptance
+
+The fixture now includes a saved coffee-room prompt, an unavailable-room job, two rooms containing Smatchet (one long name), a room containing only other agents, and a managed group job. Conversation selection must offer only eligible rooms, preserve a saved unavailable identity and explicitly send `groupChannelId: null` when choosing Individual chat. The synthetic API checks canonical group session/continuing context and resets an explicitly cleared former group to `default`/`continue`; existing individual context is preserved. No schedule is executed.
+
+Open `/?rooms=error` for a failed room-list read (individual scheduling remains usable), or `/?rooms=empty` for the empty-room state. Normal mode is `/`. All modes use in-memory mock reads/writes, not the backend.

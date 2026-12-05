@@ -56,7 +56,7 @@ async function atomicMetadata(file, channel) {
     await fs.rename(temp, file);
   } finally { await fs.rm(temp, { force: true }).catch(() => {}); }
 }
-async function updateMetadata(rootDir, channelId, ts) {
+export async function updateGroupChannelTimestamp(rootDir, channelId, ts) {
   const file = metaFile(rootDir, channelId);
   const previous = metadataWrites.get(file) || Promise.resolve();
   const pending = previous.catch(() => {}).then(async () => {
@@ -98,13 +98,14 @@ export async function appendGroupChannelTurn(options = {}) {
   return withGroupChannelAdmission(options, ({ appendTurn }) => appendTurn(options));
 }
 
-async function appendTurnUnlocked({ rootDir, conversationStore = null, channelId, role, content, runId = null, metadata = {}, idempotencyKey = null } = {}) {
+async function appendTurnUnlocked({ rootDir, conversationStore = null, channelId, role, content, runId = null, metadata = {}, idempotencyKey = null, updateChannelMetadata = true } = {}) {
   const channel = await readGroupChannel({ rootDir, id: channelId });
   if (!channel) throw new Error('group_channel_not_found');
   if (!conversationStore) throw new Error('conversation_store_required');
   const entry = await conversationAuthority({ store: conversationStore, agentId: 'group-channel' }).append({ sessionId: channelId, type: 'message', role, content, runId, metadata: { kind: 'group-channel', channelId, ...metadata }, visibility: 'chat', entersPrompt: false }, { idempotencyKey });
+  if (!updateChannelMetadata) return { ...entry, persistence: { message: 'pending_transaction', metadata: 'deferred' } };
   try {
-    await updateMetadata(rootDir, channelId, entry.ts);
+    await updateGroupChannelTimestamp(rootDir, channelId, entry.ts);
     return { ...entry, persistence: { message: 'persisted', metadata: 'updated' } };
   } catch (error) {
     // Never report a committed message as an append failure (callers may retry it).

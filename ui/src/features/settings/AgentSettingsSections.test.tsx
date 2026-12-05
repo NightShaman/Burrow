@@ -56,7 +56,11 @@ describe('agent settings sections', () => {
     };
     apiMock.mockImplementation((path) =>
       Promise.resolve(
-        path === '/api/settings/timezone' ? { timezone: 'America/Chicago' } : { jobs: [job] },
+        path === '/api/group-channels'
+          ? { channels: [] }
+          : path === '/api/settings/timezone'
+            ? { timezone: 'America/Chicago' }
+            : { jobs: [job] },
       ),
     );
     render(
@@ -117,11 +121,13 @@ describe('agent settings sections', () => {
 
   it('saves an explicit cron model override without changing the agent model', async () => {
     apiMock.mockImplementation((path, init) =>
-      path === '/api/settings/timezone'
-        ? Promise.resolve({ timezone: 'America/Chicago' })
-        : init?.method === 'POST'
-          ? Promise.resolve({})
-          : Promise.resolve({ jobs: [] }),
+      path === '/api/group-channels'
+        ? Promise.resolve({ channels: [] })
+        : path === '/api/settings/timezone'
+          ? Promise.resolve({ timezone: 'America/Chicago' })
+          : init?.method === 'POST'
+            ? Promise.resolve({})
+            : Promise.resolve({ jobs: [] }),
     );
     render(
       <ConfirmProvider>
@@ -173,11 +179,13 @@ describe('agent settings sections', () => {
 
   it('saves null cron model fields when inheriting the agent chat model', async () => {
     apiMock.mockImplementation((path, init) =>
-      path === '/api/settings/timezone'
-        ? Promise.resolve({ timezone: 'America/Chicago' })
-        : init?.method === 'POST'
-          ? Promise.resolve({})
-          : Promise.resolve({ jobs: [] }),
+      path === '/api/group-channels'
+        ? Promise.resolve({ channels: [] })
+        : path === '/api/settings/timezone'
+          ? Promise.resolve({ timezone: 'America/Chicago' })
+          : init?.method === 'POST'
+            ? Promise.resolve({})
+            : Promise.resolve({ jobs: [] }),
     );
     render(
       <ConfirmProvider>
@@ -209,23 +217,25 @@ describe('agent settings sections', () => {
   it('shows a persisted unavailable cron override and blocks silent fallback', async () => {
     apiMock.mockImplementation((path) =>
       Promise.resolve(
-        path === '/api/settings/timezone'
-          ? { timezone: 'UTC' }
-          : {
-              jobs: [
-                {
-                  id: 'job-1',
-                  agentId: 'smatchet',
-                  name: 'Briefing',
-                  prompt: 'Prepare it.',
-                  cron: '0 9 * * *',
-                  timezone: 'UTC',
-                  enabled: true,
-                  modelConnectionId: 'removed',
-                  model: 'gone',
-                },
-              ],
-            },
+        path === '/api/group-channels'
+          ? { channels: [] }
+          : path === '/api/settings/timezone'
+            ? { timezone: 'UTC' }
+            : {
+                jobs: [
+                  {
+                    id: 'job-1',
+                    agentId: 'smatchet',
+                    name: 'Briefing',
+                    prompt: 'Prepare it.',
+                    cron: '0 9 * * *',
+                    timezone: 'UTC',
+                    enabled: true,
+                    modelConnectionId: 'removed',
+                    model: 'gone',
+                  },
+                ],
+              },
       ),
     );
     render(

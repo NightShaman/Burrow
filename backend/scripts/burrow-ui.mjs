@@ -53,6 +53,7 @@ import { applyModelRecoveryProgress } from '../src/model-recovery-projection.mjs
 import { createBrainRoutes } from './ui/brain-routes.mjs';
 import { createArchiveService } from './ui/archive-service.mjs';
 import { completeSetupOperation } from '../src/setup-operation.mjs';
+import { createGroupChatService } from '../src/group-chat-service.mjs';
 import { createGroupChannelMessageStarter } from '../src/group-channel-message.mjs';
 import { buildIdentity } from './build-identity.mjs';
 import { releaseProvenance } from './release-provenance.mjs';
@@ -243,6 +244,7 @@ const postgresApplication = await createPostgresApplication({
   logger: serverLogger,
   encryptionKey: settingsEncryptionKey,
   runtimeRoot,
+  groupChannelRoot: runtimeDataRoot,
   resolveAgent: async (agentId) => resolveAgentRuntime(agentId),
   resolveOperator: async () => ({ operatorId: 'operator', agentWorkspaceRoot: runtimeRoot }),
   connections: async (filter) => postgresApplication.stores.models.list(filter),
@@ -388,6 +390,7 @@ function scheduler() {
     scheduledJobScheduler = createScheduledJobScheduler({
       storeFactory: () => borrowedStore,
       executeTurn: runChatTurnFromBody, createRunId: createChatTurnRunId, executeTask: executeBoardTask,
+      executeGroupTurn: input => groupChatService.runScheduledTurn(input),
       closeStore: async () => {},
       resolveAgentRuntime, rootDir: projectRoot, stores: postgresApplication.stores, telemetry: otelRuntime,
       activeOwnerModIds: () => modLifecycle.getMods().filter((mod) => mod.status === 'loaded').map((mod) => mod.id),
@@ -1599,6 +1602,7 @@ function contextMeterLines(context = {}, compaction = {}, memory = {}) {
   ];
 }
 
+const groupChatService = createGroupChatService({ runtimeDataRoot, projectRoot, stores: postgresApplication.stores, resolveAgentRuntime, executeTurn: runChatTurnFromBody, groupChannelRuns, groupChannelRunKey, telemetry: otelRuntime });
 const startGroupChannelMessage = createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgentRuntime, conversationStore: postgresApplication.stores.conversations, stores: postgresApplication.stores, retentionDays: async () => (await postgresApplication.stores.albdruck.readRetention()).attachmentDays, projectRoot, groupChannelRuns, groupChannelRunKey, runChatTurnFromBody, telemetry: otelRuntime, lifecycle: requestLifecycle });
 
 async function cancelGroupChannelRun(channelId, runId, body = {}) {
@@ -2043,7 +2047,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
     httpClosePromise = Promise.all([new Promise(resolve => server.close(() => resolve())), mcpAppListener?.close()]);
     server.closeIdleConnections?.();
   },
-  producers: () => [openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, minionDispatcher, requestLifecycle, startupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
+  producers: () => [groupChatService, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, minionDispatcher, requestLifecycle, startupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
   beforeDrain: async () => {
     try {
       await recordActiveRunInterruptions({ stores: postgresApplication.stores, activeRuns: activeChatRuns, resolveAgentRuntime, reason: shutdownReason });
@@ -2096,6 +2100,10 @@ server.on('connection', (socket) => { socket.once('error', (error) => { void ser
 // Direct server/Docker startup must publish bundled skills just like the installer.
 const bundledSkillRuntime = await runtimeConfig();
 await ensureDefaultGlobalWorkspace({ installDir: projectRoot, workspaceRoot: bundledSkillRuntime.runtimeState.workspaceRoot, skillStore: postgresApplication.stores.skills });
+
+// Recover only durable, not-yet-started room wakes after Mod/agent startup.
+// Running wakes are recorded interrupted, never blindly replayed.
+await groupChatService.start();
 
 server.listen(port, host, () => {
   mcpAppListener = createMcpAppListener({ service: mcpAppService, metadata: postgresApplication.stores.metadata, host,

@@ -100,7 +100,7 @@ export function Settings({
   onAgentsChanged: () => Promise<void>;
   onOperatorProfileChanged: (profile: { name: string; avatar: string }) => void;
   onFirstRunComplete: () => void;
-  onOpenChat?: (sessionId: string, agentId: string) => void;
+  onOpenChat?: (sessionId: string, agentId: string, groupName?: string) => void;
   availablePanels?: readonly PanelDefinition[];
   leftTopPanel: PanelId;
   setLeftTopPanel: (id: PanelId) => void;

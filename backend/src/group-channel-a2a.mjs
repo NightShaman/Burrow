@@ -15,6 +15,7 @@ export async function refreshGroupChannelContext(context, { conversationStore, s
   assertTrustedGroupChannelContext(context);
   const room = await readGroupChannelTurns({ ...context, conversationStore, limit: 500 });
   assertMembers(room?.channel, sender, recipient);
+  if (context.channelCreatedAt && context.channelCreatedAt !== room.channel.createdAt) throw new Error('group_channel_replaced');
   return createGroupChannelContext({ ...context, channelName: room.channel.name,
     participantAgentIds: room.channel.participantAgentIds, turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false) });
 }

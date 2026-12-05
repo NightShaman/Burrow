@@ -1,3 +1,4 @@
+import { assertPrivateGroupSession } from './group-chat-session.mjs';
 import { createHash } from 'node:crypto';
 import { contextSessionId } from './model-context-boundary.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
@@ -139,8 +140,9 @@ async function appendAgentMessage({ conversationStore, agentId: transcriptAgentI
 // user turn; attribution identifies where the message came from.
 // parentTraceContext is runtime-only transport: never add it to delivery identity,
 // persisted requests, transcript provenance, or model-visible content.
-export async function sendAgentMessage({ conversationStore = null, senderRuntime, resolveRecipientRuntime, runRecipientReply = null, recipientAgentId, targetSessionId = null, replyTo = null, content, messageMode = 'request_reply', runId = null, sourceSessionId = null, parentTraceContext = null, abortSignal = null, onAddressedParticipant = null, groupChannelContext = null } = {}) {
+export async function sendAgentMessage({ conversationStore = null, senderRuntime, resolveRecipientRuntime, runRecipientReply = null, recipientAgentId, targetSessionId = null, replyTo = null, content, messageMode = 'request_reply', runId = null, sourceSessionId = null, parentTraceContext = null, abortSignal = null, onAddressedParticipant = null, groupChannelContext = null, groupSessionRoot = null } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
+  abortSignal?.throwIfAborted();
   const sender = agentId(senderRuntime?.agentId, 'agent_message_sender');
   assertA2AParticipant(senderRuntime?.agent);
   const requestedRecipient = recipientReference(recipientAgentId);
@@ -170,6 +172,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   // be running and must never wait for each other's operator session to drain.
   const session = room ? `room-a2a-${createHash('sha256').update(JSON.stringify([room.rootDir, room.channelId])).digest('hex')}`
     : separateInbox && requestedSession === 'default' ? incomingSession : requestedSession;
+  if (!room) await assertPrivateGroupSession({ conversationStore, agentId: recipient, sessionId: session, groupRoot: groupSessionRoot });
   const peerInbox = !room && separateInbox && ((!explicitSession && !implicitReplySession) || requestedSession === 'default');
   const sourceMetadata = await conversationStore.getMetadata({ agentId: sender, sessionId: sourceSessionId || 'default' });
   const source = sessionId(sourceMetadata?.contextIsolation?.historySessionId || sourceSessionId || 'default');
@@ -233,6 +236,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
 
   // Claim before recipient ingress or execution. A concurrent/restarted retry
   // observes the same durable terminal result rather than waking the recipient twice.
+  abortSignal?.throwIfAborted();
   const claim = await conversationStore.claimAgentMessageDelivery({ deliveryId, request: deliveryRequest });
   const observedDelivery = result => {
     // Durable replay may skip deliver(); only a persisted ingress receipt is
@@ -241,6 +245,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
     return result;
   };
   if (!claim.execute) {
+    abortSignal?.throwIfAborted();
     if (claim.status === 'completed' || claim.status === 'unowned') return observedDelivery(claim.result);
     for (;;) {
       abortSignal?.throwIfAborted();

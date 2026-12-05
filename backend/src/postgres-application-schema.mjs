@@ -461,4 +461,30 @@ ALTER TABLE agent_profile_documents ADD CONSTRAINT agent_profile_documents_kind_
   { version: 123, name: 'immutable-mcp-app-documents', sql: POSTGRES_MCP_APP_DOCUMENTS_SQL },
   { version: 124, name: 'mcp-app-sandbox-binding', sql: POSTGRES_MCP_APP_SANDBOX_SQL },
   { version: 125, name: 'mcp-operational-deadlines', sql: POSTGRES_MCP_TIMEOUT_SQL },
+  { version: 126, name: 'scheduled-job-group-destination', sql: `
+ALTER TABLE scheduled_jobs ADD COLUMN group_channel_id TEXT;
+ALTER TABLE scheduled_job_runs ADD COLUMN group_channel_id TEXT;
+ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_group_destination_check CHECK (
+  group_channel_id IS NULL OR (
+    group_channel_id ~ '^[A-Za-z0-9._-]{1,96}$' AND group_channel_id NOT IN ('.', '..')
+    AND job_kind = 'prompt' AND session_id = 'group-' || group_channel_id AND context_mode = 'continue'
+  )
+);
+` },
+  { version: 127, name: 'durable-group-chat-wakes', sql: `
+CREATE TABLE group_chat_wakes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  delivery_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  channel_created_at TIMESTAMPTZ NOT NULL,
+  entry_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','running','completed','failed','cancelled','interrupted')),
+  enqueued_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (delivery_id, agent_id)
+);
+CREATE INDEX group_chat_wakes_pending_idx ON group_chat_wakes (enqueued_at, id) WHERE status='pending';
+` },
 ]);

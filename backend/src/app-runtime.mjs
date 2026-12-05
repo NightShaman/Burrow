@@ -48,6 +48,8 @@ import { appendTiddleResidueAsync } from './tiddle-continuity.mjs';
 import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
 import { persistChatAttachments } from './attachment-store.mjs';
 
+import { assertPrivateGroupSession } from './group-chat-session.mjs';
+import { assertTrustedGroupChannelContext, refreshGroupChannelContext } from './group-channel-a2a.mjs';
 import './execution-context.mjs';
 import { resolveRuntimeTurnTarget } from './runtime-turn-target.mjs';
 import { runtimeHeapStage } from './runtime-heap-diagnostics.mjs';
@@ -92,27 +94,60 @@ export function finishRuntimeSessionExecutionSupersession(token) {
   return finishSessionAdmissionSupersession(token);
 }
 
+async function admitGroupRuntimeTurn(options) {
+  if (!options.groupChannelContext) {
+    if (options.stores?.conversations && options.agentRuntime?.agentId) await assertPrivateGroupSession({
+      conversationStore: options.stores.conversations, agentId: options.agentRuntime.agentId,
+      sessionId: options.sessionId || 'default', groupRoot: options.stores.scheduledJobs?.rootDir,
+    });
+    return options;
+  }
+  assertTrustedGroupChannelContext(options.groupChannelContext);
+  const actor = options.agentRuntime?.agentId;
+  const sender = options.incomingAgentMessage?.senderAgentId || options.groupChannelContext.peerMessage?.senderAgentId || actor;
+  const groupChannelContext = await refreshGroupChannelContext(options.groupChannelContext, {
+    conversationStore: options.stores?.conversations, sender, recipient: actor,
+  });
+  if (options.resolveAgentRuntime) {
+    for (const id of new Set([actor, sender])) {
+      const current = await options.resolveAgentRuntime(id);
+      if (!current || current.agent?.enabled === false) throw new Error('group_chat_agent_unavailable');
+    }
+  }
+  if (!options.incomingAgentMessage) {
+    if (options.sessionId !== `group-${groupChannelContext.channelId}`) throw new Error('group_chat_session_mismatch');
+    await options.stores.conversations.updateMetadata({ agentId: actor, sessionId: options.sessionId, update: metadata => {
+      if (metadata.groupChannelCreatedAt && groupChannelContext.channelCreatedAt && metadata.groupChannelCreatedAt !== groupChannelContext.channelCreatedAt) throw new Error('group_chat_session_incarnation_mismatch');
+      return { ...metadata, sessionKind: 'group-channel', groupChannelId: groupChannelContext.channelId,
+        ...(groupChannelContext.channelCreatedAt ? { groupChannelCreatedAt: groupChannelContext.channelCreatedAt } : {}) };
+    } });
+    await groupChannelContext.onAdmitted?.();
+  }
+  return { ...options, groupChannelContext };
+}
+
 export async function runAskChat(options = {}) {
+  if (options.groupChannelContext) assertTrustedGroupChannelContext(options.groupChannelContext);
   const feed = options.stores?.agentRuns;
   let startedAt;
   const completionState = {};
   const source = options.incomingAgentMessage ? 'a2a' : options.externalTurnMetadata ? 'mod/external'
     : options.completionEvent ? 'workflow-event' : options.chatInput ? 'queue_next'
       : options.runSource || options.turnSource || options.command || 'chat';
-  const origin = source === 'a2a' ? 'agent' : source === 'mod/external' ? 'mod'
+  const origin = source === 'a2a' || (source === 'group-chat' && options.groupChannelContext?.peerMessage) ? 'agent' : source === 'mod/external' ? 'mod'
     : isOperatorRuntimeTurn({ source, incomingAgentMessage: options.incomingAgentMessage, externalTurnMetadata: options.externalTurnMetadata, completionEvent: options.completionEvent }) ? 'operator' : 'background';
   let result, failure, admitted = false;
   try {
     // Internal regression seam: stale-commit tests exercise the cross-process
     // continuity guard directly. Production callers always serialize here.
-    if (options.testHooks?.bypassSessionExecutionQueue) { admitted = true; startedAt = new Date().toISOString(); result = await runAskChatUnserialized({ ...options, completionState, completionMetadata: { source, origin, startedAt } }); }
+    if (options.testHooks?.bypassSessionExecutionQueue) { admitted = true; startedAt = new Date().toISOString(); result = await runAskChatUnserialized({ ...await admitGroupRuntimeTurn(options), completionState, completionMetadata: { source, origin, startedAt } }); }
     else {
       const latencyTiming = { ...(options.latencyTiming || {}), runtimeQueuedMs: performance.now() };
       result = await serializeSessionExecution(options, async () => {
         admitted = true;
         startedAt = new Date().toISOString();
         try {
-          return await runAskChatUnserialized({ ...options, completionState, completionMetadata: { source, origin, startedAt }, latencyTiming: { ...latencyTiming, runtimeAdmittedMs: performance.now() } });
+          return await runAskChatUnserialized({ ...await admitGroupRuntimeTurn(options), completionState, completionMetadata: { source, origin, startedAt }, latencyTiming: { ...latencyTiming, runtimeAdmittedMs: performance.now() } });
         } catch (error) {
           // Preserve interrupted-run evidence after execution unwinds but before a
           // successor can claim continuity. Retirement never detaches live work.
@@ -143,7 +178,7 @@ export async function runAskChat(options = {}) {
         const receipt = completionState.event
           ? { event: completionState.event, added: true }
           : await feed.record({ agentId: options.agentRuntime.agentId, sessionId: options.sessionId,
-              runId: options.runId, source, origin, peerAgentId: options.incomingAgentMessage?.senderAgentId || null,
+              runId: options.runId, source, origin, peerAgentId: options.incomingAgentMessage?.senderAgentId || options.groupChannelContext?.peerMessage?.senderAgentId || null,
               startedAt, completedAt, durationMs: Math.max(0, Date.parse(completedAt) - Date.parse(startedAt)), outcome }, { notify: false });
         // Notification is intentionally after the shared runtime has unwound;
         // transport and activity gates in the server additionally delay delivery.
@@ -363,6 +398,7 @@ async function runAskChatUnserialized({
   let modContinuity = null;
   let committedTerminalResult = null;
   try {
+  const groupPeerMessage = groupChannelContext?.peerMessage || null;
   const turnSourceName = incomingAgentMessage ? 'a2a' : externalTurnMetadata ? 'mod/external'
     : completionEvent ? 'workflow-event' : chatInput ? 'queue_next'
       : runSource || turnSource || command || 'chat';
@@ -374,7 +410,7 @@ async function runAskChatUnserialized({
     sessionId: resolvedSessionId,
     runId: resolvedRunId,
     objective: message,
-    recoveryPolicy,
+    recoveryPolicy: groupChannelContext ? 'group-chat' : recoveryPolicy,
     requireRecoveryClaim: recoveryTurn,
     expectedResetGeneration: chatInput?.generation,
     expectedFollowThroughOrigin: followThrough,
@@ -664,13 +700,15 @@ async function runAskChatUnserialized({
     const userTurn = await appendRuntimeSessionTurn({
       sessionRoot, stores, agentId: runtimeState.agentId,
       sessionId: resolvedSessionId,
-      role: 'user',
+      role: groupPeerMessage ? 'agent' : 'user',
       content: visibleUserMessage(message, externalTurnMetadata),
       runId: resolvedRunId,
       traceDir: logger.traceDir,
       metadata: {
         ...userTurnMetadata({ command, session, intent, attachments: turnAttachments, turnPlan, subjectScope: verifiedSubjectScope }),
-        operatorInputAt: turnStartedAt,
+        ...(!groupPeerMessage ? { operatorInputAt: turnStartedAt } : { fromAgentId: groupPeerMessage.senderAgentId,
+          fromAgentName: groupPeerMessage.senderAgentName, kind: 'group-chat' }),
+        ...(groupChannelContext ? { groupChannelId: groupChannelContext.channelId, groupEntryId: groupChannelContext.triggerEntryId } : {}),
         ...(chatReply ? { replyTo: chatReply.reference } : {}),
         ...(turnSource ? { source: turnSource } : {}),
         ...(completionEvent ? { completionEvent } : {}),
@@ -754,7 +792,7 @@ async function runAskChatUnserialized({
       // into a failure. Record it before terminal.json so the marker remains the
       // final trace write and completed traces stay retention-eligible.
       try {
-        const residue = await appendTiddleResidueAsync({ metadataStore: stores.metadata, agentId: runtimeState.agentId, scope: continuityScope, sessionId: resolvedSessionId, conversationId: conversationId || resolvedSessionId, runId: logger.runId, message, userAt: turnStartedAt, operatorInput: !incomingAgentMessage && !followThrough && operatorPreferenceTurn({ source: turnSource, externalTurn: externalTurnMetadata, completionEvent }), answerText: committedResult.answerText, toolResults: committedResult?.proposalExecution?.tools || [] });
+        const residue = await appendTiddleResidueAsync({ metadataStore: stores.metadata, agentId: runtimeState.agentId, scope: continuityScope, sessionId: resolvedSessionId, conversationId: conversationId || resolvedSessionId, runId: logger.runId, message, userAt: turnStartedAt, operatorInput: !incomingAgentMessage && !groupPeerMessage && !followThrough && operatorPreferenceTurn({ source: turnSource, externalTurn: externalTurnMetadata, completionEvent }), answerText: committedResult.answerText, toolResults: committedResult?.proposalExecution?.tools || [] });
         await logger.event('tiddle-residue-recorded', { rollingContinuity: true, residue: residue ? { ref: residue.ref, scope: residue.scope } : null });
       } catch (error) {
         await logger.event('tiddle-residue-recorded', { rollingContinuity: true, error: String(error?.message || error) });

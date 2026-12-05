@@ -13,7 +13,7 @@ const MAX_AUDIT = 100;
 const instant = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 export function operatorPreferenceTurn(metadata = {}) {
   metadata ||= {};
-  return !metadata.completionEvent && !metadata.externalTurn && !metadata.fromAgentId && !metadata.parentAgentId && !String(metadata.kind || '').startsWith('subagent-') && !['workflow-event', 'scheduled', 'mod/external', 'agent_message', 'a2a'].includes(metadata.source);
+  return !metadata.completionEvent && !metadata.externalTurn && !metadata.fromAgentId && !metadata.parentAgentId && !String(metadata.kind || '').startsWith('subagent-') && !['workflow-event', 'scheduled', 'mod/external', 'agent_message', 'a2a', 'group-chat'].includes(metadata.source);
 }
 export const preferenceContentHash = markdown => createHash('sha256').update(String(markdown ?? '')).digest('hex');
 

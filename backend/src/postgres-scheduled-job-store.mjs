@@ -1,3 +1,4 @@
+import { readGroupChannel } from './group-channel-store.mjs';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { operatorTimezone } from './timezone.mjs';
@@ -60,6 +61,7 @@ function jobRow(row) {
       lastRun: row.last_run ? runRow(row.last_run) : null,
       cron: row.cron_expression,
       timezone: null,
+      groupChannelId: row.group_channel_id ?? null,
       sessionId: row.session_id,
       contextMode: row.context_mode || 'continue',
       modelConnectionId: row.model_connection_id || null,
@@ -82,6 +84,7 @@ function runRow(row) {
       status: row.status,
       agentId: row.agent_id,
       sessionId: row.session_id,
+      groupChannelId: row.group_channel_id ?? null,
       runId: row.run_id || null,
       dispatchedAt: row.dispatched_at ? at(row.dispatched_at) : null,
       completedAt: row.completed_at ? at(row.completed_at) : null,
@@ -116,7 +119,12 @@ function modelOverride(input) {
     model: text(input.model),
   };
 }
-function jobInput(input, { timezone = 'UTC' } = {}) {
+function groupTargetError(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+function jobInput(changes, { timezone = 'UTC', current = null } = {}) {
+  const input = { ...current, ...changes };
   const result = modelOverride(input);
   result.agentId = id(input.agentId, 'scheduled_job_agent_id');
   result.name = text(input.name);
@@ -125,10 +133,34 @@ function jobInput(input, { timezone = 'UTC' } = {}) {
   if (!['prompt', 'task'].includes(result.jobKind)) throw new Error('scheduled_job_kind_invalid');
   result.scheduleKind = input.scheduleKind ?? 'cron';
   if (!['cron', 'once'].includes(result.scheduleKind)) throw new Error('scheduled_job_schedule_kind_invalid');
-  result.contextMode = input.contextMode ?? 'continue';
+  const channelId = changes.groupChannelId === undefined ? current?.groupChannelId : changes.groupChannelId;
+  result.groupChannelId = null;
+  if (channelId != null) {
+    const normalized = typeof channelId === 'string' ? channelId.trim() : '';
+    if (!/^[A-Za-z0-9._-]{1,96}$/.test(normalized) || normalized === '.' || normalized === '..') {
+      throw groupTargetError('scheduled_job_group_channel_id_invalid');
+    }
+    result.groupChannelId = normalized;
+  }
+  if (result.groupChannelId) {
+    if (result.jobKind !== 'prompt' || changes.taskId != null || text(changes.extraInstructions)) {
+      throw groupTargetError('scheduled_job_group_prompt_required');
+    }
+    result.sessionId = `group-${result.groupChannelId}`;
+    result.contextMode = 'continue';
+    if (changes.sessionId !== undefined && changes.sessionId !== result.sessionId) {
+      throw groupTargetError('scheduled_job_group_session_conflict');
+    }
+    if (changes.contextMode !== undefined && changes.contextMode !== result.contextMode) {
+      throw groupTargetError('scheduled_job_group_context_conflict');
+    }
+  } else {
+    const privateInput = current?.groupChannelId ? changes : input;
+    result.sessionId = text(privateInput.sessionId) || 'default';
+    if (!/^[A-Za-z0-9._-]{1,96}$/.test(result.sessionId)) throw new Error('scheduled_job_session_id_invalid');
+    result.contextMode = privateInput.contextMode ?? 'continue';
+  }
   if (!['continue', 'fresh'].includes(result.contextMode)) throw new Error('scheduled_job_context_mode_invalid');
-  result.sessionId = text(input.sessionId) || 'default';
-  if (!/^[A-Za-z0-9._-]{1,96}$/.test(result.sessionId)) throw new Error('scheduled_job_session_id_invalid');
   result.prompt = result.jobKind === 'prompt' ? text(input.prompt) : '';
   if (result.jobKind === 'prompt' && !result.prompt) throw new Error('scheduled_job_prompt_invalid');
   result.taskId = result.jobKind === 'task' ? id(input.taskId, 'scheduled_job_task_id') : null;
@@ -143,10 +175,20 @@ function jobInput(input, { timezone = 'UTC' } = {}) {
   return result;
 }
 const JOB_SELECT = `SELECT j.*, (SELECT json_build_object(
- 'id',r.id,'job_id',r.job_id,'task_id',r.task_id,'agent_id',r.agent_id,'session_id',r.session_id,'run_id',r.run_id,
+ 'id',r.id,'job_id',r.job_id,'task_id',r.task_id,'agent_id',r.agent_id,'session_id',r.session_id,'group_channel_id',r.group_channel_id,'run_id',r.run_id,
  'status',r.status,'ok',r.ok,'error',left(r.error,2000),'decision',r.decision,
  'scheduled_for',r.scheduled_for,'dispatched_at',r.dispatched_at,'completed_at',r.completed_at,'created_at',r.created_at,'updated_at',r.updated_at
 ) FROM scheduled_job_runs r WHERE r.job_id=j.id ORDER BY r.created_at DESC,r.scheduled_for DESC,r.id DESC LIMIT 1) AS last_run FROM scheduled_jobs j`;
+async function lockJob(client, jobId, { ownerModId, expectedAgentId }) {
+  const args = [id(jobId, 'scheduled_job_id')];
+  const where = ['id=$1'];
+  if (ownerModId === null) where.push('owner_mod_id IS NULL');
+  else if (ownerModId !== undefined) where.push(`owner_mod_id=$${args.push(id(ownerModId, 'scheduled_job_owner_mod_id'))}`);
+  if (expectedAgentId !== undefined) where.push(`agent_id=$${args.push(id(expectedAgentId, 'scheduled_job_agent_id'))}`);
+  const { rows } = await client.query(`SELECT * FROM scheduled_jobs WHERE ${where.join(' AND ')} FOR UPDATE`, args);
+  return rows[0];
+}
+
 function nextOccurrence(job, timezone, from, consumedAt = null) {
   return !job.enabled ? null : job.scheduleKind === 'once' ? (consumedAt ? null : job.runAt) : nextCronOccurrence(job.cron, timezone, new Date(from));
 }
@@ -163,12 +205,14 @@ export class PostgresScheduledJobStore {
   constructor({
     pool,
     ownsPool = false,
+    rootDir = null,
     clock = () => new Date().toISOString(),
   } = {}) {
     if (!pool?.query || !pool?.connect)
       throw new Error("scheduled_job_postgres_pool_required");
     this.pool = normalizePostgresPool(pool);
     this.ownsPool = ownsPool;
+    this.rootDir = rootDir;
     this.clock = clock;
   }
   async effective(timezone, client = this.pool) { return await operatorTimezone(new PostgresSettingsMetadataStore({ pool: client })); }
@@ -281,56 +325,70 @@ export class PostgresScheduledJobStore {
     if (rows[0].status !== 'todo') throw new Error('scheduled_job_task_not_todo');
     if (rows[0].assigned_agent_id !== job.agentId) throw new Error('scheduled_job_task_agent_mismatch');
   }
+  async validateGroupTarget(job, client = this.pool) {
+    if (job.groupChannelId == null) return;
+    if (job.jobKind !== 'prompt' || job.taskId != null || job.sessionId !== `group-${job.groupChannelId}` || job.contextMode !== 'continue') {
+      throw groupTargetError('scheduled_job_group_destination_invalid');
+    }
+    const rootDir = typeof this.rootDir === 'function' ? await this.rootDir() : this.rootDir;
+    if (!rootDir) throw new Error('scheduled_job_group_root_required');
+    const channel = await readGroupChannel({ rootDir, id: job.groupChannelId });
+    if (!channel) throw groupTargetError('scheduled_job_group_channel_not_found');
+    if (!Array.isArray(channel.participantAgentIds) || !channel.participantAgentIds.includes(job.agentId)) {
+      throw groupTargetError('scheduled_job_group_agent_not_member');
+    }
+    const { rows } = await client.query('SELECT enabled FROM agents WHERE id=$1', [job.agentId]);
+    if (rows[0]?.enabled !== true) throw groupTargetError('scheduled_job_group_agent_unavailable');
+  }
   async createJob(input = {}, { ownerModId = null } = {}) {
     const zone = await this.effective(null);
     const job = jobInput(input, { timezone: zone });
     await this.validateModel(job);
     await this.validateTaskTarget(job);
+    await this.validateGroupTarget(job);
     const stamp = timestamp(this.clock);
     if (job.enabled && job.runAt && new Date(job.runAt) <= new Date(stamp)) throw new Error('scheduled_job_run_at_past');
     const jobId = input.id ? id(input.id, 'scheduled_job_id') : randomUUID();
     const next = nextOccurrence(job, zone, stamp);
     await this.pool.query(
-      "INSERT INTO scheduled_jobs (id,owner_mod_id,agent_id,name,prompt,cron_expression,timezone,session_id,enabled,next_run_at,last_run_at,created_at,updated_at,model_connection_id,model,context_mode,job_kind,task_id,extra_instructions,schedule_kind,run_at,effective_timezone) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
-      [jobId, ownerModId ? id(ownerModId, 'scheduled_job_owner_mod_id') : null, job.agentId, job.name, job.prompt, job.cron, null, job.sessionId, job.enabled, next, null, stamp, job.modelConnectionId || null, job.model || null, job.contextMode, job.jobKind, job.taskId, job.extraInstructions, job.scheduleKind, job.runAt, zone]);
+      "INSERT INTO scheduled_jobs (id,owner_mod_id,agent_id,name,prompt,cron_expression,timezone,session_id,enabled,next_run_at,last_run_at,created_at,updated_at,model_connection_id,model,context_mode,job_kind,task_id,extra_instructions,schedule_kind,run_at,effective_timezone,group_channel_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+      [jobId, ownerModId ? id(ownerModId, 'scheduled_job_owner_mod_id') : null, job.agentId, job.name, job.prompt, job.cron, null, job.sessionId, job.enabled, next, null, stamp, job.modelConnectionId || null, job.model || null, job.contextMode, job.jobKind, job.taskId, job.extraInstructions, job.scheduleKind, job.runAt, zone, job.groupChannelId]);
     return this.getJob(jobId);
   }
-  async updateJob(jobId, input = {}, { ownerModId = undefined } = {}) {
+  async updateJob(jobId, input = {}, scope = {}) {
     return withPostgresTransaction(this.pool, async client => {
-      const args = [id(jobId, 'scheduled_job_id')];
-      if (ownerModId !== undefined) args.push(id(ownerModId, 'scheduled_job_owner_mod_id'));
-      const { rows } = await client.query(`SELECT * FROM scheduled_jobs WHERE id=$1${ownerModId === undefined ? '' : ' AND owner_mod_id=$2'} FOR UPDATE`, args);
-      const current = jobRow(rows[0]);
+      const row = await lockJob(client, jobId, scope);
+      const current = jobRow(row);
       if (!current) return null;
       const zone = await this.effective(null, client);
       modelOverride(input); // reject half-pairs before merging with a saved override
-      const next = jobInput({ ...current, ...input }, { timezone: zone });
+      const next = jobInput(input, { current, timezone: zone });
       if (input.modelConnectionId !== undefined || input.model !== undefined) await this.validateModel(next, client);
       // Retain a changed/missing existing selection so it can still be paused.
       if (next.jobKind === 'task' && (current.jobKind !== 'task' || current.taskId !== next.taskId || current.agentId !== next.agentId)) await this.validateTaskTarget(next, client);
+      const pausingSameDestination = input.enabled === false && current.agentId === next.agentId && current.groupChannelId === next.groupChannelId;
+      if (!pausingSameDestination) await this.validateGroupTarget(next, client);
       const stamp = timestamp(this.clock);
       const changedSchedule = next.scheduleKind !== current.scheduleKind || next.cron !== current.cron || next.runAt !== current.runAt;
       let consumedAt = changedSchedule ? null : current.consumedAt;
       if (next.scheduleKind === 'once' && next.enabled && consumedAt) throw new Error('scheduled_job_once_consumed');
       if (next.scheduleKind === 'once' && next.enabled && (changedSchedule || !current.enabled) && new Date(next.runAt) <= new Date(stamp)) throw new Error('scheduled_job_run_at_past');
-      const recompute = changedSchedule || next.enabled !== current.enabled || rows[0].effective_timezone !== zone;
+      const recompute = changedSchedule || next.enabled !== current.enabled || row.effective_timezone !== zone;
       const nextRun = recompute ? nextOccurrence(next, zone, stamp, consumedAt) : current.nextRunAt;
       await client.query(
-        "UPDATE scheduled_jobs SET agent_id=$1,name=$2,prompt=$3,cron_expression=$4,timezone=NULL,session_id=$5,enabled=$6,next_run_at=$7,updated_at=$8,model_connection_id=$9,model=$10,context_mode=$11,job_kind=$12,task_id=$13,extra_instructions=$14,schedule_kind=$15,run_at=$16,effective_timezone=$17,consumed_at=$18 WHERE id=$19",
-        [next.agentId,next.name,next.prompt,next.cron,next.sessionId,next.enabled,nextRun,stamp,next.modelConnectionId || null,next.model || null,next.contextMode,next.jobKind,next.taskId,next.extraInstructions,next.scheduleKind,next.runAt,zone,consumedAt,current.id]);
+        "UPDATE scheduled_jobs SET agent_id=$1,name=$2,prompt=$3,cron_expression=$4,timezone=NULL,session_id=$5,enabled=$6,next_run_at=$7,updated_at=$8,model_connection_id=$9,model=$10,context_mode=$11,job_kind=$12,task_id=$13,extra_instructions=$14,schedule_kind=$15,run_at=$16,effective_timezone=$17,consumed_at=$18,group_channel_id=$19 WHERE id=$20",
+        [next.agentId,next.name,next.prompt,next.cron,next.sessionId,next.enabled,nextRun,stamp,next.modelConnectionId || null,next.model || null,next.contextMode,next.jobKind,next.taskId,next.extraInstructions,next.scheduleKind,next.runAt,zone,consumedAt,next.groupChannelId,current.id]);
       return this.resolved((await client.query(`${JOB_SELECT} WHERE j.id=$1`, [current.id])).rows[0], client);
     });
   }
-  async deleteJob(jobId, { ownerModId = undefined } = {}) {
-    const current =
-      ownerModId === undefined
-        ? await this.getJob(jobId)
-        : await this.getOwnedJob(ownerModId, jobId);
-    if (!current) return null;
-    await this.pool.query("DELETE FROM scheduled_jobs WHERE id=$1", [
-      current.id,
-    ]);
-    return current;
+  async deleteJob(jobId, scope = {}) {
+    return withPostgresTransaction(this.pool, async client => {
+      const row = await lockJob(client, jobId, scope);
+      if (!row) return null;
+      const current = await this.resolved((await client.query(`${JOB_SELECT} WHERE j.id=$1`, [row.id])).rows[0], client);
+      await client.query('DELETE FROM scheduled_jobs WHERE id=$1', [row.id]);
+      return current;
+    });
   }
   async listRuns(
     jobId,
@@ -378,11 +436,10 @@ export class PostgresScheduledJobStore {
     );
     return runRow(result.rows[0]);
   }
-  async createManualRun(jobId, { at: when = this.clock() } = {}) {
+  async createManualRun(jobId, { at: when = this.clock(), ownerModId, expectedAgentId } = {}) {
     return withPostgresTransaction(this.pool, async (client) => {
       // Share the due-claim serialization boundary, not receipt ordering.
-      const locked = await client.query("SELECT * FROM scheduled_jobs WHERE id=$1 FOR UPDATE", [id(jobId, "scheduled_job_id")]);
-      const job = jobRow(locked.rows[0]);
+      const job = jobRow(await lockJob(client, jobId, { ownerModId, expectedAgentId }));
       if (!job) return null;
       const active = await client.query("SELECT * FROM scheduled_job_runs WHERE job_id=$1 AND status='running' LIMIT 1", [job.id]);
       if (active.rows[0]) return { ...runRow(active.rows[0]), overlap: true };
@@ -396,8 +453,8 @@ export class PostgresScheduledJobStore {
       const runId = randomUUID();
       await client.query("UPDATE scheduled_jobs SET last_run_at=$1,enabled=CASE WHEN schedule_kind='once' THEN false ELSE enabled END,next_run_at=CASE WHEN schedule_kind='once' THEN NULL ELSE next_run_at END,consumed_at=CASE WHEN schedule_kind='once' THEN $1 ELSE consumed_at END,updated_at=$1 WHERE id=$2", [when,job.id]);
       const result = await client.query(
-        "INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,created_at,updated_at,task_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8) RETURNING *",
-        [runId, job.id, scheduledFor, "running", job.agentId, job.sessionId, when, job.taskId],
+        "INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,created_at,updated_at,task_id,group_channel_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9) RETURNING *",
+        [runId, job.id, scheduledFor, "running", job.agentId, job.sessionId, when, job.taskId, job.groupChannelId],
       );
       return Object.defineProperty(runRow(result.rows[0]), 'job', { value: job });
     });
@@ -434,6 +491,20 @@ export class PostgresScheduledJobStore {
     if (!terminal || !['completed', 'failed', 'cancelled'].includes(terminal.terminalStatus) || !terminal.decision ||
         receipts.some(item => item.metadata.receiptRef.terminalStatus !== terminal.terminalStatus || item.metadata.receiptRef.decision !== terminal.decision) ||
         !assistants.length || assistants.some(item => item.metadata.terminalStatus !== terminal.terminalStatus || item.metadata.decision !== terminal.decision || typeof item.content !== 'string' || item.content !== assistants[0].content)) return null;
+    if (row.group_channel_id != null) {
+      // The actor transcript can commit before the shared room reply.
+      const sharedFinal = await client.query(`SELECT 1 FROM conversation_entries reply
+        JOIN conversation_entries prompt ON prompt.agent_id=reply.agent_id AND prompt.session_id=reply.session_id
+          AND prompt.entry_id=(reply.entry #>> '{metadata,replyToEntryId}')
+        WHERE reply.agent_id='group-channel' AND reply.session_id=$1 AND reply.run_key=$2
+          AND reply.entry->>'runId'=$3 AND reply.entry->>'type'='message' AND reply.entry->>'role'='agent'
+          AND reply.entry #>> '{metadata,fromAgentId}'=$4
+          AND reply.entry #>> '{metadata,terminalStatus}'=$5
+          AND prompt.entry->>'type'='message' AND prompt.entry->>'role'='system' AND prompt.entry->>'runId'=$3
+          AND prompt.entry #>> '{metadata,scheduledRunId}'=$6 LIMIT 1`,
+      [row.group_channel_id, runKey, row.run_id, row.agent_id, terminal.terminalStatus, row.id]);
+      if (!sharedFinal.rowCount) return null;
+    }
     const answer = assistants[0].content;
     return { runId: row.run_id, status: terminal.terminalStatus, ok: terminal.terminalStatus === 'completed', decision: terminal.decision,
       traceDir: terminal.traceDir || null, error: terminal.terminalStatus === 'completed' ? null : terminal.decision,
@@ -486,8 +557,8 @@ export class PostgresScheduledJobStore {
           const cron = job.scheduleKind === 'once' ? null : parseCron(job.cron);
           while (scheduled && new Date(scheduled) < new Date(when)) {
             await client.query(
-              "INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,completed_at,error,created_at,updated_at,task_id) VALUES ($1,$2,$3,'missed',$4,$5,$6,'scheduler_restart_missed_schedule',$6,$6,$7) ON CONFLICT DO NOTHING",
-              [randomUUID(), job.id, scheduled, job.agentId, job.sessionId, when, job.taskId],
+              "INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,completed_at,error,created_at,updated_at,task_id,group_channel_id) VALUES ($1,$2,$3,'missed',$4,$5,$6,'scheduler_restart_missed_schedule',$6,$6,$7,$8) ON CONFLICT DO NOTHING",
+              [randomUUID(), job.id, scheduled, job.agentId, job.sessionId, when, job.taskId, job.groupChannelId],
             );
             scheduled = job.scheduleKind === 'once' ? null : nextCronOccurrence(
               cron,
@@ -516,8 +587,8 @@ export class PostgresScheduledJobStore {
   async quarantineSchedule(client, row, when, error) {
     const reason = String(error?.message || error).slice(0, 1000);
     await client.query('UPDATE scheduled_jobs SET enabled=false,next_run_at=NULL,updated_at=$1 WHERE id=$2', [when, row.id]);
-    await client.query("INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,completed_at,ok,error,created_at,updated_at,task_id) VALUES ($1,$2,$3,'failed',$4,$5,$6,false,$7,$6,$6,$8) ON CONFLICT (job_id,scheduled_for) DO UPDATE SET status='failed',ok=false,error=EXCLUDED.error,completed_at=EXCLUDED.completed_at,updated_at=EXCLUDED.updated_at WHERE scheduled_job_runs.status='missed'",
-      [randomUUID(),row.id,row.next_run_at || when,row.agent_id,row.session_id,when,`scheduled_job_schedule_invalid:${reason}`,row.task_id]);
+    await client.query("INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,completed_at,ok,error,created_at,updated_at,task_id,group_channel_id) VALUES ($1,$2,$3,'failed',$4,$5,$6,false,$7,$6,$6,$8,$9) ON CONFLICT (job_id,scheduled_for) DO UPDATE SET status='failed',ok=false,error=EXCLUDED.error,completed_at=EXCLUDED.completed_at,updated_at=EXCLUDED.updated_at WHERE scheduled_job_runs.status='missed'",
+      [randomUUID(),row.id,row.next_run_at || when,row.agent_id,row.session_id,when,`scheduled_job_schedule_invalid:${reason}`,row.task_id,row.group_channel_id]);
   }
   async claimDueJobs({ at: when = this.clock(), activeOwnerModIds = [] } = {}) {
     const owners = [
@@ -560,7 +631,7 @@ export class PostgresScheduledJobStore {
         const runId = randomUUID();
         const status = active.rows[0] ? "skipped" : "running";
         await client.query(
-          "INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,created_at,updated_at,task_id,completed_at,error) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10) ON CONFLICT (job_id,scheduled_for) DO NOTHING",
+          "INSERT INTO scheduled_job_runs (id,job_id,scheduled_for,status,agent_id,session_id,created_at,updated_at,task_id,completed_at,error,group_channel_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11) ON CONFLICT (job_id,scheduled_for) DO NOTHING",
           [
             runId,
             job.id,
@@ -569,6 +640,7 @@ export class PostgresScheduledJobStore {
             job.agentId,
             job.sessionId,
             when, job.taskId, status === 'skipped' ? when : null, status === 'skipped' ? 'scheduled_job_already_running' : null,
+            job.groupChannelId,
           ],
         );
         const run = await client.query(

@@ -16,6 +16,7 @@ const draft = (changes: Partial<ScheduleDraft> = {}): ScheduleDraft => ({
   jobKind: 'prompt',
   prompt: '  Summarize today.  ',
   taskId: 'task-stale-from-another-mode',
+  groupChannelId: null,
   extraInstructions: '  stale task instructions  ',
   scheduleKind: 'cron',
   cron: '  5 4 * * *  ',
@@ -42,6 +43,7 @@ describe('scheduleDraft', () => {
       jobKind: 'prompt',
       prompt: '',
       taskId: '',
+      groupChannelId: null,
       extraInstructions: '',
       scheduleKind: 'cron',
       cron: '0 9 * * *',
@@ -64,6 +66,7 @@ describe('scheduleDraft', () => {
       jobKind: 'prompt',
       prompt: 'Keep the legacy prompt',
       taskId: '',
+      groupChannelId: null,
       extraInstructions: '',
       scheduleKind: 'cron',
       cron: '15 6 * * 1-5',
@@ -84,6 +87,7 @@ describe('schedulePayload', () => {
       jobKind: 'prompt',
       prompt: 'Summarize today.',
       taskId: null,
+      groupChannelId: null,
       extraInstructions: '',
       scheduleKind: 'cron',
       cron: '5 4 * * *',
@@ -102,6 +106,7 @@ describe('schedulePayload', () => {
         jobKind: 'task',
         prompt: 'Copied task title and description must never become schedule prose.',
         taskId: 'task-42',
+        groupChannelId: 'stale-room',
         extraInstructions: '   ',
       }),
     );
@@ -111,6 +116,7 @@ describe('schedulePayload', () => {
       jobKind: 'task',
       prompt: '',
       taskId: 'task-42',
+      groupChannelId: null,
       extraInstructions: '',
       sessionId: 'default',
       contextMode: 'continue',
@@ -123,6 +129,19 @@ describe('schedulePayload', () => {
     });
     expect(payload).not.toHaveProperty('taskTitle');
     expect(payload).not.toHaveProperty('taskDescription');
+  });
+
+  it('writes a group prompt into its canonical continuing room session and explicitly clears it for individual chat', () => {
+    const grouped = draft({ groupChannelId: 'coffee-room' });
+    expect(schedulePayload(grouped)).toMatchObject({
+      groupChannelId: 'coffee-room',
+      sessionId: 'group-coffee-room',
+      contextMode: 'continue',
+    });
+    const individual = schedulePayload({ ...grouped, groupChannelId: null });
+    expect(individual.groupChannelId).toBeNull();
+    expect(individual).not.toHaveProperty('sessionId');
+    expect(individual).not.toHaveProperty('contextMode');
   });
 
   it('keeps an untouched saved DST-offset instant but sends an edited datetime-local value as-is', () => {
