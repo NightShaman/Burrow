@@ -1,3 +1,4 @@
+import { selectableConversationProviders } from '../../app/modelSelectionOptions';
 import { apiErrorMessage } from '../../app/apiError';
 import { usePersistedForgeEffects } from '../../app/usePersistedLayout';
 import { MinionSettings } from './MinionSettings';
@@ -125,6 +126,7 @@ export function Settings({
   ) => void;
   previewFirstRun?: boolean;
 }) {
+  const selectableProviders = selectableConversationProviders(savedProviders);
   const [forgeEffects, setForgeEffects] = usePersistedForgeEffects();
   const navigate = useUnsavedNavigation();
   const [settingsAgentId, setSettingsAgentId] = useState(selected.id);
@@ -324,7 +326,7 @@ export function Settings({
     >
       {tab === 'general' && generalSection === 'brain-memory' && (
         <div className="settings-overflow-content">
-          <CuratorSettings savedProviders={savedProviders} />
+          <CuratorSettings savedProviders={selectableProviders} />
         </div>
       )}
       {tab === 'general' && generalSection === 'rail-panels' && hasAgentsPanel && (
@@ -667,7 +669,7 @@ export function Settings({
             )}
             {tab === 'general' && generalSection === 'trace-retention' && <RetentionSettings />}
             {tab === 'general' && generalSection === 'brain-memory' && (
-              <BrainEmbeddingSettings savedProviders={savedProviders} />
+              <BrainEmbeddingSettings savedProviders={selectableProviders} />
             )}
             {tab === 'general' && generalSection === 'export' && (
               <ExportSettings overflowTarget={overflowColumn} />
@@ -735,7 +737,7 @@ export function Settings({
                 <AgentSettings
                   onOpenChat={onOpenChat}
                   selected={settingsSelected}
-                  savedProviders={savedProviders}
+                  savedProviders={selectableProviders}
                   onAgentsChanged={onAgentsChanged}
                   section={agentSection}
                   overflowTarget={overflowColumn}

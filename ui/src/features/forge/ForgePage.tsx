@@ -356,7 +356,8 @@ export function Forge({
   savedProviders = [],
 }: {
   agents?: Agent[];
-  savedProviders?: Pick<SavedProvider, 'id' | 'provider'>[];
+  savedProviders?: (Pick<SavedProvider, 'id' | 'provider'> &
+    Partial<Pick<SavedProvider, 'apiType'>>)[];
   selectedAgentId: string;
   sessionId: string;
 }) {
@@ -372,7 +373,6 @@ export function Forge({
   const [showHome, setShowHome] = useState(true);
   const [showRecents, setShowRecents] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
-  const [models, setModels] = useState<ForgeModel[]>([]);
   const [catalog, setCatalog] = useState<ForgeCatalog | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selections, setSelections] = useState<Selections>({});
@@ -419,7 +419,6 @@ export function Forge({
       if (sequence !== loadSequence.current) return;
       setSelections(saved.selections ?? {});
       setCatalog(catalog);
-      setModels(catalog.models ?? []);
       setJobs((history.jobs ?? []).filter((job) => !deletedIds.current.has(job.id)));
     } catch (e) {
       if (sequence === loadSequence.current)
@@ -434,18 +433,28 @@ export function Forge({
       ++loadSequence.current;
     };
   }, []);
+  // Core owns media eligibility. Also exclude runner-only accounts if a stale catalog
+  // still advertises one, including when the connection inventory arrives later.
+  const { models, musicModels } = useMemo(() => {
+    const runnerIds = new Set(
+      savedProviders.filter((provider) => provider.apiType === 'antigravity').map(({ id }) => id),
+    );
+    const eligible = (model: ForgeModel) => !runnerIds.has(model.connectionId);
+    return {
+      models: (catalog?.models ?? []).filter(eligible),
+      musicModels: (catalog?.music?.models ?? []).filter(eligible),
+    };
+  }, [catalog, savedProviders]);
   const modeModels = useMemo(() => {
-    if (mode === 'music') return catalog?.music?.models ?? [];
+    if (mode === 'music') return musicModels;
     if (mode === 'audio') {
-      const musicKeys = new Set(
-        (catalog?.music?.models ?? []).map((m) => `${m.connectionId}:${m.modelId}`),
-      );
+      const musicKeys = new Set(musicModels.map((m) => `${m.connectionId}:${m.modelId}`));
       return models.filter(
         (m) => m.kind === 'audio' && !musicKeys.has(`${m.connectionId}:${m.modelId}`),
       );
     }
     return models.filter((m) => m.kind === mode);
-  }, [catalog, models, mode]);
+  }, [models, musicModels, mode]);
   const availableModels = useMemo(() => modeModels.filter((m) => m.available), [modeModels]);
   const unavailableModels = useMemo(() => modeModels.filter((m) => !m.available), [modeModels]);
   const modeUnavailableReason =

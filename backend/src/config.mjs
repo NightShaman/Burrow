@@ -1,3 +1,4 @@
+import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { MODEL_USAGE_RECORDER, MODEL_USAGE_AGENT } from './model-usage-recording.mjs';
 import { createPostgresAnthropicCoordinationStore } from './anthropic-coordination-store.mjs';
 import { isProviderPool, assertProviderPoolMembers } from './provider-pool-settings.mjs';
@@ -96,6 +97,7 @@ async function resolveInjectedModel(connectionId, modelId, args = {}) {
   if (!store) throw new Error('model_settings_store_required');
   const connection = await store.get(connectionId);
   if (!connection) throw new Error('model_connection_not_found');
+  if (antigravityApi(connection)) throw new Error(ANTIGRAVITY_RUNNER_ONLY);
   const poolMember = args[POOL_MEMBER_MODEL];
   const catalog = poolMember?.connectionId === connectionId && poolMember?.modelId === modelId && !isProviderPool(connection) ? connection.models || [] : selectedModels(connection);
   const model = catalog.find((item) => item.id === modelId);

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { antigravityError as unavailable, parseAntigravityCredential, privateDirectory, readAntigravityCredential } from './antigravity-credential.mjs';
+import { antigravityError as unavailable, privateDirectory, readAntigravityCredential } from './antigravity-credential.mjs';
 import { ensureAntigravityCli, resolveAntigravityExecutable, supportedAntigravityPlatform } from './antigravity-cli.mjs';
 
 export async function resolveAntigravityProfile({ dataRoot, profileId, env = process.env, provision = false } = {}) {
@@ -19,7 +19,7 @@ export async function resolveAntigravityProfile({ dataRoot, profileId, env = pro
 }
 
 const rejected = (status, error) => ({ ok: false, status, error });
-const enrolled = () => ({ ok: true, status: 'signed_in' });
+const enrolled = connection => ({ ok: true, status: 'signed_in', ...(connection ? { connection } : {}) });
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
 
 export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfile = resolveAntigravityProfile, spawnProcess = spawn,
@@ -27,7 +27,7 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
   let active;
   let removing = false;
   async function status() {
-    if (await credentialStore.antigravityCredential()) return enrolled();
+    if ((await credentialStore.list()).some(item => item.apiType === 'antigravity' && item.authConfigured)) return enrolled();
     if (!supported()) return { ok: true, status: 'cli_unavailable', error: 'antigravity_platform_unsupported' };
     return { ok: true, status: 'not_configured' };
   }
@@ -35,24 +35,32 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
     if (active || removing) return rejected(409, 'antigravity_oauth_login_in_progress');
     removing = true;
     try {
-      await credentialStore.removeAntigravityCredential();
+      await credentialStore.removeLegacyAntigravityConnection();
       return { ok: true, status: 'not_configured' };
     } catch { return rejected(500, 'antigravity_oauth_status_write_failed'); }
     finally { removing = false; }
   }
-  async function start() {
+  async function start(input = {}) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return rejected(400, 'antigravity_oauth_target_invalid');
     if (removing) return rejected(409, 'antigravity_oauth_login_in_progress');
+    const connectionId = typeof input?.connectionId === 'string' ? input.connectionId.trim() : '';
+    const provider = typeof input?.provider === 'string' ? input.provider.trim() : '';
+    if ((Object.hasOwn(input, 'provider') && !provider) || (Object.hasOwn(input, 'connectionId') && !connectionId)) return rejected(400, 'antigravity_oauth_target_invalid');
+    if (connectionId && provider) return rejected(400, 'antigravity_oauth_target_conflict');
+    const legacy = !connectionId && !provider;
+    const target = legacy ? { legacy } : connectionId ? { connectionId } : { provider };
+    const targetKey = JSON.stringify(target);
     if (active) {
-      // A disconnected Settings request doesn't own the singleton attempt. A retry
-      // may join CLI provisioning or recover the same unconsumed challenge. Never
-      // replay a challenge once its code is in flight or it is being cleaned up.
-      if (active.reason || active.submitted || active.phase === 'settled') return rejected(409, 'antigravity_oauth_login_in_progress');
+      // Only retries of the same connection may recover a challenge.
+      if (active.targetKey !== targetKey || active.reason || active.submitted || active.phase === 'settled') return rejected(409, 'antigravity_oauth_login_in_progress');
       return active.ready.promise;
     }
-    const session = { id: randomUUID(), ready: deferred(), done: deferred(), submitted: false, childClosed: false, phase: 'starting', reason: null };
+    const session = { id: randomUUID(), targetKey, ready: deferred(), done: deferred(), submitted: false, childClosed: false, phase: 'starting', reason: null };
     active = session;
     let profile, child;
     try {
+      if (legacy) target.connectionId = await credentialStore.legacyAntigravityConnectionId();
+      if (connectionId && (await credentialStore.get(connectionId))?.apiType !== 'antigravity') throw unavailable('antigravity_oauth_connection_not_found');
       profile = await resolveProfile({ dataRoot, profileId: `login-${session.id}`, provision: true });
       // agy creates its own directories with ordinary default modes. Set a
       // private umask in the login child, not in the shared Burrow process.
@@ -61,7 +69,7 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
       if (profile) await fs.rm(profile.cwd, { recursive: true, force: true }).catch(() => {});
       active = undefined;
       const code = e?.code;
-      const result = rejected(503, typeof code === 'string' && code.startsWith('antigravity_') ? code : 'antigravity_oauth_cli_failed');
+      const result = rejected(code === 'antigravity_oauth_connection_not_found' ? 404 : 503, typeof code === 'string' && code.startsWith('antigravity_') ? code : 'antigravity_oauth_cli_failed');
       session.ready.resolve(result);
       return result;
     }
@@ -121,21 +129,23 @@ export function createAntigravityOAuth({ dataRoot, credentialStore, resolveProfi
         try {
           const credential = await readAntigravityCredential(profile).catch(() => null);
           if (!credential) throw unavailable('antigravity_oauth_credential_unreadable');
-          const previous = await credentialStore.antigravityCredential();
-          const email = parseAntigravityCredential(credential).id_token_email;
-          const priorEmail = previous && parseAntigravityCredential(previous.credential).id_token_email;
-          const accountId = typeof email === 'string' && email && priorEmail === email ? previous.accountId : randomUUID();
-          // Claim the commit before starting the async store write. Until this point
-          // cancellation wins; after it, never acknowledge a cancellation we cannot honor.
+          // The exact target owns the commit. Once claimed, cancel can no longer win.
           if (!session.reason) {
             session.phase = 'committing';
-            await credentialStore.saveAntigravityCredential({ accountId, credential });
-            result = enrolled();
+            let connection = await credentialStore.saveAntigravityConnection(target, credential);
+            result = enrolled(connection);
+            // Discover under this connection's credential, not the operator's host.
+            // An unavailable catalog must not undo otherwise successful authorization.
+            try {
+              await credentialStore.discoverModels({ id: connection.id, signal: AbortSignal.timeout(12_000) });
+              connection = await credentialStore.get(connection.id);
+              if (connection) result = enrolled(connection);
+            } catch { /* The normal Discover action can retry. */ }
           }
-        }
-        catch (error) {
-          result = rejected(500, error?.code === 'antigravity_oauth_credential_unreadable'
-            ? error.code : 'antigravity_oauth_status_write_failed');
+        } catch (error) {
+          const reason = error?.code ?? error?.message;
+          if (['antigravity_oauth_account_mismatch', 'provider_label_duplicate', 'antigravity_oauth_connection_not_found', 'antigravity_oauth_legacy_connection_changed'].includes(reason)) result = rejected(409, reason);
+          else result = rejected(500, reason === 'antigravity_oauth_credential_unreadable' ? reason : 'antigravity_oauth_status_write_failed');
         }
       }
       if (session.reason) result = rejected(409, session.reason);

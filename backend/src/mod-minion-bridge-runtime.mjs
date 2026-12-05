@@ -7,9 +7,11 @@ import { createExecutionPolicy } from './execution-policy.mjs';
 import { validateCodexModelSelection } from './codex-model-selection.mjs';
 import { validateClaudeModelSelection } from './claude-model-selection.mjs';
 import { validateGeminiModelSelection } from './gemini-model-selection.mjs';
+import { validateAntigravityModelSelection } from './antigravity-model-selection.mjs';
 import { discoverCodexExecutable } from './codex-minion-runner.mjs';
 import { discoverClaudeExecutable } from './claude-minion-runner.mjs';
 import { discoverGeminiExecutable } from './gemini-minion-runner.mjs';
+import { resolveAntigravityExecutable } from './antigravity-cli.mjs';
 import { canSpawnMinion, readMinionSettings } from './minion-depth.mjs';
 import { assertProviderPoolMembers, isProviderPool } from './provider-pool-settings.mjs';
 import { remoteExecutionTarget } from './process-execution-router.mjs';
@@ -18,8 +20,9 @@ import { createSubagentRecord, updateSubagentStatus } from './subagent-store.mjs
 import { finishSubagentChildSession, startSubagentChildSession, subagentChildSessionId } from './subagent-session.mjs';
 import { runSpawnSubagentChild } from './subagent-worker-runner.mjs';
 
-const HARNESSES = ['burrow', 'codex', 'claude', 'gemini'];
-const VALIDATORS = { codex: validateCodexModelSelection, claude: validateClaudeModelSelection, gemini: validateGeminiModelSelection };
+const HARNESSES = ['burrow', 'codex', 'claude', 'gemini', 'antigravity'];
+const VALIDATORS = { codex: validateCodexModelSelection, claude: validateClaudeModelSelection,
+  gemini: validateGeminiModelSelection, antigravity: validateAntigravityModelSelection };
 const DISCOVER = { codex: discoverCodexExecutable, claude: discoverClaudeExecutable, gemini: discoverGeminiExecutable };
 
 function remoteHostId(id) {
@@ -30,9 +33,8 @@ function remoteHostId(id) {
 }
 
 function supportedEfforts(harness, model) {
-  // The native Claude/Gemini adapters have no explicit effort transport. Never
-  // advertise a setting they would silently drop. Null leaves their defaults.
-  if (harness === 'claude' || harness === 'gemini') return [];
+  // Only Burrow and Codex implement explicit effort control.
+  if (harness !== 'burrow' && harness !== 'codex') return [];
   const declared = (Array.isArray(model.reasoningEfforts) ? model.reasoningEfforts : [])
     .filter(value => MODEL_REASONING_EFFORT_VALUES.includes(value));
   // Burrow's direct adapter has an explicit off control. Codex's app-server
@@ -45,6 +47,7 @@ async function eligiblePair(models, harness, connection, model) {
   const outputs = model.acceptedOutputOverride ?? model.acceptedOutput ?? model.discoveredOutput;
   if (Array.isArray(outputs) && !outputs.includes('text')) return false;
   if (harness === 'burrow') {
+    if (connection.apiType === 'antigravity') return false;
     // Configuration metadata only. Dispatch still resolves live credentials
     // (and performs OAuth refresh) through resolveModelConfig.
     if (!isProviderPool(connection)) return connection.authConfigured !== false && Boolean(connection.auth?.type);
@@ -83,8 +86,10 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
         discovery = { complete: result.errors.length === 0, errors: result.errors };
       } catch { discovery = { complete: false, errors: [{ providerId: '*', error: 'remote_host_listing_failed' }] }; }
     }
-    const localCli = Object.fromEntries(await Promise.all(Object.entries(DISCOVER).map(async ([harness, discover]) => {
-      try { await discover(); return [harness, true]; } catch { return [harness, false]; }
+    // Catalog probes what's installed; it never provisions a CLI or profile.
+    const localDiscover = { ...DISCOVER, antigravity: () => resolveAntigravityExecutable(runtimeRoot) };
+    const localCli = Object.fromEntries(await Promise.all(Object.entries(localDiscover).map(async ([harness, discover]) => {
+      try { return [harness, Boolean(await discover())]; } catch { return [harness, false]; }
     })));
     const hosts = [];
     for (const id of ids) {

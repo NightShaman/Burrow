@@ -275,29 +275,3 @@ it('reveals masked replacement tokens and sign-in shortcuts after saved OAuth di
   expect((screen.getByLabelText('API key') as HTMLInputElement).type).toBe('password');
   recovery();
 });
-
-it('opens the managed Antigravity OAuth connection from Models without changing the provider draft', async () => {
-  const base = '/api/settings/model-connections/antigravity-oauth';
-  const request = vi.mocked(api);
-  request.mockImplementation(async (path) => {
-    if (path === base) return { ok: true, status: 'signed_in' };
-    throw new Error(`Unexpected request: ${path}`);
-  });
-  render(
-    <ModelConnections
-      savedProviders={[]}
-      onModelConnectionsChanged={async () => {}}
-      mcpConnections={null}
-    />,
-  );
-  const name = screen.getByLabelText('Provider');
-  fireEvent.change(name, { target: { value: 'Unfinished provider' } });
-  expect(request).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: /Antigravity OAuth/ }));
-  expect(screen.queryByLabelText('Antigravity execution host')).toBeNull();
-  expect(await screen.findByText('Signed in with Google')).toBeTruthy();
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(name).toHaveProperty('value', 'Unfinished provider');
-  expect(request.mock.calls.map(([path]) => path)).toEqual([base]);
-});

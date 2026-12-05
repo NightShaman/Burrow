@@ -10,10 +10,12 @@ export const modelConnectionApiTypes = [
   { value: 'anthropic-lb', label: 'Anthropic LB' },
   { value: 'anthropic-messages', label: 'Anthropic Messages' },
   { value: 'google-generative-language', label: 'Google Gemini (Developer API)' },
+  { value: 'antigravity', label: 'Antigravity' },
 ];
 
 type ModelResultsProps = {
   compact?: boolean;
+  allowManual?: boolean;
   models: RuntimeModel[];
   manualModel: string;
   selectedModelId?: string | null;
@@ -29,6 +31,7 @@ const capabilityLabel = (values: string[] | undefined) =>
 
 export function ModelResults({
   compact = false,
+  allowManual = true,
   models,
   manualModel,
   selectedModelId,
@@ -43,7 +46,7 @@ export function ModelResults({
       {models.length === 0 && (
         <div className="model-empty-state">
           <strong>No models were discovered.</strong>
-          <span>Add a model ID manually to continue.</span>
+          {allowManual && <span>Add a model ID manually to continue.</span>}
         </div>
       )}
       <div className="model-options">
@@ -84,7 +87,7 @@ export function ModelResults({
                   <span>{capabilityLabel(model.discoveredOutput ?? model.acceptedOutput)}</span>
                 </div>
               )}
-              {model.manual && (
+              {allowManual && model.manual && (
                 <button
                   type="button"
                   className="model-delete"
@@ -99,29 +102,31 @@ export function ModelResults({
           );
         })}
       </div>
-      <div className="manual-model">
-        <label htmlFor="manual-model-id">Model ID</label>
-        <input
-          id="manual-model-id"
-          value={manualModel}
-          onChange={(event) => onManualModelChange(event.target.value)}
-          placeholder="e.g. llama-3.1-8b"
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              onAddManualModel();
-            }
-          }}
-        />
-        <button
-          className="secondary"
-          type="button"
-          onClick={onAddManualModel}
-          disabled={!manualModel.trim()}
-        >
-          Add model
-        </button>
-      </div>
+      {allowManual && (
+        <div className="manual-model">
+          <label htmlFor="manual-model-id">Model ID</label>
+          <input
+            id="manual-model-id"
+            value={manualModel}
+            onChange={(event) => onManualModelChange(event.target.value)}
+            placeholder="e.g. llama-3.1-8b"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                onAddManualModel();
+              }
+            }}
+          />
+          <button
+            className="secondary"
+            type="button"
+            onClick={onAddManualModel}
+            disabled={!manualModel.trim()}
+          >
+            Add model
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -445,7 +450,9 @@ export function SavedProviders({
                   {item.pool.memberConnectionIds.length} accounts
                 </small>
               )}
-              {(item.oauthConfigured || item.auth?.type === 'oauth') && (
+              {(item.apiType === 'antigravity'
+                ? item.authConfigured
+                : item.oauthConfigured || item.auth?.type === 'oauth') && (
                 <small>OAuth configured</small>
               )}
             </button>
@@ -453,9 +460,9 @@ export function SavedProviders({
               className="danger"
               type="button"
               onClick={() => onDelete(item)}
-              aria-label={`Delete ${item.provider}`}
+              aria-label={`${item.apiType === 'antigravity' ? 'Disconnect' : 'Delete'} ${item.provider}`}
             >
-              Delete
+              {item.apiType === 'antigravity' ? 'Disconnect' : 'Delete'}
             </button>
           </article>
         ))}

@@ -883,7 +883,7 @@ it('resolves resident provider by connection ID, never the first entry, and reta
     onSelectionBlockedChange: blocked,
   };
   const view = render(<ChatModelSelector {...props} />);
-  expect((screen.getByLabelText('Provider') as HTMLSelectElement).value).toBe('OpenAI All');
+  expect((screen.getByLabelText('Provider') as HTMLSelectElement).value).toBe('lb');
   expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('gpt-6-luna');
   view.rerender(<ChatModelSelector {...props} savedProviders={[providers[0]]} />);
   expect((screen.getByLabelText('Provider') as HTMLSelectElement).value).toBe('');

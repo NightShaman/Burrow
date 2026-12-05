@@ -1,6 +1,23 @@
 import { spawn as nodeSpawn } from 'node:child_process';
+import { antigravityModelSlug } from './antigravity-credential.mjs';
 
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
+const acpError = code => Object.assign(new Error(code), { code });
+const isModelSlug = value => typeof value === 'string' && value === value.trim() && antigravityModelSlug.test(value);
+
+// agy 1.5.24 acknowledges session/set_model with {}, followed by a full
+// config_option_update. Model family and thought level are separate fields;
+// for models without thought variants the latter is absent.
+function exactConfiguredModel(options) {
+  if (!Array.isArray(options)) return null;
+  const model = options.filter(option => option?.id === 'model' && option.category === 'model' && option.type === 'select');
+  const thought = options.filter(option => option?.id === 'thought_level' && option.category === 'thought_level' && option.type === 'select');
+  if (model.length !== 1 || thought.length > 1) return null;
+  const family = model[0].currentValue;
+  const level = thought[0]?.currentValue;
+  if (!isModelSlug(family) || (thought.length && !isModelSlug(level))) return null;
+  return thought.length ? `${family}-${level}` : family;
+}
 
 /**
  * Run one prompt through the Antigravity CLI's ACP stdio server.
@@ -19,6 +36,7 @@ export async function runAntigravityAcp({
   cwd,
   env = process.env,
   prompt,
+  model,
   sessionId,
   signal,
   onEvent = () => {},
@@ -35,6 +53,7 @@ export async function runAntigravityAcp({
   if (prompt.includes('\0') || !Array.isArray(args) || args.some(arg => typeof arg !== 'string' || arg.includes('\0'))) {
     return failure('antigravity_acp_input_invalid');
   }
+  if (!isModelSlug(model)) return failure('antigravity_acp_model_required');
   if (signal?.aborted) return failure('antigravity_acp_cancelled', true);
 
   let child;
@@ -44,9 +63,11 @@ export async function runAntigravityAcp({
   let exitCode = null;
   let exitSignal = null;
   let closed = false;
-  let receivedSessionId = sessionId || null;
+  let receivedSessionId = typeof sessionId === 'string' ? sessionId : null;
   let text = '';
   let runError;
+  let selectingModel = false, modelConfirmed = false, reportedModel = null;
+  let wakeModelCheck;
   let closePromise;
   let killTimer, shutdownTimer, setupTimer;
 
@@ -61,6 +82,7 @@ export async function runAntigravityAcp({
     const error = runError = Object.assign(new Error(code), { code });
     for (const request of pending.values()) request.reject(error);
     pending.clear();
+    wakeModelCheck?.();
     stop();
   };
   const abort = () => failRun('antigravity_acp_cancelled');
@@ -104,6 +126,11 @@ export async function runAntigravityAcp({
       if (message.method === 'session/update') {
         if (!receivedSessionId || message.params?.sessionId !== receivedSessionId) return;
         const update = message.params?.update;
+        if (update?.sessionUpdate === 'config_option_update' && (selectingModel || modelConfirmed)) {
+          reportedModel = exactConfiguredModel(update.configOptions);
+          if (modelConfirmed && reportedModel !== model) failRun('antigravity_acp_model_pin_unverified');
+          if (reportedModel === model) wakeModelCheck?.();
+        }
         if (update?.sessionUpdate === 'agent_message_chunk' && typeof update.content?.text === 'string') text += update.content.text;
         emit({ type: 'update', update });
       } else if (message.method === 'session/request_permission' && own(message, 'id')) {
@@ -152,11 +179,12 @@ export async function runAntigravityAcp({
       const codeName = signal?.aborted ? 'antigravity_acp_cancelled' : code !== 0 ? 'antigravity_acp_process_failed' : 'antigravity_acp_process_closed';
       for (const request of pending.values()) request.reject(Object.assign(new Error(codeName), { code: codeName }));
       pending.clear();
+      wakeModelCheck?.();
     });
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
     child.start?.();
-    setupTimer = setTimeout(() => failRun('antigravity_acp_setup_timeout'), setupTimeoutMs);
+    setupTimer = setTimeout(() => failRun(selectingModel ? 'antigravity_acp_model_pin_unverified' : 'antigravity_acp_setup_timeout'), setupTimeoutMs);
     setupTimer.unref();
 
     const initialized = await rpc('initialize', {
@@ -166,20 +194,42 @@ export async function runAntigravityAcp({
     });
     if (initialized?.protocolVersion !== 1) throw Object.assign(new Error('protocol_version_unsupported'), { code: 'antigravity_acp_protocol_unsupported' });
 
+    let sessionState;
     if (sessionId) {
       if (initialized.agentCapabilities?.loadSession || initialized.agentCapabilities?.load_session) {
-        await rpc('session/load', { sessionId, cwd, mcpServers: [] });
+        sessionState = await rpc('session/load', { sessionId, cwd, mcpServers: [] });
       } else if (initialized.agentCapabilities?.sessionCapabilities?.resume || initialized.agentCapabilities?.session_capabilities?.resume) {
-        await rpc('session/resume', { sessionId, cwd, mcpServers: [] });
+        sessionState = await rpc('session/resume', { sessionId, cwd, mcpServers: [] });
       } else {
         throw Object.assign(new Error('session_resume_unsupported'), { code: 'antigravity_acp_session_resume_unsupported' });
       }
-      receivedSessionId = sessionId;
+      const loadedId = sessionState?.sessionId ?? sessionState?.session_id;
+      if (loadedId !== undefined && loadedId !== sessionId) throw acpError('antigravity_acp_session_mismatch');
     } else {
-      const created = await rpc('session/new', { cwd, mcpServers: [] });
-      receivedSessionId = created?.sessionId || created?.session_id || null;
+      sessionState = await rpc('session/new', { cwd, mcpServers: [] });
+      receivedSessionId = sessionState?.sessionId || sessionState?.session_id || null;
     }
-    if (!receivedSessionId) throw Object.assign(new Error('session_id_missing'), { code: 'antigravity_acp_session_id_missing' });
+    if (typeof receivedSessionId !== 'string' || !receivedSessionId) throw Object.assign(new Error('session_id_missing'), { code: 'antigravity_acp_session_id_missing' });
+    // Do not infer the catalog ID from the CLI's default (or load's replay).
+    // Restoring a session can reset the model, so reselect and verify on every turn.
+    const availableModels = sessionState?.models?.availableModels;
+    if (!Array.isArray(availableModels) || !availableModels.some(item => item?.modelId === model)) throw acpError('antigravity_acp_model_unavailable');
+    selectingModel = true;
+    let ack;
+    try { ack = await rpc('session/set_model', { sessionId: receivedSessionId, modelId: model }); }
+    catch (error) {
+      if (error.code === 'antigravity_acp_rpc_error') throw acpError('antigravity_acp_model_pin_unverified');
+      throw error;
+    }
+    if (!ack || typeof ack !== 'object' || Array.isArray(ack)) throw acpError('antigravity_acp_model_pin_unverified');
+    while (reportedModel !== model && !closed && !runError) {
+      await new Promise(resolve => { wakeModelCheck = resolve; });
+    }
+    wakeModelCheck = null;
+    if (runError) throw runError;
+    if (closed || reportedModel !== model) throw acpError('antigravity_acp_model_pin_unverified');
+    modelConfirmed = true;
+    selectingModel = false;
     clearTimeout(setupTimer);
     text = ''; // session/load can replay previous assistant messages.
     const promptResponse = await rpc('session/prompt', { sessionId: receivedSessionId, prompt: [{ type: 'text', text: prompt }] });
@@ -190,9 +240,10 @@ export async function runAntigravityAcp({
     shutdownTimer.unref();
     await waitForClose();
     if (signal?.aborted) return failure('antigravity_acp_cancelled', true, { exitCode, exitSignal });
-    if (!closed || runError || exitCode !== 0 || exitSignal) return failure('antigravity_acp_process_failed', false, { exitCode, exitSignal });
+    if (runError) throw runError;
+    if (!closed || exitCode !== 0 || exitSignal) return failure('antigravity_acp_process_failed', false, { exitCode, exitSignal });
     return { ok: true, sessionId: receivedSessionId, text, stopReason: promptResponse.stopReason,
-      exitCode, exitSignal, model: null, modelSelection: 'agent_selected_unavailable' };
+      exitCode, exitSignal, model };
   } catch (error) {
     stop();
     await waitForClose();
@@ -210,5 +261,6 @@ export async function runAntigravityAcp({
 
 function failure(code, cancelled = false, extra = {}) {
   return { ok: false, cancelled, code, error: cancelled ? 'Antigravity ACP cancelled.' : code === 'antigravity_acp_authentication_required'
-    ? 'Antigravity ACP requires authentication.' : 'Antigravity ACP request failed.', ...extra };
+    ? 'Antigravity ACP requires authentication.' : code === 'antigravity_acp_model_pin_unverified'
+      ? 'Antigravity ACP did not confirm the exact selected model.' : 'Antigravity ACP request failed.', ...extra };
 }

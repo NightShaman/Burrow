@@ -528,7 +528,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
           additionalProperties: false,
           properties: {
             task: { type: 'string' },
-            harness: { type: 'string', enum: ['burrow', 'codex', 'claude', 'gemini', 'antigravity'], description: 'Choose the harness per task: burrow, codex, claude, gemini, or antigravity. Antigravity must be explicitly enabled in effective Minion settings and runs locally.' },
+            harness: { type: 'string', enum: ['burrow', 'codex', 'claude', 'gemini', 'antigravity'], description: 'Choose the harness per task: burrow, codex, claude, gemini, or antigravity. Antigravity must be explicitly enabled and configured in effective Minion settings, and runs on the selected execution host.' },
             label: { type: 'string', description: 'Optional short display label for the child in the agent tree (maximum 80 characters). Keep the full instruction in task.' },
             model: { type: 'string', description: 'Optional exact enabled model ID on the selected Minion connection for this child only, unless model locking is enabled. Omit to use the configured default, or the parent model for unconfigured Burrow Minions.' },
             target: {

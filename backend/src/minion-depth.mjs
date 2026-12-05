@@ -1,9 +1,9 @@
-import { normalizeCodexModelSelection, validateCodexModelSelection } from './codex-model-selection.mjs';
-
+import { normalizeAntigravityModelSelection, validateAntigravityModelSelection } from './antigravity-model-selection.mjs';
 import { normalizeClaudeModelSelection, validateClaudeModelSelection } from './claude-model-selection.mjs';
+import { normalizeCodexModelSelection, validateCodexModelSelection } from './codex-model-selection.mjs';
 import { normalizeGeminiModelSelection, validateGeminiModelSelection } from './gemini-model-selection.mjs';
 
-const MODEL_FIELDS = ['burrowModel', 'codexModel', 'claudeModel', 'geminiModel'];
+const MODEL_FIELDS = ['burrowModel', 'codexModel', 'claudeModel', 'geminiModel', 'antigravityModel'];
 const MODEL_LOCK_FIELDS = MODEL_FIELDS.map(field => `${field}Locked`);
 const SIMPLE_SETTINGS_FIELDS = ['maxDepth', 'defaultHarness', 'codexEnabled', 'claudeEnabled', 'geminiEnabled', 'antigravityEnabled',
   'defaultMinionProfileId', ...MODEL_FIELDS, ...MODEL_LOCK_FIELDS];
@@ -14,17 +14,18 @@ export const MAX_MINION_DEPTH = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_MINION_HARNESS = 'burrow';
 
 function validHarness(value) {
-  return value === 'burrow' || value === 'codex' || value === 'claude'; // Gemini remains explicit per spawn, never a default selector.
+  return value === 'burrow' || value === 'codex' || value === 'claude'; // Gemini and Antigravity are explicit per spawn.
 }
 
 function normalizeSettings(saved) {
   let burrowModel = null;
   try { burrowModel = normalizeCodexModelSelection(saved?.burrowModel ?? null); } catch {}
   let codexModel = null;
-  let claudeModel = null, geminiModel = null;
+  let claudeModel = null, geminiModel = null, antigravityModel = null;
   try { codexModel = normalizeCodexModelSelection(saved?.codexModel ?? null); } catch {}
   try { claudeModel = normalizeClaudeModelSelection(saved?.claudeModel ?? null); } catch {}
   try { geminiModel = normalizeGeminiModelSelection(saved?.geminiModel ?? null); } catch {}
+  try { antigravityModel = normalizeAntigravityModelSelection(saved?.antigravityModel ?? null); } catch {}
   return {
     maxDepth: validMaxDepth(saved?.maxDepth) ? saved.maxDepth : DEFAULT_MINION_DEPTH,
     defaultHarness: validHarness(saved?.defaultHarness) ? saved.defaultHarness : DEFAULT_MINION_HARNESS,
@@ -32,11 +33,12 @@ function normalizeSettings(saved) {
     codexEnabled: typeof saved?.codexEnabled === 'boolean' ? saved.codexEnabled : Boolean(codexModel),
     claudeEnabled: typeof saved?.claudeEnabled === 'boolean' ? saved.claudeEnabled : Boolean(claudeModel),
     geminiEnabled: typeof saved?.geminiEnabled === 'boolean' ? saved.geminiEnabled : Boolean(geminiModel),
-    antigravityEnabled: typeof saved?.antigravityEnabled === 'boolean' ? saved.antigravityEnabled : false,
+    antigravityEnabled: typeof saved?.antigravityEnabled === 'boolean' ? saved.antigravityEnabled : Boolean(antigravityModel),
     codexModel,
     claudeModel,
     geminiModel,
-    ...Object.fromEntries([burrowModel, codexModel, claudeModel, geminiModel].map((model, index) => {
+    antigravityModel,
+    ...Object.fromEntries([burrowModel, codexModel, claudeModel, geminiModel, antigravityModel].map((model, index) => {
       const field = MODEL_LOCK_FIELDS[index];
       return [field, model !== null && saved?.[field] === true];
     })),
@@ -82,11 +84,12 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
   const hasCodex = object && Object.hasOwn(input, 'codexModel');
   const hasClaude = object && Object.hasOwn(input, 'claudeModel');
   const hasGemini = object && Object.hasOwn(input, 'geminiModel');
+  const hasAntigravity = object && Object.hasOwn(input, 'antigravityModel');
   const hasDefaultProfile = object && Object.hasOwn(input, 'defaultMinionProfileId');
   const hasOverride = object && Object.hasOwn(input, 'overrideEnabled');
   const hasProfiles = object && Object.hasOwn(input, 'profileOverrides');
   if ((hasOverride && (!agentId || typeof input.overrideEnabled !== 'boolean')) || (hasProfiles && !agentId)) throw Object.assign(new Error('minion_override_invalid'), { statusCode: 400 });
-  if ((!hasBurrow && !enableFields.length && !lockFields.length && !hasDepth && !hasHarness && !hasCodex && !hasClaude && !hasGemini && !hasDefaultProfile && !hasOverride && !hasProfiles) || (hasDepth && !validMaxDepth(input.maxDepth))) {
+  if ((!hasBurrow && !enableFields.length && !lockFields.length && !hasDepth && !hasHarness && !hasCodex && !hasClaude && !hasGemini && !hasAntigravity && !hasDefaultProfile && !hasOverride && !hasProfiles) || (hasDepth && !validMaxDepth(input.maxDepth))) {
     throw Object.assign(new Error('minion_max_depth_invalid'), { statusCode: 400 });
   }
   if (hasHarness && !validHarness(input.defaultHarness)) {
@@ -104,6 +107,8 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
   if (claudeModel) await validateClaudeModelSelection(models, claudeModel);
   const geminiModel = hasGemini ? normalizeGeminiModelSelection(input.geminiModel) : null;
   if (geminiModel) await validateGeminiModelSelection(models, geminiModel);
+  const antigravityModel = hasAntigravity ? normalizeAntigravityModelSelection(input.antigravityModel) : null;
+  if (antigravityModel) await validateAntigravityModelSelection(models, antigravityModel);
   if (hasProfiles) {
     const { validateMinionProfileOverrides } = await import('./minion-profiles.mjs');
     await validateMinionProfileOverrides(metadata, input.profileOverrides, models);
@@ -114,7 +119,7 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
   const update = saved => {
     const hasSavedDefaults = saved && SIMPLE_SETTINGS_FIELDS.some(k => Object.hasOwn(saved, k));
     const firstCustomization = agentId && !hasSavedDefaults && !(hasOverride && !input.overrideEnabled);
-    const writeDefaults = firstCustomization || hasBurrow || enableFields.length > 0 || lockFields.length > 0 || hasDepth || hasHarness || hasCodex || hasClaude || hasGemini || hasDefaultProfile || (!agentId && !saved);
+    const writeDefaults = firstCustomization || hasBurrow || enableFields.length > 0 || lockFields.length > 0 || hasDepth || hasHarness || hasCodex || hasClaude || hasGemini || hasAntigravity || hasDefaultProfile || (!agentId && !saved);
     const merge = seed => {
       const next = {
         ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}),
@@ -128,9 +133,11 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
         ...(hasCodex ? { codexModel } : {}),
         ...(hasClaude ? { claudeModel } : {}),
         ...(hasGemini ? { geminiModel } : {}),
+        ...(hasAntigravity ? { antigravityModel } : {}),
         ...(!Object.hasOwn(saved || {}, 'codexEnabled') && !enableFields.includes('codexEnabled') && hasCodex ? { codexEnabled: Boolean(codexModel) } : {}),
         ...(!Object.hasOwn(saved || {}, 'claudeEnabled') && !enableFields.includes('claudeEnabled') && hasClaude ? { claudeEnabled: Boolean(claudeModel) } : {}),
         ...(!Object.hasOwn(saved || {}, 'geminiEnabled') && !enableFields.includes('geminiEnabled') && hasGemini ? { geminiEnabled: Boolean(geminiModel) } : {}),
+        ...(!Object.hasOwn(saved || {}, 'antigravityEnabled') && !enableFields.includes('antigravityEnabled') && hasAntigravity ? { antigravityEnabled: Boolean(antigravityModel) } : {}),
         ...(hasDefaultProfile ? { defaultMinionProfileId: input.defaultMinionProfileId } : {}),
       };
       for (const [index, field] of MODEL_FIELDS.entries()) {

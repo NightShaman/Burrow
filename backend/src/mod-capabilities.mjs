@@ -637,7 +637,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
         'reasoningEffort', 'executionHostId', 'target']);
       const idempotencyKey = bounded(value.idempotencyKey, 256);
       const task = bounded(value.task, 100_000);
-      if (!idempotencyKey.trim() || !task.trim() || !['burrow', 'codex', 'claude', 'gemini'].includes(value.harness)) invalid();
+      if (!idempotencyKey.trim() || !task.trim() || !['burrow', 'codex', 'claude', 'gemini', 'antigravity'].includes(value.harness)) invalid();
       bounded(value.connectionId, 128);
       bounded(value.model, 256);
       if (value.reasoningEffort !== undefined && value.reasoningEffort !== null) bounded(value.reasoningEffort, 32);

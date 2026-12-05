@@ -1,4 +1,21 @@
+import type { ModelConnection } from './api';
 import type { Agent, SavedProvider } from './types';
+
+/** Antigravity enrolls real catalog entries only. Disconnected accounts remain in Settings. */
+export function antigravitySelectableModels(connection: ModelConnection) {
+  if (connection.enabled === false || connection.authConfigured !== true) return [];
+  return connection.models.filter(
+    (model) =>
+      model.selected !== false &&
+      model.manual !== true &&
+      (model.acceptedInput ?? model.discoveredInput ?? ['text']).includes('text') &&
+      (model.acceptedOutput ?? model.discoveredOutput ?? ['text']).includes('text'),
+  );
+}
+
+// The inventory includes native-runner connections; conversational execution does not.
+export const selectableConversationProviders = (providers: SavedProvider[]) =>
+  providers.filter((provider) => provider.apiType !== 'antigravity');
 
 export const reasoningEffortsForModel = (provider: SavedProvider | undefined, model: string) => [
   'off',
@@ -75,8 +92,9 @@ export function chatProvider(
   selected: Pick<Agent, 'provider' | 'modelConnectionId' | 'modAgent'> | undefined,
   providers: SavedProvider[],
 ): SavedProvider | undefined {
+  const available = selectableConversationProviders(providers);
   if (selected?.modelConnectionId)
-    return providers.find((item) => item.id === selected.modelConnectionId);
-  const named = providers.find((item) => item.provider === selected?.provider);
-  return named ?? (selected?.modAgent ? undefined : providers[0]);
+    return available.find((item) => item.id === selected.modelConnectionId);
+  const named = available.find((item) => item.provider === selected?.provider);
+  return named ?? (selected?.modAgent ? undefined : available[0]);
 }

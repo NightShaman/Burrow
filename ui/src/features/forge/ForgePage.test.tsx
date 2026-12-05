@@ -151,6 +151,40 @@ describe('Forge workspace', () => {
     );
   });
 
+  it('excludes named runner accounts from media and music choices even in a stale catalog', async () => {
+    const image = catalog.models[0];
+    const audio = { ...image, kind: 'audio', modelId: 'song', label: 'Music One' };
+    const runnerImage = { ...image, connectionId: 'ag', label: 'Runner Image' };
+    const runnerAudio = { ...audio, connectionId: 'ag', label: 'Runner Music' };
+    apiMock.mockImplementation(async (path: string) =>
+      path.endsWith('/catalog')
+        ? {
+            models: [runnerImage, image, runnerAudio, audio],
+            music: { models: [runnerAudio, audio] },
+          }
+        : { jobs: [], selections: {} },
+    );
+    render(
+      <ConfirmProvider>
+        <Forge
+          selectedAgentId="a"
+          sessionId="s"
+          savedProviders={[
+            { id: 'ag', provider: 'Google Work', apiType: 'antigravity' },
+            { id: 'c1', provider: 'Media Provider' },
+          ]}
+        />
+      </ConfirmProvider>,
+    );
+    await screen.findByRole('option', { name: 'Image One' });
+    expect(screen.queryByRole('option', { name: 'Runner Image' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Google Work' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Music/ }));
+    await screen.findByRole('option', { name: 'Music One' });
+    expect(screen.queryByRole('option', { name: 'Runner Music' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Google Work' })).toBeNull();
+  });
+
   it('keeps both selectors on the saved pair during a provider save and rolls back on failure', async () => {
     let rejectSave: ((error: Error) => void) | undefined;
     apiMock.mockImplementation((path: string, init?: RequestInit) => {

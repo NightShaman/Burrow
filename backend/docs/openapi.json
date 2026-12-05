@@ -7369,7 +7369,9 @@
                     "codexModelLocked": false,
                     "claudeModelLocked": false,
                     "geminiModelLocked": false,
-                    "antigravityEnabled": false
+                    "antigravityEnabled": false,
+                    "antigravityModel": null,
+                    "antigravityModelLocked": false
                   },
                   "burrowModel": null,
                   "codexEnabled": false,
@@ -7380,7 +7382,9 @@
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
                   "geminiModelLocked": false,
-                  "antigravityEnabled": false
+                  "antigravityEnabled": false,
+                  "antigravityModel": null,
+                  "antigravityModelLocked": false
                 }
               }
             }
@@ -7498,7 +7502,9 @@
                     "codexModelLocked": false,
                     "claudeModelLocked": false,
                     "geminiModelLocked": false,
-                    "antigravityEnabled": false
+                    "antigravityEnabled": false,
+                    "antigravityModel": null,
+                    "antigravityModelLocked": false
                   },
                   "burrowModel": null,
                   "codexEnabled": false,
@@ -7509,7 +7515,9 @@
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
                   "geminiModelLocked": false,
-                  "antigravityEnabled": false
+                  "antigravityEnabled": false,
+                  "antigravityModel": null,
+                  "antigravityModelLocked": false
                 }
               }
             }
@@ -9765,7 +9773,9 @@
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
                   "geminiModelLocked": false,
-                  "antigravityEnabled": false
+                  "antigravityEnabled": false,
+                  "antigravityModel": null,
+                  "antigravityModelLocked": false
                 }
               }
             }
@@ -9870,7 +9880,9 @@
                   "codexModelLocked": false,
                   "claudeModelLocked": false,
                   "geminiModelLocked": false,
-                  "antigravityEnabled": false
+                  "antigravityEnabled": false,
+                  "antigravityModel": null,
+                  "antigravityModelLocked": false
                 }
               }
             }
@@ -11022,7 +11034,7 @@
           }
         },
         "deprecated": true,
-        "description": "Use GET /api/settings/model-connections/antigravity-oauth instead. Returns an empty hosts list; the local option used by legacy clients now represents the single Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window."
+        "description": "Deprecated compatibility response. Antigravity OAuth is scoped to a Burrow model connection, never a host."
       }
     },
     "/api/settings/model-connections/antigravity-oauth": {
@@ -11103,11 +11115,11 @@
         "tags": [
           "Settings"
         ],
-        "summary": "Remove the Burrow-managed Antigravity Google connection",
+        "summary": "Remove only the legacy Antigravity OAuth connection",
         "operationId": "removeAntigravityOAuth",
         "responses": {
           "200": {
-            "description": "Connection removed; new runs and follow-ups require a connection.",
+            "description": "The legacy sign-in is absent. Named connections are unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11151,7 +11163,17 @@
             }
           },
           "409": {
-            "description": "A Google sign-in is currently active.",
+            "description": "A Google sign-in or legacy disconnect is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unable to remove the legacy sign-in",
             "content": {
               "application/json": {
                 "schema": {
@@ -11160,7 +11182,20 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true,
+        "description": "Removes the migrated or enrolled legacy singleton, if any; never chooses a named account. Use DELETE /api/settings/model-connections/{id} for named connections. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window.",
+        "parameters": [
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "Ignored legacy execution gateway ID. Omit for the Burrow-managed connection. Retained through the 2026.12.01 contract line; eligible for removal in the next major HTTP contract after the migration window.",
+            "schema": {
+              "type": "string"
+            },
+            "deprecated": true
+          }
+        ]
       }
     },
     "/api/settings/model-connections/antigravity-oauth/start": {
@@ -11170,7 +11205,7 @@
         ],
         "summary": "Start Antigravity Google sign-in",
         "operationId": "startAntigravityOAuth",
-        "description": "Concurrent calls join CLI setup and can recover the same unconsumed challenge if a response is lost. The challenge expiry is not extended. Calls conflict once code submission or cancellation is underway.",
+        "description": "Supply provider to add a named connection or connectionId to reauthorize that exact connection. An empty object or omitted body starts or reauthorizes only the legacy singleton, never a named connection. A retry can recover only the same unconsumed challenge and does not extend its expiry.",
         "responses": {
           "200": {
             "description": "New or recovered short-lived authorization challenge. Not cacheable.",
@@ -11249,6 +11284,26 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid or conflicting connection targets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Antigravity connection not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -11261,7 +11316,56 @@
             },
             "deprecated": true
           }
-        ]
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "description": "Label for a new Antigravity connection.",
+                    "pattern": "\\S"
+                  },
+                  "connectionId": {
+                    "type": "string",
+                    "description": "ID of the existing Antigravity connection to reconnect.",
+                    "pattern": "\\S"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "provider"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "connectionId"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "provider"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "connectionId"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "/api/settings/model-connections/antigravity-oauth/{id}/submit-code": {
@@ -11328,6 +11432,37 @@
                       "enum": [
                         "signed_in"
                       ]
+                    },
+                    "connection": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "provider",
+                        "apiType",
+                        "authConfigured",
+                        "models"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "apiType": {
+                          "const": "antigravity"
+                        },
+                        "authConfigured": {
+                          "const": true
+                        },
+                        "models": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      },
+                      "additionalProperties": true
                     }
                   },
                   "required": [
@@ -11379,7 +11514,7 @@
             }
           },
           "409": {
-            "description": "Code rejected, attempt cancelled or expired, or code already submitted.",
+            "description": "Code rejected, attempt cancelled or expired, code already submitted, or connection changed or belongs to a different Google account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19251,7 +19386,7 @@
             }
           }
         },
-        "description": "Pool connections require pool, forbid credentials, and expose the union of matching OAuth member models. Non-pool connections require an HTTP(S) baseUrl."
+        "description": "Pool connections require pool and forbid credentials. Antigravity connections are created by Google OAuth and can update their saved label and discovered model selection, without a baseUrl or supplied credential. Other direct connections require an HTTP(S) baseUrl."
       },
       "ForgeArchiveRecord": {
         "type": "object",
@@ -21822,6 +21957,13 @@
             "type": "boolean",
             "default": false,
             "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
+          },
+          "antigravityModel": {
+            "$ref": "#/components/schemas/CodexMinionModelSelection"
+          },
+          "antigravityModelLocked": {
+            "type": "boolean",
+            "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
           }
         },
         "additionalProperties": true,
@@ -22067,6 +22209,31 @@
             "required": [
               "antigravityEnabled"
             ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "antigravityModel"
+            ],
+            "properties": {
+              "antigravityModel": {
+                "$ref": "#/components/schemas/CodexMinionModelSelection"
+              }
+            },
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "required": [
+              "antigravityModelLocked"
+            ],
+            "properties": {
+              "antigravityModelLocked": {
+                "type": "boolean",
+                "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+              }
+            },
+            "additionalProperties": true
           }
         ]
       },
@@ -22091,7 +22258,9 @@
           "codexModelLocked",
           "claudeModelLocked",
           "geminiModelLocked",
-          "antigravityEnabled"
+          "antigravityEnabled",
+          "antigravityModel",
+          "antigravityModelLocked"
         ],
         "properties": {
           "ok": {
@@ -22197,6 +22366,13 @@
             "type": "boolean",
             "default": false,
             "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
+          },
+          "antigravityModel": {
+            "$ref": "#/components/schemas/CodexMinionModelSelection"
+          },
+          "antigravityModelLocked": {
+            "type": "boolean",
+            "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
           }
         },
         "additionalProperties": false
@@ -23971,6 +24147,13 @@
             "type": "boolean",
             "default": false,
             "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
+          },
+          "antigravityModel": {
+            "$ref": "#/components/schemas/CodexMinionModelSelection"
+          },
+          "antigravityModelLocked": {
+            "type": "boolean",
+            "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
           }
         },
         "additionalProperties": true,
@@ -24157,6 +24340,31 @@
             "required": [
               "antigravityEnabled"
             ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "antigravityModel"
+            ],
+            "properties": {
+              "antigravityModel": {
+                "$ref": "#/components/schemas/CodexMinionModelSelection"
+              }
+            },
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "required": [
+              "antigravityModelLocked"
+            ],
+            "properties": {
+              "antigravityModelLocked": {
+                "type": "boolean",
+                "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
+              }
+            },
+            "additionalProperties": true
           }
         ],
         "not": {
@@ -24192,7 +24400,9 @@
           "codexModelLocked",
           "claudeModelLocked",
           "geminiModelLocked",
-          "antigravityEnabled"
+          "antigravityEnabled",
+          "antigravityModel",
+          "antigravityModelLocked"
         ],
         "properties": {
           "ok": {
@@ -24254,6 +24464,13 @@
             "type": "boolean",
             "default": false,
             "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
+          },
+          "antigravityModel": {
+            "$ref": "#/components/schemas/CodexMinionModelSelection"
+          },
+          "antigravityModelLocked": {
+            "type": "boolean",
+            "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
           }
         },
         "additionalProperties": false
@@ -24275,7 +24492,9 @@
           "codexModelLocked",
           "claudeModelLocked",
           "geminiModelLocked",
-          "antigravityEnabled"
+          "antigravityEnabled",
+          "antigravityModel",
+          "antigravityModelLocked"
         ],
         "properties": {
           "maxDepth": {
@@ -24333,6 +24552,13 @@
             "type": "boolean",
             "default": false,
             "description": "Allows explicit Antigravity Minion dispatch. Does not set the default harness."
+          },
+          "antigravityModel": {
+            "$ref": "#/components/schemas/CodexMinionModelSelection"
+          },
+          "antigravityModelLocked": {
+            "type": "boolean",
+            "description": "Restrict new spawns to the saved model. Defaults to false. Setting true requires a saved model; clearing the model clears this lock."
           }
         },
         "additionalProperties": false

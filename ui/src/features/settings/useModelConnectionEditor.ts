@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type RuntimeModel } from '../../app/api';
+import { api, type ModelConnection, type RuntimeModel } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import type { SavedProvider } from '../../app/types';
-import { isOpenAiOAuthConnection } from '../../app/useRuntimeDashboard';
+import { asSavedProvider, isOpenAiOAuthConnection } from '../../app/useRuntimeDashboard';
 import { modelConnectionsApi, type OpenAiOAuthConnection } from './modelConnectionsApi';
 import { compatiblePoolMembers, isProviderPool } from './providerPools';
 import { useClaudeCodeLoginFlow } from './useClaudeCodeLoginFlow';
@@ -58,9 +58,15 @@ export function useModelConnectionEditor({
     preferEarlierReset,
   };
   const [url, setUrl] = useState('');
+  const antigravity = apiType === 'antigravity';
+  const [antigravityAuthenticated, setAntigravityAuthenticated] = useState(false);
   const connectionReady = Boolean(
     provider.trim() &&
-      (poolConnection ? memberConnectionIds.length && !missingPoolMembers.length : url.trim()),
+      (antigravity
+        ? editingId && antigravityAuthenticated
+        : poolConnection
+          ? memberConnectionIds.length && !missingPoolMembers.length
+          : url.trim()),
   );
   const [apiKey, setApiKey] = useState('');
   const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
@@ -144,6 +150,7 @@ export function useModelConnectionEditor({
     setUrl('');
     setApiKey('');
     setApiKeyConfigured(false);
+    setAntigravityAuthenticated(false);
     setOauthConnection(false);
     setAutoUseExpiringResets(false);
     setOauthIdToken('');
@@ -193,9 +200,11 @@ export function useModelConnectionEditor({
         ...((connection?.id ?? editingId) ? { id: connection?.id ?? editingId! } : {}),
         provider: discoveryProvider.trim(),
         apiType: connection ? (connection.apiType ?? 'openai-responses') : apiType,
-        ...(!connection && poolConnection
-          ? { pool }
-          : { baseUrl: discoveryUrl.trim(), apiKey: connection ? '' : apiKey }),
+        ...(antigravity && !connection
+          ? {}
+          : !connection && poolConnection
+            ? { pool }
+            : { baseUrl: discoveryUrl.trim(), apiKey: connection ? '' : apiKey }),
         models: connection ? selectedRuntimeModels(connection.models) : availableModels,
       });
       if (!current()) return [];
@@ -204,7 +213,7 @@ export function useModelConnectionEditor({
       // Pools and their account/OAuth workflows retain their existing discovery semantics.
       // Ordinary API connections require an explicit opt-in for newly discovered IDs.
       const models =
-        connection || poolConnection || loadBalancing || oauthConnection
+        connection || poolConnection || loadBalancing || oauthConnection || antigravity
           ? result.models
           : result.models.map((model) => ({
               ...model,
@@ -225,8 +234,8 @@ export function useModelConnectionEditor({
       setConnectionRecoveryRequired(true);
       setRequestError(
         error instanceof Error
-          ? `Could not discover models: ${error.message}. Add model IDs manually.`
-          : 'Could not discover models. Add model IDs manually.',
+          ? `Could not discover models: ${error.message}.${antigravity ? '' : ' Add model IDs manually.'}`
+          : `Could not discover models.${antigravity ? '' : ' Add model IDs manually.'}`,
       );
       if (connection) throw error;
       return availableModels;
@@ -241,7 +250,7 @@ export function useModelConnectionEditor({
       writePending.current ||
       requestState !== 'idle' ||
       !connectionReady ||
-      (!poolConnection && !models.some((model) => model.selected !== false))
+      (!antigravity && !poolConnection && !models.some((model) => model.selected !== false))
     )
       return false;
     if (savedFingerprint.current === draft) {
@@ -263,9 +272,10 @@ export function useModelConnectionEditor({
           provider: provider.trim(),
           apiType,
           ...(canAutoUseExpiringResets ? { autoUseExpiringResets } : {}),
-          ...(poolConnection ? { pool } : { baseUrl: url.trim() }),
-          ...(!poolConnection && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-          ...(!poolConnection &&
+          ...(poolConnection ? { pool } : antigravity ? {} : { baseUrl: url.trim() }),
+          ...(!antigravity && !poolConnection && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          ...(!antigravity &&
+          !poolConnection &&
           (oauthIdToken.trim() || oauthAccessToken.trim() || oauthRefreshToken.trim())
             ? {
                 oauthTokens: {
@@ -547,6 +557,7 @@ export function useModelConnectionEditor({
     setOauthAccessToken('');
     setOauthRefreshToken('');
     setApiKeyConfigured(item.apiKeyConfigured === true);
+    setAntigravityAuthenticated(item.authConfigured === true);
     setOauthConnection(isOpenAiOAuthConnection(item));
     setAutoUseExpiringResets(item.autoUseExpiringResets === true);
     const models =
@@ -575,7 +586,7 @@ export function useModelConnectionEditor({
       });
     setAvailableModels(models);
     setSelectedModelId(models[0]?.id ?? null);
-    setConnected(true);
+    setConnected(item.apiType !== 'antigravity' || item.authConfigured === true);
     setBaseline(
       JSON.stringify([
         item.id,
@@ -598,13 +609,35 @@ export function useModelConnectionEditor({
     resetOpenAiOAuth();
   };
 
+  const acceptAntigravity = (connection: ModelConnection) => {
+    const current = savedProviders.find((provider) => provider.id === connection.id);
+    if (editingId === connection.id && draft !== baseline) {
+      // Re-authentication must not discard a pending rename or model edits.
+      setAntigravityAuthenticated(true);
+      setConnected(true);
+    } else {
+      editProvider(asSavedProvider(connection));
+    }
+    const generation = editorGeneration.current;
+    void onModelConnectionsChanged().catch(() => {
+      if (isEditorCurrent(generation)) {
+        setRequestError(
+          `Google sign-in succeeded. Could not refresh saved providers${current ? '.' : '; reopen Models to reload the list.'}`,
+        );
+      }
+    });
+  };
+
   const deleteProvider = async (item: SavedProvider) => {
     const generation = editorGeneration.current;
     if (
       !(await confirm({
-        title: 'Delete provider?',
-        message: `Delete ${item.provider}? This removes its saved connection.`,
-        confirmLabel: 'Delete provider',
+        title: item.apiType === 'antigravity' ? 'Disconnect provider?' : 'Delete provider?',
+        message:
+          item.apiType === 'antigravity'
+            ? `Disconnect ${item.provider}? This removes its saved Google sign-in and connection.`
+            : `Delete ${item.provider}? This removes its saved connection.`,
+        confirmLabel: item.apiType === 'antigravity' ? 'Disconnect provider' : 'Delete provider',
         tone: 'danger',
       }))
     )
@@ -662,7 +695,7 @@ export function useModelConnectionEditor({
       setOauthAccessToken('');
       setOauthRefreshToken('');
       setSelectedModelId(models[0]?.id ?? null);
-      setConnected(Boolean(id));
+      setConnected(Boolean(id && (type !== 'antigravity' || antigravityAuthenticated)));
       setManualModel('');
       setRequestError('');
     },
@@ -681,6 +714,16 @@ export function useModelConnectionEditor({
 
   const changeApiType = (next: string) => {
     if (next === apiType || writePending.current) return;
+    if (editingId && (antigravity || next === 'antigravity')) return;
+    if (antigravity || next === 'antigravity') {
+      editorGeneration.current += 1;
+      setRequestState('idle');
+      setRequestError('');
+      setConnectionRecoveryRequired(false);
+      setConnected(false);
+      setAvailableModels([]);
+      setSelectedModelId(null);
+    }
     if (isProviderPool(next) && poolConnection) {
       editorGeneration.current += 1;
       setMemberConnectionIds([]);
@@ -712,6 +755,9 @@ export function useModelConnectionEditor({
   };
 
   return {
+    antigravity,
+    antigravityAuthenticated,
+    acceptAntigravity,
     poolConnection,
     poolEnabled,
     setPoolEnabled,

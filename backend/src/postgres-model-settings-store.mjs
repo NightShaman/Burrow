@@ -1,3 +1,6 @@
+import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
+import { discoverAntigravityModels } from './antigravity-catalog.mjs';
+import { parseAntigravityCredential } from './antigravity-credential.mjs';
 import { PostgresModelUsage } from './postgres-model-usage.mjs';
 import { withCodexEligibility } from './codex-pool-routing.mjs';
 import { PostgresProviderPoolMetrics } from './postgres-provider-pool-metrics.mjs';
@@ -72,6 +75,9 @@ const API_KEY = 'apiKey';
 const CONNECTION_WRITE_LOCK = 'burrow-model-settings-connection-write';
 const IDENTITY_WRITE_LOCK = 'burrow-model-settings-identity-write';
 const OAUTH_REFRESH_LOCK = 'burrow-model-settings-oauth-refresh';
+const LEGACY_ANTIGRAVITY = 'native-harness:antigravity';
+const LEGACY_ANTIGRAVITY_CONNECTION = `${LEGACY_ANTIGRAVITY}:connection`;
+const ANTIGRAVITY_PROVIDER = 'google-antigravity';
 const OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
 // Cancel the caller's wait, never a refresh which may already have consumed a
@@ -130,7 +136,7 @@ export class PostgresModelSettingsStore {
     });
   }
   selectSql(where = '') { return `SELECT c.*, c.pool_json::text AS pool_json, c.accepted_input_json::text AS accepted_input_json, c.models_json::text AS models_json, legacy.id AS secret_id, auth.id AS auth_secret_id, p.value_json::text AS auth_preview_json FROM model_connections c LEFT JOIN model_connection_secrets legacy ON legacy.connection_id=c.id AND legacy.name='${API_KEY}' LEFT JOIN model_connection_secrets auth ON auth.connection_id=c.id AND auth.name='${AUTH}' LEFT JOIN model_auth_previews p ON p.connection_id=c.id ${where}`; }
-  async list({ agentId = null } = {}) { const r = await this.pool.query(`${this.selectSql()} ORDER BY c.updated_at DESC`); return withCodexEligibility(await Promise.all(r.rows.map(async row => { const connection = publicConnection(row); if (agentId) { const native = await this.pool.query('SELECT model_id FROM model_catalog WHERE connection_id=$1 AND available', [row.id]); const ids = new Set(native.rows.map(x => x.model_id)); connection.models = connection.models.filter(x => ids.has(x.id)); } return connection; }))); }
+  async list({ agentId = null } = {}) { await this.migrateAntigravityConnection(); const r = await this.pool.query(`${this.selectSql()} ORDER BY c.updated_at DESC`); return withCodexEligibility(await Promise.all(r.rows.map(async row => { const connection = publicConnection(row); if (agentId) { const native = await this.pool.query('SELECT model_id FROM model_catalog WHERE connection_id=$1 AND available', [row.id]); const ids = new Set(native.rows.map(x => x.model_id)); connection.models = connection.models.filter(x => ids.has(x.id)); } return connection; }))); }
   async get(id) { const r = await this.pool.query(`${this.selectSql('WHERE c.id=$1')}`, [id]); return publicConnection(r.rows[0]); }
   async secret(id, name) { const r = await this.pool.query('SELECT * FROM model_connection_secrets WHERE connection_id=$1 AND name=$2', [id, name]); return r.rows[0] ? decrypt(this.key, r.rows[0]) : null; }
   async apiKey(id) { return this.secret(id, API_KEY); }
@@ -143,22 +149,123 @@ export class PostgresModelSettingsStore {
       ON CONFLICT(cache_key) DO UPDATE SET value_json=EXCLUDED.value_json,updated_at=EXCLUDED.updated_at`, [String(key), JSON.stringify(value ?? {}), timestamp]);
     return value ?? {};
   }
-  // The native vendor catalog is CLI-owned, not a provider API model list.
-  // Store its one connection using the same encrypted settings key; never in public provider metadata.
-  async antigravityCredential() {
-    const name = 'native-harness:antigravity';
-    const sealed = await this.cacheGet(name);
-    if (!sealed.ciphertext) return null;
-    return JSON.parse(decrypt(this.key, { id: name, connection_id: 'antigravity', name,
-      ciphertext: Buffer.from(sealed.ciphertext, 'base64'), nonce: Buffer.from(sealed.nonce, 'base64'), auth_tag: Buffer.from(sealed.authTag, 'base64') }));
+  async antigravityCredential(id) {
+    if (!id) return null;
+    const auth = await this.auth(id);
+    if (auth?.provider !== ANTIGRAVITY_PROVIDER || !auth.credential || !auth.accountId) return null;
+    return { credential: (await this.resolveAuth(id)).token, accountId: auth.accountId };
   }
-  async saveAntigravityCredential(record) {
-    const name = 'native-harness:antigravity';
-    const sealed = encrypt(this.key, name, 'antigravity', name, JSON.stringify(record));
-    await this.cacheSet(name, Object.fromEntries(Object.entries(sealed).map(([key, value]) => [key, value.toString('base64')])));
+  async refreshAntigravityCredential(id, auth, nowMs) {
+    const prior = parseAntigravityCredential(auth.credential);
+    if (Date.parse(prior.token.expiry) > nowMs) return auth;
+    // Let the official CLI refresh Google OAuth. A compare-and-swap ensures an
+    // older refresh cannot overwrite a concurrently reconnected account.
+    let candidate;
+    try {
+      await discoverAntigravityModels({ apiKey: auth.credential, signal: AbortSignal.timeout(15_000),
+        onCredential: value => { candidate = value; } });
+      const fresh = parseAntigravityCredential(candidate);
+      if (fresh.id_token_email !== prior.id_token_email || Date.parse(fresh.token.expiry) <= nowMs) throw new Error('antigravity_authentication_required');
+    } catch (error) {
+      // A failed vendor exchange may have raced a successful operator reconnect.
+      // Do not conceal a newer usable sign-in for this exact account.
+      const current = await this.auth(id);
+      if (current?.provider === ANTIGRAVITY_PROVIDER && current.accountId === auth.accountId && current.credential !== auth.credential) {
+        let saved;
+        try { saved = parseAntigravityCredential(current.credential); } catch { /* not a usable reconnect */ }
+        if (typeof saved?.id_token_email === 'string' && typeof prior.id_token_email === 'string'
+            && saved.id_token_email.toLowerCase() === prior.id_token_email.toLowerCase() && Date.parse(saved.token.expiry) > nowMs) return current;
+      }
+      throw error;
+    }
+    return withPostgresTransaction(this.pool, async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+      const current = await this.authWithClient(client, id);
+      if (current?.provider !== ANTIGRAVITY_PROVIDER || current.accountId !== auth.accountId || !current.credential) throw new Error('antigravity_authentication_required');
+      if (current.credential !== auth.credential) return current;
+      const updated = { ...current, credential: candidate };
+      await this.writeAuth(client, id, updated, ANTIGRAVITY_PROVIDER, this.clock());
+      return updated;
+    });
   }
-  async removeAntigravityCredential() {
-    await this.pool.query('DELETE FROM model_settings_cache WHERE cache_key=$1', ['native-harness:antigravity']);
+  async legacyAntigravityIdWithClient(client) {
+    const result = await client.query(`SELECT c.id FROM model_settings_cache legacy JOIN model_connections c
+      ON c.id=(legacy.value_json::jsonb->>'connectionId') AND c.api_type='antigravity' WHERE legacy.cache_key=$1`, [LEGACY_ANTIGRAVITY_CONNECTION]);
+    return result.rows[0]?.id ?? null;
+  }
+  async legacyAntigravityConnectionId() {
+    await this.migrateAntigravityConnection();
+    return this.legacyAntigravityIdWithClient(this.pool);
+  }
+  async createLegacyAntigravityConnection(client, credential, legacyAccountId) {
+    const labels = await client.query(`SELECT translate(provider,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') AS provider FROM model_connections`);
+    const taken = new Set(labels.rows.map(row => row.provider));
+    let provider = 'Antigravity';
+    for (let n = 2; taken.has(provider.toLowerCase()); n++) provider = `Antigravity ${n}`;
+    const connection = await this.writeAntigravityConnection(client, { provider, legacyAccountId }, credential);
+    await client.query(`INSERT INTO model_settings_cache(cache_key,value_json,updated_at) VALUES($1,$2,$3)
+      ON CONFLICT(cache_key) DO UPDATE SET value_json=EXCLUDED.value_json,updated_at=EXCLUDED.updated_at`,
+      [LEGACY_ANTIGRAVITY_CONNECTION, JSON.stringify({ connectionId: connection.id }), this.clock()]);
+    return connection;
+  }
+  async removeLegacyAntigravityConnection() {
+    return withPostgresTransaction(this.pool, async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+      const id = await this.legacyAntigravityIdWithClient(client);
+      if (id) await this.removeConnectionWithClient(client, id);
+      // Handle DELETE before migration without needing to decrypt or import a
+      // credential about to be removed. Never infer ownership from a row label.
+      await client.query('DELETE FROM model_settings_cache WHERE cache_key=ANY($1::text[])', [[LEGACY_ANTIGRAVITY, LEGACY_ANTIGRAVITY_CONNECTION]]);
+    });
+  }
+  async saveAntigravityConnection(target, credential) {
+    return withPostgresTransaction(this.pool, async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+      if (target.legacy) {
+        const id = await this.legacyAntigravityIdWithClient(client);
+        // A challenge is tied to the slot observed at start, even across servers.
+        if (id !== target.connectionId) throw new Error('antigravity_oauth_legacy_connection_changed');
+        if (!id) return this.createLegacyAntigravityConnection(client, credential);
+      }
+      return this.writeAntigravityConnection(client, target, credential);
+    });
+  }
+  async writeAntigravityConnection(client, { connectionId, provider, legacyAccountId }, credential) {
+    const parsed = parseAntigravityCredential(credential);
+    const id = connectionId || randomUUID();
+    const current = publicConnection((await client.query(this.selectSql('WHERE c.id=$1'), [id])).rows[0]);
+    if (connectionId && current?.apiType !== 'antigravity') throw new Error('antigravity_oauth_connection_not_found');
+    const previous = current ? await this.authWithClient(client, id, current.provider) : null;
+    if (previous?.credential) {
+      const priorEmail = parseAntigravityCredential(previous.credential).id_token_email;
+      if (!priorEmail || priorEmail.toLowerCase() !== parsed.id_token_email?.toLowerCase()) throw new Error('antigravity_oauth_account_mismatch');
+    }
+    const connection = assertConnection({ provider: current?.provider || provider, apiType: 'antigravity' });
+    const stamp = this.clock();
+    if (!current) {
+      const duplicate = await client.query(`SELECT id FROM model_connections WHERE translate(provider,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate($1,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')`, [connection.provider]);
+      if (duplicate.rows.length) throw new Error('provider_label_duplicate');
+      await client.query(`INSERT INTO model_connections (id,provider,api_type,base_url,accepted_input_json,models_json,created_at,updated_at)
+        VALUES ($1,$2,'antigravity',$3,$4,'[]',$5,$5)`, [id, connection.provider, connection.baseUrl, JSON.stringify(connection.acceptedInput), stamp]);
+    } else await client.query('UPDATE model_connections SET updated_at=$2 WHERE id=$1', [id, stamp]);
+    // Invalidate a discovery already in flight with the prior credential.
+    await client.query(`DELETE FROM model_settings_cache WHERE cache_key=$1`, [`model_catalog:${id}`]);
+    await this.writeAuth(client, id, { type: 'oauth', provider: ANTIGRAVITY_PROVIDER, source: 'google-oauth',
+      credential, accountId: previous?.accountId || legacyAccountId || randomUUID() }, connection.provider, stamp);
+    return publicConnection((await client.query(this.selectSql('WHERE c.id=$1'), [id])).rows[0]);
+  }
+  async migrateAntigravityConnection() {
+    if (!(await this.cacheGet(LEGACY_ANTIGRAVITY)).ciphertext) return;
+    await withPostgresTransaction(this.pool, async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+      const saved = await client.query('SELECT value_json::text AS value_json FROM model_settings_cache WHERE cache_key=$1 FOR UPDATE', [LEGACY_ANTIGRAVITY]);
+      const sealed = json(saved.rows[0]?.value_json);
+      if (!sealed.ciphertext) return;
+      const old = JSON.parse(decrypt(this.key, { id: LEGACY_ANTIGRAVITY, connection_id: 'antigravity', name: LEGACY_ANTIGRAVITY,
+        ciphertext: Buffer.from(sealed.ciphertext, 'base64'), nonce: Buffer.from(sealed.nonce, 'base64'), auth_tag: Buffer.from(sealed.authTag, 'base64') }));
+      await this.createLegacyAntigravityConnection(client, old.credential, old.accountId);
+      await client.query('DELETE FROM model_settings_cache WHERE cache_key=$1', [LEGACY_ANTIGRAVITY]);
+    });
   }
   async auth(id) { const structured = await this.secret(id, AUTH); if (structured) return json(structured, null); const key = await this.apiKey(id); if (!key) return null; const c = await this.get(id); return { type: 'api_key', provider: c?.provider || null, source: 'legacy-api-key', apiKey: key }; }
   async hasAuth(id) {
@@ -193,7 +300,7 @@ export class PostgresModelSettingsStore {
       // while acquiring locks in opposite (id/provider) orders.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
-      const existing = await client.query('SELECT id,provider FROM model_connections WHERE id=$1 FOR UPDATE', [id]);
+      const existing = await client.query('SELECT id,provider,api_type FROM model_connections WHERE id=$1 FOR UPDATE', [id]);
       const priorAuth = existing.rows[0] ? await this.authWithClient(client, id, existing.rows[0].provider) : null;
       if (input.oauthTokens !== undefined && (input.auth !== undefined || input.apiKey)) throw new Error('model_oauth_tokens_conflicting_auth');
       const supplied = input.oauthTokens !== undefined
@@ -201,6 +308,10 @@ export class PostgresModelSettingsStore {
         : normalizeAuth(input, input.provider);
       const auth = supplied || priorAuth;
       const connection = canonicalizeOauthConnection(assertConnection(input), auth);
+      const antigravity = connection.apiType === 'antigravity';
+      if (antigravity || existing.rows[0]?.api_type === 'antigravity') {
+        if (!antigravity || existing.rows[0]?.api_type !== 'antigravity' || priorAuth?.provider !== ANTIGRAVITY_PROVIDER || supplied) throw new Error('antigravity_oauth_connection_required');
+      }
       let poolMembers = [];
       if (isProviderPool(connection)) {
         if (supplied || priorAuth) throw new Error('provider_pool_credentials_forbidden');
@@ -225,12 +336,24 @@ export class PostgresModelSettingsStore {
       const submittedModels = normalizeModels(input.models, { provider: connection.provider, apiType: connection.apiType });
       const priorById = new Map(existingModels.map((model) => [model.id, model]));
       const submittedById = new Map((Array.isArray(input.models) ? input.models : []).filter(model => model && typeof model === 'object').map(model => [String(model.id ?? '').trim(), model]));
+      if (antigravity && submittedModels.some(model => !priorById.has(model.id) || model.manual)) throw new Error('antigravity_model_not_discovered');
       let models = submittedModels.map(model => {
         const prior = priorById.get(model.id);
-        if (!prior) return model;
-        const patch = !Object.hasOwn(submittedById.get(model.id) || {}, 'manual')
-          ? { ...model, manual: prior.manual } : model;
         const supplied = submittedById.get(model.id) || {};
+        if (antigravity) {
+          // Only selection and user overrides are writable. The CLI owns raw
+          // capabilities, provenance, display metadata and model identity.
+          const patch = { id: model.id, selected: model.selected };
+          for (const [override, projection] of [['contextWindowOverride', null], ['acceptedInputOverride', 'acceptedInput'], ['acceptedOutputOverride', 'acceptedOutput']]) {
+            if (supplied[override] === null || (projection && Object.hasOwn(supplied, projection) && !Object.hasOwn(supplied, override))) patch[override] = null;
+            else if (model[override] !== undefined) patch[override] = model[override];
+          }
+          if (supplied.contextWindowMode === 'auto') patch.contextWindowOverride = null;
+          return mergeModelMetadata(prior, patch, connection);
+        }
+        if (!prior) return model;
+        const patch = !Object.hasOwn(supplied, 'manual')
+          ? { ...model, manual: prior.manual } : model;
         // Keep field ownership until after merging: normalization deliberately
         // omits nulls, but an explicit clear must remove historical intent/facts.
         const owned = { ...patch };
@@ -297,6 +420,7 @@ export class PostgresModelSettingsStore {
       if (!connectionRow.rows[0]) throw new Error('model_connection_not_found');
       const connectionResult = await client.query(this.selectSql('WHERE c.id=$1'), [id]);
       const connection = publicConnection(connectionResult.rows[0]);
+      if (antigravityApi(connection)) throw new Error(ANTIGRAVITY_RUNNER_ONLY);
       const native = await client.query('SELECT metadata FROM model_catalog WHERE connection_id=$1 AND model_id=$2 AND available FOR SHARE', [id, modelId]);
       const enabled = native.rows[0]?.metadata?.selected !== false ? native.rows[0]?.metadata : null;
       if (!enabled) throw new Error('model_not_enabled_for_connection');
@@ -361,6 +485,11 @@ export class PostgresModelSettingsStore {
     if (!connection) throw new Error('model_connection_not_found');
     let auth = await this.auth(id);
     if (!auth) throw new Error('model_connection_auth_required');
+    if (connection.apiType === 'antigravity') {
+      if (auth.provider !== ANTIGRAVITY_PROVIDER || !auth.credential) throw new Error('antigravity_authentication_required');
+      auth = await this.refreshAntigravityCredential(id, auth, nowMs);
+      return { type: 'oauth', provider: ANTIGRAVITY_PROVIDER, source: auth.source, token: auth.credential };
+    }
     if (auth.type === 'oauth' && Number(auth.expiresAt) <= nowMs + 60_000) {
       // The lock is session-scoped and held on the same pinned client used for
       // the re-read/write. This avoids a max=1 pool deadlock and lets ordinary
@@ -436,7 +565,7 @@ export class PostgresModelSettingsStore {
       const result = await client.query(this.selectSql('WHERE c.id=$1'), [id]);
       const member = publicConnection(result.rows[0]);
       if (!member) throw new Error('model_connection_not_found');
-      assertProviderPoolMembers({ apiType: member.auth?.provider === 'openai' ? 'openai-lb' : 'anthropic-lb', pool: { memberConnectionIds: [id] } }, [member]);
+      if (member.apiType !== 'antigravity') assertProviderPoolMembers({ apiType: member.auth?.provider === 'openai' ? 'openai-lb' : 'anthropic-lb', pool: { memberConnectionIds: [id] } }, [member]);
       if (onlyIfEmpty && member.models.length) return;
       const cacheKey = `model_catalog:${id}`;
       const cached = await client.query('SELECT value_json::text AS value_json FROM model_settings_cache WHERE cache_key=$1', [cacheKey]);
@@ -480,6 +609,7 @@ export class PostgresModelSettingsStore {
     const ticket = randomUUID();
     if (auth.type === 'oauth') await withPostgresTransaction(this.pool, async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+      if (connection.apiType === 'antigravity' && token !== (await this.authWithClient(client, connection.id))?.credential) throw new Error('antigravity_credentials_changed');
       await client.query(`INSERT INTO model_settings_cache(cache_key,value_json,updated_at) VALUES($1,$2,$3)
         ON CONFLICT(cache_key) DO UPDATE SET value_json=model_settings_cache.value_json::jsonb || EXCLUDED.value_json::jsonb,updated_at=EXCLUDED.updated_at`, [`model_catalog:${connection.id}`, JSON.stringify({ ticket }), this.clock()]);
     });
@@ -515,6 +645,7 @@ export class PostgresModelSettingsStore {
     const row = await client.query('SELECT provider,api_type,base_url FROM model_connections WHERE id=$1 FOR UPDATE', [id]);
     const current = row.rows[0];
     if (!current) throw new Error('model_connection_not_found');
+    if (current.api_type === 'antigravity') throw new Error('antigravity_oauth_connection_required');
     if (expectedRefreshToken !== undefined) {
       const stored = await this.authWithClient(client, id, current.provider);
       if (stored?.refreshToken !== expectedRefreshToken) return stored || auth;
@@ -550,6 +681,12 @@ export class PostgresModelSettingsStore {
   async remove(id) { return withPostgresTransaction(this.pool, async (client) => {
     const connectionId = String(id ?? '').trim();
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+    if (await this.legacyAntigravityIdWithClient(client) === connectionId) {
+      await client.query('DELETE FROM model_settings_cache WHERE cache_key=$1', [LEGACY_ANTIGRAVITY_CONNECTION]);
+    }
+    return this.removeConnectionWithClient(client, connectionId);
+  }); }
+  async removeConnectionWithClient(client, connectionId) {
     const refs = await client.query("SELECT id FROM model_connections WHERE pool_json->'memberConnectionIds' ? $1 AND id<>$1", [connectionId]);
     if (refs.rows.length) throw new Error('provider_pool_member_in_use');
     const locked = await client.query('SELECT id FROM model_connections WHERE id=$1 FOR UPDATE', [connectionId]);
@@ -559,5 +696,5 @@ export class PostgresModelSettingsStore {
     await client.query('DELETE FROM provider_pool_affinity WHERE pool_id=$1', [connectionId]);
     await client.query('DELETE FROM provider_pool_health WHERE pool_id=$1', [connectionId]);
     return (await client.query('DELETE FROM model_connections WHERE id=$1', [connectionId])).rowCount > 0;
-  }); }
+  }
 }

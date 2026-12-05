@@ -1,5 +1,6 @@
 import {
   chatProvider,
+  selectableConversationProviders,
   isNativeThinkingProvider,
   nativeThinkingOptions,
   thinkingModeLabel,
@@ -8,6 +9,7 @@ import {
 } from '../../app/modelSelectionOptions';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import type { Agent, SavedProvider } from '../../app/types';
+import { providerOptionLabel } from '../settings/ProviderModelFields';
 import {
   loadSwitchboardSessionLabels,
   type SwitchboardSessionLabel,
@@ -44,7 +46,8 @@ export function ChatModelSelector({
   savingSelection?: boolean;
   onSelectionBlockedChange?: (blocked: boolean) => void;
 }) {
-  const provider = chatProvider(selected, savedProviders);
+  const providers = selectableConversationProviders(savedProviders);
+  const provider = chatProvider(selected, providers);
   const models = provider?.models ?? [];
   const model =
     selected.modAgent || selected.modelConnectionId
@@ -152,8 +155,8 @@ export function ChatModelSelector({
       ? saveModelPatch(patch, false)
       : updateAgent(patch);
   };
-  const chooseProvider = (providerName: string) => {
-    const next = savedProviders.find((item) => item.provider === providerName);
+  const chooseProvider = (connectionId: string) => {
+    const next = providers.find((item) => item.id === connectionId);
     updateForModel(next, next?.models[0] ?? '');
   };
   const chooseModel = (nextModel: string) => updateForModel(provider, nextModel);
@@ -261,10 +264,10 @@ export function ChatModelSelector({
         <select
           id="chat-provider"
           name="provider"
-          value={provider?.provider ?? ''}
+          value={provider?.id ?? ''}
           onChange={(e) => chooseProvider(e.target.value)}
-          disabled={locked || savingNative || !savedProviders.length}
-          data-saving-disabled={(savingOnly && !!savedProviders.length) || undefined}
+          disabled={locked || savingNative || !providers.length}
+          data-saving-disabled={(savingOnly && !!providers.length) || undefined}
         >
           {!provider && (
             <option value="">
@@ -273,9 +276,9 @@ export function ChatModelSelector({
                 : 'Select provider'}
             </option>
           )}
-          {savedProviders.map((item) => (
-            <option value={item.provider} key={item.id}>
-              {item.provider}
+          {providers.map((item) => (
+            <option value={item.id} key={item.id}>
+              {providerOptionLabel(providers, item)}
             </option>
           ))}
         </select>

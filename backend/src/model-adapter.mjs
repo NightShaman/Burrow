@@ -1,3 +1,4 @@
+import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { withModelUsage } from './model-usage-recording.mjs';
 import { createProviderPoolModelAdapter } from './model-adapters/provider-pool.mjs';
 import { googleNativeApi } from './model-adapters/google-native-catalog.mjs';
@@ -29,6 +30,7 @@ export function createModelAdapter(options = {}) {
 
 function createUnrecordedModelAdapter(options = {}) {
   const config = options.config || {};
+  if (antigravityApi(config)) throw new Error(ANTIGRAVITY_RUNNER_ONLY);
   if (config.providerPool || ['openai-lb', 'anthropic-lb'].includes(config.api || config.apiType)) return createProviderPoolModelAdapter(options, createUnrecordedModelAdapter);
   if (googleNativeApi(config)) return createGoogleNativeModelAdapter(options);
   const mode = apiMode(config);

@@ -1,4 +1,8 @@
-import { isNativeThinkingProvider } from './modelSelectionOptions';
+import {
+  antigravitySelectableModels,
+  isNativeThinkingProvider,
+  selectableConversationProviders,
+} from './modelSelectionOptions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ModelConnection } from './api';
 import type { Agent, SavedProvider } from './types';
@@ -23,7 +27,7 @@ export const isOpenAiOAuthConnection = (
   provider?.authSource === 'openai-oauth' ||
   provider?.oauthConfigured === true;
 
-const asSavedProvider = (connection: ModelConnection): SavedProvider => ({
+export const asSavedProvider = (connection: ModelConnection): SavedProvider => ({
   id: connection.id,
   provider: connection.provider,
   apiType: connection.apiType,
@@ -31,6 +35,7 @@ const asSavedProvider = (connection: ModelConnection): SavedProvider => ({
   apiKey: '',
   apiKeyConfigured: connection.apiKeyConfigured,
   auth: connection.auth,
+  authConfigured: connection.authConfigured,
   autoUseExpiringResets: connection.autoUseExpiringResets === true,
   oauthConfigured:
     connection.auth?.type === 'oauth' ||
@@ -40,7 +45,10 @@ const asSavedProvider = (connection: ModelConnection): SavedProvider => ({
   expiresAt: connection.auth?.expiresAt,
   pool: connection.pool,
   connectionModels: connection.models,
-  models: connection.models.filter((model) => model.selected !== false).map((model) => model.id),
+  models: (connection.apiType === 'antigravity'
+    ? antigravitySelectableModels(connection)
+    : connection.models.filter((model) => model.selected !== false)
+  ).map((model) => model.id),
   manualModels: Object.fromEntries(
     connection.models.map((model) => [model.id, model.manual === true]),
   ),
@@ -146,7 +154,9 @@ export function useRuntimeDashboard({
     );
     if (scope.current.generation !== generation) return;
     const saved = connections.map(asSavedProvider);
-    const providers = saved.filter((provider) => provider.models.length);
+    const providers = selectableConversationProviders(saved).filter(
+      (provider) => provider.models.length,
+    );
     runtimeProviders.current = providers;
     setSavedProviders(saved);
     setModelConnectionsLoaded(true);

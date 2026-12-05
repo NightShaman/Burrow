@@ -7,6 +7,22 @@ import { ProviderModelFields } from './ProviderModelFields';
 import { minionProviders } from './minionProviders';
 
 type Selection = { connectionId: string; model: string } | null;
+const nativeHarnessLabels = {
+  codex: 'Codex',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  antigravity: 'Antigravity',
+} as const;
+const nativeHarnesses = Object.keys(nativeHarnessLabels) as (keyof typeof nativeHarnessLabels)[];
+const modelHarnesses = ['burrow', ...nativeHarnesses] as const;
+type ModelHarness = (typeof modelHarnesses)[number];
+
+function validSelection(model: Selection): boolean {
+  return (
+    model === null ||
+    (!!model && typeof model.connectionId === 'string' && typeof model.model === 'string')
+  );
+}
 type Defaults = {
   maxDepth: number;
   defaultHarness: 'burrow' | 'codex' | 'claude';
@@ -15,6 +31,7 @@ type Defaults = {
   codexModelLocked?: boolean;
   claudeModelLocked?: boolean;
   geminiModelLocked?: boolean;
+  antigravityModelLocked?: boolean;
   codexEnabled: boolean;
   claudeEnabled: boolean;
   geminiEnabled: boolean;
@@ -22,6 +39,7 @@ type Defaults = {
   codexModel: Selection;
   claudeModel: Selection;
   geminiModel: Selection;
+  antigravityModel?: Selection;
 };
 type Settings = Defaults & {
   ok: boolean;
@@ -33,10 +51,12 @@ const fields = [
   'codexModelLocked',
   'claudeModelLocked',
   'geminiModelLocked',
+  'antigravityModelLocked',
   'maxDepth',
   'codexModel',
   'claudeModel',
   'geminiModel',
+  'antigravityModel',
   'burrowModel',
   'codexEnabled',
   'claudeEnabled',
@@ -64,12 +84,11 @@ function validate(result: Settings, agent: boolean) {
     typeof d.claudeEnabled === 'boolean' &&
     typeof d.geminiEnabled === 'boolean' &&
     (d.antigravityEnabled === undefined || typeof d.antigravityEnabled === 'boolean') &&
-    (['burrow', 'codex', 'claude', 'gemini'] as const).every(
+    modelHarnesses.every(
       (h) => d[`${h}ModelLocked`] === undefined || typeof d[`${h}ModelLocked`] === 'boolean',
     ) &&
-    [d.burrowModel, d.codexModel, d.claudeModel, d.geminiModel].every(
-      (m) => m === null || (m && typeof m.connectionId === 'string' && typeof m.model === 'string'),
-    );
+    [d.burrowModel, d.codexModel, d.claudeModel, d.geminiModel].every(validSelection) &&
+    (d.antigravityModel === undefined || validSelection(d.antigravityModel));
   if (
     !result ||
     !result.ok ||
@@ -84,6 +103,8 @@ function validate(result: Settings, agent: boolean) {
     claudeModelLocked: d.claudeModelLocked ?? false,
     geminiModelLocked: d.geminiModelLocked ?? false,
     antigravityEnabled: d.antigravityEnabled ?? false,
+    antigravityModel: d.antigravityModel ?? null,
+    antigravityModelLocked: d.antigravityModelLocked ?? false,
   });
   return {
     ...result,
@@ -154,7 +175,7 @@ export function MinionSettings({
       .map((key) => [key, draft?.[key]]),
   );
   // A cleared model and its lock are one atomic intent, even if already unlocked.
-  for (const h of ['burrow', 'codex', 'claude', 'gemini'] as const) {
+  for (const h of modelHarnesses) {
     if (`${h}Model` in patch && !draft?.[`${h}Model`]?.model) patch[`${h}ModelLocked`] = false;
   }
   const depthDirty = !!saved && canonical(draft?.maxDepth) !== canonical(saved.maxDepth);
@@ -219,7 +240,7 @@ export function MinionSettings({
   const depthValid = !draft || (Number.isSafeInteger(draft.maxDepth) && draft.maxDepth >= 0);
   const modelsValid =
     !draft ||
-    (['burrow', 'codex', 'claude', 'gemini'] as const).every((h) => {
+    modelHarnesses.every((h) => {
       if (draft[`${h}ModelLocked`] && !draft[`${h}Model`]?.model) return false;
       if (!(`${h}Model` in patch) && patch[`${h}ModelLocked`] !== true) return true;
       const model = draft[`${h}Model`];
@@ -247,16 +268,12 @@ export function MinionSettings({
   const change = (body: Partial<Defaults>) => setDraft((d) => (d ? { ...d, ...body } : d));
   const enabled = !agentId || saved?.overrideEnabled === true;
   const shown = enabled ? draft : saved?.effective;
-  const selectModel = (
-    h: 'burrow' | 'codex' | 'claude' | 'gemini',
-    connectionId: string | null,
-    model: string | null,
-  ) =>
+  const selectModel = (h: ModelHarness, connectionId: string | null, model: string | null) =>
     change({
       [`${h}Model`]: connectionId ? { connectionId, model: model ?? '' } : null,
       ...(!connectionId || !model ? { [`${h}ModelLocked`]: false } : {}),
     });
-  const lockControl = (h: 'burrow' | 'codex' | 'claude' | 'gemini', label: string) => {
+  const lockControl = (h: ModelHarness, label: string) => {
     const selected = shown?.[`${h}Model`];
     const locked = shown?.[`${h}ModelLocked`] ?? false;
     const available =
@@ -282,43 +299,49 @@ export function MinionSettings({
   };
   const nativeEditor = (
     <fieldset disabled={busy || !enabled} className="minion-model-settings">
-      {(['codex', 'claude', 'gemini'] as const).map((h) => {
-        const label = h === 'codex' ? 'Codex' : h === 'claude' ? 'Claude' : 'Gemini';
+      {nativeHarnesses.map((h) => {
+        const label = nativeHarnessLabels[h];
+        const harnessEnabled = shown?.[`${h}Enabled`] ?? false;
         return (
           <div key={h}>
             <h3>{label} defaults</h3>
             <label className="minion-default-enabled">
               <input
                 type="checkbox"
-                checked={shown?.[`${h}Enabled`] ?? false}
-                onChange={(e) => change({ [`${h}Enabled`]: e.target.checked })}
+                checked={harnessEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  change({
+                    [`${h}Enabled`]: next,
+                    // Don't leave a hidden, incomplete selection blocking the enablement save.
+                    ...(h === 'antigravity' && !next && draft?.antigravityModel?.model === ''
+                      ? {
+                          antigravityModel: saved?.antigravityModel,
+                          antigravityModelLocked: saved?.antigravityModelLocked,
+                        }
+                      : {}),
+                  });
+                }}
               />
               {label} Enabled
             </label>
-            <ProviderModelFields
-              providers={minionProviders(connections, h)}
-              connectionId={shown?.[`${h}Model`]?.connectionId}
-              model={shown?.[`${h}Model`]?.model}
-              providerLabel={`${label} provider`}
-              modelLabel={`${label} model`}
-              inheritLabel="No native model configured"
-              onChange={(connectionId, model) => selectModel(h, connectionId, model)}
-            />
-            {lockControl(h, label)}
+            {(h !== 'antigravity' || harnessEnabled) && (
+              <>
+                <ProviderModelFields
+                  providers={minionProviders(connections, h)}
+                  connectionId={shown?.[`${h}Model`]?.connectionId}
+                  model={shown?.[`${h}Model`]?.model}
+                  providerLabel={`${label} provider`}
+                  modelLabel={`${label} model`}
+                  inheritLabel="No native model configured"
+                  onChange={(connectionId, model) => selectModel(h, connectionId, model)}
+                />
+                {lockControl(h, label)}
+              </>
+            )}
           </div>
         );
       })}
-      <div>
-        <h3>Antigravity defaults</h3>
-        <label className="minion-default-enabled">
-          <input
-            type="checkbox"
-            checked={shown?.antigravityEnabled ?? false}
-            onChange={(e) => change({ antigravityEnabled: e.target.checked })}
-          />
-          Antigravity Enabled
-        </label>
-      </div>
     </fieldset>
   );
   const defaultEditor = (

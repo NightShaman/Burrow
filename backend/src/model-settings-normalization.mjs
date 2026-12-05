@@ -14,6 +14,10 @@ export function assertConnection(input = {}) {
   const provider = normalize(input.provider);
   const apiType = normalize(input.apiType);
   const baseUrl = normalize(input.baseUrl || (isProviderPool(input) ? 'https://pool.invalid' : '')).replace(/\/+$/, '');
+  if (apiType === 'antigravity') {
+    if (!provider) throw new Error('provider_required');
+    return { provider, apiType, baseUrl: 'https://antigravity.invalid', acceptedInput: ['text'], autoUseExpiringResets: false };
+  }
   if (!provider) throw new Error('provider_required');
   if (!apiType) throw new Error('api_type_required');
   if (!/^https?:\/\//i.test(baseUrl)) throw new Error('base_url_invalid');

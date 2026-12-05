@@ -1,3 +1,5 @@
+import { antigravityApi } from './antigravity-api.mjs';
+import { discoverAntigravityModels } from './antigravity-catalog.mjs';
 import { googleNativeApi, discoverGoogleModels } from './model-adapters/google-native-catalog.mjs';
 import { openaiOAuthIdentity } from './openai-oauth-login.mjs';
 import { normalizeModels } from './model-settings-normalization.mjs';
@@ -65,7 +67,8 @@ function modelDiscoveryHeaders({ apiType, apiKey, auth = {} } = {}) {
   return { accept: 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };
 }
 
-export async function discoverModels({ baseUrl, provider = '', useModelsDev = false, apiType = 'openai-responses', apiKey, auth = {}, fetchImpl = fetch, catalogFetchImpl = fetchImpl, catalogUrl = MODELS_DEV_CATALOG_URL, catalogTtlMs = MODELS_DEV_CATALOG_CACHE_TTL_MS, signal = undefined, store = null, codexClientVersion = undefined, nowMs = Date.now() } = {}) {
+export async function discoverModels({ baseUrl, provider = '', useModelsDev = false, apiType = 'openai-responses', apiKey, auth = {}, fetchImpl = fetch, catalogFetchImpl = fetchImpl, catalogUrl = MODELS_DEV_CATALOG_URL, catalogTtlMs = MODELS_DEV_CATALOG_CACHE_TTL_MS, signal = undefined, store = null, codexClientVersion = undefined, nowMs = Date.now(), runAntigravityCli } = {}) {
+  if (antigravityApi({ apiType })) return normalizeModels(await discoverAntigravityModels({ auth, apiKey, signal, runCli: runAntigravityCli }), { provider, apiType });
   if (googleNativeApi({ apiType })) return normalizeModels(await discoverGoogleModels({ baseUrl, apiKey, auth }, { fetchImpl, signal }), { provider, apiType });
   const catalogProvider = modelsDevProviderIdentity({ provider, apiType, baseUrl, auth });
   const catalogSnapshot = useModelsDev && catalogProvider ? await modelsDevSnapshot({ store, fetchImpl: catalogFetchImpl, signal, nowMs, catalogUrl, ttlMs: catalogTtlMs }) : null;

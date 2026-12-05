@@ -1,3 +1,4 @@
+import { antigravityApi } from '../antigravity-api.mjs';
 import { googleNativeApi, googleNativeBase, googleMediaKind } from './google-native-catalog.mjs';
 import { googleSpeechContract } from './google-speech-contract.mjs';
 import { xaiMediaContract, XAI_SPEECH_SELECTOR } from './xai-media-contract.mjs';
@@ -45,7 +46,7 @@ export function openaiMediaContract(config = {}) {
  * A known native contract may fill absent discovery metadata, never override a
  * deliberate disable. Unsupported providers/pools remain inspectable, not usable. */
 export function forgeMediaContract(config = {}) {
-  if (!config || config.enabled === false || config.disabled === true || config.selected === false
+  if (!config || antigravityApi(config) || config.enabled === false || config.disabled === true || config.selected === false
     || config.providerPool || ['openai-lb', 'anthropic-lb'].includes(config.api || config.apiType)
     || config.authConfigured === false || config.apiKeyConfigured === false || config.auth?.configured === false) return null;
   const outputs = outputsOf(config);

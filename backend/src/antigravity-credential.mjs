@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 
+export const antigravityModelSlug = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 export const antigravityError = code => Object.assign(new Error(code), { code });
 export const antigravityProfileKey = (...identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const filename = 'antigravity-oauth-token';

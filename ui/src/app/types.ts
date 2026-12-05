@@ -155,6 +155,7 @@ export type SavedProvider = {
     provider?: string | null;
     expiresAt?: string | null;
   };
+  authConfigured?: boolean;
   oauthConfigured?: boolean;
   authSource?: string | null;
   expiresAt?: string | null;

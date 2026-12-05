@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { applyClientBudgets, clientBudgets } from '../../app/clientBudgets';
@@ -15,15 +15,33 @@ const started = {
   id: 'fixture/id',
   authorizationUrl: 'https://example.invalid/oauth-fixture',
 };
-const mockStatus = (status = 'not_configured') =>
-  request.mockResolvedValueOnce({ ok: true, status });
+const target = { provider: 'Fixture Google' };
+const startedBody = JSON.stringify(target);
+const enrolled = {
+  ok: true,
+  status: 'signed_in',
+  connection: {
+    id: 'account',
+    provider: target.provider,
+    apiType: 'antigravity',
+    authConfigured: true,
+    models: [],
+  },
+};
+const authorized = vi.fn();
 
 function Harness() {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button onClick={() => setOpen(true)}>Antigravity OAuth</button>
-      {open && <AntigravitySignIn onClose={() => setOpen(false)} />}
+      {open && (
+        <AntigravitySignIn
+          target={target}
+          onAuthorized={authorized}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }
@@ -43,6 +61,7 @@ function mount() {
 afterEach(() => {
   cleanup();
   request.mockReset();
+  authorized.mockReset();
 });
 
 async function open() {
@@ -51,16 +70,6 @@ async function open() {
   fireEvent.click(opener);
   return opener;
 }
-
-it('reports unavailable CLI without offering any connection actions', async () => {
-  mockStatus('cli_unavailable');
-  mount();
-  expect(await screen.findByText('Antigravity CLI unavailable on this runtime')).toBeTruthy();
-  for (const name of ['Sign in with Google', 'Reconnect', 'Remove connection']) {
-    expect(screen.queryByRole('button', { name })).toBeNull();
-  }
-  expect(request.mock.calls.map(([url]) => url)).toEqual([base]);
-});
 
 const restarted = {
   ...started,
@@ -81,13 +90,13 @@ it.each([
 ])(
   'replaces a %s challenge and submits only to the new attempt',
   async (_, status, code, message) => {
-    mockStatus()
+    request
       .mockResolvedValueOnce(started)
       .mockRejectedValueOnce(
         Object.assign(new Error('sensitive fixture diagnostic'), { status, code }),
       )
       .mockResolvedValueOnce(restarted)
-      .mockResolvedValueOnce({ ok: true, status: 'signed_in' });
+      .mockResolvedValueOnce(enrolled);
     mount();
     await open();
     const link = await screen.findByRole('link', { name: 'Open URL' });
@@ -117,21 +126,20 @@ it.each([
     );
     fireEvent.change(freshCode, { target: { value: 'accepted-fixture' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit code' }));
-    expect(await screen.findByText('Signed in with Google')).toBeTruthy();
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    await waitFor(() => expect(authorized).toHaveBeenCalledWith(enrolled.connection));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByLabelText('Authorization code')).toBeNull();
     expect(request.mock.calls.map(([url, init]) => [url, init?.body])).toEqual([
-      [base, undefined],
-      [`${base}/start`, undefined],
+      [`${base}/start`, startedBody],
       [`${base}/fixture%2Fid/submit-code`, JSON.stringify({ code: 'rejected-fixture' })],
-      [`${base}/start`, undefined],
+      [`${base}/start`, startedBody],
       [`${base}/fresh-attempt/submit-code`, JSON.stringify({ code: 'accepted-fixture' })],
     ]);
   },
 );
 
 it('tries to release the old attempt before restarting after a transport failure', async () => {
-  mockStatus()
+  request
     .mockResolvedValueOnce(started)
     .mockRejectedValueOnce(new TypeError('sensitive fixture diagnostic'))
     .mockRejectedValueOnce(new TypeError('could not reach cancellation endpoint'))
@@ -154,7 +162,6 @@ it('tries to release the old attempt before restarting after a transport failure
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(document.activeElement).toBe(opener);
   expect(request.mock.calls.map(([url]) => url)).toEqual([
-    base,
     `${base}/start`,
     `${base}/fixture%2Fid/submit-code`,
     `${base}/fixture%2Fid/cancel`,
@@ -164,7 +171,7 @@ it('tries to release the old attempt before restarting after a transport failure
 });
 
 it('releases an uncertain attempt on close without offering the old code again', async () => {
-  mockStatus()
+  request
     .mockResolvedValueOnce(started)
     .mockRejectedValueOnce(new TypeError('lost response'))
     .mockResolvedValueOnce(undefined);
@@ -181,13 +188,13 @@ it('releases an uncertain attempt on close without offering the old code again',
 });
 
 it('cancels on Escape, clears the dialog, and restores focus to the opener', async () => {
-  mockStatus().mockResolvedValueOnce(started).mockResolvedValueOnce({ ok: true });
+  request.mockResolvedValueOnce(started).mockResolvedValueOnce({ ok: true });
   const opener = mount();
   await open();
   await screen.findByLabelText('Authorization code');
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(request.mock.calls[2]).toEqual([`${base}/fixture%2Fid/cancel`, { method: 'POST' }]);
+  expect(request.mock.calls[1]).toEqual([`${base}/fixture%2Fid/cancel`, { method: 'POST' }]);
   expect(document.activeElement).toBe(opener);
 });
 
@@ -198,7 +205,7 @@ it.each([
   const original = clientBudgets.requestDeadlineMs;
   applyClientBudgets({ requestDeadlineMs: configured });
   try {
-    mockStatus()
+    request
       .mockRejectedValueOnce(new DOMException('Request deadline exceeded', 'TimeoutError'))
       .mockResolvedValueOnce(started);
     mount();
@@ -213,10 +220,15 @@ it.each([
     expect(screen.getByRole('link', { name: 'Open URL' }).getAttribute('href')).toBe(
       started.authorizationUrl,
     );
-    expect(request.mock.calls.slice(1)).toEqual(
+    expect(request.mock.calls).toEqual(
       Array.from({ length: 2 }, () => [
         `${base}/start`,
-        { method: 'POST', signal: expect.any(AbortSignal) },
+        {
+          method: 'POST',
+          signal: expect.any(AbortSignal),
+          headers: { 'content-type': 'application/json' },
+          body: startedBody,
+        },
         { deadlineMs: expected },
       ]),
     );
@@ -228,11 +240,11 @@ it.each([
 it('aborts an unknown start and ignores its late response after a reopened dialog recovers it', async () => {
   let resolveStart!: (response: typeof started) => void;
   // Intentionally resolve despite the signal to exercise the stale-response guard separately.
-  mockStatus().mockImplementationOnce(() => new Promise((resolve) => (resolveStart = resolve)));
-  mockStatus().mockResolvedValueOnce(started).mockResolvedValueOnce({ ok: true });
+  request.mockImplementationOnce(() => new Promise((resolve) => (resolveStart = resolve)));
+  request.mockResolvedValueOnce(started).mockResolvedValueOnce({ ok: true });
   const opener = mount();
   await open();
-  const abandonedSignal = request.mock.calls[1]?.[1]?.signal;
+  const abandonedSignal = request.mock.calls[0]?.[1]?.signal;
   expect(abandonedSignal?.aborted).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Close OAuth dialog' }));
   expect(abandonedSignal?.aborted).toBe(true);
@@ -245,19 +257,14 @@ it('aborts an unknown start and ignores its late response after a reopened dialo
   expect(screen.getByRole('link', { name: 'Open URL' }).getAttribute('href')).toBe(
     started.authorizationUrl,
   );
-  expect(request.mock.calls.map(([url]) => url)).toEqual([
-    base,
-    `${base}/start`,
-    base,
-    `${base}/start`,
-  ]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([`${base}/start`, `${base}/start`]);
   fireEvent.click(screen.getByRole('button', { name: 'Cancel login' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(request.mock.calls.at(-1)).toEqual([`${base}/fixture%2Fid/cancel`, { method: 'POST' }]);
 });
 
 it('does not re-offer an unconfirmed submission when a failed cancel leaves the same challenge', async () => {
-  mockStatus()
+  request
     .mockResolvedValueOnce(started)
     .mockRejectedValueOnce(new TypeError('lost submission response'))
     .mockRejectedValueOnce(new TypeError('lost cancel response'))
@@ -283,7 +290,6 @@ it('does not re-offer an unconfirmed submission when a failed cancel leaves the 
     restarted.authorizationUrl,
   );
   expect(request.mock.calls.map(([url]) => url)).toEqual([
-    base,
     `${base}/start`,
     `${base}/fixture%2Fid/submit-code`,
     `${base}/fixture%2Fid/cancel`,
@@ -294,14 +300,12 @@ it('does not re-offer an unconfirmed submission when a failed cancel leaves the 
 });
 
 it('closes and restores focus when the CLI attempt has already ended', async () => {
-  mockStatus()
-    .mockResolvedValueOnce(started)
-    .mockRejectedValueOnce(
-      Object.assign(new Error('attempt ended'), {
-        status: 404,
-        code: 'antigravity_oauth_login_not_found',
-      }),
-    );
+  request.mockResolvedValueOnce(started).mockRejectedValueOnce(
+    Object.assign(new Error('attempt ended'), {
+      status: 404,
+      code: 'antigravity_oauth_login_not_found',
+    }),
+  );
   const opener = mount();
   await open();
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel login' }));
@@ -310,7 +314,7 @@ it('closes and restores focus when the CLI attempt has already ended', async () 
 });
 
 it('offers retry for other cancellation failures without exposing diagnostics', async () => {
-  mockStatus()
+  request
     .mockResolvedValueOnce(started)
     .mockRejectedValueOnce(Object.assign(new Error('internal fixture diagnostic'), { status: 404 }))
     .mockResolvedValueOnce({ ok: true });
@@ -325,79 +329,8 @@ it('offers retry for other cancellation failures without exposing diagnostics', 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
-it('reconnects the existing connection through the same challenge without removing it', async () => {
-  mockStatus('signed_in').mockResolvedValueOnce(started).mockResolvedValueOnce({ ok: true });
-  mount();
-  expect(await screen.findByText('Signed in with Google')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
-  await screen.findByLabelText('Authorization code');
-  expect(screen.queryByRole('button', { name: 'Remove connection' })).toBeNull();
-  expect(screen.queryByRole('combobox')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel login' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(request.mock.calls.map(([url]) => url)).toEqual([
-    base,
-    `${base}/start`,
-    `${base}/fixture%2Fid/cancel`,
-  ]);
-});
-
-it('retries the connection status on the base endpoint without showing diagnostics', async () => {
-  request.mockRejectedValueOnce(new Error('internal fixture diagnostic'));
-  mockStatus();
-  mount();
-  expect(await screen.findByText('Could not check Google sign-in.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry sign-in status' }));
-  expect(await screen.findByText('Not signed in')).toBeTruthy();
-  expect(request.mock.calls.map(([url]) => url)).toEqual([base, base]);
-});
-
-async function removeConfirmation() {
-  const button = await screen.findByRole('button', { name: 'Remove connection' });
-  button.focus();
-  fireEvent.click(button);
-  return within(await screen.findByRole('alertdialog', { name: 'Remove Antigravity connection?' }));
-}
-
-it('requires confirmation to delete the managed connection and reloads its status after success', async () => {
-  mockStatus('signed_in').mockResolvedValueOnce(undefined);
-  mockStatus();
-  mount();
-  const dismissed = await removeConfirmation();
-  fireEvent.click(dismissed.getByRole('button', { name: 'Cancel' }));
-  expect(screen.queryByRole('alertdialog')).toBeNull();
-  expect(screen.getByRole('button', { name: 'Remove connection' })).toBe(document.activeElement);
-  expect(request).toHaveBeenCalledTimes(1);
-  const confirmed = await removeConfirmation();
-  fireEvent.click(confirmed.getByRole('button', { name: 'Remove connection' }));
-  expect(await screen.findByText('Not signed in')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Remove connection' })).toBeNull();
-  expect(request.mock.calls).toEqual([
-    [base, { signal: expect.any(AbortSignal) }],
-    [base, { method: 'DELETE' }],
-    [base, { signal: expect.any(AbortSignal) }],
-  ]);
-});
-
-it('keeps the signed-in actions available if removal fails', async () => {
-  mockStatus('signed_in').mockRejectedValueOnce(new Error('internal fixture diagnostic'));
-  mount();
-  const confirmation = await removeConfirmation();
-  fireEvent.click(confirmation.getByRole('button', { name: 'Remove connection' }));
-  expect(await screen.findByRole('alert')).toHaveProperty(
-    'textContent',
-    'Could not remove the Antigravity connection. Try again.',
-  );
-  expect(screen.getByText('Signed in with Google')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Remove connection' })).toHaveProperty(
-    'disabled',
-    false,
-  );
-  expect(request).toHaveBeenCalledTimes(2);
-});
-
 it('keeps a challenge after Core rejects malformed input before submission, then accepts a corrected code', async () => {
-  mockStatus()
+  request
     .mockResolvedValueOnce(started)
     .mockRejectedValueOnce(
       Object.assign(new Error('do-not-render'), {
@@ -405,7 +338,7 @@ it('keeps a challenge after Core rejects malformed input before submission, then
         code: 'antigravity_oauth_code_invalid',
       }),
     )
-    .mockResolvedValueOnce({ ok: true, status: 'signed_in' });
+    .mockResolvedValueOnce(enrolled);
   mount();
   await open();
   const code = await screen.findByLabelText('Authorization code');
@@ -424,23 +357,21 @@ it('keeps a challenge after Core rejects malformed input before submission, then
   );
   fireEvent.change(code, { target: { value: 'corrected-fixture' } });
   fireEvent.click(submit);
-  expect(await screen.findByText('Signed in with Google')).toBeTruthy();
-  expect(request.mock.calls.slice(2).map(([url, init]) => [url, init?.body])).toEqual([
+  await waitFor(() => expect(authorized).toHaveBeenCalledWith(enrolled.connection));
+  expect(request.mock.calls.slice(1).map(([url, init]) => [url, init?.body])).toEqual([
     [`${base}/fixture%2Fid/submit-code`, JSON.stringify({ code: 'bad fixture' })],
     [`${base}/fixture%2Fid/submit-code`, JSON.stringify({ code: 'corrected-fixture' })],
   ]);
 });
 
 it('distinguishes a failed connection write from a rejected code without rendering opaque server details', async () => {
-  mockStatus()
-    .mockResolvedValueOnce(started)
-    .mockRejectedValueOnce(
-      Object.assign(new Error('do-not-render'), {
-        status: 500,
-        code: 'antigravity_oauth_status_write_failed',
-        details: { diagnostic: 'do-not-render' },
-      }),
-    );
+  request.mockResolvedValueOnce(started).mockRejectedValueOnce(
+    Object.assign(new Error('do-not-render'), {
+      status: 500,
+      code: 'antigravity_oauth_status_write_failed',
+      details: { diagnostic: 'do-not-render' },
+    }),
+  );
   mount();
   await open();
   fireEvent.change(await screen.findByLabelText('Authorization code'), {

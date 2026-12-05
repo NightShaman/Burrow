@@ -344,6 +344,13 @@ export function createModelConnectionService({
     const apiType = body.apiType || existing?.apiType;
     const priorModels = body.models || existing?.models || [];
     try {
+      if (apiType === 'antigravity' || existing?.apiType === 'antigravity') {
+        if (existing?.apiType !== 'antigravity' || apiType !== existing.apiType || !existing.authConfigured || body.auth || body.apiKey) {
+          return { ok: false, status: 400, error: 'antigravity_oauth_connection_required' };
+        }
+        const discovered = await store.discoverModels({ id: existing.id, signal: AbortSignal.timeout(15_000) });
+        return { ok: true, models: mergeDiscoveredModels(discovered, priorModels, normalizeModelsImpl), discovery: { status: 'discovered', count: discovered.length } };
+      }
       if (isProviderPoolImpl({ apiType })) {
         const connection = { ...assertConnectionImpl({ ...existing, ...body, apiType }), id: existing?.id };
         const members = await Promise.all(connection.pool.memberConnectionIds.map(id => store.get(id)));

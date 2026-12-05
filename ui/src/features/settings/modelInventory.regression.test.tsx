@@ -132,3 +132,45 @@ it('preserves pool flags and compatible OAuth accounts with empty catalogs throu
   ).toEqual(['oauth']);
   hook.unmount();
 });
+
+it('keeps Antigravity inventory but excludes it from native runtime defaults and saved chat resolution', async () => {
+  const antigravity = {
+    id: 'ag',
+    provider: 'Google Work',
+    apiType: 'antigravity',
+    baseUrl: '',
+    authConfigured: true,
+    models: [{ id: 'ag-model', selected: true }],
+  };
+  const regular = {
+    ...antigravity,
+    id: 'regular',
+    provider: 'Ordinary Chat',
+    apiType: 'openai-responses',
+    models: [{ id: 'regular-model', selected: true }],
+  };
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/model-connections'
+      ? { connections: [antigravity, regular] }
+      : ({} as any),
+  );
+  const runtimeProviders = { current: [] };
+  const options = { setAgents: vi.fn(), reportError: vi.fn(), runtimeProviders };
+  const hook = renderHook(() => useRuntimeDashboard(options));
+  await act(async () => {
+    await hook.result.current.refreshModelConnections();
+  });
+  const { savedProviders } = hook.result.current;
+  expect(savedProviders[0]).toMatchObject({
+    id: 'ag',
+    models: ['ag-model'],
+    connectionModels: antigravity.models,
+  });
+  expect(runtimeProviders.current).toEqual([expect.objectContaining({ id: 'regular' })]);
+  const { chatProvider } = await import('../../app/modelSelectionOptions');
+  expect(chatProvider(undefined, savedProviders)?.id).toBe('regular');
+  expect(
+    chatProvider({ modelConnectionId: 'ag', provider: 'Google Work' }, savedProviders),
+  ).toBeUndefined();
+  hook.unmount();
+});

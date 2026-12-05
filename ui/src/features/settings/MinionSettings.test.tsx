@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { api } from '../../app/api';
+import { api, type ModelConnection } from '../../app/api';
 import { UnsavedChangesProvider } from '../../app/UnsavedChanges';
 import { MinionSettings } from './MinionSettings';
 vi.mock('../../app/api', () => ({ api: vi.fn() }));
@@ -20,7 +20,22 @@ const defaults = {
   claudeModel: null,
   geminiModel: null,
 };
-function setup(overrideEnabled = false, extra = {}) {
+const antigravity: ModelConnection = {
+  id: 'google-connection',
+  provider: 'Antigravity account',
+  baseUrl: '',
+  apiType: 'antigravity',
+  enabled: true,
+  authConfigured: true,
+  apiKeyConfigured: false,
+  models: [
+    { id: 'ag-primary', displayName: 'Primary model', selected: true, acceptedInput: ['text'] },
+    { id: 'ag-latest', displayName: 'Antigravity Latest', selected: true, acceptedInput: ['text'] },
+    { id: 'ag-hidden', selected: false },
+  ],
+};
+const agPair = { connectionId: antigravity.id, model: 'ag-latest' };
+function setup(overrideEnabled = false, extra = {}, catalog: ModelConnection[] = []) {
   let settings = {
     ok: true,
     ...defaults,
@@ -44,6 +59,7 @@ function setup(overrideEnabled = false, extra = {}) {
             codexEligible: true,
             models: [{ id: 'model' }],
           },
+          ...catalog,
         ],
       } as never;
     if (init?.method === 'PUT') {
@@ -535,6 +551,9 @@ it('saves the global Antigravity toggle without a model or sign-in prerequisite'
     false,
   );
   fireEvent.click(toggle);
+  expect(screen.getByLabelText('Antigravity provider')).toHaveProperty('value', '');
+  expect(screen.getByLabelText('Antigravity model')).toHaveProperty('disabled', true);
+  expect(screen.getByLabelText('Lock Antigravity model')).toHaveProperty('disabled', true);
   fireEvent.click(screen.getByText('Save minion defaults'));
   await waitFor(() => expect(body()).toEqual({ antigravityEnabled: true }));
   await waitFor(() =>
@@ -544,13 +563,100 @@ it('saves the global Antigravity toggle without a model or sign-in prerequisite'
 });
 
 it('shows effective Antigravity enablement for inheriting agents without loading OAuth', async () => {
-  setup(false, { effective: { ...defaults, antigravityEnabled: true } });
+  setup(
+    false,
+    {
+      effective: {
+        ...defaults,
+        antigravityEnabled: true,
+        antigravityModel: agPair,
+        antigravityModelLocked: true,
+      },
+    },
+    [antigravity],
+  );
   render(<MinionSettings agentId="scout" />);
   const toggle = await screen.findByLabelText('Antigravity Enabled');
   expect(toggle).toHaveProperty('checked', true);
   expect(toggle.matches(':disabled')).toBe(true);
+  const provider = screen.getByLabelText('Antigravity provider');
+  expect(provider).toHaveProperty('value', agPair.connectionId);
+  expect(provider.matches(':disabled')).toBe(true);
+  expect(screen.getByLabelText('Antigravity model')).toHaveProperty('value', agPair.model);
+  expect(screen.getByLabelText('Lock Antigravity model')).toHaveProperty('checked', true);
   expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
   expect(vi.mocked(api).mock.calls.some(([path]) => path.includes('antigravity-oauth'))).toBe(
     false,
   );
 });
+
+it('uses eligible saved Antigravity models, saves native IDs and locks, and clears both atomically', async () => {
+  setup(true, { antigravityEnabled: true }, [
+    antigravity,
+    { ...antigravity, id: 'signed-out', authConfigured: false },
+    { ...antigravity, id: 'disabled', enabled: false },
+  ]);
+  render(<MinionSettings agentId="agent" />);
+  const provider = await screen.findByLabelText<HTMLSelectElement>('Antigravity provider');
+  expect(Array.from(provider.options, (option) => option.value)).toEqual(['', antigravity.id]);
+  expect(screen.queryByLabelText('Default minion type')).toBeNull();
+  fireEvent.change(provider, { target: { value: antigravity.id } });
+  const model = screen.getByLabelText<HTMLSelectElement>('Antigravity model');
+  expect(Array.from(model.options, (option) => option.value)).toEqual([
+    '',
+    'ag-primary',
+    'ag-latest',
+  ]);
+  fireEvent.change(model, { target: { value: agPair.model } });
+  expect(model.selectedOptions[0].textContent).toBe('Antigravity Latest');
+  const save = screen.getByText('Save minion defaults');
+  fireEvent.click(save);
+  await waitFor(() => expect(save).toHaveProperty('disabled', true));
+  expect(body()).toEqual({ antigravityModel: agPair });
+  expect(puts()[0][0]).toBe('/api/agents/agent/minion-settings');
+
+  fireEvent.click(screen.getByLabelText('Lock Antigravity model'));
+  fireEvent.click(save);
+  await waitFor(() => expect(save).toHaveProperty('disabled', true));
+  expect(body(1)).toEqual({ antigravityModelLocked: true });
+
+  fireEvent.change(provider, { target: { value: '' } });
+  fireEvent.click(save);
+  await waitFor(() => expect(save).toHaveProperty('disabled', true));
+  expect(body(2)).toEqual({ antigravityModel: null, antigravityModelLocked: false });
+});
+
+it('keeps a saved Antigravity model and lock when disabling the harness hides an incomplete edit', async () => {
+  setup(
+    true,
+    { antigravityEnabled: true, antigravityModel: agPair, antigravityModelLocked: true },
+    [antigravity],
+  );
+  render(<MinionSettings />);
+  const model = await screen.findByLabelText('Antigravity model');
+  const save = screen.getByText('Save minion defaults');
+  fireEvent.change(model, { target: { value: '' } });
+  expect(save).toHaveProperty('disabled', true);
+
+  fireEvent.click(screen.getByLabelText('Antigravity Enabled'));
+  expect(screen.queryByLabelText('Antigravity model')).toBeNull();
+  expect(screen.queryByLabelText('Lock Antigravity model')).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() => expect(save).toHaveProperty('disabled', true));
+  expect(body()).toEqual({ antigravityEnabled: false });
+  expect(puts()[0][0]).toBe('/api/settings/minion-settings');
+
+  fireEvent.click(screen.getByLabelText('Antigravity Enabled'));
+  expect(screen.getByLabelText('Antigravity model')).toHaveProperty('value', agPair.model);
+  expect(screen.getByLabelText('Lock Antigravity model')).toHaveProperty('checked', true);
+});
+
+it.each([{ antigravityModel: { connectionId: 'account' } }, { antigravityModelLocked: 'yes' }])(
+  'rejects malformed Antigravity settings %j when supplied',
+  async (malformed) => {
+    setup(true, { effective: { ...defaults, ...malformed } });
+    render(<MinionSettings agentId="agent" />);
+    await screen.findByText(/Invalid minion settings response/);
+    expect(screen.queryByLabelText('Antigravity Enabled')).toBeNull();
+  },
+);
