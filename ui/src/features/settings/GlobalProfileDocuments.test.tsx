@@ -96,6 +96,7 @@ it('immediately persists each include-global control with the complete profile p
     let [, init] = apiMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;
     expect(JSON.parse(init?.body as string)).toEqual({
       documents: agentDocuments,
+      preferencesMode: 'auto',
       globalProfile: { useGlobalRules: false, useGlobalOrientation: false },
     });
 
@@ -106,6 +107,7 @@ it('immediately persists each include-global control with the complete profile p
     [, init] = apiMock.mock.calls.filter(([, request]) => request?.method === 'PUT')[1];
     expect(JSON.parse(init?.body as string)).toEqual({
       documents: agentDocuments,
+      preferencesMode: 'auto',
       globalProfile: { useGlobalRules: false, useGlobalOrientation: true },
     });
   } finally {
@@ -118,6 +120,7 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
     if (init?.method === 'PUT') throw new Error('settings unavailable');
     return {
       documents: agentDocuments,
+      preferencesMode: 'auto',
       globalProfile: { useGlobalRules: false, useGlobalOrientation: false },
     };
   });
@@ -193,6 +196,7 @@ it.each([false, true])(
             ? { ...document, markdown: 'Updated preferences' }
             : document,
         ),
+        preferencesMode: 'auto',
         globalProfile: { useGlobalRules: true, useGlobalOrientation: false },
       });
       expect(apiMock.mock.calls.every(([request]) => request.endsWith('/profile-documents'))).toBe(

@@ -12,6 +12,7 @@ export function createPreferenceAdjudicator({ fitsPrompt, completeTextResult }) 
     if (!profileStore?.atomicPreferenceUpdate) throw new Error('dream_profile_store_required');
     let signals = [];
     try {
+      if (await profileStore.preferencesMode?.(agentId) === 'manual') return { disposition: 'manual_mode', signalCount: 0 };
       const persistedState = await metadataStore.get(`preference-learning:${agentId}`);
       const state = persistedState || await preferenceLearningStateAsync({ agentId, metadataStore });
       const retained = await preferenceSignalsAsync({ agentId, metadataStore, limit: null });

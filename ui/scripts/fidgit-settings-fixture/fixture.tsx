@@ -386,6 +386,15 @@ let mcpAppsSettings = {
 };
 let mcpAppsWriteCount = 0;
 const minionSettings: Record<string, { maxDepth: number; defaultHarness: string }> = {};
+const profilesByAgent: Record<
+  string,
+  {
+    documents: typeof documents;
+    globalProfile: { useGlobalRules: boolean; useGlobalOrientation: boolean };
+    preferencesMode: 'auto' | 'manual';
+  }
+> = {};
+let failNextProfileSave = new URLSearchParams(location.search).has('profile-save-error');
 window.fetch = (async (input, init) => {
   const path = String(input),
     method = init?.method ?? 'GET',
@@ -476,9 +485,21 @@ window.fetch = (async (input, init) => {
           : models('discovered').map((model) => ({ ...model, manual: false })),
     };
   } else if (path === '/api/settings/model-connections') data = { connections: providers };
-  else if (path.endsWith('/profile-documents'))
-    data = { documents, globalProfile: { useGlobalRules: true, useGlobalOrientation: true } };
-  else if (path === '/api/settings/global-profile-documents')
+  else if (path.endsWith('/profile-documents')) {
+    const profile = (profilesByAgent[path] ??= {
+      documents: structuredClone(documents),
+      globalProfile: { useGlobalRules: true, useGlobalOrientation: true },
+      preferencesMode: 'auto',
+    });
+    if (method === 'PUT') {
+      if (failNextProfileSave) {
+        failNextProfileSave = false;
+        return Response.json({ error: 'Synthetic profile save unavailable' }, { status: 503 });
+      }
+      Object.assign(profile, structuredClone(body));
+    }
+    data = profile;
+  } else if (path === '/api/settings/global-profile-documents')
     data = { documents: documents.filter((d) => ['RULES', 'ORIENTATION'].includes(d.kind)) };
   else if (path === '/api/settings/skills/git/preview')
     data = {

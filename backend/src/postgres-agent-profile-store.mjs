@@ -42,6 +42,24 @@ function validatedRuleAmendments(value) {
   return value;
 }
 
+const preferencesModeKey = id => `preference-mode:${id}`;
+function validatePreferencesMode(value) {
+  if (value !== 'auto' && value !== 'manual') throw new Error('agent_preferences_mode_invalid');
+  return value;
+}
+async function readPreferencesMode(client, id) {
+  const row = (await client.query('SELECT value_json::text AS value_json FROM settings_meta WHERE key=$1', [preferencesModeKey(id)])).rows[0];
+  return row ? validatePreferencesMode(JSON.parse(row.value_json).mode) : 'auto';
+}
+
+async function writePreferencesMode(client, id, mode, at) {
+  if (mode === undefined) return;
+  const key = preferencesModeKey(id);
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`settings-meta:${key}`]);
+  await client.query(`INSERT INTO settings_meta(key,value_json,updated_at) VALUES($1,$2,$3)
+    ON CONFLICT(key) DO UPDATE SET value_json=EXCLUDED.value_json,updated_at=EXCLUDED.updated_at`, [key, JSON.stringify({ mode }), at]);
+}
+
 // Whole-profile saves rewrite rows for CAS, but only changed preference text
 // establishes a new operator baseline. Clear automated ownership even on an
 // equal-clock A -> B -> A edit; an unchanged Settings save does not clear it.
@@ -69,6 +87,39 @@ export class PostgresAgentProfileStore {
     if (!result.rows[0]) throw new Error('agent_not_found');
     return globalProfile(result.rows[0]);
   }
+  async preferencesMode(agent) {
+    const id = agentId(agent);
+    const found = await this.pool.query('SELECT id FROM agents WHERE id=$1', [id]);
+    if (!found.rows[0]) throw new Error('agent_not_found');
+    return readPreferencesMode(this.pool, id);
+  }
+  /** Portable bundles may carry a mode before any profile documents exist. */
+  async setPreferencesMode(agent, mode) {
+    const id = agentId(agent);
+    validatePreferencesMode(mode);
+    return withPostgresTransaction(this.pool, async client => {
+      const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
+      if (!found.rows[0]) throw new Error('agent_not_found');
+      const stamp = this.clock();
+      // Preserve text and semantic date, but fence pending proposals (including
+      // a previously absent baseline) through the same profile-row CAS.
+      await client.query(`INSERT INTO agent_profile_documents(agent_id,kind,markdown,created_at,updated_at)
+        VALUES($1,'PREFERENCES','',$2,$2) ON CONFLICT(agent_id,kind)
+        DO UPDATE SET markdown=agent_profile_documents.markdown`, [id, stamp]);
+      await writePreferencesMode(client, id, mode, stamp);
+      return mode;
+    });
+  }
+  /** One coherent Settings/export snapshot, serialized with every profile writer. */
+  async readWithGlobalProfile(agent) {
+    const id = agentId(agent);
+    return withPostgresTransaction(this.pool, async client => {
+      const found = await client.query('SELECT use_global_rules,use_global_orientation FROM agents WHERE id=$1 FOR SHARE', [id]);
+      if (!found.rows[0]) throw new Error('agent_not_found');
+      const rows = await client.query(`SELECT kind,markdown,created_at,updated_at FROM agent_profile_documents WHERE agent_id=$1 ORDER BY ${order}`, [id]);
+      return { documents: rows.rows.map(document), globalProfile: globalProfile(found.rows[0]), preferencesMode: await readPreferencesMode(client, id) };
+    });
+  }
   async listGlobal() {
     const result = await this.pool.query("SELECT kind,markdown,created_at,updated_at FROM global_profile_documents ORDER BY CASE kind WHEN 'RULES' THEN 0 ELSE 1 END");
     return result.rows.map(document);
@@ -83,7 +134,8 @@ export class PostgresAgentProfileStore {
       return result.rows.map(document);
     });
   }
-  async replaceWithGlobalProfile(agent, documents, value) {
+  async replaceWithGlobalProfile(agent, documents, value, { preferencesMode } = {}) {
+    if (preferencesMode !== undefined) validatePreferencesMode(preferencesMode);
     if (typeof value?.useGlobalRules !== 'boolean' || typeof value?.useGlobalOrientation !== 'boolean') throw new Error('agent_global_profile_booleans_required');
     const id = agentId(agent);
     const normalized = (Array.isArray(documents) ? documents : []).map((item) => ({ kind: kind(item?.kind), markdown: markdown(item?.markdown) }));
@@ -93,10 +145,14 @@ export class PostgresAgentProfileStore {
       if (!found.rows[0]) throw new Error('agent_not_found');
       const stamp = this.clock();
       await markOperatorPreferenceEdit(client, id, normalized.find(item => item.kind === 'PREFERENCES').markdown, stamp);
-      for (const item of normalized) await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind='PREFERENCES' AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END`, [id, item.kind, item.markdown, stamp]);
+      for (const item of normalized) await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind IN ('PREFERENCES','RULES') AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END`, [id, item.kind, item.markdown, stamp]);
+      // The owning-agent lock also serializes automatic commits. Whole-profile
+      // saves advance the PREFERENCES CAS row even on a mode-only change, fencing
+      // proposals started before a Manual -> Auto round trip.
+      await writePreferencesMode(client, id, preferencesMode, stamp);
       await client.query('UPDATE agents SET use_global_rules=$2,use_global_orientation=$3 WHERE id=$1', [id, value.useGlobalRules, value.useGlobalOrientation]);
       const rows = await client.query(`SELECT kind,markdown,created_at,updated_at FROM agent_profile_documents WHERE agent_id=$1 ORDER BY ${order}`, [id]);
-      return { documents: rows.rows.map(document), globalProfile: value };
+      return { documents: rows.rows.map(document), globalProfile: value, preferencesMode: await readPreferencesMode(client, id) };
     });
   }
   async list(agent) {
@@ -129,7 +185,8 @@ export class PostgresAgentProfileStore {
       return { agent: revisionedDocument(own), global: revisionedDocument(global), useGlobalRules: agentRow.use_global_rules };
     });
   }
-  async replace(agent, documents = []) {
+  async replace(agent, documents = [], { preferencesMode } = {}) {
+    if (preferencesMode !== undefined) validatePreferencesMode(preferencesMode);
     const id = agentId(agent);
     const normalized = (Array.isArray(documents) ? documents : []).map((item) => ({ kind: kind(item?.kind), markdown: markdown(item?.markdown) }));
     if (normalized.length !== AGENT_PROFILE_KINDS.length || new Set(normalized.map((item) => item.kind)).size !== AGENT_PROFILE_KINDS.length) throw new Error('agent_profile_documents_complete_set_required');
@@ -138,7 +195,8 @@ export class PostgresAgentProfileStore {
       if (!found.rows[0]) throw new Error('agent_not_found');
       const stamp = this.clock();
       await markOperatorPreferenceEdit(client, id, normalized.find(item => item.kind === 'PREFERENCES').markdown, stamp);
-      for (const item of normalized) await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind='PREFERENCES' AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END`, [id, item.kind, item.markdown, stamp]);
+      for (const item of normalized) await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind IN ('PREFERENCES','RULES') AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END`, [id, item.kind, item.markdown, stamp]);
+      await writePreferencesMode(client, id, preferencesMode, stamp);
       const rows = await client.query(`SELECT kind,markdown,created_at,updated_at FROM agent_profile_documents WHERE agent_id=$1 ORDER BY ${order}`, [id]);
       return rows.rows.map(document);
     });
@@ -169,6 +227,7 @@ export class PostgresAgentProfileStore {
     return withPostgresTransaction(this.pool, async (client) => {
       const found = await client.query(rulesBaseline ? 'SELECT id,use_global_rules FROM agents WHERE id=$1 FOR UPDATE' : 'SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
+      if (await readPreferencesMode(client, id) === 'manual') return { applied: false, reason: 'manual_mode' };
       // Lock global first, then agent RULES, consistently after the agent lock.
       // The checks also guard maintenance reviews with no proposed amendments.
       let ruleChanges = [];
@@ -206,7 +265,7 @@ export class PostgresAgentProfileStore {
       const writeProfile = decision.writeProfile !== false;
       let next = current;
       if (writeProfile) {
-        const result = await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind='PREFERENCES' AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END RETURNING kind,markdown,created_at,updated_at,xmin::text AS revision`, [id, 'PREFERENCES', normalized, at]);
+        const result = await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind IN ('PREFERENCES','RULES') AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END RETURNING kind,markdown,created_at,updated_at,xmin::text AS revision`, [id, 'PREFERENCES', normalized, at]);
         next = revisionedDocument(result.rows[0]);
       }
       for (const change of ruleChanges) {
@@ -236,7 +295,7 @@ export class PostgresAgentProfileStore {
       }
       const stamp = this.clock();
       if (normalizedKind === 'PREFERENCES') await markOperatorPreferenceEdit(client, id, content, stamp);
-      const result = await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind='PREFERENCES' AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END RETURNING kind,markdown,created_at,updated_at`, [id, normalizedKind, content, stamp]);
+      const result = await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind IN ('PREFERENCES','RULES') AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END RETURNING kind,markdown,created_at,updated_at`, [id, normalizedKind, content, stamp]);
       const saved = document(result.rows[0]);
       return normalizedKind === 'TOOLS' ? { ...saved, changed: true } : saved;
     });

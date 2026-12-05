@@ -661,8 +661,8 @@ async function agentProfileDocuments(agentId, body = null) {
   if (managed?.modAgent && body !== null) return { ok:false, status:409, error:'agent_profile_managed_by_mod' };
   const store = profilesStore();
   try {
-    if (body === null) return { ok: true, documents: await store.list(agentId), globalProfile: await store.globalProfile(agentId) };
-    const result = await store.replaceWithGlobalProfile(agentId, body.documents, body.globalProfile);
+    if (body === null) return { ok: true, ...await store.readWithGlobalProfile(agentId) };
+    const result = await store.replaceWithGlobalProfile(agentId, body.documents, body.globalProfile, { preferencesMode: body.preferencesMode });
     return { ok: true, ...result };
   } catch (error) {
     const message = String(error?.message || error);

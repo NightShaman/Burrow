@@ -2804,7 +2804,8 @@
           {
             "$ref": "#/components/parameters/PathAgentId"
           }
-        ]
+        ],
+        "description": "Returns one coherent snapshot of documents, globalProfile inclusion switches, and per-agent preferencesMode (auto or manual; default auto). Manual keeps PREFERENCES loaded and operator-editable, with system curation and maintenance disabled."
       },
       "put": {
         "tags": [
@@ -2830,7 +2831,8 @@
           {
             "$ref": "#/components/parameters/PathAgentId"
           }
-        ]
+        ],
+        "description": "Replace the complete document set with globalProfile booleans and optional preferencesMode (auto or manual). Omitting preferencesMode preserves the saved mode. Mode and documents commit atomically; invalid modes return 400 without changes. In-flight automated curation is fenced when Manual is saved."
       }
     },
     "/api/agents/{agentId}/model-selection": {
