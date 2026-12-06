@@ -1,3 +1,4 @@
+import { historicalProviderMessage } from './provider-turn-replay.mjs';
 import { providerTurnsFromTranscript, providerTurnForEntry, providerTurnChars } from './conversation-message-budget.mjs';
 
 function isPromptChatMessage(entry) {
@@ -5,7 +6,7 @@ function isPromptChatMessage(entry) {
     && ['user', 'assistant', 'agent'].includes(String(entry?.role || ''))
     && ((entry?.visibility ?? 'chat') === 'chat' || (entry?.metadata?.steering?.status === 'delivered' && entry?.metadata?.providerTurn))
     && (entry?.entersPrompt ?? true) === true
-    && String(entry?.content || '').trim();
+    && (String(entry?.content || '').trim() || entry?.metadata?.attachments?.length > 0);
 }
 
 function isCanonicalExecutionEntry(entry) {
@@ -26,11 +27,12 @@ function compressionEntryText(entry) {
 }
 
 function messageText(message) {
-  return `${message.role}: ${String(message.content || '').trim()}`;
+  const projected = historicalProviderMessage(message, { attachments: message.attachments });
+  return `${message.role}: ${String(projected.content || '').trim()}`;
 }
 
 function messageChars(message) {
-  return message.providerTurn ? providerTurnChars(message.providerTurn) : messageText(message).length;
+  return message.providerTurn ? providerTurnChars(message.providerTurn, { attachments: message.attachments }) : messageText(message).length;
 }
 
 function estimateTokensFromChars(chars = 0) {
@@ -92,6 +94,7 @@ export function planContextCompression({ transcript = [], config = {}, contextBu
     type: entry.type || 'message',
     content: compressionEntryText(entry),
     providerTurn: providerTurnForEntry(entry, providerTurns),
+    attachments: entry.metadata?.attachments,
   }));
 
   const keptMessages = [];

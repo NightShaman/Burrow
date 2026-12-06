@@ -1,19 +1,21 @@
 import { projectHistoricalExecutionReceipts } from './historical-execution-evidence.mjs';
 import { normalizeProviderMessage } from './provider-messages.mjs';
+import { historicalProviderMessage } from './provider-turn-replay.mjs';
 import { providerTurnsFromTranscript, providerTurnForEntry, providerTurnChars } from './conversation-message-budget.mjs';
 import { summarizeSessionTurns } from './session-entry.mjs';
 import { compressionSummariesFromTranscript } from './session-compression.mjs';
 import { contextStatesFromTranscript, renderContextStates } from './session-context-state.mjs';
 
 function messageText(message) {
-  if (message.role === 'agent') return normalizeProviderMessage(message).content;
-  return `${message.role}: ${String(message.content || '').trim()}`;
+  const projected = historicalProviderMessage(message);
+  if (message.role === 'agent') return normalizeProviderMessage(projected).content;
+  return `${message.role}: ${String(projected.content || '').trim()}`;
 }
 
 function messageChars(message) {
   const snapshot = message?.metadata?.providerTurn;
   if (!snapshot) return messageText(message).length;
-  return providerTurnChars(snapshot);
+  return providerTurnChars(snapshot, { attachments: message.metadata?.attachments });
 }
 
 function contentChars(entry) {
@@ -61,7 +63,7 @@ export function isPromptChatMessage(entry) {
     && ((entry?.visibility ?? 'chat') === 'chat' || (entry?.metadata?.steering?.status === 'delivered' && entry?.metadata?.providerTurn))
     && (entry?.entersPrompt ?? true) === true
     && !isToolProtocolRecord
-    && content;
+    && (content || entry?.metadata?.attachments?.length > 0);
 }
 
 function classifyExcluded(entry) {

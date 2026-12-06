@@ -55,7 +55,7 @@ export function projectHistoricalExecutionReceipts(transcript = []) {
       const omittedFields = [];
       if (receipt.collectionOmissions) row.collectionOmissions = receipt.collectionOmissions;
       for (const field of ['changedFiles', 'touchedFiles', 'outcomeCheck', 'wait', 'waits', 'tasks', 'task', 'agents', 'matches', 'results', 'entries', 'paths', 'blockers', 'warnings',
-        'providers', 'mcpCapabilities', 'skills', 'skill', 'profiles', 'items', 'jobs', 'runs', 'job', 'models', 'music', 'video', 'sourceAttachments', 'attachments', 'artifacts', 'record', 'handoff', 'gate', 'evidence', 'evidenceDelivery', 'pageDelivery']) {
+        'providers', 'mcpCapabilities', 'skills', 'skill', 'profiles', 'items', 'jobs', 'runs', 'job', 'attachmentId', 'models', 'music', 'video', 'sourceAttachments', 'attachments', 'artifacts', 'record', 'handoff', 'gate', 'evidence', 'evidenceDelivery', 'pageDelivery']) {
         if (receipt[field] === undefined) continue;
         const encoded = JSON.stringify(receipt[field]);
         if (encoded.length <= 1200) row[field] = receipt[field];

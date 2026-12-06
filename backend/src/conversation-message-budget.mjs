@@ -2,7 +2,7 @@ import { historicalProviderTurnMessages, isCurrentTurnSupport } from './provider
 import { contextUsageFromRequest } from './model-adapters/adapter-primitives.mjs';
 
 // Retention and compression charge the same historical input that replay sends:
-// original user content/images, without obsolete request-local support packs.
+// original user text and media references, without old support or image bytes.
 // Complete dispatch snapshots remain immutable archival evidence.
 export function providerTurnsFromTranscript(entries = []) {
   const turns = new Map();
@@ -34,16 +34,16 @@ export function providerTurnForEntry(entry, turns) {
   return turns.get(entry.runId) || null;
 }
 
-export function providerTurnChars(snapshot) {
+export function providerTurnChars(snapshot, options = {}) {
   let promptChars = 0;
   let imageCount = 0;
-  for (const entry of historicalProviderTurnMessages(snapshot)) {
+  for (const entry of historicalProviderTurnMessages(snapshot, options)) {
     if (typeof entry.content === 'string') promptChars += entry.content.length;
     else for (const part of Array.isArray(entry.content) ? entry.content : []) {
       promptChars += String(part?.text || '').length;
       if (part?.type === 'image_url' || part?.type === 'input_image' || part?.image_url || part?.input_image) imageCount++;
     }
   }
-  // Base64 wire bytes are not text tokens. Use the provider image estimate.
+  // Charge the replay projection, not original image bytes or image estimates.
   return contextUsageFromRequest({ promptChars, imageCount }).estimatedTokens * 4;
 }

@@ -1,3 +1,4 @@
+import { historicalProviderMessage } from './provider-turn-replay.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import './session-entry.mjs';
 import { planContextCompression } from './context-compression.mjs';
@@ -11,7 +12,7 @@ function isPromptChatMessage(entry) {
     && ['user', 'assistant', 'agent'].includes(String(entry?.role || ''))
     && ((entry?.visibility ?? 'chat') === 'chat' || (entry?.metadata?.steering?.status === 'delivered' && entry?.metadata?.providerTurn))
     && (entry?.entersPrompt ?? true) === true
-    && String(entry?.content || '').trim();
+    && (String(entry?.content || '').trim() || entry?.metadata?.attachments?.length > 0);
 }
 
 function isCanonicalExecutionEntry(entry) {
@@ -171,8 +172,8 @@ export async function appendCompressionSummary({ rootDir, sessionId = 'default',
 }
 
 // Comparable conversation-only estimates, not a claim about the next assembled
-// provider request. Historical dispatch snapshots include their support/image
-// estimate; non-conversation prompt sections are deliberately outside this scope.
+// provider request. Historical dispatch snapshots contribute their replayed
+// text/reference estimate, not original image bytes or obsolete support.
 function conversationTokenEstimate(transcript = [], summary = null, sourceEntryIds = null) {
   const turns = providerTurnsFromTranscript(transcript);
   const removed = sourceEntryIds === null ? null : new Set(sourceEntryIds);
@@ -183,7 +184,7 @@ function conversationTokenEstimate(transcript = [], summary = null, sourceEntryI
       if (!removed) chars += String(priorSummary.text || '').length + 2;
     } else if (isCompressionEntry(entry) && !removed?.has(entry.id)) {
       const turn = providerTurnForEntry(entry, turns);
-      chars += (turn ? providerTurnChars(turn) : compressionEntryText(entry).length) + 2;
+      chars += (turn ? providerTurnChars(turn, { attachments: entry.metadata?.attachments }) : compressionEntryText(historicalProviderMessage(entry)).length) + 2;
     }
   }
   if (summary) chars += String(summary.text || '').length + 2;

@@ -4,7 +4,7 @@
 // in fake `user:` / `assistant:` content prefixes.
 import { createHash } from 'node:crypto';
 import { isResponsesReasoning } from './model-adapters/openai-reasoning.mjs';
-import { historicalProviderTurnMessages } from './provider-turn-replay.mjs';
+import { historicalProviderMessage, historicalProviderTurnMessages } from './provider-turn-replay.mjs';
 
 const PROVIDER_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool']);
 const PREVIEW_CHARS = 240;
@@ -331,7 +331,7 @@ export function conversationProviderMessages({ priorSummary = '', recentMessages
       const snapshot = message?.metadata?.providerTurn;
       if (snapshot?.version === 1 && Array.isArray(snapshot.messages)
           && !(message?.role === 'agent' && ['outbound', 'inbound'].includes(message?.metadata?.direction))) {
-        return historicalProviderTurnMessages(snapshot).map((entry) => {
+        return historicalProviderTurnMessages(snapshot, { attachments: message.metadata?.attachments }).map((entry) => {
           // Only the actual current-task message in the captured provider turn
           // gets an operator label. Support snapshots are filtered above and
           // historical text is never reclassified by inspecting its contents.
@@ -347,7 +347,7 @@ export function conversationProviderMessages({ priorSummary = '', recentMessages
           return { ...labeled, metadata: { providerMessageSource: 'historical-user-turn' } };
         });
       }
-      return [message];
+      return [historicalProviderMessage(message)];
     }),
     { role: 'user', content: `# current-message\n\n${text(task)}` },
   ]);
