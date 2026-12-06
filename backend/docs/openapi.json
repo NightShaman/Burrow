@@ -1674,7 +1674,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "description": "List retained active/archived conversations and independent reset documents. Date and session-calendar discovery match retained visible message occurrence days (including compacted generations in the document\u2019s canonical generation window), plus catalog update/reset-creation dates. Unknown message clocks are not inferred. Date-filtered rows include matchedDate in the requested timezone; clients must retain these matches even when the catalog timestamp differs. Search matches identity, names, titles and human-facing summaries, not internal run evidence. Opaque cursors preserve exact catalog ordering and must keep filters unchanged."
+        "description": "List retained active/archived conversations and independent reset documents. Date and session-calendar discovery match retained visible message occurrence days (including compacted generations in the document\u2019s canonical generation window), plus catalog update/reset-creation dates. Unknown message clocks are not inferred. Date-filtered rows include matchedDate in the requested timezone; clients must retain these matches even when the catalog timestamp differs. Search matches identity, names, titles and human-facing summaries, not internal run evidence. Opaque cursors preserve exact catalog ordering and must keep filters unchanged. Shared rooms appear once with agentId @group-channel and kind group-channel. The sentinel filters only rooms; individual agents match rooms by membership."
       }
     },
     "/api/archive/sessions/{agentId}/{sessionId}": {
@@ -1750,7 +1750,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "description": "Archive-only canonical chat reader. Newest page first; before selects older pages. SQL selects canonical live/compacted/reset winners before bounded hydration; no full-history Node export per page. Signed cursors bind raw interval scope and retained-row revision; mutation or physical rewrite invalidates with 400 archive_cursor_invalid. Deadline/lock exhaustion returns 504 archive_query_timeout, never an empty history."
+        "description": "Archive-only canonical chat reader. Newest page first; before selects older pages. SQL selects canonical live/compacted/reset winners before bounded hydration; no full-history Node export per page. Signed cursors bind raw interval scope and retained-row revision; mutation or physical rewrite invalidates with 400 archive_cursor_invalid. Deadline/lock exhaustion returns 504 archive_query_timeout, never an empty history. Use @group-channel plus the room ID for a shared room. A known retained-history gap returns 409 archive_group_history_unavailable."
       }
     },
     "/api/sessions/{sessionId}/rename": {
@@ -14954,7 +14954,7 @@
         "additionalProperties": true
       },
       "ArchiveSessionListResponse": {
-        "description": "Human-facing archive only. Reset snapshots are virtual documents with archiveSnapshot=reset and sourceSessionId; they never enter normal agent session, context, recall, continuity, or search paths.",
+        "description": "Human-facing archive only. Reset snapshots are virtual documents with archiveSnapshot=reset and sourceSessionId; they never enter normal agent session, context, recall, continuity, or search paths. Shared rooms appear once under agentId @group-channel and kind group-channel; an individual agent filter also includes rooms containing that agent.",
         "type": "object",
         "required": [
           "ok",
@@ -14986,7 +14986,7 @@
         "additionalProperties": true
       },
       "ArchiveSessionResponse": {
-        "description": "Archive-only chat conversation reader. Newest page first; before selects older pages. Compacted generations are deduplicated by stable turn ID; reset snapshots remain separate. Missing retained generations and stale cursors return 409 rather than implying beginning of history.",
+        "description": "Archive-only chat conversation reader, including shared room details under the @group-channel identity. Newest page first; before selects older pages. Stale cursors return 400; known missing room history returns 409, and missing rooms return 404.",
         "type": "object",
         "required": [
           "ok",
@@ -15002,7 +15002,96 @@
           "session": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Session detail with turns containing only visible chat messages, ordered chronologically within this page; attachment references remain in message content."
+            "description": "Bounded visible chat with turns ordered chronologically within the page. Shared room details expose participant attribution, attachment owners and output artifact references on the original turns.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "agentName": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "turnCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "summaryStatus": {
+                "type": "string"
+              },
+              "archiveSnapshot": {
+                "const": "reset"
+              },
+              "sourceSessionId": {
+                "type": "string"
+              },
+              "metadata": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "turns": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "activities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "group-channel identifies a canonical shared room."
+              },
+              "channelId": {
+                "type": "string",
+                "description": "Persistent room ID; present on shared room records."
+              },
+              "participantAgentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "participants": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "turns": {
             "type": "array",
@@ -16356,7 +16445,7 @@
           },
           "title": {
             "type": "string",
-            "description": "Deterministically derived archive title when available."
+            "description": "Deterministic archive title, or the configured room name for a shared room."
           },
           "titleSource": {
             "type": "string",
@@ -16414,6 +16503,41 @@
             "type": "string",
             "format": "date",
             "description": "Authoritative local-day match for a date-filtered list; may differ from the catalog timestamp."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "group-channel identifies a canonical shared room."
+          },
+          "channelId": {
+            "type": "string",
+            "description": "Persistent room ID; present on shared room records."
+          },
+          "participantAgentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "additionalProperties": true

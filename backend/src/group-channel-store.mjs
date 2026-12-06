@@ -83,14 +83,15 @@ export async function createGroupChannel({ rootDir, id = null, name = '', partic
   return channel;
 }
 
-export async function readGroupChannel({ rootDir, id } = {}) {
-  try { return JSON.parse(await fs.readFile(metaFile(rootDir, id), 'utf8')); } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
+export async function readGroupChannel({ rootDir, id, signal } = {}) {
+  try { return JSON.parse(await fs.readFile(metaFile(rootDir, id), { encoding: 'utf8', signal: signal ?? undefined })); } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
 }
 
-export async function listGroupChannels({ rootDir } = {}) {
+export async function listGroupChannels({ rootDir, signal } = {}) {
+  signal?.throwIfAborted();
   let entries = [];
   try { entries = await fs.readdir(channelsRoot(rootDir), { withFileTypes: true }); } catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
-  const channels = (await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => readGroupChannel({ rootDir, id: entry.name })))).filter(Boolean);
+  const channels = (await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => readGroupChannel({ rootDir, id: entry.name, signal })))).filter(Boolean);
   return channels.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 

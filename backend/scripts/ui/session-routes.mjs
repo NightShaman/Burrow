@@ -179,9 +179,11 @@ export function createSessionRoutes({
       return true;
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/archive/sessions/')) {
-      const parts = url.pathname.slice('/api/archive/sessions/'.length).split('/').map(decodeURIComponent);
+      let parts;
+      try { parts = url.pathname.slice('/api/archive/sessions/'.length).split('/').map(decodeURIComponent); }
+      catch { parts = []; }
       const [agentId, sessionId] = parts;
-      if (!agentId || !sessionId) { sendJson(res, 400, { ok: false, error: 'archive_session_target_required' }); return true; }
+      if (!agentId || !sessionId || parts.length !== 2) { sendJson(res, 400, { ok: false, error: 'archive_session_target_required' }); return true; }
       const detail = await archiveSessionDetail(agentId, sessionId, { ...readOptions, limit: url.searchParams.get('limit') ?? 100, before: url.searchParams.get('before'), from: url.searchParams.get('from'), to: url.searchParams.get('to') });
       sendJson(res, detail ? 200 : 404, detail ? { ok: true, ...detail } : { ok: false, error: 'not_found' });
       return true;
@@ -242,7 +244,8 @@ export function createSessionRoutes({
         sendJson(res, 504, { ok: false, error: 'archive_query_timeout' }); return true;
       }
       if (['session_target_exists', 'fork_target_exists', 'rename_target_exists'].includes(error?.message)) { sendJson(res, 409, { ok: false, error: error.message }); return true; }
-      if (!['archive_workflow_event_target_invalid', 'archive_cursor_invalid', 'archive_date_invalid', 'archive_month_invalid', 'archive_kind_invalid', 'archive_timezone_invalid', 'archive_limit_invalid'].includes(error?.message)) throw error;
+      if (error?.message === 'archive_group_history_unavailable') { sendJson(res, 409, { ok: false, error: error.message }); return true; }
+      if (!['archive_group_channel_target_invalid', 'archive_workflow_event_target_invalid', 'archive_cursor_invalid', 'archive_date_invalid', 'archive_month_invalid', 'archive_kind_invalid', 'archive_timezone_invalid', 'archive_limit_invalid'].includes(error?.message)) throw error;
       sendJson(res, 400, { ok: false, error: error.message });
       return true;
     } finally { owner?.dispose(); }

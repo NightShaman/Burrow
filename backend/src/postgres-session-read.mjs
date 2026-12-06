@@ -5,6 +5,7 @@ import { archiveReadQuery, withArchiveRead } from './postgres-archive-read.mjs';
 import { readArchiveTranscriptPage } from './postgres-archive-page.mjs';
 import { archivePayloadKeySQL, archiveTruthyPayloadSQL } from './postgres-archive-lexical.mjs';
 import { exportSessionRawEvidence } from './session-evidence-export.mjs';
+import { groupParticipantRunProvenanceSQL } from './postgres-group-participant.mjs';
 import { normalizePostgresPool, withPostgresTransaction } from './postgres-foundation.mjs';
 import { resolveAlbdruckConfig } from './config.mjs';
 import { matchesQuery } from './session-search.mjs';
@@ -37,7 +38,8 @@ function originalNewerSQL(row = 'r', newer = 'newer') {
 // Archive discovery uses catalog rows plus time-indexed native occurrences. The
 // generation window and winner probes mirror transcript reconstruction; a stale
 // snapshot's timestamp/visibility must not create a ghost conversation day.
-function archiveRowsSQL({ occurrences = true } = {}) {
+function archiveRowsSQL({ occurrences = true, groupChannels = null } = {}) {
+  const legacy = alias => groupChannels ? `AND NOT ${groupParticipantRunProvenanceSQL(`${alias}.agent_id`, `${alias}.session_id`, groupChannels)}` : '';
   return `archive_rows AS (
     SELECT s.agent_id,s.session_id AS id,s.session_id,NULL::text AS source_session_id,
       false AS archive_snapshot,s.metadata,s.created_at,s.updated_at,
@@ -47,6 +49,8 @@ function archiveRowsSQL({ occurrences = true } = {}) {
       NULL::bigint AS max_generation
     FROM conversation_sessions s WHERE s.agent_id=$1
       AND NULLIF(s.metadata->'contextIsolation'->>'historySessionId','') IS NULL
+      AND (s.metadata->>'sessionKind') IS DISTINCT FROM 'group-channel'
+      ${legacy('s')}
       AND ($2::boolean OR COALESCE((s.metadata->>'archived')::boolean,false)=false)
     UNION ALL
     SELECT a.agent_id,a.archive_id,a.session_id,COALESCE(NULLIF(a.metadata->>'sourceSessionId',''),a.session_id),
@@ -57,6 +61,8 @@ function archiveRowsSQL({ occurrences = true } = {}) {
       a.generation
     FROM conversation_archives a WHERE a.agent_id=$1 AND a.kind='reset'
       AND NULLIF(a.metadata->'contextIsolation'->>'historySessionId','') IS NULL
+      AND (a.metadata->>'sessionKind') IS DISTINCT FROM 'group-channel'
+      ${legacy('a')}
   )`;
 }
 
@@ -762,7 +768,7 @@ export class PostgresSessionReadStore {
     return { sessionId: sid, entries: source.entries, evidence: source.evidence, continuityHead: source.continuityHead };
   }
 
-  async listArchiveSessions({ agentId: rawAgentId, includeArchived = true, query = '', date = null, month = null, timezone = 'UTC', limit = 100, boundary = null, signal, deadline } = {}) {
+  async listArchiveSessions({ agentId: rawAgentId, includeArchived = true, query = '', date = null, month = null, timezone = 'UTC', limit = 100, boundary = null, groupChannelIds = [], signal, deadline } = {}) {
     const agentId = required(rawAgentId, 'agentId');
     const size = limitValue(limit);
     const search = text(query).trim().toLowerCase();
@@ -783,7 +789,8 @@ export class PostgresSessionReadStore {
     let countCache = resetListingCountsByPool.get(this.pool);
     if (!countCache) { countCache = new Map(); resetListingCountsByPool.set(this.pool, countCache); }
     const cacheArg = days ? '$12' : '$10';
-    const { rows } = await client.query( `WITH ${archiveRowsSQL()}${days ? `, ${days}` : ''}, bounded AS (
+    const groupChannels = groupChannelIds.length ? (days ? '$13' : '$11') : null;
+    const { rows } = await client.query( `WITH ${archiveRowsSQL({ groupChannels })}${days ? `, ${days}` : ''}, bounded AS (
       SELECT *,agent_id || ':' || id AS identity,
         COALESCE(to_char(${sortTime} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'') AS sort_timestamp FROM archive_rows
       WHERE ($3::text='' OR lower(concat_ws(' ',id,session_id,source_session_id,metadata->>'archiveTitle',metadata->>'title',metadata->>'name',metadata->>'summary',metadata->>'archiveSummary')) LIKE '%' || $3 || '%')
@@ -841,7 +848,7 @@ export class PostgresSessionReadStore {
         LEFT JOIN cached_counts ON cached_counts.agent_id=bounded.agent_id AND cached_counts.session_id=bounded.session_id AND cached_counts.id=bounded.id
       ORDER BY ${sortTime} DESC NULLS LAST,identity COLLATE "C" DESC`,
     [...[agentId, Boolean(includeArchived), search, date, month, timezone, boundary?.t ?? null, boundary?.i ?? null, size + 1, windowStart?.toISOString() || null, windowEnd?.toISOString() || null].slice(0, days ? 11 : 9),
-      JSON.stringify([...countCache].map(([cache_key, turn_count]) => ({ cache_key, turn_count })))]);
+      JSON.stringify([...countCache].map(([cache_key, turn_count]) => ({ cache_key, turn_count }))), ...(groupChannels ? [groupChannelIds] : [])]);
     for (const row of rows) if (row.archive_snapshot && row.cache_key && row.turn_count != null && !countCache.has(row.cache_key)) {
       if (countCache.size >= RESET_LISTING_COUNT_CACHE_LIMIT) countCache.delete(countCache.keys().next().value);
       countCache.set(row.cache_key, Number(row.turn_count));
@@ -860,20 +867,21 @@ export class PostgresSessionReadStore {
     }, { signal, deadline });
   }
 
-  async listArchiveCalendarDates({ agentId: rawAgentId, month, timezone = 'UTC', signal, deadline } = {}) {
+  async listArchiveCalendarDates({ agentId: rawAgentId, month, timezone = 'UTC', groupChannelIds = [], signal, deadline } = {}) {
     const agentId = required(rawAgentId, 'agentId');
     const monthStart = new Date(`${month}-01T00:00:00Z`);
     const safeStart = new Date(monthStart); safeStart.setUTCDate(safeStart.getUTCDate() - 1);
     const safeEnd = new Date(monthStart); safeEnd.setUTCMonth(safeEnd.getUTCMonth() + 1, 2);
     return withArchiveRead(this.pool, async client => {
     const days = archiveOccurrenceDaysSQL({ start: '$4', end: '$5', timezone: '$3' });
-    const { rows } = await client.query( `WITH ${archiveRowsSQL()}, ${days}
+    const groupChannels = groupChannelIds.length ? '$7' : null;
+    const { rows } = await client.query( `WITH ${archiveRowsSQL({ groupChannels })}, ${days}
       SELECT DISTINCT day FROM (
         SELECT to_char(burrow_legacy_instant(updated_at::text) AT TIME ZONE $3,'YYYY-MM-DD') AS day
           FROM archive_rows WHERE burrow_legacy_instant(updated_at::text)>=$4::timestamptz AND burrow_legacy_instant(updated_at::text)<$5::timestamptz
         UNION ALL SELECT day FROM matched_days
       ) archive_days WHERE day LIKE $6 || '-%' ORDER BY day`,
-    [agentId, true, timezone, safeStart.toISOString(), safeEnd.toISOString(), month]);
+    [agentId, true, timezone, safeStart.toISOString(), safeEnd.toISOString(), month, ...(groupChannels ? [groupChannelIds] : [])]);
     return rows.map(row => row.day);
     }, { signal, deadline });
   }

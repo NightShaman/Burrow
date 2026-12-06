@@ -87,7 +87,7 @@ import { serializeSessionExecution } from '../src/app-runtime.mjs';
 
 import { activeConversationLimits } from '../src/context-preparation.mjs';
 import { createChatTurnRunId, runChatTurnFromBody, runChatTurnFromWorkbenchContinuation, chatTurnResponse, loadRuntimeConfig } from '../src/chat-turn-controller.mjs';
-import { resolveModelConfig, resolveRuntimeTracePath, resolveRuntimeTraceRoot } from '../src/config.mjs';
+import { resolveModelConfig, resolveRuntimeStateConfig, resolveRuntimeTracePath, resolveRuntimeTraceRoot } from '../src/config.mjs';
 import { API_TOKEN_SCOPES } from '../src/api-token-store.mjs';
 import { loadEffectiveSkillCatalog, skillManifest } from '../src/skill-catalog.mjs';
 import { collectTraceObservability } from '../src/trace-observability.mjs';
@@ -211,6 +211,8 @@ process.once('unhandledRejection', error => fatalRuntimeFailure('unhandled_rejec
 const healthBuildIdentity = await buildIdentity(sourceRoot);
 const healthReleaseProvenance = await releaseProvenance(sourceRoot);
 const projectRoot = path.resolve(process.env.BURROW_SOURCE_ROOT || sourceRoot);
+// Group room metadata belongs to the default runtime's data workspace, not the install root.
+const groupChannelRoot = resolveRuntimeStateConfig({ rootDir: projectRoot, args: { agent_id: 'hatchet' } }).agentDataRoot;
 const uiDistRoot = path.join(projectRoot, 'public', 'ui');
 const apiDocsRoot = path.join(sourceRoot, 'public', 'api-docs');
 const port = Number(process.env.BURROW_UI_PORT || process.argv.find((arg) => arg.startsWith('--port='))?.split('=')[1] || 42817);
@@ -748,10 +750,7 @@ function authSecretToken(auth = {}) {
   return '';
 }
 
-async function runtimeDataRoot() {
-  const runtime = await runtimeConfig();
-  return runtime.runtimeState.agentDataRoot;
-}
+async function runtimeDataRoot() { return groupChannelRoot; }
 
 async function runtimeAgentWorkspaceRoot() {
   const runtime = await runtimeConfig();
@@ -1647,13 +1646,13 @@ const operatorReferenceImageRoute = createOperatorReferenceImageRoutes({ store: 
 const agentRoute = createAgentRoutes({ readJsonBody, sendJson, validateBoundaryBody, agentsStore, createAgent, updateAgent, deleteAgent, agentProfileDocuments, selectedAgentRuntime, agentStatusForSession, agentOverview, listDeletionCleanup: options => postgresApplication.stores.agents.listIdentityDeletionCleanup(options) });
 const archiveAgentContext = createArchiveAgentContext({ agentsStore, rootDir: projectRoot });
 const { archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail } = createArchiveService({
-  stores: () => postgresApplication.stores, agentsStore: archiveAgentContext.agentsStore, dreamDiaryStore,
+  groupChannelRoot, stores: () => postgresApplication.stores, agentsStore: archiveAgentContext.agentsStore, dreamDiaryStore,
   resolveAgentRuntime: archiveAgentContext.resolveAgentRuntime, runtimeConfig: archiveAgentContext.runtimeConfig, runtimeTraceRoot, settingsKeyFromEnvironment,
   isChatMessage, compactChatTurn, summarizeSessionTurns, boundedInteger,
 });
 // One bounded read process owns expensive Chat Archive/Proof parsing, heap and
 // a separate two-connection queue; no second authority, migrations or producers.
-const archiveReadProcess = createArchiveReadProcess({ poolConfig: runtimePostgresConfig, rootDir: projectRoot,
+const archiveReadProcess = createArchiveReadProcess({ poolConfig: runtimePostgresConfig, rootDir: projectRoot, groupChannelRoot,
   onResult: (res, status, error) => observeHttpResult(res, status, error ? { ok: false, error } : { ok: true }),
 });
 const sessionRoute = createSessionRoutes({ resolveArchiveAgentRuntime: archiveAgentContext.resolveAgentRuntime, rootDir: projectRoot, readJsonBody, sendJson, resolveAgentRuntime, runtimeAgentWorkspaceRoot, runtimeDataRoot, runtimeSessionRoot, runtimeConfig, activeConversationLimits, inspectSessionContext, inspectSessionContextStatus, activeChatRuns, searchSessionEvidence, searchBurrowSessionEvidence, agentsStore, agentRuntimeContext, archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail, listSessions, sessionDetail, sessionWriteHandoff, sessionContinuityScope, setSessionContinuityScope, clearSessionContinuityScope, sessionReadHandoff, sessionWriteHandoffCandidate, archiveSummaryForReset, archiveSummaryForSession, supersedeSessionRuns, beginSessionAdmissionsReset, finishSessionAdmissionsReset, latestAuthorityExplanationForSession, listAuthorityExplanationsForSession, conversationStore: postgresApplication.stores.conversations });
@@ -1754,7 +1753,7 @@ const coreApi = createCoreApiDispatcher({
     sessionId: actor?.caller.sessionId, runId: actor?.caller.runId,
   }, { component: 'api' }),
 });
-const modLoadOptions = { coreApi, modContinuity, logger: serverLogger, modAuthority, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
+const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, modAuthority, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
   const agent = await agentsStore().get(id);
   if (!agent) throw new Error('agent_not_found');
   return agentRuntimeContext({ runtimeState: (await runtimeConfig()).runtimeState, agent }).agentWorkspaceRoot;

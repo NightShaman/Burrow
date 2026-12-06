@@ -101,10 +101,12 @@ function segmentTurn(turn, offset, target, status, before, next, scope) {
   return best ? make(best) : null;
 }
 
-export async function readModConversationPage({ rootDir, conversationStore = null, sessionId, archiveId, limit, before, from, to, agentId, signal = null }) {
+export async function readModConversationPage({ rootDir, conversationStore = null, readArchivePage = null,
+  sessionId, archiveId, limit, before, from, to, agentId, signal = null }) {
   if (!conversationStore) throw new Error('conversation_store_required');
-  const target = { agentId, sessionId, archiveId };
-  const scope = createHash('sha256').update(JSON.stringify({ source: 'postgres', target, from, to })).digest('hex');
+  const identity = { agentId, sessionId, archiveId };
+  const scope = createHash('sha256').update(JSON.stringify({ source: 'postgres', target: identity, from, to,
+    ...(readArchivePage ? { rootDir } : {}) })).digest('hex');
   let segment = null;
   if (before) {
     let raw;
@@ -114,11 +116,17 @@ export async function readModConversationPage({ rootDir, conversationStore = nul
   if (segment && segment.scope !== scope) badCursor();
   const cursor = segment ? segment.before : before;
 
-  // Fetch a genuine archive page once. The archive reader supplies signed
-  // continuation points for members of this page so byte-envelope truncation
-  // and content segmentation remain exact without a transcript rescan per turn.
-  const page = await readPostgresConversationPage({ conversationStore, agentId, sessionId, archiveId, limit, before: cursor, from, to, scope });
+  // Native pages supply snapshot-bound positions for every member. Keep the
+  // byte envelope and Unicode segmentation identical for both authorities.
+  signal?.throwIfAborted();
+  const page = readArchivePage
+    ? await readArchivePage({ limit, before: cursor, from, to, signal })
+    : await readPostgresConversationPage({ conversationStore, agentId, sessionId, archiveId, limit, before: cursor, from, to, scope });
+  signal?.throwIfAborted();
   if (!page) return null;
+  // The native room clock was read in the same snapshot as these turns.
+  // Include it in the byte budget for every page and Unicode segment.
+  const target = readArchivePage ? { ...identity, updatedAt: page.updatedAt } : identity;
   const status = page.historyStatus;
   if (!page.turns.length) return output(target, [], [], false, null, status);
   const turns = [];

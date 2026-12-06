@@ -8,6 +8,7 @@ import { chatTerminalDiagnostic, chatTerminalMetadata } from '../chat/chatTermin
 import { archiveTurnId, reconcileArchiveTurns } from './archiveTurns';
 import { useArchiveBodies } from './useArchiveBodies';
 import { archiveDate, archiveSessionDate } from './archiveDerivations';
+import { GROUP_CHANNEL_AGENT_ID, GROUP_CHANNEL_KIND } from './archiveTypes';
 import type {
   ArchiveDetail,
   ArchiveSession,
@@ -32,6 +33,7 @@ export function formatArchiveDate(value: string | null) {
 const uuidSessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function archiveSessionOrigin(session: ArchiveSession): string {
+  if (session.kind === GROUP_CHANNEL_KIND) return '';
   const source = session.sourceSessionId;
   if (source === 'default' || session.sessionId === 'default') return 'Default';
   if (source && !uuidSessionId.test(source)) return source;
@@ -58,6 +60,7 @@ export function archiveSessionContext(session: ArchiveSession): string {
 
 export function archiveSessionTitle(session: ArchiveSession) {
   const title = session.title?.trim();
+  if (session.kind === GROUP_CHANNEL_KIND) return title || 'Group chat';
   const generatedReset = session.archiveSnapshot === 'reset' && title === 'default · Reset';
   if (title && title !== 'default' && !uuidSessionId.test(title) && !generatedReset) return title;
   const origin = archiveSessionOrigin(session);
@@ -102,8 +105,17 @@ function archiveTurnSpeaker(
   sessionAgentName: string,
   agentNames: ReadonlyMap<string, string>,
   operatorName: string,
+  isGroup = false,
 ) {
   const role = (turn.role || '').toLowerCase();
+  if (turn.metadata?.sender === 'scheduler') return 'Scheduler';
+  if (role === 'system') return 'System';
+  if (isGroup && (turn.metadata?.fromAgentName || turn.metadata?.fromAgentId)) {
+    const senderId = turn.metadata.fromAgentId;
+    return (
+      turn.metadata.fromAgentName || (senderId ? agentNames.get(senderId) || senderId : 'Agent')
+    );
+  }
   if (['user', 'operator', 'human'].includes(role)) {
     if (turn.metadata?.source === 'workflow-event')
       return `GitHub · ${turn.metadata.completionEvent?.workflow?.trim() || 'workflow event'}`;
@@ -123,13 +135,31 @@ function archiveTurnSpeaker(
   );
 }
 
+export function archiveRoomParticipants(session: ArchiveSession) {
+  return session.kind === GROUP_CHANNEL_KIND
+    ? (
+        session.participants?.map(({ name, id }) => name || id) ??
+        session.participantAgentIds ??
+        []
+      ).join(', ')
+    : '';
+}
+
+function archiveAttachmentOwner(turn: SessionTurn, fallback?: string | null) {
+  return [turn.metadata?.attachmentAgentId, fallback, turn.metadata?.fromAgentId].find(
+    (id): id is string => Boolean(id && id !== GROUP_CHANNEL_AGENT_ID),
+  );
+}
+
 export function archiveTurnText(
   turn: SessionTurn,
   sessionAgentName: string,
   agentNames: ReadonlyMap<string, string> = new Map(),
   operatorName = 'Operator',
+  attachmentAgentId?: string | null,
+  isGroup = false,
 ) {
-  const speaker = archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName);
+  const speaker = archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup);
   const text = textFromChatValue(turn.content);
   const date = [
     formatTurnDate(turn.ts),
@@ -137,16 +167,17 @@ export function archiveTurnText(
   ]
     .filter(Boolean)
     .join(' · ');
+  const owner = archiveAttachmentOwner(turn, attachmentAgentId);
   const attachments = (turn.metadata?.attachments ?? [])
     .map(
       (item) =>
-        `- Attachment: ${item.name} (${item.type})${item.artifactPath ? ` — /api/attachments/${item.artifactPath}` : ''}`,
+        `- Attachment: ${item.name} (${item.type})${item.artifactPath && owner ? ` — /api/attachments/${encodeURIComponent(owner)}/${item.artifactPath.split('/').map(encodeURIComponent).join('/')}` : ''}`,
     )
     .join('\n');
   const artifacts = (turn.metadata?.outputArtifacts ?? [])
     .map(
       (item) =>
-        `- Generated ${item.kind}: ${item.name || item.storageReference || 'artifact'}${item.storageReference ? ` — ${generatedArtifactPath(turn.metadata?.fromAgentId || '', item.storageReference)}` : ''}`,
+        `- Generated ${item.kind}: ${item.name || item.storageReference || 'artifact'}${item.storageReference && owner ? ` — ${generatedArtifactPath(owner, item.storageReference)}` : ''}`,
     )
     .join('\n');
   const terminal = turn.role === 'assistant' ? chatTerminalMetadata(turn.metadata) : undefined;
@@ -279,6 +310,7 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
   operatorName,
   attachmentAgentId,
   sessionAgentId,
+  isGroup,
   bodyReady,
 }: {
   turn: SessionTurn;
@@ -287,16 +319,19 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
   operatorName: string;
   attachmentAgentId?: string;
   sessionAgentId: string | null;
+  isGroup: boolean;
   bodyReady: boolean;
 }) {
-  const role = ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase())
-    ? 'operator'
-    : 'agent';
+  const role =
+    ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase()) &&
+    !(isGroup && (turn.metadata?.fromAgentName || turn.metadata?.fromAgentId))
+      ? 'operator'
+      : 'agent';
   const text = textFromChatValue(turn.content);
   const terminal = turn.role === 'assistant' ? chatTerminalMetadata(turn.metadata) : undefined;
   const artifacts = turn.metadata?.outputArtifacts ?? [];
   const attachments = turn.metadata?.attachments ?? [];
-  const ownerId = attachmentAgentId || turn.metadata?.fromAgentId || sessionAgentId || '';
+  const ownerId = archiveAttachmentOwner(turn, attachmentAgentId ?? sessionAgentId);
   return (
     <article
       className={`archive-turn ${role}`}
@@ -304,7 +339,9 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
       data-turn-id={archiveTurnId(turn)}
     >
       <div className="archive-turn-meta">
-        <strong>{archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName)}</strong>
+        <strong>
+          {archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup)}
+        </strong>
         <span>
           {formatTurnDate(turn.ts)}
           {turn.metadata?.chatInput ? ` · ${chatInputLabel(turn.metadata.chatInput)}` : ''}
@@ -328,7 +365,7 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
       {bodyReady && (attachments.length || artifacts.length) ? (
         <ChatMessage
           side={role}
-          name={archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName)}
+          name={archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup)}
           avatar=""
           time={formatTurnDate(turn.ts)}
           text=""
@@ -350,6 +387,7 @@ export function ChatArchiveReader({
   error,
   earlierLoading,
   earlierError,
+  earlierRestartRequired = false,
   historyUnavailable,
   onLoadEarlier,
   onRestart,
@@ -363,6 +401,7 @@ export function ChatArchiveReader({
   error: string;
   earlierLoading: boolean;
   earlierError: string;
+  earlierRestartRequired?: boolean;
   historyUnavailable: boolean;
   onLoadEarlier: () => void;
   onRestart: () => void;
@@ -372,10 +411,12 @@ export function ChatArchiveReader({
 }) {
   const readerRef = useRef<HTMLDivElement>(null);
   const activeSession = `${session?.agentId}:${session?.sessionId}`;
-  const turns = useMemo(
-    () => reconcileArchiveTurns(detail?.session?.turns || detail?.turns || detail?.chatTurns || []),
-    [detail],
-  );
+  const isGroup = session?.kind === GROUP_CHANNEL_KIND;
+  const turns = useMemo(() => {
+    const retained = detail?.session?.turns || detail?.turns || detail?.chatTurns || [];
+    // The room projection is already chronological and holds the actual room turns.
+    return isGroup ? retained : reconcileArchiveTurns(retained);
+  }, [detail, isGroup]);
   const bodies = useArchiveBodies(turns, activeSession, readerRef);
   const sessionAgentName =
     session?.agentName ||
@@ -384,7 +425,16 @@ export function ChatArchiveReader({
     'Agent';
   const copyValue = () =>
     turns
-      .map((turn) => archiveTurnText(turn, sessionAgentName, agentNames, operatorName))
+      .map((turn) =>
+        archiveTurnText(
+          turn,
+          sessionAgentName,
+          agentNames,
+          operatorName,
+          attachmentAgentId ?? session?.agentId,
+          isGroup,
+        ),
+      )
       .filter(Boolean)
       .join('\n\n');
   if (!session)
@@ -403,7 +453,7 @@ export function ChatArchiveReader({
       <ArchiveReaderToolbar
         eyebrow={session.agentName || session.agentId || 'Archived chat'}
         title={archiveSessionTitle(session)}
-        detail={`${archiveSessionContext(session)} · ${turns.length} loaded turns${detail?.hasMore ? ' · more available' : ''}`}
+        detail={`${archiveSessionContext(session)} · ${turns.length} loaded turns${detail?.hasMore && !earlierRestartRequired ? ' · more available' : ''}`}
         value={turns.length ? copyValue : ''}
         copyLabel="Copy loaded chat"
       />
@@ -421,7 +471,7 @@ export function ChatArchiveReader({
         {!loading && detail ? (
           <div className="archive-reader">
             <div className="archive-history-boundary" role="status">
-              {historyUnavailable ? (
+              {earlierRestartRequired ? null : historyUnavailable ? (
                 <span>Earlier retained history is unavailable.</span>
               ) : detail.hasMore && detail.nextCursor ? (
                 <button type="button" disabled={earlierLoading} onClick={load}>
@@ -433,9 +483,11 @@ export function ChatArchiveReader({
               {earlierError ? (
                 <div>
                   <span>Earlier messages could not be loaded: {earlierError}</span>{' '}
-                  <button type="button" onClick={load}>
-                    Retry
-                  </button>{' '}
+                  {!earlierRestartRequired ? (
+                    <button type="button" onClick={load}>
+                      Retry
+                    </button>
+                  ) : null}{' '}
                   <button type="button" onClick={onRestart}>
                     Restart from latest
                   </button>
@@ -443,7 +495,9 @@ export function ChatArchiveReader({
               ) : null}
             </div>
             <div className="archive-reader-summary">
-              {session.summary || 'A mysterious little shelf item.'}
+              {isGroup
+                ? archiveRoomParticipants({ ...session, ...detail.session })
+                : session.summary || 'A mysterious little shelf item.'}
             </div>
             {turns.length ? (
               turns.map((turn) => (
@@ -455,6 +509,7 @@ export function ChatArchiveReader({
                   operatorName={operatorName}
                   attachmentAgentId={attachmentAgentId}
                   sessionAgentId={session.agentId}
+                  isGroup={isGroup}
                   bodyReady={bodies.ready.has(turn)}
                 />
               ))

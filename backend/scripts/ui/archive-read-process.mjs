@@ -15,7 +15,7 @@ export function isIsolatedArchiveRead(method, url) {
 
 // Each worker retains its single owner until SQL and pipe output settle, even
 // if its HTTP caller has stopped waiting. Its queue/quarantine is lane-local.
-function createArchiveReadWorker({ poolConfig, rootDir, childPath, cancelGraceMs, logger }) {
+function createArchiveReadWorker({ poolConfig, rootDir, groupChannelRoot, childPath, cancelGraceMs, logger }) {
   let child = null, ready = null, active = null, sequence = 0, closed = false, closing;
   let quarantineUntil = 0, resumeTimer;
   const queue = [];
@@ -120,7 +120,7 @@ function createArchiveReadWorker({ poolConfig, rootDir, childPath, cancelGraceMs
       config.ssl = Object.fromEntries(Object.getOwnPropertyNames(config.ssl)
         .filter(key => key !== 'checkServerIdentity').map(key => [key, config.ssl[key]]));
     }
-    send({ type: 'init', poolConfig: config, rootDir });
+    send({ type: 'init', poolConfig: config, rootDir, groupChannelRoot });
   }
   function drain() {
     if (closed || active || !queue.length) return;
@@ -188,9 +188,9 @@ function createArchiveReadWorker({ poolConfig, rootDir, childPath, cancelGraceMs
 // Authentication/CORS remain in Core. Calendar discovery cannot hold up a
 // foreground list/detail/Proof read (or vice versa). Both children stay lazy;
 // their physical pools are one connection each, never four connections total.
-export function createArchiveReadProcess({ poolConfig, rootDir, onResult = () => {},
+export function createArchiveReadProcess({ poolConfig, rootDir, groupChannelRoot = null, onResult = () => {},
   childPath = CHILD, timeoutMs, cancelGraceMs = 10_000, logger = console } = {}) {
-  const config = { poolConfig, rootDir, childPath, cancelGraceMs, logger };
+  const config = { poolConfig, rootDir, groupChannelRoot, childPath, cancelGraceMs, logger };
   const calendar = createArchiveReadWorker(config), foreground = createArchiveReadWorker(config);
   const workerFor = url => url.pathname === '/api/archive/calendar' && url.searchParams.get('kind') === 'sessions'
     ? calendar : foreground;

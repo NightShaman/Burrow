@@ -3,6 +3,10 @@ import { isInternalContextSession } from './model-context-boundary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readModConversationPage } from './mod-conversation-pager.mjs';
+import { GROUP_CHANNEL_AGENT_ID, groupChannelConversation, groupParticipantConversation,
+  listGroupChannelArchiveMetadata, readGroupArchivePage, resolveGroupChannelArchiveRoot } from './group-channel-archive.mjs';
+import { archiveReadTasks } from './archive-read-scope.mjs';
+import { settingsKeyFromEnvironment } from './settings-key.mjs';
 import { MODEL_REASONING_EFFORT_VALUES, modelSupportsTemperature, normalizeModelReasoningEffort, resolveModelConfig } from './config.mjs';
 import { createModelAdapter } from './model-adapter.mjs';
 import { normalizeExternalTurnAttachments } from './mod-external-turn-attachments.mjs';
@@ -77,7 +81,7 @@ function summarizedRun(run) {
 }
 
 // Only this core-side service has access to PostgreSQL secrets and provider credentials.
-export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null } = {}) {
+export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
   if (typeof resolveAgentRuntime !== 'function') throw new Error('mod_agent_resolver_required');
   const injected = stores || {};
   for (const key of ['agents','models','scheduledJobs','conversations']) if (!injected[key]) throw new Error(`mod_${key}_store_required`);
@@ -153,6 +157,22 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     const root = agent.enabled ? (await resolveAgentRuntime(id)).agentWorkspaceRoot : await resolveAgentWorkspaceRoot(id);
     if (typeof root !== 'string' || !root) throw new Error('agent_workspace_unavailable');
     return root;
+  }
+  async function groupConversationInventory(rootDir, signal) {
+    const channels = await listGroupChannelArchiveMetadata({ rootDir, signal });
+    if (!channels.length) return [];
+    const [catalog, agents] = await archiveReadTasks([
+      options => conversationStore.listGroupChannelArchiveCatalog({ channels, ...options }),
+      // The ordinary directory may bootstrap default identities. Use the
+      // non-bootstrapping registry read, not agent runtime/model resolution.
+      options => injected.agents.listArchiveAgents?.({ includeDisabled: true, ...options }) ?? [],
+    ], { signal });
+    const names = new Map(agents.map(agent => [agent.id, agent.name]));
+    const updated = new Map(catalog.map(row => [row.id, row.sortTimestamp]));
+    return channels.map(room => {
+      if (!updated.get(room.id)) throw new Error('archive_group_metadata_invalid');
+      return { ...groupChannelConversation(room, names), updatedAt: updated.get(room.id) };
+    });
   }
   async function enabledAgent(agentId) {
     bounded(agentId, 96);
@@ -451,11 +471,19 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
       const value = exactKeys(plain(input), ['agentIds']);
       if (value.agentIds !== undefined && (!Array.isArray(value.agentIds) || value.agentIds.length > 100 || value.agentIds.some(agentId => !agentId || typeof agentId !== 'string' || agentId.length > 96))) invalid();
       const allowed = value.agentIds === undefined ? null : new Set(value.agentIds);
-      const live = [...(activeAgentRuns?.values?.() || [])]
-        .filter(run => !allowed || allowed.has(run.agentId))
-        .map(run => ({ agentId: run.agentId, sessionId: run.sessionId, runId: run.runId,
-          startedAt: run.startedAt, status: run.controller?.signal?.aborted || run.cancelled ? 'cancelling' : 'running', source: run.source || 'operator-chat' }));
-      const liveIds = new Set(live.map(run => JSON.stringify([run.agentId, run.runId])));
+      // Group workers have their own lifecycle map. Include them in this same
+      // read-only feed so a collector cannot mistake active shared work for idle.
+      const candidates = [...(activeAgentRuns?.values?.() || []),
+        ...[...(groupChannelRuns?.values?.() || [])].map(run => ({ ...run,
+          groupChannelId: run.channelId, source: run.source || 'group-channel' }))];
+      const liveIds = new Set();
+      const live = candidates.filter(run => {
+        const key = JSON.stringify([run.agentId, run.runId]);
+        if ((allowed && !allowed.has(run.agentId)) || liveIds.has(key)) return false;
+        liveIds.add(key); return true;
+      }).map(run => ({ agentId: run.agentId, sessionId: run.sessionId, runId: run.runId,
+        startedAt: run.startedAt, status: run.controller?.signal?.aborted || run.cancelled ? 'cancelling' : 'running',
+        source: run.source || 'operator-chat', ...(run.groupChannelId ? { groupChannelId: run.groupChannelId } : {}) }));
       const pending = typeof pendingHttpRuns === 'function' ? pendingHttpRuns() : [];
       return { runs: [...live, ...pending.filter(run => (!allowed || allowed.has(run.agentId))
         && !liveIds.has(JSON.stringify([run.agentId, run.runId])))
@@ -480,11 +508,13 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
         return { id: operator.id, name: operator.name || null };
       });
     },
-    async listConversations(input) {
+    async listConversations(input, { signal } = {}) {
       const { agentId, limit, includeArchived = true, cursor = null } = plain(input);
       if (typeof includeArchived !== 'boolean') invalid();
       if (cursor !== null) bounded(cursor, 8192);
-      const rootDir = await agentRoot(agentId);
+      const isRoomInventory = agentId === GROUP_CHANNEL_AGENT_ID;
+      const rootDir = isRoomInventory ? await resolveGroupChannelArchiveRoot(groupChannelRoot) : await agentRoot(agentId);
+      signal?.throwIfAborted();
       const max = count(limit, 50, 100);
       if (disposed) throw new Error('mod_capability_shutdown');
       let snapshot;
@@ -504,26 +534,35 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
         inventories.set(id, snapshot);
         try {
           // Read the whole inventory only at traversal creation, never per page.
-          const sessions = (await conversationStore.listSessions({ agentId, includeArchived })).filter(record => !isInternalContextSession(record));
-          const resets = !includeArchived ? [] : (await conversationStore.listArchives({ agentId, limit: null })).filter((archive) => archive.kind === 'reset' && !isInternalContextSession(archive));
-          const entryKey = (entry) => entry.archiveId ? `archive:${entry.archiveId}` : `session:${entry.id}`;
-          const entries = [...sessions.map((record) => {
+          let entries;
+          if (isRoomInventory) entries = await groupConversationInventory(rootDir, signal);
+          else {
+            const sessions = (await conversationStore.listSessions({ agentId, includeArchived })).filter(record => !isInternalContextSession(record));
+            const resets = !includeArchived ? [] : (await conversationStore.listArchives({ agentId, limit: null })).filter((archive) => archive.kind === 'reset' && !isInternalContextSession(archive));
+            const legacyCandidates = [...new Set([...sessions, ...resets].filter(record => !groupParticipantConversation(record))
+              .map(record => record.sessionId || record.sourceSessionId || record.id).filter(id => id?.startsWith('group-')))];
+            const legacySessions = new Set(await conversationStore.listLegacyGroupParticipantSessions?.({ agentId, sessionIds: legacyCandidates, signal }) ?? []);
+            entries = [...sessions.map((record) => {
               const id = record.sessionId || record.id;
               const metadata = record.metadata || record;
-              return { id, agentId, archiveTitle: metadata?.archiveTitle || null, updatedAt: record.updatedAt, archived: Boolean(metadata?.archived), archiveId: null };
-            }),
-            ...resets.map((record) => {
+              return { id, agentId, archiveTitle: metadata?.archiveTitle || null, updatedAt: record.updatedAt, archived: Boolean(metadata?.archived), archiveId: null,
+                ...groupParticipantConversation(record, legacySessions) };
+            }), ...resets.map((record) => {
               const id = record.archiveId || record.id;
               const sourceSessionId = record.sessionId || record.sourceSessionId;
-              return { id, agentId, sourceSessionId, archiveTitle: record.metadata?.archiveTitle || record.archiveTitle || null, updatedAt: record.createdAt || record.updatedAt, archived: true, archiveId: id };
-            })]
-            .sort((a, b) => entryKey(a) < entryKey(b) ? -1 : entryKey(a) > entryKey(b) ? 1 : 0);
-          snapshot.entries = Object.freeze(entries.map((entry) => Object.freeze(entry)));
+              return { id, agentId, sourceSessionId, archiveTitle: record.metadata?.archiveTitle || record.archiveTitle || null, updatedAt: record.createdAt || record.updatedAt, archived: true, archiveId: id,
+                ...groupParticipantConversation(record, legacySessions) };
+            })];
+          }
+          signal?.throwIfAborted();
+          const entryKey = entry => entry.archiveId ? `archive:${entry.archiveId}` : `session:${entry.id}`;
+          entries.sort((a, b) => entryKey(a) < entryKey(b) ? -1 : entryKey(a) > entryKey(b) ? 1 : 0);
+          snapshot.entries = Object.freeze(entries.map(entry => Object.freeze(entry)));
           if (disposed) throw new Error('mod_capability_shutdown');
         } catch (error) { clearTimeout(snapshot.timer); inventories.delete(id); throw error; }
       }
       // Clone the public page: callers cannot mutate the retained snapshot.
-      const conversations = snapshot.entries.slice(offset, offset + max).map((entry) => ({ ...entry }));
+      const conversations = snapshot.entries.slice(offset, offset + max).map(entry => isRoomInventory ? structuredClone(entry) : { ...entry });
       const hasMore = offset + conversations.length < snapshot.entries.length;
       const nextCursor = hasMore ? Buffer.from(JSON.stringify({ id: snapshot.id, offset: offset + conversations.length })).toString('base64url') : null;
       if (!hasMore) { clearTimeout(snapshot.timer); inventories.delete(snapshot.id); }
@@ -532,12 +571,26 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     },
     async readConversation(input, { signal } = {}) {
       const { agentId, sessionId, archiveId = null, limit, before = null, from = null, to = null } = plain(input);
-      const rootDir = await agentRoot(agentId);
+      const isRoom = agentId === GROUP_CHANNEL_AGENT_ID;
+      if (isRoom && archiveId !== null) invalid();
       bounded(sessionId, 128);
       if (archiveId !== null) bounded(archiveId, 256);
       if (before !== null) bounded(before, 8192);
       for (const date of [from, to]) if (date !== null) bounded(date, 64);
-      const page = await readModConversationPage({ rootDir, conversationStore, agentId, sessionId, archiveId, limit: count(limit, 50, 100), before, from, to, signal });
+      signal?.throwIfAborted();
+      const rootDir = isRoom ? await resolveGroupChannelArchiveRoot(groupChannelRoot) : await agentRoot(agentId);
+      const readArchivePage = !isRoom ? null : async pageOptions => {
+        try {
+          const page = await readGroupArchivePage({ rootDir, conversationStore, sessionId, ...pageOptions,
+            cursorSecret: settingsKeyFromEnvironment() });
+          return page ? { ...page, turns: page.entries.reverse() } : null;
+        } catch (error) {
+          if (error?.code === 'archive_group_cursor_stale') throw new Error('mod_conversation_cursor_stale');
+          if (error?.message === 'archive_cursor_invalid') throw new Error('mod_conversation_cursor_invalid');
+          throw error;
+        }
+      };
+      const page = await readModConversationPage({ rootDir, conversationStore, readArchivePage, agentId, sessionId, archiveId, limit: count(limit, 50, 100), before, from, to, signal });
       if (!page) throw new Error('archive_conversation_not_found');
       // Preserve the archive reader's completeness marker: legacy snapshots can
       // still expose their retained turns without claiming the missing history.

@@ -5,6 +5,9 @@ import { archiveRunListPage } from './archive-run-list.mjs';
 import { readArchiveRun, workflowEventFor } from '../../src/archive-proof.mjs';
 import { archivePage, archiveUtcDay, archiveUtcMonth, archiveCalendarDates, matchesArchiveDay, archiveCursorBoundary, archiveCursor } from '../../src/archive-pagination.mjs';
 import { redactValue } from '../../src/redaction.mjs';
+import { compactGroupArchiveTurn, GROUP_CHANNEL_AGENT_ID, groupChannelConversation, groupParticipantConversation,
+  listGroupChannelArchiveMetadata, readGroupArchivePage, resolveGroupChannelArchiveRoot } from '../../src/group-channel-archive.mjs';
+import { validArchiveTranscriptInstant } from '../../src/postgres-archive-page.mjs';
 import { validateTimezone } from '../../src/timezone.mjs';
 import { listTiddleCards, tiddleHistory } from '../../src/tiddle-continuity.mjs';
 import { dreamReceiptCreatedAt, listDreamGroups, projectDreamGroups } from './archive-dream-groups.mjs';
@@ -13,7 +16,7 @@ import { dreamReceiptCreatedAt, listDreamGroups, projectDreamGroups } from './ar
 // cursors. Store access is composed by the server, never opened by this service.
 export function createArchiveService({ stores, agentsStore: registryFactory, dreamDiaryStore,
   resolveAgentRuntime, runtimeConfig, runtimeTraceRoot, settingsKeyFromEnvironment,
-  isChatMessage, compactChatTurn, summarizeSessionTurns, boundedInteger } = {}) {
+  isChatMessage, compactChatTurn, summarizeSessionTurns, boundedInteger, groupChannelRoot = null } = {}) {
   // Native registry reads must not enter bootstrap's durable row lock, even
   // when the service is composed directly (tests/mods), rather than by the UI.
   const agentsStore = () => {
@@ -256,10 +259,8 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
     return null;
   }
 
-  async function archiveSessionRows({ includeArchived = true, agentId = null, includeDisabled = true, signal, deadline } = {}) {
-    const options = { signal, deadline };
+  async function archiveSessionRows({ agents, includeArchived = true, ...options }) {
     archiveReadCheckpoint(options);
-    const agents = (await agentsStore().list({ includeDisabled: Boolean(includeDisabled), ...options })).filter((agent) => !agentId || agent.id === agentId);
     const store = stores().conversations;
     return (await archiveReadTasks(agents.map(agent => async readOptions => {
       const [sessions, archives] = await archiveReadTasks([
@@ -267,10 +268,47 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
         childOptions => store.listArchives({ agentId: agent.id, limit: null, ...childOptions }),
       ], readOptions);
       return [
-        ...sessions.map((record) => archiveSessionListItem({ id: record.sessionId, ...record, metadata: record }, { agentId: agent.id }, agent)),
-        ...archives.filter((record) => record.kind === 'reset').map((record) => archiveSessionListItem({ id: record.archiveId, archiveSnapshot: 'reset', sourceSessionId: record.metadata?.sourceSessionId || record.sessionId, turnCount: record.entries.length, updatedAt: record.createdAt, archiveSummary: record.metadata?.summary, summaryStatus: record.metadata?.summaryStatus, metadata: { ...record.metadata, createdAt: record.createdAt } }, { agentId: agent.id }, agent)),
+        ...sessions.filter(record => !groupParticipantConversation(record)).map((record) => archiveSessionListItem({ id: record.sessionId, ...record, metadata: record }, { agentId: agent.id }, agent)),
+        ...archives.filter((record) => record.kind === 'reset' && !groupParticipantConversation(record)).map((record) => archiveSessionListItem({ id: record.archiveId, archiveSnapshot: 'reset', sourceSessionId: record.metadata?.sourceSessionId || record.sessionId, turnCount: record.entries.length, updatedAt: record.createdAt, archiveSummary: record.metadata?.summary, summaryStatus: record.metadata?.summaryStatus, metadata: { ...record.metadata, createdAt: record.createdAt } }, { agentId: agent.id }, agent)),
       ];
     }), options)).flat();
+  }
+
+  const GROUP_CHANNEL_NAME = 'Group chat';
+  const archiveAgentScope = (agents, agentId, includeDisabled = true) => agents.filter(agent =>
+    agent.id !== GROUP_CHANNEL_AGENT_ID && (!agentId || agent.id === agentId) && (includeDisabled || agent.enabled !== false));
+  const agentNames = agents => new Map(agents.map(agent => [agent.id, agent.name]));
+  const archiveSessionIdentity = row => `${row.item.agentId}:${row.item.id}`;
+  function compareSessionPosition(aTime, aIdentity, bTime, bIdentity) {
+    // PostgreSQL uses the same UTC6 clock and COLLATE C for the identity.
+    return aTime < bTime ? -1 : aTime > bTime ? 1 : Buffer.compare(Buffer.from(aIdentity), Buffer.from(bIdentity));
+  }
+  const sessionTimestamp = at => at ? `${new Date(at).toISOString().slice(0, -1)}000Z` : '';
+
+  async function archiveGroupMetadata(agentId, options) {
+    if (!groupChannelRoot) return [];
+    const rootDir = await resolveGroupChannelArchiveRoot(groupChannelRoot);
+    return listGroupChannelArchiveMetadata({ rootDir, agentId, ...options });
+  }
+  const participantChannels = (rooms, agentId) => rooms.filter(room => room.participantAgentIds.includes(agentId)).map(room => room.id);
+
+  async function archiveGroupRows({ rooms, agents, date, query, timezone, ...options }) {
+    const names = agentNames(agents);
+    const search = String(query).trim().toLowerCase();
+    const conversations = new Map(rooms.map(room => [room.id, groupChannelConversation(room, names)]).filter(([, room]) =>
+      !search || [room.id, room.archiveTitle, GROUP_CHANNEL_NAME, ...room.participants.flatMap(item => [item.id, item.name])]
+        .some(value => value.toLowerCase().includes(search))));
+    const channels = rooms.filter(room => conversations.has(room.id));
+    if (!channels.length) return [];
+    const catalog = await stores().conversations.listGroupChannelArchiveCatalog({ channels, date, timezone, ...options });
+    return catalog.map(row => {
+      const { id, channelId, kind, participantAgentIds, participants, archiveTitle, createdAt } = conversations.get(row.id);
+      return { sortTimestamp: row.sortTimestamp, item: {
+        ...archiveSessionListItem({ id, archiveTitle, turnCount: row.turnCount, updatedAt: row.sortTimestamp, matchedDate: date,
+          metadata: { createdAt, chatTurnCount: row.turnCount, kind } }, { agentId: GROUP_CHANNEL_AGENT_ID }, { name: GROUP_CHANNEL_NAME }),
+        channelId, participantAgentIds, participants,
+      } };
+    });
   }
 
   async function archiveCalendar({ timezone = 'UTC', kind, month, agentId = null, signal, deadline } = {}) {
@@ -280,28 +318,35 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
     const parsedMonth = archiveUtcMonth(month);
     if (!['sessions', 'dreams', 'workflow-events'].includes(kind)) throw new Error('archive_kind_invalid');
     if (kind === 'workflow-events') return { ok: true, kind, month: parsedMonth, dates: await stores().completionEvents.listArchiveCalendarDates({ agentId, month: parsedMonth, timezone, ...options }) };
-    if (kind === 'sessions' && typeof stores().conversations.listArchiveCalendarDates === 'function') {
-      const agents = (await agentsStore().list({ includeDisabled: true, ...options })).filter((agent) => !agentId || agent.id === agentId);
-      const dates = [...new Set((await archiveReadTasks(agents.map(agent => readOptions => stores().conversations.listArchiveCalendarDates({ agentId: agent.id, month: parsedMonth, timezone, ...readOptions })), options)).flat())].sort();
+    if (kind === 'sessions') {
+      const [listed, channels] = await archiveReadTasks([
+        readOptions => agentsStore().list({ includeDisabled: true, ...readOptions }),
+        readOptions => archiveGroupMetadata(agentId, readOptions),
+      ], options);
+      const agents = archiveAgentScope(listed, agentId);
+      const store = stores().conversations;
+      const dates = [...new Set((await archiveReadTasks([
+        ...(typeof store.listArchiveCalendarDates === 'function'
+          ? agents.map(agent => readOptions => store.listArchiveCalendarDates({ agentId: agent.id, month: parsedMonth, timezone,
+            groupChannelIds: participantChannels(channels, agent.id), ...readOptions }))
+          : [async readOptions => archiveCalendarDates(await archiveSessionRows({ agents, ...readOptions }), parsedMonth,
+            row => row.archivedAt || row.updatedAt || row.createdAt, timezone)]),
+        readOptions => channels.length ? store.listGroupChannelArchiveCalendarDates({ channels, month: parsedMonth, timezone, ...readOptions }) : [],
+      ], options)).flat())].sort();
       return { ok: true, kind, month: parsedMonth, dates };
     }
-    if (kind === 'dreams') {
-      const agents = (await agentsStore().list({ includeDisabled: true, ...options })).filter((agent) => !agentId || agent.id === agentId);
-      const store = dreamDiaryStore();
-      try {
-        const [diaryDates, receiptsByAgent] = await archiveReadTasks([
-          readOptions => typeof store.listCalendarDates === 'function'
-            ? archiveReadTasks(agents.map(agent => childOptions => store.listCalendarDates(agent.id, { month: parsedMonth, timezone, ...childOptions })), readOptions).then(dates => dates.flat())
-            : archiveReadTasks(agents.map(agent => async childOptions => (await store.list(agent.id, { limit: null, ...childOptions })).map(entry => ({ createdAt: entry.createdAt }))), readOptions).then(rows => archiveCalendarDates(rows.flat(), parsedMonth, row => row.createdAt, timezone)),
-          readOptions => archiveDreamReceiptRows(agents, readOptions),
-        ], options);
-        const receiptDates = archiveCalendarDates([...receiptsByAgent.values()].flat(), parsedMonth, dreamReceiptCreatedAt, timezone);
-        return { ok: true, kind, month: parsedMonth, dates: [...new Set([...diaryDates, ...receiptDates])].sort() };
-      } finally { await store.close(); }
-    }
-    const rows = await archiveSessionRows({ agentId, ...options });
-    const dates = archiveCalendarDates(rows, parsedMonth, (row) => kind === 'dreams' ? row.createdAt : row.archivedAt || row.updatedAt || row.createdAt, timezone);
-    return { ok: true, kind, month: parsedMonth, dates };
+    const agents = (await agentsStore().list({ includeDisabled: true, ...options })).filter((agent) => !agentId || agent.id === agentId);
+    const store = dreamDiaryStore();
+    try {
+      const [diaryDates, receiptsByAgent] = await archiveReadTasks([
+        readOptions => typeof store.listCalendarDates === 'function'
+          ? archiveReadTasks(agents.map(agent => childOptions => store.listCalendarDates(agent.id, { month: parsedMonth, timezone, ...childOptions })), readOptions).then(dates => dates.flat())
+          : archiveReadTasks(agents.map(agent => async childOptions => (await store.list(agent.id, { limit: null, ...childOptions })).map(entry => ({ createdAt: entry.createdAt }))), readOptions).then(rows => archiveCalendarDates(rows.flat(), parsedMonth, row => row.createdAt, timezone)),
+        readOptions => archiveDreamReceiptRows(agents, readOptions),
+      ], options);
+      const receiptDates = archiveCalendarDates([...receiptsByAgent.values()].flat(), parsedMonth, dreamReceiptCreatedAt, timezone);
+      return { ok: true, kind, month: parsedMonth, dates: [...new Set([...diaryDates, ...receiptDates])].sort() };
+    } finally { await store.close(); }
   }
 
   async function archiveSessions({ timezone = 'UTC', includeArchived = true, query = '', agentId = null, date = null, limit = 200, includeDisabled = true, cursor = null, signal, deadline } = {}) {
@@ -310,39 +355,50 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
     timezone = validateTimezone(timezone || 'UTC', 'archive_timezone_invalid');
     if (date) archiveUtcDay(date);
     const store = stores().conversations;
-    if (typeof store.listArchiveSessions === 'function') {
-      const size = Math.max(1, Math.min(1000, Number(limit) || 200));
-      const scope = JSON.stringify(['sessions', includeArchived, query, includeDisabled, agentId, date, timezone]);
-      const boundary = archiveCursorBoundary(cursor, { scope });
-      const agents = (await agentsStore().list({ includeDisabled: Boolean(includeDisabled), ...options })).filter((agent) => !agentId || agent.id === agentId);
-      const pages = await archiveReadTasks(agents.map(agent => async readOptions => ({ agent, page: await store.listArchiveSessions({ agentId: agent.id, includeArchived, query, date, timezone, limit: size, boundary, ...readOptions }) })), options);
-      const rows = pages.flatMap(({ agent, page }) => page.rows.map((record) => ({
-        // Native stores return UTC6 verbatim; compatibility stores predate the
-        // exact scalar and provide only millisecond display timestamps.
-        sortTimestamp: record.sortTimestamp ?? (record.updatedAt ? `${new Date(record.updatedAt).toISOString().slice(0, -1)}000Z` : ''),
-        item: archiveSessionListItem({
-          id: record.id, archiveSnapshot: record.archiveSnapshot, sourceSessionId: record.sourceSessionId,
-          turnCount: record.turnCount, updatedAt: record.updatedAt, matchedDate: record.matchedDate,
-          archiveSummary: record.metadata?.archiveSummary || record.metadata?.summary,
-          summaryStatus: record.metadata?.archiveSummaryStatus || record.metadata?.summaryStatus,
-          metadata: { ...record.metadata, createdAt: record.createdAt, updatedAt: record.updatedAt },
-        }, { agentId: agent.id }, agent),
-      })));
-      rows.sort((left, right) => {
-        const time = left.sortTimestamp < right.sortTimestamp ? 1 : left.sortTimestamp > right.sortTimestamp ? -1 : 0;
-        const a = `${left.item.agentId}:${left.item.id}`, b = `${right.item.agentId}:${right.item.id}`;
-        // PostgreSQL uses COLLATE C for the identity tie-breaker. UTF-8 byte
-        // ordering (not localeCompare/UTF-16) keeps aggregate cursors identical.
-        return time || Buffer.compare(Buffer.from(b), Buffer.from(a));
-      });
-      const selected = rows.slice(0, size);
-      const hasMore = rows.length > size || pages.some(({ page }) => page.hasMore);
-      const last = selected.at(-1);
-      return { sessions: selected.map(row => row.item), nextCursor: hasMore && last ? archiveCursor({ scope, timestamp: last.sortTimestamp, identity: `${last.item.agentId}:${last.item.id}` }) : null, hasMore };
-    }
-    const rows = await archiveSessionRows({ includeArchived, agentId, includeDisabled, ...options });
-    const page = archivePage(rows.filter((item) => (matchesArchiveDay(item.archivedAt || item.updatedAt || item.createdAt, date, timezone)) && (!query || JSON.stringify(item).toLowerCase().includes(String(query).toLowerCase()))), { limit, cursor, max: 1000, scope: JSON.stringify(['sessions', includeArchived, query, includeDisabled, agentId, date, timezone]), timestamp: (row) => row.updatedAt, identity: (row) => `${row.agentId}:${row.id}` });
-    return { sessions: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore };
+    const size = Math.max(1, Math.min(1000, Math.floor(Number(limit) || 200)));
+    const scope = JSON.stringify(['sessions', includeArchived, query, includeDisabled, agentId, date, timezone]);
+    const boundary = archiveCursorBoundary(cursor, { scope });
+    if (boundary?.t && (!/[T ]/.test(boundary.t) || !validArchiveTranscriptInstant(boundary.t))) throw new Error('archive_cursor_invalid');
+    const [listed, rooms] = await archiveReadTasks([
+      readOptions => agentsStore().list({ includeDisabled: groupChannelRoot ? true : Boolean(includeDisabled), ...readOptions }),
+      readOptions => archiveGroupMetadata(agentId, readOptions),
+    ], options);
+    const agents = archiveAgentScope(listed, agentId, includeDisabled);
+    const native = typeof store.listArchiveSessions === 'function';
+    const [groups, ...pages] = await archiveReadTasks([
+      readOptions => archiveGroupRows({ rooms, agents: listed, date, query, timezone, ...readOptions }),
+      ...(native ? agents.map(agent => async readOptions => {
+        const page = await store.listArchiveSessions({ agentId: agent.id, includeArchived, query, date, timezone, limit: size, boundary,
+          groupChannelIds: participantChannels(rooms, agent.id), ...readOptions });
+        return { hasMore: page.hasMore, rows: page.rows.map(record => ({
+          // Native stores return UTC6 verbatim; compatibility stores may only
+          // provide millisecond display timestamps.
+          sortTimestamp: record.sortTimestamp ?? sessionTimestamp(record.updatedAt),
+          item: archiveSessionListItem({
+            id: record.id, archiveSnapshot: record.archiveSnapshot, sourceSessionId: record.sourceSessionId,
+            turnCount: record.turnCount, updatedAt: record.updatedAt, matchedDate: record.matchedDate,
+            archiveSummary: record.metadata?.archiveSummary || record.metadata?.summary,
+            summaryStatus: record.metadata?.archiveSummaryStatus || record.metadata?.summaryStatus,
+            metadata: { ...record.metadata, createdAt: record.createdAt, updatedAt: record.updatedAt },
+          }, { agentId: agent.id }, agent),
+        })) };
+      }) : [async readOptions => ({ rows: (await archiveSessionRows({ agents, includeArchived, ...readOptions }))
+        .filter(item => matchesArchiveDay(item.archivedAt || item.updatedAt || item.createdAt, date, timezone)
+          && (!query || JSON.stringify(item).toLowerCase().includes(String(query).toLowerCase())))
+        .map(item => ({ item, sortTimestamp: sessionTimestamp(item.updatedAt) })) })]),
+    ], options);
+    // Every source applies the same global exclusive position, before limiting
+    // the merged result, even when room/ordinary timestamps tie exactly.
+    const remaining = boundary ? groups.filter(row => compareSessionPosition(row.sortTimestamp, archiveSessionIdentity(row), boundary.t, boundary.i) < 0) : groups;
+    const agentRows = pages.flatMap(page => page.rows);
+    const rows = [...remaining, ...(native || !boundary ? agentRows : agentRows.filter(row =>
+      compareSessionPosition(row.sortTimestamp, archiveSessionIdentity(row), boundary.t, boundary.i) < 0))];
+    rows.sort((left, right) => compareSessionPosition(right.sortTimestamp, archiveSessionIdentity(right), left.sortTimestamp, archiveSessionIdentity(left)));
+    const selected = rows.slice(0, size);
+    const hasMore = rows.length > size || pages.some(page => page.hasMore);
+    const last = selected.at(-1);
+    return { sessions: selected.map(row => row.item), nextCursor: hasMore && last
+      ? archiveCursor({ scope, timestamp: last.sortTimestamp, identity: archiveSessionIdentity(last) }) : null, hasMore };
   }
 
   // UI cursors bind to both authority scope and the exact PostgreSQL snapshot.
@@ -394,15 +450,35 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
   async function archiveSessionDetail(agentId, sessionId, pageOptions = {}) {
     const options = pageOptions;
     archiveReadCheckpoint(options);
+    if (agentId === GROUP_CHANNEL_AGENT_ID) {
+      if (!groupChannelRoot) return null;
+      const rootDir = await resolveGroupChannelArchiveRoot(groupChannelRoot);
+      const page = await readGroupArchivePage({ rootDir, conversationStore: stores().conversations, sessionId,
+        ...options, cursorSecret: settingsKeyFromEnvironment() });
+      if (!page) return null;
+      const names = agentNames(await agentsStore().list({ includeDisabled: true, ...options }));
+      archiveReadCheckpoint(options);
+      const { id, kind, channelId, archiveTitle: title, participantAgentIds, participants } = groupChannelConversation(page.room, names);
+      const session = { id, sessionId: id, agentId, agentName: GROUP_CHANNEL_NAME, title, kind, channelId, participantAgentIds, participants,
+        turnCount: page.turnCount, metadata: { kind, channelId, createdAt: page.room.createdAt, updatedAt: page.updatedAt, archived: false },
+        summary: null, turns: page.entries.map(turn => compactGroupArchiveTurn(turn, compactChatTurn)), activities: [] };
+      return { agentId, agentName: GROUP_CHANNEL_NAME, sessionId: id, session,
+        hasMore: page.hasMore, nextCursor: page.nextCursor, historyStatus: page.historyStatus };
+    }
     const agentRuntime = await resolveAgentRuntime(agentId, options);
     const agent = await agentsStore().resolve(agentRuntime.agentId, options) || { id: agentRuntime.agentId, name: agentRuntime.agentId };
     const store = stores().conversations;
     archiveReadCheckpoint(pageOptions);
     if (typeof store.readArchiveTranscriptPage === 'function') {
       const page = await store.readArchiveTranscriptPage({ agentId: agentRuntime.agentId, sessionId,
-        ...pageOptions, cursorSecret: settingsKeyFromEnvironment() });
+        ...pageOptions, excludeGroupParticipants: true, cursorSecret: settingsKeyFromEnvironment() });
       archiveReadCheckpoint(pageOptions);
       if (!page) return null;
+      if (groupChannelRoot && page.sourceSessionId?.startsWith('group-')) {
+        const legacy = await store.listLegacyGroupParticipantSessions?.({ agentId: agentRuntime.agentId, sessionIds: [page.sourceSessionId], ...options });
+        archiveReadCheckpoint(options);
+        if (legacy?.length) return null;
+      }
       const reset = page.archiveSnapshot === 'reset';
       const metadata = reset ? { archived: true, archiveSnapshot: 'reset', sourceSessionId: page.sourceSessionId,
         createdAt: page.createdAt, updatedAt: page.updatedAt, archivedAt: page.createdAt } : page.metadata;
@@ -428,7 +504,10 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
     const reset = reconstructed ? { archiveId: reconstructed.archiveId, sessionId: reconstructed.sourceSessionId,
       entries: reconstructed.entries, createdAt: reconstructed.createdAt, metadata: reconstructed.session.metadata } : archive;
     const resetSnapshot = reset ? { id: reset.archiveId, sourceSessionId: reset.metadata?.sourceSessionId || reset.sessionId, turnCount: reset.entries.length, createdAt: reset.createdAt, updatedAt: reset.createdAt, archiveSummary: reset.metadata?.summary, summaryStatus: reset.metadata?.summaryStatus, archiveTitle: reset.metadata?.archiveTitle } : null;
-    const source = reset ? reset.entries : (await store.exportTranscript({ agentId: agentRuntime.agentId, sessionId, ...pageOptions }))?.entries;
+    if (groupParticipantConversation(reset)) return null;
+    const transcript = reset ? null : await store.exportTranscript({ agentId: agentRuntime.agentId, sessionId, ...pageOptions });
+    if (groupParticipantConversation(transcript?.session)) return null;
+    const source = reset ? reset.entries : transcript?.entries;
     if (!source) return null;
     const page = uiArchivePage(source, { agentId: agentRuntime.agentId, sessionId, ...pageOptions });
     if (resetSnapshot) {
@@ -456,7 +535,7 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
       };
     }
     const metadata = await stores().conversations.getMetadata({agentId:agentRuntime.agentId,sessionId,...pageOptions});
-    if (!metadata || !page) return null;
+    if (!metadata || !page || groupParticipantConversation(metadata)) return null;
     const session = { id: sessionId, turnCount: metadata.turnCount ?? page.turns.length, metadata, summary: metadata.summary || summarizeSessionTurns(page.turns, { maxChars: 2000 }), turns: page.turns.map(compactChatTurn), activities: [] };
     return {
       hasMore: page.hasMore, nextCursor: page.nextCursor, historyStatus: page.historyStatus,

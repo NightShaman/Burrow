@@ -516,6 +516,8 @@ export type SessionTurn = {
     toolActivity?: ToolActivity;
     workflowFollowThrough?: { subagents?: ActiveSubagent[] };
     attachments?: SessionAttachment[];
+    attachmentAgentId?: string;
+    sender?: string;
     outputArtifacts?: GeneratedArtifact[];
     progress?: RunProgress;
     streamedAnswer?: string;

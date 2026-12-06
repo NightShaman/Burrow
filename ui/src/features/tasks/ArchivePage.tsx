@@ -14,7 +14,12 @@ import {
   type ArchiveCalendarKind,
 } from './archiveRepository';
 import { buildCalendarDays, dateFromMonthKey, monthKey } from './archiveDerivations';
-import type { ArchiveKind, EventKey, ProofKey } from './archiveTypes';
+import {
+  GROUP_CHANNEL_AGENT_ID,
+  type ArchiveKind,
+  type EventKey,
+  type ProofKey,
+} from './archiveTypes';
 import { ChatArchiveShelf } from './ChatArchiveShelf';
 import { DreamArchiveShelf } from './DreamArchiveShelf';
 import { TaskArchiveShelf, taskArchiveDate } from './TaskArchiveShelf';
@@ -76,11 +81,13 @@ export function Archive({
     if (selectedAgent && !enabledAgents(agents).some((agent) => agent.id === selectedAgent))
       setSelectedAgent('');
   }, [agents, selectedAgent]);
+  const [groupOnly, setGroupOnly] = useState(false);
+  const chatAgent = groupOnly ? GROUP_CHANNEL_AGENT_ID : selectedAgent;
   const [selectedDate, setSelectedDate] = useState('');
   const [search, setSearch] = useState('');
   const queryKey = archiveQueryCacheKey({
     target: cacheOwner,
-    agent: selectedAgent,
+    agent: kind === 'chat' ? chatAgent : selectedAgent,
     query: search,
     date: selectedDate,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -211,6 +218,7 @@ export function Archive({
         : kind === 'workflow-events'
           ? 'workflow-events'
           : null;
+  const calendarAgent = calendarKind === 'sessions' ? chatAgent : selectedAgent;
   useEffect(() => {
     if (!calendarKind) {
       setCalendarDates([]);
@@ -224,7 +232,7 @@ export function Archive({
       .listCalendarAvailability(
         calendarKind,
         calendarMonth,
-        selectedAgent || undefined,
+        calendarAgent || undefined,
         abort.signal,
       )
       .then((response) => {
@@ -244,7 +252,7 @@ export function Archive({
         }
       });
     return () => abort.abort();
-  }, [calendarKind, calendarMonth, selectedAgent, archiveRepository]);
+  }, [calendarKind, calendarMonth, calendarAgent, archiveRepository]);
   const shownDates =
     kind === 'tasks' && !activeMod
       ? taskDates.filter((date) => date.startsWith(calendarMonth))
@@ -296,13 +304,16 @@ export function Archive({
           <label className="archive-agent-filter">
             <span className="sr-only">Filter by agent</span>
             <select
-              value={selectedAgent}
+              value={kind === 'chat' ? chatAgent : selectedAgent}
               onChange={(event) => {
-                setSelectedAgent(event.target.value);
+                const filter = event.target.value;
+                setGroupOnly(filter === GROUP_CHANNEL_AGENT_ID);
+                if (filter !== GROUP_CHANNEL_AGENT_ID) setSelectedAgent(filter);
                 setSelectedDate('');
               }}
             >
               <option value="">All agents</option>
+              {kind === 'chat' && <option value={GROUP_CHANNEL_AGENT_ID}>Group chats</option>}
               {enabledAgents(agents).map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name}
@@ -448,7 +459,7 @@ export function Archive({
             <ChatArchiveShelf
               key={queryKey}
               archiveRepository={archiveRepository}
-              selectedAgent={selectedAgent}
+              selectedAgent={chatAgent}
               selectedDate={selectedDate}
               search={search}
               queryKey={queryKey}

@@ -8,6 +8,8 @@ import { projectPendingActions } from './session-entry.mjs';
 import { fenceChatInputsForReset } from './postgres-chat-input-store.mjs';
 import { matchCompactionOccurrences, COMPACTION_COPY_BATCH_SIZE } from './postgres-compaction.mjs';
 import { readArchiveTranscriptPage } from './postgres-archive-page.mjs';
+import { listGroupChannelArchiveCatalog, listGroupChannelArchiveCalendarDates, readGroupChannelArchivePage } from './postgres-group-channel-read.mjs';
+import { groupParticipantRunProvenanceSQL } from './postgres-group-participant.mjs';
 import { retentionSessionCandidate } from './retention.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { PostgresAgentDeliveryStore } from './postgres-agent-delivery-store.mjs';
@@ -390,6 +392,22 @@ export class PostgresSessionStore {
   // Native Archive detail pages keep retained bodies in PostgreSQL until the
   // bounded canonical page has been selected.
   async readArchiveTranscriptPage(args = {}) { return this.archiveReads.readArchiveTranscriptPage(args); }
+
+  async listLegacyGroupParticipantSessions({ agentId, sessionIds, signal, deadline } = {}) {
+    if (!sessionIds.length) return [];
+    return withArchiveRead(this.pool, async client => {
+      if (!await this.hasProofProjection(client)) return [];
+      const { rows } = await client.query(`SELECT session_id FROM unnest($2::text[]) s(session_id)
+        WHERE ${groupParticipantRunProvenanceSQL('$1::text', 's.session_id')}`, [agentId, sessionIds]);
+      return rows.map(row => row.session_id);
+    }, { signal, deadline });
+  }
+
+  async listGroupChannelArchiveCatalog(args) { return listGroupChannelArchiveCatalog(this.pool, args); }
+
+  async listGroupChannelArchiveCalendarDates(args) { return listGroupChannelArchiveCalendarDates(this.pool, args); }
+
+  async readGroupChannelArchivePage(args) { return readGroupChannelArchivePage(this.pool, args); }
 
   // Chat pages need all the activity for the assistant runs they display,
   // including batches copied out of the live tail by session compaction.

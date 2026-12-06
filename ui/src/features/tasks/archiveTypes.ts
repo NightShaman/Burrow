@@ -40,7 +40,16 @@ export type ContinuityHistoryEntry = {
   summaryAfter?: string | null;
   reason: string;
 };
-export type ArchiveSession = {
+export const GROUP_CHANNEL_AGENT_ID = '@group-channel';
+export const GROUP_CHANNEL_KIND = 'group-channel';
+
+type GroupArchiveIdentity = {
+  channelId?: string;
+  participantAgentIds?: string[];
+  participants?: { id: string; name: string }[];
+};
+
+export type ArchiveSession = GroupArchiveIdentity & {
   agentId: string | null;
   agentName: string | null;
   sessionId: string;
@@ -66,7 +75,7 @@ export type ArchiveDetail = {
   historyStatus?: 'complete' | 'unavailable';
   turns?: SessionTurn[];
   chatTurns?: SessionTurn[];
-  session?: { turns?: SessionTurn[] };
+  session?: GroupArchiveIdentity & { turns?: SessionTurn[] };
 };
 export type DateBucket = {
   key: string;

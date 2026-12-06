@@ -6,9 +6,14 @@ import {
 } from './archiveCache';
 import type { ArchiveRepository } from './archiveRepository';
 import { filterArchiveSessions } from './archiveDerivations';
-import { archiveSessionContext, archiveSessionTitle, ChatArchiveReader } from './ArchiveReaders';
+import {
+  archiveRoomParticipants,
+  archiveSessionContext,
+  archiveSessionTitle,
+  ChatArchiveReader,
+} from './ArchiveReaders';
 import { mergeArchiveTurns } from './archiveTurns';
-import type { ArchiveDetail, ArchiveSession } from './archiveTypes';
+import { GROUP_CHANNEL_KIND, type ArchiveDetail, type ArchiveSession } from './archiveTypes';
 
 type ShelfProps = {
   archiveRepository: ArchiveRepository;
@@ -43,6 +48,7 @@ export function ChatArchiveShelf({
   const [detailLoading, setDetailLoading] = useState(false);
   const [earlierLoading, setEarlierLoading] = useState(false);
   const [earlierError, setEarlierError] = useState('');
+  const [earlierRestartRequired, setEarlierRestartRequired] = useState(false);
   const [historyUnavailable, setHistoryUnavailable] = useState(false);
   const earlierAbort = useRef<AbortController | null>(null);
   const loadingEarlier = useRef(false);
@@ -129,6 +135,7 @@ export function ChatArchiveShelf({
     selectionRef.current = identity;
     setDetail(null);
     setEarlierError('');
+    setEarlierRestartRequired(false);
     setHistoryUnavailable(false);
     setEarlierLoading(false);
     if (!identity || !selectedSession) {
@@ -147,7 +154,11 @@ export function ChatArchiveShelf({
       })
       .catch((cause: Error) => {
         if (!abort.signal.aborted && selectionRef.current === identity)
-          setDetailError(cause.message || 'Could not load this conversation.');
+          setDetailError(
+            cause.message === 'archive_group_history_unavailable'
+              ? 'Retained group chat history is unavailable.'
+              : cause.message || 'Could not load this conversation.',
+          );
       })
       .finally(() => {
         if (!abort.signal.aborted && selectionRef.current === identity) setDetailLoading(false);
@@ -195,6 +206,7 @@ export function ChatArchiveShelf({
       !detail?.hasMore ||
       !detail.nextCursor ||
       loadingEarlier.current ||
+      earlierRestartRequired ||
       historyUnavailable
     )
       return;
@@ -218,7 +230,7 @@ export function ChatArchiveShelf({
             ...current,
             turns: merged,
             chatTurns: undefined,
-            session: undefined,
+            session: current.session ? { ...current.session, turns: merged } : undefined,
             hasMore: page.hasMore,
             nextCursor: page.nextCursor,
             historyStatus: page.historyStatus,
@@ -228,7 +240,14 @@ export function ChatArchiveShelf({
       })
       .catch((cause: Error) => {
         if (abort.signal.aborted || selectionRef.current !== identity) return;
-        const status = (cause as Error & { status?: number }).status;
+        const { status, code } = cause as Error & { status?: number; code?: string };
+        if (code === 'archive_cursor_invalid' || cause.message === 'archive_cursor_invalid') {
+          setEarlierRestartRequired(true);
+          setEarlierError(
+            'This page cursor is invalid. Restart from latest to request a fresh page.',
+          );
+          return;
+        }
         setEarlierError(
           status === 409
             ? 'History changed or is unavailable. Restart from latest to request a fresh page.'
@@ -292,12 +311,17 @@ export function ChatArchiveShelf({
                   <span>{archiveSessionContext(session)}</span>
                 </div>
                 <h3>{archiveSessionTitle(session)}</h3>
-                <p>{session.summary || 'No summary is available yet.'}</p>
+                <p>
+                  {session.kind === GROUP_CHANNEL_KIND
+                    ? archiveRoomParticipants(session)
+                    : session.summary || 'No summary is available yet.'}
+                </p>
               </div>
               <div className="archive-session-side">
                 <strong>{session.chatTurnCount ?? session.turnCount ?? 0}</strong>
                 <span>turns</span>
-                {session.archived ? <em>Archived</em> : <em>Active</em>}
+                {session.kind !== GROUP_CHANNEL_KIND &&
+                  (session.archived ? <em>Archived</em> : <em>Active</em>)}
               </div>
             </button>
           ))}
@@ -331,6 +355,7 @@ export function ChatArchiveShelf({
           error={detailError}
           earlierLoading={earlierLoading}
           earlierError={earlierError}
+          earlierRestartRequired={earlierRestartRequired}
           historyUnavailable={historyUnavailable}
           onLoadEarlier={loadEarlier}
           onRestart={() => setSelectedSession((current) => (current ? { ...current } : null))}

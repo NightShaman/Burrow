@@ -11,7 +11,7 @@ const required = (value, name) => {
 
 // Same accepted interval syntax and microsecond rounding as the existing
 // Archive detail projection. PostgreSQL does the actual instant comparison.
-function validInstant(value) {
+export function validArchiveTranscriptInstant(value) {
   if (typeof value !== 'string') return false;
   const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2})(?::?(\d{2}))?))?$/.exec(value);
   if (!match || match[1].startsWith('0000')) return false;
@@ -27,18 +27,18 @@ function validInstant(value) {
   return seconds <= 86400 && (seconds !== 86400 || micros === 0);
 }
 
-function pageSize(value) {
+export function archiveTranscriptPageSize(value) {
   // Match the HTTP boundary's boundedInteger, including numeric strings.
   const number = Number(value === undefined ? 100 : value);
   return Number.isFinite(number) ? Math.max(1, Math.min(500, Math.floor(number))) : 100;
 }
 
 const mac = (secret, body) => createHmac('sha256', secret).update(body).digest();
-function makeCursor(secret, scope, revision, position) {
+export function makeArchiveTranscriptCursor(secret, scope, revision, position) {
   const body = Buffer.from(JSON.stringify({ v: 1, scope: mac(secret, JSON.stringify(scope)).toString('base64url'), revision, position })).toString('base64url');
   return `${body}.${mac(secret, body).toString('base64url')}`;
 }
-function parseCursor(secret, before, scope) {
+export function parseArchiveTranscriptCursor(secret, before, scope, { groupChannel = false } = {}) {
   if (!before) return null;
   try {
     if (typeof before !== 'string' || before.length > 16384 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(before)) throw Error();
@@ -48,11 +48,21 @@ function parseCursor(secret, before, scope) {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     const position = parsed.position;
     const integer = value => typeof value === 'string' && /^-?\d{1,19}$/.test(value) && BigInt(value) >= -9223372036854775808n && BigInt(value) <= 9223372036854775807n;
-    if (parsed.v !== 1 || parsed.scope !== mac(secret, JSON.stringify(scope)).toString('base64url') || typeof parsed.revision !== 'string'
-      || !position || !['terminal', 'archive'].includes(position.kind) || !integer(position.ordinal)
-      || (position.kind === 'archive' && (typeof position.source !== 'string' || !integer(position.generation)))) throw Error();
+    const validPosition = position && (groupChannel
+      ? position.kind === 'group-channel' && (position.ordinal === null || integer(position.ordinal))
+      : ['terminal', 'archive'].includes(position.kind) && integer(position.ordinal)
+        && (position.kind !== 'archive' || (typeof position.source === 'string' && integer(position.generation))));
+    if (parsed.v !== 1 || parsed.scope !== mac(secret, JSON.stringify(scope)).toString('base64url')
+      || typeof parsed.revision !== 'string' || !validPosition) throw Error();
     return parsed;
   } catch { throw new Error('archive_cursor_invalid'); }
+}
+
+export function archiveTranscriptBounds(from, to) {
+  if ((from && !validArchiveTranscriptInstant(from)) || (to && !validArchiveTranscriptInstant(to))) throw new Error('archive_date_invalid');
+  // Only normalize query binds; cursor scope keeps the original spelling.
+  const utcBind = value => value ? (/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value) : null;
+  return [utcBind(from), utcBind(to)];
 }
 
 // Both exports select snapshot windows from the archive catalog, not the copies'
@@ -241,18 +251,18 @@ const RESET_COUNT_CACHE_LIMIT = 512;
 
 export async function readArchiveTranscriptPage(pool, {
   agentId: rawAgentId, sessionId: rawSessionId, limit, before = null, from = null, to = null,
-  signal, deadline, cursorSecret,
+  signal, deadline, cursorSecret, excludeGroupParticipants = false,
 } = {}, transactionClient = null) {
   const agentId = required(rawAgentId, 'agentId'), sessionId = required(rawSessionId, 'sessionId');
-  if ((from && !validInstant(from)) || (to && !validInstant(to))) throw new Error('archive_date_invalid');
+  const [lower, upper] = archiveTranscriptBounds(from, to);
   if (!(typeof cursorSecret === 'string' && cursorSecret.length || Buffer.isBuffer(cursorSecret) && cursorSecret.length)) throw new Error('archive_cursor_secret_required');
   const scope = [agentId, sessionId, from, to];
   // Older signed cursors contain row-hash revisions; v82 uses transactional
   // source revisions, so an upgrade intentionally invalidates those cursors.
-  const cursor = parseCursor(cursorSecret, before, scope), size = pageSize(limit);
+  const cursor = parseArchiveTranscriptCursor(cursorSecret, before, scope), size = archiveTranscriptPageSize(limit);
   const read = async client => {
     const target = (await client.query(targetSQL, [agentId, sessionId])).rows[0];
-    if (!target) return null;
+    if (!target || (excludeGroupParticipants && target.metadata?.sessionKind === 'group-channel')) return null;
     const params = [agentId, target.source, target.reset ? target.archive_id : null,
       String(target.min_generation), target.reset ? String(target.generation) : null];
     const version = (await client.query(revisionSQL, params)).rows[0];
@@ -280,12 +290,6 @@ export async function readArchiveTranscriptPage(pool, {
     let snapshot = cursor?.position?.kind === 'archive'
       ? { kind: 'compact', source: cursor.position.source, generation: cursor.position.generation, before: cursor.position.ordinal }
       : { kind: target.reset ? 'reset' : 'live', source: target.archive_id, generation: null, before: cursor?.position?.ordinal ?? null };
-    // PostgreSQL resolves a bare date's timestamptz using the borrowed
-    // connection's TimeZone. Archive interval semantics instead define it as
-    // midnight UTC. Only normalize query binds: the cursor scope above must
-    // remain tied to the original spelling supplied by the caller.
-    const utcBind = value => value ? (/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value) : null;
-    const lower = utcBind(from), upper = utcBind(to);
     while (snapshot && found.length <= size) {
       signal?.throwIfAborted();
       const query = snapshot.kind === 'live' ? livePageSQL : snapshot.kind === 'reset' ? resetPageSQL : compactPageSQL;
@@ -315,7 +319,7 @@ export async function readArchiveTranscriptPage(pool, {
     const metadata = { ...target.metadata, ...(target.reset ? { archiveTranscriptTurnCount: count } : {}),
       createdAt: target.created_at, updatedAt: target.updated_at };
     const sourceSessionId = target.reset ? target.metadata?.sourceSessionId || target.source : target.source;
-    return { entries, displayIds, hasMore, nextCursor: hasMore ? makeCursor(cursorSecret, scope, revision, selected.at(-1).position) : null,
+    return { entries, displayIds, hasMore, nextCursor: hasMore ? makeArchiveTranscriptCursor(cursorSecret, scope, revision, selected.at(-1).position) : null,
       historyStatus: 'complete', metadata, turnCount: target.reset ? count : metadata.turnCount ?? entries.length, archiveSnapshot: target.reset ? 'reset' : null,
       sourceSessionId, createdAt: target.created_at, updatedAt: target.updated_at,
       summary: target.reset ? target.metadata?.summary : metadata.summary,

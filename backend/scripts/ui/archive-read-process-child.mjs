@@ -58,7 +58,7 @@ process.on('message', async message => {
       const conversations = new PostgresSessionStore({ pool });
       const agents = new PostgresAgentRegistryStore({ pool, bootstrapSampleIdentities: false });
       const context = createArchiveAgentContext({ agentsStore: () => agents, rootDir: message.rootDir });
-      const service = createArchiveService({ stores: () => ({ conversations }), ...context,
+      const service = createArchiveService({ stores: () => ({ conversations }), ...context, groupChannelRoot: message.groupChannelRoot,
         runtimeTraceRoot: (runtime, sessionId, agentId) => resolveRuntimeTracePath({ ...runtime.runtimeState, sessionId, agentId }),
         settingsKeyFromEnvironment, isChatMessage, compactChatTurn, summarizeSessionTurns,
         boundedInteger: (n, { fallback = 100, min = 1, max = 500 } = {}) => Number.isFinite(Number(n)) ? Math.max(min, Math.min(max, Math.floor(Number(n)))) : fallback,
