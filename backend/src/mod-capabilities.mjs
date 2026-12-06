@@ -660,6 +660,10 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
       const store = forgeStore();
       return projectForgeImageJob(store, await store.get(bounded(value.jobId, 96)));
     },
+    async publishForgeImageJob(input) {
+      const value = exactKeys(plain(input), ['jobId']);
+      return forgeStore().publishModImage(forgeOwner(), bounded(value.jobId, 96));
+    },
     generateText: generateTextImpl,
     async submitGeneration(input) {
       if (!generationDispatcher) throw new Error('mod_generations_unavailable');

@@ -3,7 +3,7 @@ import { recordObservedWork, MODEL_USAGE_RECORDER } from './model-usage-recordin
 import { ledgerUsageValues } from './model-adapters/provider-responsiveness.mjs';
 import { forgeMediaContract } from './model-adapters/forge-media-contract.mjs';
 import { createForgeMediaAdapter } from './model-adapters/forge-media.mjs';
-import { readForgeGallery, listForgeGalleryFolders, listForgeGalleryImages, createForgeGalleryFolder, moveForgeGalleryImage, eligibleGalleryJob, eligibleGalleryArtifact } from './postgres-forge-gallery.mjs';
+import { readForgeGallery, listForgeGalleryFolders, listForgeGalleryImages, createForgeGalleryFolder, moveForgeGalleryImage, publishModForgeImage, eligibleGalleryJob, eligibleGalleryArtifact } from './postgres-forge-gallery.mjs';
 import { createForgeVideoAdapter } from './model-adapters/forge-video.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { PostgresAlbdruckStore } from './postgres-albdruck-store.mjs';
@@ -127,6 +127,7 @@ function publicJob(job) {
     ownerId,
     providerDispatchState,
     modOwnerId,
+    galleryVisible,
     referenceImage,
     referenceImages,
     referenceActorAgentId,
@@ -331,7 +332,7 @@ export class PostgresForgeStore {
   }
   async artifactReferenceSnapshot({ jobId, artifactId }) {
     const { job, artifact, resolved } = await this.artifact(jobId, artifactId);
-    if (job.modOwnerId || job.status !== 'succeeded' || job.kind !== 'image')
+    if ((job.modOwnerId && job.galleryVisible !== true) || job.status !== 'succeeded' || job.kind !== 'image')
       fail('forge_reference_artifact_invalid', 409);
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(artifact.mimeType) ||
         !resolved.stat.isFile() || resolved.stat.size < 1 || resolved.stat.size > REFERENCE_IMAGE_MAX_BYTES)
@@ -447,6 +448,7 @@ export class PostgresForgeStore {
     const r = await this.pool.query(sql, values);
     return r.rows.map((x) => this.public(parse(x.record)));
   }
+  async publishModImage(ownerModId, jobId) { return publishModForgeImage(this, ownerModId, jobId); }
   async gallery() { return readForgeGallery(this); }
   async listGalleryFolders(body) { return listForgeGalleryFolders(this, body); }
   async listGalleryImages(body) { return listForgeGalleryImages(this, body); }

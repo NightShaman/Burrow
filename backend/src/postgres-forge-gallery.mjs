@@ -24,7 +24,7 @@ const fail = (error, statusCode = 400) => { throw Object.assign(new Error(error)
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
 const folder = row => ({ id: row.id, name: row.name, parentId: row.parent_id,
   createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() });
-export const eligibleGalleryJob = job => job.status === 'succeeded' && ['image', 'video'].includes(job.kind) && !job.modOwnerId;
+export const eligibleGalleryJob = job => job.status === 'succeeded' && ['image', 'video'].includes(job.kind) && (!job.modOwnerId || job.galleryVisible === true);
 export const eligibleGalleryArtifact = artifact => ['image', 'video'].includes(artifact.kind) && !artifact.deletedAt && typeof artifact.id === 'string' &&
   typeof artifact.storageReference === 'string' && artifact.storageReference.length > 0 &&
   typeof artifact.mimeType === 'string' && artifact.mimeType.startsWith(`${artifact.kind}/`);
@@ -48,7 +48,7 @@ export async function readForgeGallery(store) {
       (SELECT COALESCE(jsonb_object_agg(p.artifact_id,p.folder_id),'{}'::jsonb) FROM forge_gallery_placements p WHERE p.job_id=j.id))
       ORDER BY j.ordinal DESC,j.id DESC),'[]'::jsonb)
       FROM forge_jobs j WHERE j.status='succeeded' AND j.record->>'kind' IN ('image','video')
-        AND COALESCE(j.record->>'modOwnerId','')='') AS jobs`);
+        AND (COALESCE(j.record->>'modOwnerId','')='' OR j.record->'galleryVisible'='true'::jsonb)) AS jobs`);
   const snapshot = result.rows[0];
   const images = [];
   for (const { record, placements } of parse(snapshot.jobs)) {
@@ -116,5 +116,32 @@ export async function moveForgeGalleryImage(store, jobId, artifactId, body) {
     else await client.query(`INSERT INTO forge_gallery_placements(job_id,artifact_id,folder_id) VALUES($1,$2,$3)
       ON CONFLICT(job_id,artifact_id) DO UPDATE SET folder_id=EXCLUDED.folder_id`, [jobId, artifactId, target]);
     return { jobId, artifactId, folderId: target };
+  });
+}
+
+// Publishing shares existing generated output with the operator's Gallery, not
+// the Mod's canonical input portraits. The trusted caller supplies ownerModId;
+// unshared Mod jobs stay private and ownership/idempotency are never rewritten.
+export async function publishModForgeImage(store, ownerModId, jobId) {
+  await store.owner();
+  if (typeof ownerModId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(ownerModId) || !validId(jobId))
+    fail('forge_gallery_request_invalid');
+  return withPostgresTransaction(store.pool, async client => {
+    // Acquire the write table lock before the row lock, just as deletion does.
+    // Otherwise a concurrent deletion could hold SHARE ROW EXCLUSIVE while
+    // awaiting our row, with our later UPDATE awaiting its table lock.
+    await client.query('LOCK TABLE forge_jobs IN ROW EXCLUSIVE MODE');
+    const result = await client.query('SELECT record FROM forge_jobs WHERE id=$1 FOR UPDATE', [jobId]);
+    const job = result.rows[0] && parse(result.rows[0].record);
+    if (!job || job.kind !== 'image' || job.modOwnerId !== ownerModId ||
+        typeof job.idempotencyKey !== 'string' || !job.idempotencyKey.startsWith(`mod:${ownerModId}:`))
+      fail('forge_job_not_found', 404);
+    if (job.status !== 'succeeded' || !(job.artifacts || []).some(eligibleGalleryArtifact))
+      fail('forge_gallery_image_unavailable', 409);
+    if (job.galleryVisible !== true) {
+      job.galleryVisible = true;
+      await client.query('UPDATE forge_jobs SET record=$2 WHERE id=$1', [jobId, JSON.stringify(job)]);
+    }
+    return { jobId, published: true };
   });
 }
