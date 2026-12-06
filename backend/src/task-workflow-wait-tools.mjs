@@ -12,12 +12,12 @@ const targetProperties = {
 export const taskWorkflowWaitToolSchemas = [
   { type: 'function', function: {
     name: 'tasks_wait_for_workflow',
-    description: 'Persist a checkpoint on an existing task and resume that same task once its exact GitHub workflow run/attempt/commit completes. Requires the configured signed webhook; no polling or standing watch is created. Finish the current turn after registration instead of waiting. Matching completion, even failure, is data—not proof that publication succeeded. Registration is durable across restart and idempotent for this source run.',
+    description: 'Persist a checkpoint on an existing task and resume that same task once its exact GitHub workflow run/attempt/commit completes. Requires configured webhook readiness and verified exact GitHub API access or an already signed completion. Uses bounded durable recovery for missed delivery; no standing watch is created. Finish the current turn after registration instead of waiting. Matching completion, even failure, is data—not proof that publication succeeded. Registration is durable across restart and idempotent for this source run.',
     parameters: { type: 'object', additionalProperties: false, properties: { ...targetProperties, reason: { type: 'string' } }, required: Object.keys(targetProperties) },
   } },
   { type: 'function', function: {
     name: 'tasks_list_workflow_waits',
-    description: 'Read saved workflow checkpoints, exact triggers, skip reasons and canonical continuation outcomes for one existing task. Follow nextCursor with the same task. A resumed wait is an admitted continuation, not proof of success.',
+    description: 'Read saved workflow checkpoints, exact triggers, skip reasons, API recovery diagnostics and canonical continuation outcomes for one existing task. Follow nextCursor with the same task. A resumed wait is an admitted continuation, not proof of success.',
     parameters: { type: 'object', additionalProperties: false, properties: { taskId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 }, cursor: { type: 'string' }, reason: { type: 'string' } }, required: ['taskId'] },
   } },
 ];

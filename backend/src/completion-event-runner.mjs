@@ -28,8 +28,8 @@ function boundedResult(result) {
 }
 
 // A durable event is an ordinary session turn, not a second execution engine.
-// The timer only retries DB admission/recovery after transient failures; it never
-// polls GitHub or spends model tokens looking for work.
+// The existing timer retries admission and bounded exact-task GitHub recovery.
+// Waiting never spends model tokens looking for work.
 export function createCompletionEventRunner({ store, stores, rootDir, resolveAgentRuntime,
   executeTask = null, executeTurn = runChatTurnFromBody, registerActiveRun = null, telemetry = null,
   ownerId = `completion-${randomUUID()}`, maxConcurrent = 4, retryMs = 5000,
@@ -40,6 +40,7 @@ export function createCompletionEventRunner({ store, stores, rootDir, resolveAge
   const terminalReceipts = new Map();
   let timer = null;
   let pumping = null;
+  let recovering = null;
   let initialized = false;
   let started = false;
   let starting = null;
@@ -158,8 +159,18 @@ export function createCompletionEventRunner({ store, stores, rootDir, resolveAge
     return flushing;
   }
 
+  function recoverWaiting() {
+    if (recovering || !stores.taskWorkflowWaits?.reconcileWaitingGitHub) return;
+    recovering = lifecycle.track(async () => {
+      const result = await stores.taskWorkflowWaits.reconcileWaitingGitHub(lifecycle.signal, { limit: 1 });
+      if (result.checked && !lifecycle.stopped) await wake();
+    }, 'github_completion_recovery').finally(() => { recovering = null; });
+    void recovering.catch(() => {});
+  }
+
   function wake() {
     if (lifecycle.stopped || !started) return Promise.resolve();
+    recoverWaiting();
     if (pumping) return pumping.then(() => lifecycle.stopped ? undefined : wake());
     pumping = lifecycle.track(async () => {
       if (!initialized) {

@@ -487,4 +487,14 @@ CREATE TABLE group_chat_wakes (
 );
 CREATE INDEX group_chat_wakes_pending_idx ON group_chat_wakes (enqueued_at, id) WHERE status='pending';
 ` },
+  { version: 128, name: 'task-workflow-wait-github-recovery', sql: `
+ALTER TABLE task_workflow_waits ADD COLUMN github_poll_due_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE task_workflow_waits ADD COLUMN github_poll_lease_until TIMESTAMPTZ;
+ALTER TABLE task_workflow_waits ADD COLUMN github_poll_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE task_workflow_waits ADD COLUMN github_poll_diagnostic TEXT;
+ALTER TABLE task_workflow_waits ADD COLUMN github_checked_at TIMESTAMPTZ;
+ALTER TABLE task_workflow_waits ADD COLUMN github_verified_at TIMESTAMPTZ;
+ALTER TABLE task_workflow_waits ADD COLUMN github_unresolved_since TIMESTAMPTZ;
+CREATE INDEX task_workflow_wait_github_poll_idx ON task_workflow_waits(github_poll_due_at,id) WHERE status='waiting';
+` },
 ]);

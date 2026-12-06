@@ -25592,6 +25592,58 @@
             ],
             "additionalProperties": true,
             "description": "Exact canonical task execution receipt after completion/reconciliation, not publication proof."
+          },
+          "recovery": {
+            "type": "object",
+            "description": "Durable exact GitHub API recovery health. Continuously unresolved access ends as skipped after 24 hours; healthy pending runs have no completion deadline.",
+            "properties": {
+              "diagnostic": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastCheckedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastVerifiedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "nextRetryAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "unresolvedSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "elapsedMs": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "diagnostic",
+              "lastCheckedAt",
+              "lastVerifiedAt",
+              "nextRetryAt",
+              "unresolvedSince",
+              "elapsedMs"
+            ]
           }
         },
         "required": [

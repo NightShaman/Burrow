@@ -19,7 +19,11 @@ export function normalizeWaitTarget(input) {
 export function waitRow(r) {
   if (!r) return null;
   const iso = v => v == null ? null : new Date(v).toISOString();
-  return { id: r.id, taskId: r.task_id, agentId: r.agent_id, sessionId: r.session_id, repository: r.repository, workflow: r.workflow, runId: r.run_id, runAttempt: r.run_attempt, headSha: r.head_sha, checkpoint: r.checkpoint, status: r.status, reasonCode: r.reason_code, reason: r.reason, registeredAt: iso(r.registered_at), matchedAt: iso(r.matched_at), resumedAt: iso(r.resumed_at), finishedAt: iso(r.finished_at), source: r.source, trigger: r.trigger, continuation: r.continuation, outcome: r.outcome };
+  return { id: r.id, taskId: r.task_id, agentId: r.agent_id, sessionId: r.session_id, repository: r.repository, workflow: r.workflow, runId: r.run_id, runAttempt: r.run_attempt, headSha: r.head_sha, checkpoint: r.checkpoint, recovery: {
+    diagnostic: r.github_poll_diagnostic || null, lastCheckedAt: iso(r.github_checked_at), lastVerifiedAt: iso(r.github_verified_at),
+    nextRetryAt: r.status === 'waiting' ? iso(r.github_poll_due_at) : null, unresolvedSince: iso(r.github_unresolved_since),
+    elapsedMs: Math.max(0, new Date(r.finished_at || Date.now()) - new Date(r.registered_at)),
+  }, status: r.status, reasonCode: r.reason_code, reason: r.reason, registeredAt: iso(r.registered_at), matchedAt: iso(r.matched_at), resumedAt: iso(r.resumed_at), finishedAt: iso(r.finished_at), source: r.source, trigger: r.trigger, continuation: r.continuation, outcome: r.outcome };
 }
 // Same key and transaction scope for registration and verified ingestion.
 export async function lockWaitIdentity(client, repository, runId, runAttempt) {
