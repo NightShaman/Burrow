@@ -375,12 +375,19 @@ input:focus-visible {
 .app-header {
   grid-column: 1/4;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(64px, 1fr) minmax(0, auto) minmax(64px, 1fr);
   align-items: center;
   overflow: hidden;
   border-radius: 9px;
   position: relative;
   background: linear-gradient(110deg, var(--panel), var(--panel-2), var(--panel));
+}
+.app-header-mark {
+  grid-column: 1;
+  width: 52px;
+  height: 52px;
+  margin-left: 10px;
+  object-fit: contain;
 }
 .app-header::after {
   content: '';

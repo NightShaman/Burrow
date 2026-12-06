@@ -651,6 +651,7 @@ function AppContent() {
     >
       <div className="app-navigation-stack">
         <header className="app-header">
+          <img className="app-header-mark" src="/favicon.png" alt="" />
           <nav className="page-tabs" aria-label="Primary navigation">
             {(['chat', 'tasks', 'archive', 'brains', 'forge'] as Page[]).map((item) => (
               <button
