@@ -10,7 +10,7 @@ import { evaluateExecutionBoundaries } from './execution-boundaries.mjs';
 // future tools are denied until a capability group deliberately adds them.
 const MOD_TOOL_CAPABILITIES = new Map([
   ['mod_agent_tool', null],
-  ...['agents_list', 'agent_send_message', 'group_chats_list', 'group_chats_create', 'group_chats_read', 'group_chats_send'].map(name => [name, 'a2a']),
+  ...['agents_list', 'agent_send_message', 'group_chats_list', 'group_chats_create', 'group_chats_add_participants', 'group_chats_read', 'group_chats_send'].map(name => [name, 'a2a']),
   ...['forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'attachment_view'].map(name => [name, 'forge']),
   ...['brain_search', 'brain_read', 'brain_save', 'brain_update', 'brain_remove'].map(name => [name, 'brains']),
   ...['list_skills', 'load_skill'].map(name => [name, 'skills']),
@@ -242,7 +242,7 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
     };
   }
 
-  if (['agent_send_message', 'group_chats_create', 'group_chats_send'].includes(action.tool)) {
+  if (['agent_send_message', 'group_chats_create', 'group_chats_add_participants', 'group_chats_send'].includes(action.tool)) {
     risk.push('cross-agent-chat');
     return {
       index: action.index,

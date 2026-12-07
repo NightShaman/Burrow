@@ -56,17 +56,38 @@ async function atomicMetadata(file, channel) {
     await fs.rename(temp, file);
   } finally { await fs.rm(temp, { force: true }).catch(() => {}); }
 }
-export async function updateGroupChannelTimestamp(rootDir, channelId, ts) {
+async function updateGroupChannelMetadata(rootDir, channelId, update) {
   const file = metaFile(rootDir, channelId);
   const previous = metadataWrites.get(file) || Promise.resolve();
   const pending = previous.catch(() => {}).then(async () => {
     const channel = await readGroupChannel({ rootDir, id: channelId });
     if (!channel) throw new Error('group_channel_not_found');
-    channel.updatedAt = String(channel.updatedAt) > String(ts) ? channel.updatedAt : ts;
+    await update(channel);
     await atomicMetadata(file, channel);
+    return channel;
   });
   metadataWrites.set(file, pending);
-  try { await pending; } finally { if (metadataWrites.get(file) === pending) metadataWrites.delete(file); }
+  try { return await pending; } finally { if (metadataWrites.get(file) === pending) metadataWrites.delete(file); }
+}
+
+export async function updateGroupChannelTimestamp(rootDir, channelId, ts) {
+  await updateGroupChannelMetadata(rootDir, channelId, channel => {
+    channel.updatedAt = String(channel.updatedAt) > String(ts) ? channel.updatedAt : ts;
+  });
+}
+
+// Caller holds the room admission gate, shared with send/read/delete. Serialize
+// metadata writes with transcript timestamp updates too, so neither loses fields.
+export async function addGroupChannelParticipants({ rootDir, channelId, participantAgentIds } = {}) {
+  const participants = participantAgentIds.map(id => safe(id, 'group_participant_agent_id'));
+  return updateGroupChannelMetadata(rootDir, channelId, channel => {
+    const merged = [...new Set([...channel.participantAgentIds, ...participants])];
+    if (merged.length !== channel.participantAgentIds.length) {
+      channel.participantAgentIds = merged;
+      const ts = now();
+      channel.updatedAt = String(channel.updatedAt) > ts ? channel.updatedAt : ts;
+    }
+  });
 }
 
 export async function createGroupChannel({ rootDir, id = null, name = '', participantAgentIds = [] } = {}) {

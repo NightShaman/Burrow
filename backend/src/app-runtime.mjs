@@ -492,7 +492,7 @@ async function runAskChatUnserialized({
           const receipt = await stores.agentRuns.recordInTransaction(client, {
             agentId: runtimeState.agentId, sessionId: resolvedSessionId, runId: resolvedRunId,
             source: completionMetadata.source, origin: completionMetadata.origin,
-            peerAgentId: incomingAgentMessage?.senderAgentId || null,
+            peerAgentId: incomingAgentMessage?.senderAgentId || groupPeerMessage?.senderAgentId || null,
             startedAt: completionMetadata.startedAt, completedAt,
             durationMs: Math.max(0, Date.parse(completedAt) - Date.parse(completionMetadata.startedAt)), outcome,
           });

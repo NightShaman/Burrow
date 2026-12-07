@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createGroupChannel, listGroupChannels, readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission } from './group-channel-store.mjs';
+import { addGroupChannelParticipants, createGroupChannel, listGroupChannels, readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission } from './group-channel-store.mjs';
 import { groupChatServiceForStores } from './group-chat-service.mjs';
 
 import { validateGroupChatArguments } from './group-chat-contract.mjs';
@@ -44,6 +44,15 @@ export async function executeGroupChatTool({ action, agentId, sessionId, stores,
       if (channel && (JSON.stringify(channel.participantAgentIds) !== JSON.stringify(participants) || channel.name !== (args.name?.trim().slice(0, 240) || id))) throw new Error('group_chat_create_conflict');
       channel ||= await createGroupChannel({ rootDir: dataRoot, ...(id ? { id } : {}), name: args.name, participantAgentIds: participants });
       return { tool, ok: true, channel };
+    }
+    if (tool === 'group_chats_add_participants') {
+      return await withGroupChannelAdmission({ rootDir: dataRoot, channelId: args.channelId }, async () => {
+        await memberRoom(args.channelId);
+        const participants = await Promise.all(args.participantAgentIds.map(async id => (await service.participant(id)).agentId));
+        abortSignal?.throwIfAborted();
+        const channel = await addGroupChannelParticipants({ rootDir: dataRoot, channelId: args.channelId, participantAgentIds: participants });
+        return { tool, ok: true, channel };
+      });
     }
     if (tool === 'group_chats_read') {
       return await withGroupChannelAdmission({ rootDir: dataRoot, channelId: args.channelId }, async () => {

@@ -341,6 +341,7 @@ function nativeToolReceipt(result = {}) {
     brain_remove: ['agentId', 'result'],
     group_chats_list: ['channels', 'resultCount', 'totalCount', 'hasMore', 'nextCursor'],
     group_chats_create: ['channel'],
+    group_chats_add_participants: ['channel'],
     group_chats_read: ['channel', 'turns', 'olderCursor', 'resultCount'],
     group_chats_send: ['channelId', 'deliveryId', 'entryId', 'deliveredAt', 'status', 'runs'],
     agents_list: ['agents', 'resultCount', 'query', 'includeDisabled', 'totalCount', 'nextCursor'],
