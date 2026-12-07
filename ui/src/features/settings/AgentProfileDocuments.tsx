@@ -1,28 +1,27 @@
 import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { createPortal } from 'react-dom';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type ProfileDocument = {
-  kind: 'SOUL' | 'RULES' | 'ORIENTATION' | 'PREFERENCES' | 'TOOLS';
+  kind: 'SOUL' | 'RULES' | 'ORIENTATION' | 'AGENT_RULES' | 'TOOLS';
   markdown: string;
 };
-type PreferencesMode = 'auto' | 'manual';
-type ProfileDraft = { documents: ProfileDocument[]; preferencesMode: PreferencesMode };
+type ProfileDraft = { documents: ProfileDocument[] };
 type GlobalProfile = { useGlobalRules: boolean; useGlobalOrientation: boolean };
 const profileDocumentKinds: ProfileDocument['kind'][] = [
   'SOUL',
   'RULES',
   'ORIENTATION',
-  'PREFERENCES',
+  'AGENT_RULES',
   'TOOLS',
 ];
 const profileDocumentLabels: Record<ProfileDocument['kind'], string> = {
   SOUL: 'SOUL.md',
   RULES: 'RULES.md',
   ORIENTATION: 'ORIENTATION.md',
-  PREFERENCES: 'PREFERENCES.md',
+  AGENT_RULES: 'Agent Rules',
   TOOLS: 'TOOLS.md',
 };
 const emptyDocuments = () => profileDocumentKinds.map((kind) => ({ kind, markdown: '' }));
@@ -42,8 +41,6 @@ export function AgentProfileDocuments({
   const request = <T,>(path: string, init?: RequestInit) => api<T>(path, init);
   const navigate = useUnsavedNavigation();
   const [baseline, setBaseline] = useState<ProfileDraft | null>(null);
-  const [preferencesMode, setPreferencesMode] = useState<PreferencesMode>('auto');
-  const preferencesHelpId = useId();
   const [documents, setDocuments] = useState<ProfileDocument[]>(emptyDocuments);
   const [globalProfile, setGlobalProfile] = useState<GlobalProfile>(emptyGlobalProfile);
   const [selectedKind, setSelectedKind] = useState<ProfileDocument['kind']>('SOUL');
@@ -59,12 +56,10 @@ export function AgentProfileDocuments({
     setError('');
     setBaseline(null);
     setDocuments(emptyDocuments());
-    setPreferencesMode('auto');
     setGlobalProfile(emptyGlobalProfile());
     request<{
       documents: ProfileDocument[];
       globalProfile: GlobalProfile;
-      preferencesMode?: PreferencesMode;
     }>(`/api/agents/${encodeURIComponent(resourceId)}/profile-documents`, {
       signal: controller.signal,
     })
@@ -77,10 +72,8 @@ export function AgentProfileDocuments({
           kind,
           markdown: byKind.get(kind) ?? '',
         }));
-        const loadedMode = result.preferencesMode === 'manual' ? 'manual' : 'auto';
         setDocuments(loaded);
-        setPreferencesMode(loadedMode);
-        setBaseline({ documents: loaded, preferencesMode: loadedMode });
+        setBaseline({ documents: loaded });
         setGlobalProfile({
           useGlobalRules: result.globalProfile?.useGlobalRules === true,
           useGlobalOrientation: result.globalProfile?.useGlobalOrientation === true,
@@ -124,7 +117,7 @@ export function AgentProfileDocuments({
       if (requestVersion.current === version) setState('idle');
     }
   };
-  const draft = { documents, preferencesMode };
+  const draft = { documents };
   const dirty = baseline !== null && JSON.stringify(draft) !== JSON.stringify(baseline);
   const save = async () => {
     if (state !== 'idle' || !dirty) return false;
@@ -140,7 +133,6 @@ export function AgentProfileDocuments({
     discard: () => {
       if (!baseline) return;
       setDocuments(baseline.documents);
-      setPreferencesMode(baseline.preferencesMode);
       setError('');
     },
   });
@@ -150,7 +142,7 @@ export function AgentProfileDocuments({
     const previous = globalProfile;
     const next = { ...previous, [key]: checked };
     setGlobalProfile(next);
-    // Immediate global switches must not commit unsaved text or mode changes.
+    // Immediate global switches must not commit unsaved text changes.
     if (!(await persist(baseline ?? draft, next)) && requestVersion.current === version)
       setGlobalProfile(previous);
   };
@@ -158,26 +150,6 @@ export function AgentProfileDocuments({
     setDocuments((current) =>
       current.map((item) => (item.kind === kind ? { ...item, markdown } : item)),
     );
-  const preferencesControls = (
-    <div className="profile-preferences-controls">
-      <Field label="Preferences mode">
-        <select
-          value={preferencesMode}
-          disabled={state !== 'idle'}
-          aria-describedby={preferencesHelpId}
-          onChange={(event) => setPreferencesMode(event.target.value as PreferencesMode)}
-        >
-          <option value="auto">Auto</option>
-          <option value="manual">Manual</option>
-        </select>
-      </Field>
-      <p id={preferencesHelpId} className="settings-description">
-        {preferencesMode === 'auto'
-          ? 'The system can curate these preferences. You can also edit them here.'
-          : 'Only operator edits; automatic updates and maintenance are off. The agent still uses this text.'}
-      </p>
-    </div>
-  );
   const globalControls = (
     <fieldset className="profile-global-controls" disabled={state !== 'idle'}>
       <legend>Global documents</legend>
@@ -219,11 +191,8 @@ export function AgentProfileDocuments({
   if (overflowTarget) {
     const selected = documents.find((document) => document.kind === selectedKind) ?? documents[0];
     const overflow = (
-      <div
-        className={`settings-overflow-content profile-document-overflow${selected.kind === 'PREFERENCES' ? ' profile-document-preferences' : ''}`}
-      >
+      <div className="settings-overflow-content profile-document-overflow">
         <SettingSection title={profileDocumentLabels[selected.kind]}>
-          {selected.kind === 'PREFERENCES' && preferencesControls}
           <Field label="Markdown">
             <textarea
               value={selected.markdown}
@@ -314,7 +283,6 @@ export function AgentProfileDocuments({
             <div className="profile-documents-content">
               {documents.map((document) => (
                 <div key={document.kind}>
-                  {document.kind === 'PREFERENCES' && preferencesControls}
                   <Field label={profileDocumentLabels[document.kind]}>
                     <textarea
                       value={document.markdown}

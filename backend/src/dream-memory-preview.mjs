@@ -77,7 +77,7 @@ export function createDreamMemoryPreviewService({ stores, clock = () => new Date
         ? { modelConnectionId: settings.modelConnectionId, model: settings.model, stores: { models: stores.models } }
         : { agentId, stores: { models: stores.models } }) : null);
       const adapter = modelAdapter || (config?.model ? makeAdapter({ config: { ...config, temperature: settings.temperature ?? config.temperature ?? 0.2, reasoningEffort: 'off' } }) : null);
-      const synthesis = await reconcileDreamCandidates({ phase: 'rem', candidates: { memories: snapshot.memories, preferences: [] },
+      const synthesis = await reconcileDreamCandidates({ phase: 'rem', candidates: { memories: snapshot.memories },
         messages: snapshot.sources.map(source => ({ sourceRef: source.sourceRef, at: source.at })), modelAdapter: adapter, modelConfig: config, settings, soul, traceLogger,
         onProgress: traceLogger ? async patch => { await traceLogger.event?.('dream_memory_preview_request', { agentId, ...patch }); } : null });
       result.memories = (synthesis.changes || []).filter(change => change.action === 'new').map(({ title, content, sourceRefs }) => ({ title, content, sourceRefs }));

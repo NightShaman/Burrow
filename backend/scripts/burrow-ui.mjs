@@ -667,7 +667,7 @@ async function agentProfileDocuments(agentId, body = null) {
   const store = profilesStore();
   try {
     if (body === null) return { ok: true, ...await store.readWithGlobalProfile(agentId) };
-    const result = await store.replaceWithGlobalProfile(agentId, body.documents, body.globalProfile, { preferencesMode: body.preferencesMode });
+    const result = await store.replaceWithGlobalProfile(agentId, body.documents, body.globalProfile);
     return { ok: true, ...result };
   } catch (error) {
     const message = String(error?.message || error);

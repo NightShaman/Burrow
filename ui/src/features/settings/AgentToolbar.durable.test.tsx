@@ -60,7 +60,7 @@ it('real wizard retains submission while delayed, blocks duplicate sends, and ig
   const payload = writes()[0];
   expect(payload.documents).toEqual([
     { kind: 'SOUL', markdown: 'Original soul' },
-    ...['RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS'].map((kind) => ({
+    ...['RULES', 'ORIENTATION', 'AGENT_RULES', 'TOOLS'].map((kind) => ({
       kind,
       markdown: '',
     })),
@@ -223,7 +223,7 @@ it('repairs only the old five-kind retained submission durably and retries with 
     ...original,
     documents: [
       ...original.documents.slice(0, 3),
-      { kind: 'PREFERENCES', markdown: '' },
+      { kind: 'AGENT_RULES', markdown: '' },
       ...original.documents.slice(3),
     ],
   };

@@ -103,8 +103,8 @@ const collection = {
       req('Delete agent', 'DELETE', '/api/agents/{{agentId}}'),
       req('Get profile documents', 'GET', '/api/agents/{{agentId}}/profile-documents'),
       req('Replace profile documents', 'PUT', '/api/agents/{{agentId}}/profile-documents', { body: { documents: [
-        { kind: 'SOUL', markdown: '# SOUL\n' }, { kind: 'RULES', markdown: '# RULES\n' }, { kind: 'ORIENTATION', markdown: '# ORIENTATION\n' }, { kind: 'TOOLS', markdown: '# TOOLS\n' },
-      ] } }),
+        { kind: 'SOUL', markdown: '# SOUL\n' }, { kind: 'RULES', markdown: '# RULES\n' }, { kind: 'ORIENTATION', markdown: '# ORIENTATION\n' }, { kind: 'AGENT_RULES', markdown: '# AGENT_RULES\n' }, { kind: 'TOOLS', markdown: '# TOOLS\n' },
+      ], globalProfile: { useGlobalRules: false, useGlobalOrientation: false } } }),
       req('Get agent model selection', 'GET', '/api/agents/{{agentId}}/model-selection'),
       req('Get minion depth', 'GET', '/api/agents/{{agentId}}/minion-settings'),
       req('Set minion depth', 'PUT', '/api/agents/{{agentId}}/minion-settings', { body: { maxDepth: 1 } }),

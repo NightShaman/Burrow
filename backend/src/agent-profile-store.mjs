@@ -1,6 +1,5 @@
 
-export const AGENT_PROFILE_KINDS = Object.freeze(['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS']);
-const PROFILE_KIND_NAMES = Object.freeze({ PREFERENCESMD: 'PREFERENCES' });
+export const AGENT_PROFILE_KINDS = Object.freeze(['SOUL', 'RULES', 'ORIENTATION', 'AGENT_RULES', 'TOOLS']);
 const text = (value) => String(value ?? '').trim();
 function agentId(value) {
   const result = text(value);
@@ -9,7 +8,7 @@ function agentId(value) {
 }
 
 function kind(value) {
-  const result = PROFILE_KIND_NAMES[text(value).toUpperCase()] || text(value).toUpperCase();
+  const result = text(value).toUpperCase();
   if (!AGENT_PROFILE_KINDS.includes(result)) throw new Error('agent_profile_kind_invalid');
   return result;
 }

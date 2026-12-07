@@ -14,6 +14,7 @@ import { listAgentPeers } from './agent-directory-tool.mjs';
 import { GROUP_CHAT_TOOLS } from './group-chat-contract.mjs';
 import { executeGroupChatTool } from './group-chat-tools.mjs';
 import { sendAgentMessage } from './agent-chat-tool.mjs';
+import { agentRulesTool, executeRulesEdit } from './agent-rules-tool.mjs';
 import { updateOwnToolsProfile } from './agent-profile-tool.mjs';
 import { createAgentScheduledJob, executeAgentScheduledJobTool } from './agent-scheduled-job-tool.mjs';
 import { executeContinuityHandoffWriteTool, executeRollingContinuitySearchTool, executeSessionHandoffReadTool, executeWorkingMemoryRecordTool, executeWorkingMemorySearchTool } from './memory-tool-executor.mjs';
@@ -484,6 +485,13 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       const result = await executeTaskBoardDeleteTool({ arguments: { taskId: action.taskId }, agentId, sessionId, runId: traceLogger?.runId || null, store: executionContext?.stores?.tasks });
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'tasks_delete', ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, task: result.task || null, error: result.error || null });
+      continue;
+    }
+    if (action.tool === agentRulesTool) {
+      const started = await traceLogger?.toolStart?.({ tool: agentRulesTool, toolCallId: action.toolCallId });
+      const result = await executeRulesEdit(action, executionContext);
+      toolResults.push(result);
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...result, activityId: started?.payload?.activityId });
       continue;
     }
     if (action.tool === 'agent_update_tools_profile') {

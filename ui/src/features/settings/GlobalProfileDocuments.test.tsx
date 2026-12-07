@@ -65,7 +65,7 @@ const agentDocuments = [
   { kind: 'SOUL', markdown: 'Soul' },
   { kind: 'RULES', markdown: 'Local rules' },
   { kind: 'ORIENTATION', markdown: 'Local orientation' },
-  { kind: 'PREFERENCES', markdown: '' },
+  { kind: 'AGENT_RULES', markdown: '' },
   { kind: 'TOOLS', markdown: '' },
 ] as const;
 
@@ -96,7 +96,6 @@ it('immediately persists each include-global control with the complete profile p
     let [, init] = apiMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;
     expect(JSON.parse(init?.body as string)).toEqual({
       documents: agentDocuments,
-      preferencesMode: 'auto',
       globalProfile: { useGlobalRules: false, useGlobalOrientation: false },
     });
 
@@ -107,7 +106,6 @@ it('immediately persists each include-global control with the complete profile p
     [, init] = apiMock.mock.calls.filter(([, request]) => request?.method === 'PUT')[1];
     expect(JSON.parse(init?.body as string)).toEqual({
       documents: agentDocuments,
-      preferencesMode: 'auto',
       globalProfile: { useGlobalRules: false, useGlobalOrientation: true },
     });
   } finally {
@@ -120,7 +118,6 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
     if (init?.method === 'PUT') throw new Error('settings unavailable');
     return {
       documents: agentDocuments,
-      preferencesMode: 'auto',
       globalProfile: { useGlobalRules: false, useGlobalOrientation: false },
     };
   });
@@ -146,7 +143,7 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
 });
 
 it.each([false, true])(
-  'omits retired profile documents on load and save with overflow=%s while preserving Preferences',
+  'omits retired profile documents on load and save with overflow=%s while preserving Agent Rules',
   async (withOverflow) => {
     apiMock.mockImplementation(async (_path, init) =>
       init?.method === 'PUT'
@@ -154,7 +151,7 @@ it.each([false, true])(
         : {
             documents: [
               ...agentDocuments.map((document) =>
-                document.kind === 'PREFERENCES'
+                document.kind === 'AGENT_RULES'
                   ? { ...document, markdown: 'Keep current preference learning' }
                   : document,
               ),
@@ -176,12 +173,12 @@ it.each([false, true])(
           [...document.querySelectorAll('.profile-document-selector button')].map(
             (button) => button.textContent,
           ),
-        ).toEqual(['SOUL.md', 'RULES.md', 'ORIENTATION.md', 'PREFERENCES.md', 'TOOLS.md']);
-        fireEvent.click(screen.getByRole('button', { name: 'PREFERENCES.md' }));
+        ).toEqual(['SOUL.md', 'RULES.md', 'ORIENTATION.md', 'Agent Rules', 'TOOLS.md']);
+        fireEvent.click(screen.getByRole('button', { name: 'Agent Rules' }));
       } else {
         fireEvent.click(screen.getByText('Show local profile documents'));
       }
-      const editor = screen.getByLabelText(withOverflow ? 'Markdown' : 'PREFERENCES.md');
+      const editor = screen.getByLabelText(withOverflow ? 'Markdown' : 'Agent Rules');
       expect(editor).toHaveProperty('value', 'Keep current preference learning');
       fireEvent.change(editor, { target: { value: 'Updated preferences' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save profile documents' }));
@@ -192,11 +189,10 @@ it.each([false, true])(
       expect(path).toBe('/api/agents/agent%2Fname/profile-documents');
       expect(JSON.parse(init?.body as string)).toEqual({
         documents: agentDocuments.map((document) =>
-          document.kind === 'PREFERENCES'
+          document.kind === 'AGENT_RULES'
             ? { ...document, markdown: 'Updated preferences' }
             : document,
         ),
-        preferencesMode: 'auto',
         globalProfile: { useGlobalRules: true, useGlobalOrientation: false },
       });
       expect(apiMock.mock.calls.every(([request]) => request.endsWith('/profile-documents'))).toBe(
@@ -221,13 +217,7 @@ it.each([true, false])(
       );
       await screen.findByRole('checkbox', { name: /Include Global Rules/ });
       if (split) {
-        for (const label of [
-          'SOUL.md',
-          'RULES.md',
-          'ORIENTATION.md',
-          'PREFERENCES.md',
-          'TOOLS.md',
-        ]) {
+        for (const label of ['SOUL.md', 'RULES.md', 'ORIENTATION.md', 'Agent Rules', 'TOOLS.md']) {
           fireEvent.click(screen.getByRole('button', { name: label }));
           expect(screen.getByLabelText('Markdown').getAttribute('spellcheck')).toBe('true');
         }

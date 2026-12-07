@@ -10,7 +10,8 @@ import { forgeToolSchemas } from './forge-agent-tools.mjs';
 import { outcomeToolSchema } from './outcome-tools.mjs';
 import { PROJECT_TOOLS, projectToolSchemas } from './project-tools.mjs';
 
-export const ALLOWED_TOOLS = new Set([...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'agent_update_tools_profile', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
+import { agentRulesSchema, agentRulesTool, nativeRulesEdit } from './agent-rules-tool.mjs';
+export const ALLOWED_TOOLS = new Set([agentRulesTool, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'agent_update_tools_profile', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
 
 const TARGET_KIND_ALIASES = new Map([
   ['filesystem', 'filesystem'],
@@ -62,6 +63,7 @@ function normalizeAction(action, index, executionContext = null) {
   const isAbsolute = remote ? value => isAbsoluteRemotePath(value, workspaceRoot) : path.isAbsolute;
   const tool = String(action?.tool || '').trim();
   const errors = [...selectionErrors];
+  if (tool === agentRulesTool && !action[nativeRulesEdit]) errors.push('native_tool_call_required');
   if (!tool) errors.push('tool_required');
   if (tool && !ALLOWED_TOOLS.has(tool)) errors.push(`unsupported_tool:${tool}`);
 
@@ -454,6 +456,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     { type: 'function', function: { name: 'mcp_providers', description: 'Find which external systems and mod integrations are available when you do not know the provider. Returns provider names and catalog/access counts; use mcp_capabilities to find a specific operation.', parameters: { type: 'object', additionalProperties: false, properties: { reason: { type: 'string' } } } } },
     { type: 'function', function: { name: 'mcp_capabilities', description: 'Find an operation on a known MCP provider or mod by keyword, or page its catalog. Use the returned exact tool name, access status, and argument schema with mcp_call.', parameters: { type: 'object', additionalProperties: false, properties: { provider: { type: 'string' }, query: { type: 'string' }, cursor: { type: 'string' }, limit: { type: 'number', minimum: 1, maximum: 20 }, reason: { type: 'string' } }, required: ['provider'] } } },
     { type: 'function', function: { name: 'mcp_call', description: 'Run a discovered external or mod operation using the exact provider, tool name, and arguments from mcp_capabilities. Access follows its grant or mod authorization; inspect the result to verify what happened.', parameters: { type: 'object', additionalProperties: false, properties: { provider: { type: 'string' }, mcpToolName: { type: 'string' }, mcpArguments: { type: 'object', additionalProperties: true }, reason: { type: 'string' } }, required: ['provider', 'mcpToolName', 'mcpArguments'] } } },
+    ...(includeAgentProfile && includeMutations ? [agentRulesSchema] : []),
     ...projectToolSchemas,
     ...taskWorkflowWaitToolSchemas,
     ...workflowFollowThroughToolSchemas,
@@ -587,6 +590,11 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   // Preserve provider call identity for every native tool. Remote execution
   // derives its stable operation identity from this runtime metadata.
   const normalizeNative = (action) => normalizeAction({ ...action, ...(args.executionTarget !== undefined ? { executionTarget: args.executionTarget } : {}), toolCallId: call.id }, index, executionContext);
+  if (tool === agentRulesTool) {
+    const action = normalizeAction({ tool, [nativeRulesEdit]: true, toolCallId: call.id }, index, executionContext);
+    if (Object.keys(args).some(key => !['expectedMarkdown', 'markdown'].includes(key)) || typeof args.markdown !== 'string' || typeof args.expectedMarkdown !== 'string') action.errors.push('agent_rules_arguments_invalid');
+    return { ...action, [nativeRulesEdit]: true, expectedMarkdown: args.expectedMarkdown, rulesMarkdown: args.markdown };
+  }
   if (tool === 'mod_agent_tool') {
     const action = normalizeNative({ tool, modToolName: args.name, modToolArguments: args.arguments });
     if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments) || Object.keys(args).some(key => !['name', 'arguments'].includes(key))) action.errors.push('mod_tool_envelope_invalid');

@@ -2,7 +2,6 @@ import { restoreSubagentExecutionDestination } from './subagent-session.mjs';
 import { createWorkflowFollowThroughProgress } from './workflow-follow-through-progress.mjs';
 import { runCodexSessionFollowup } from './codex-session-followup.mjs';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
-import { operatorPreferenceTurn } from './preference-learning.mjs';
 import { resolveTurnMinionDepth } from './minion-depth.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { contextSessionId, withContextHistory } from './model-context-boundary.mjs';
@@ -570,7 +569,8 @@ async function runAskChatUnserialized({
     agentRuntime: agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } },
     sessionId: historySessionId, route: sharedRoute, resolveAgentRuntime, signal: normalizedArgs.abort_signal, ownerContext,
   });
-  const executionContext = createRuntimeExecutionContext({ workflowFollowThrough, followThroughProgress, followThroughOrigin: !groupChannelContext && !contextBoundary && !modAgent &&
+  const executionContext = createRuntimeExecutionContext({
+    workflowFollowThrough, followThroughProgress, followThroughOrigin: !groupChannelContext && !contextBoundary && !modAgent &&
     ['operator-chat', 'chat', 'queue_next'].includes(turnSourceName) &&
     operatorTurn ?
     { resetGeneration: Number(priorSession.metadata?.resetGeneration || 0) }
@@ -706,8 +706,8 @@ async function runAskChatUnserialized({
       traceDir: logger.traceDir,
       metadata: {
         ...userTurnMetadata({ command, session, intent, attachments: turnAttachments, turnPlan, subjectScope: verifiedSubjectScope }),
-        ...(!groupPeerMessage ? { operatorInputAt: turnStartedAt } : { fromAgentId: groupPeerMessage.senderAgentId,
-          fromAgentName: groupPeerMessage.senderAgentName, kind: 'group-chat' }),
+        ...(groupPeerMessage ? { fromAgentId: groupPeerMessage.senderAgentId,
+          fromAgentName: groupPeerMessage.senderAgentName, kind: 'group-chat' } : {}),
         ...(groupChannelContext ? { groupChannelId: groupChannelContext.channelId, groupEntryId: groupChannelContext.triggerEntryId } : {}),
         ...(chatReply ? { replyTo: chatReply.reference } : {}),
         ...(turnSource ? { source: turnSource } : {}),
@@ -792,7 +792,7 @@ async function runAskChatUnserialized({
       // into a failure. Record it before terminal.json so the marker remains the
       // final trace write and completed traces stay retention-eligible.
       try {
-        const residue = await appendTiddleResidueAsync({ metadataStore: stores.metadata, agentId: runtimeState.agentId, scope: continuityScope, sessionId: resolvedSessionId, conversationId: conversationId || resolvedSessionId, runId: logger.runId, message, userAt: turnStartedAt, operatorInput: !incomingAgentMessage && !groupPeerMessage && !followThrough && operatorPreferenceTurn({ source: turnSource, externalTurn: externalTurnMetadata, completionEvent }), answerText: committedResult.answerText, toolResults: committedResult?.proposalExecution?.tools || [] });
+        const residue = await appendTiddleResidueAsync({ metadataStore: stores.metadata, agentId: runtimeState.agentId, scope: continuityScope, sessionId: resolvedSessionId, conversationId: conversationId || resolvedSessionId, runId: logger.runId, message, answerText: committedResult.answerText, toolResults: committedResult?.proposalExecution?.tools || [] });
         await logger.event('tiddle-residue-recorded', { rollingContinuity: true, residue: residue ? { ref: residue.ref, scope: residue.scope } : null });
       } catch (error) {
         await logger.event('tiddle-residue-recorded', { rollingContinuity: true, error: String(error?.message || error) });

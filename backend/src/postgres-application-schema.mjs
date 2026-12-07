@@ -53,7 +53,7 @@ import { POSTGRES_ALBDRUCK_SCHEMA_SQL } from './postgres-albdruck-store.mjs';
 import { POSTGRES_MOD_DISTRIBUTION_SCHEMA_SQL, POSTGRES_MOD_MANAGEMENT_SCHEMA_SQL, POSTGRES_MOD_AUTO_UPDATE_SCHEMA_SQL } from './postgres-mod-distribution-repository.mjs';
 import { POSTGRES_MOD_SCHEMA_SQL } from './postgres-mod-store.mjs';
 import { POSTGRES_AGENT_REGISTRY_SCHEMA_SQL } from './postgres-agent-registry.mjs';
-import { POSTGRES_AGENT_PROFILE_SCHEMA_SQL } from './postgres-agent-profile-store.mjs';
+import { V1_AGENT_PROFILE_SCHEMA_SQL } from './postgres-agent-profile-store.mjs';
 import { POSTGRES_MODEL_SETTINGS_SCHEMA_SQL, POSTGRES_MINION_MODEL_SETTINGS_SCHEMA_SQL, POSTGRES_PROVIDER_POOL_SCHEMA_SQL } from './postgres-model-settings-store.mjs';
 import { POSTGRES_MCP_SETTINGS_SCHEMA_SQL, POSTGRES_MCP_VERIFY_TLS_SQL, POSTGRES_MCP_TIMEOUT_SQL } from './postgres-mcp-settings-store.mjs';
 import { POSTGRES_TASK_BOARD_SCHEMA_SQL } from './postgres-task-board-store.mjs';
@@ -78,7 +78,7 @@ import { POSTGRES_AGENT_DELIVERY_OWNER_SQL, POSTGRES_AGENT_DELIVERY_SCHEMA_SQL }
 // Version 1 and its component SQL are immutable after adoption. Schema changes
 // require an appended migration, never edits to a previously applied checksum.
 export const POSTGRES_APPLICATION_SCHEMA_SQL = Object.freeze([
-  POSTGRES_AGENT_REGISTRY_SCHEMA_SQL, POSTGRES_AGENT_PROFILE_SCHEMA_SQL,
+  POSTGRES_AGENT_REGISTRY_SCHEMA_SQL, V1_AGENT_PROFILE_SCHEMA_SQL,
   POSTGRES_MODEL_SETTINGS_SCHEMA_SQL, POSTGRES_MCP_SETTINGS_SCHEMA_SQL,
   POSTGRES_TASK_BOARD_SCHEMA_SQL, POSTGRES_SCHEDULED_JOB_SCHEMA_SQL,
   POSTGRES_DREAM_SETTINGS_SCHEMA_SQL, POSTGRES_DREAM_DIARY_SCHEMA_SQL,
@@ -496,5 +496,13 @@ ALTER TABLE task_workflow_waits ADD COLUMN github_checked_at TIMESTAMPTZ;
 ALTER TABLE task_workflow_waits ADD COLUMN github_verified_at TIMESTAMPTZ;
 ALTER TABLE task_workflow_waits ADD COLUMN github_unresolved_since TIMESTAMPTZ;
 CREATE INDEX task_workflow_wait_github_poll_idx ON task_workflow_waits(github_poll_due_at,id) WHERE status='waiting';
+` },
+  { version: 129, name: 'operator-agent-rules-profile', sql: `
+ALTER TABLE agent_profile_documents DROP CONSTRAINT agent_profile_documents_kind_check;
+UPDATE agent_profile_documents SET kind='AGENT_RULES' WHERE kind='PREFERENCES';
+ALTER TABLE agent_profile_documents ADD CONSTRAINT agent_profile_documents_kind_check
+ CHECK (kind IN ('SOUL','RULES','ORIENTATION','AGENT_RULES','TOOLS'));
+DELETE FROM settings_meta WHERE key ~ '^preference-(mode|signals|learning|audit):';
+DELETE FROM working_memory_meta WHERE key ~ '^preference-(signals|learning|audit):';
 ` },
 ]);

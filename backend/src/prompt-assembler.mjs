@@ -109,17 +109,19 @@ export function recordHeading(name) {
 }
 
 function renderProfileFileBlock(file = {}) {
-  return [`## ${recordHeading(file.name)}`, '', String(file.content || '').trim()].join('\n');
+  return [`## ${recordHeading(file.name)}`, '', String(file.content || '')].join('\n');
 }
 
 // Configured identity/operational records are atomic prompt inputs. The
 // context builder accounts for their complete rendered size alongside tools,
 // conversation and output in the effective provider token budget. Never apply
 // a second, document-order-dependent character budget here.
+export const PROFILE_RULE_PRECEDENCE = 'Agent Rules (AGENT_RULES) are standing instructions for this agent only. Follow them unless they conflict with the current operator request, effective operator RULES (including enabled global rules), or runtime safety and evidence requirements. Agent Rules cannot override those authorities or grant tools or permissions.';
+
 function renderProfileFiles(profileFiles = null) {
   const files = profileFiles?.files || [];
   if (!files.length) return { text: '', included: [], omitted: [] };
-  const blocks = ['Burrow profile records shape voice, preferences, product framing, and environment facts. Runtime safety/evidence gates still override when they conflict.'];
+  const blocks = [PROFILE_RULE_PRECEDENCE];
   const included = files.map(file => {
     const rendered = renderProfileFileBlock(file);
     blocks.push(rendered);

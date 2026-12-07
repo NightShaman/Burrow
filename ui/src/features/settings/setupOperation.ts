@@ -1,7 +1,7 @@
 import { secureUuid } from '../../app/secureUuid';
 import { retainedOperation } from '../../app/durableOperation';
 
-const profileDocumentKinds = ['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS'] as const;
+const profileDocumentKinds = ['SOUL', 'RULES', 'ORIENTATION', 'AGENT_RULES', 'TOOLS'] as const;
 
 export const agentIdFromName = (name: string) =>
   name
@@ -38,19 +38,20 @@ export function setupOperation({
     })),
     ...(connectionId && model ? { modelSelection: { connectionId, model } } : {}),
   }));
-  // Only repair the known pre-PREFERENCES submission, including its retired
+  // Only repair the known pre-agent-rules submission, including its retired
   // DREAM_MEMORY document. It never committed, so its durable ID is reusable.
-  // Complete retained submissions, including old six-kind lost-response retries,
+  // Complete retained submissions, including PREFERENCES lost-response retries,
   // stay intact: the backend owns replay and retired-document normalization.
   const legacyKinds = ['SOUL', 'RULES', 'ORIENTATION', 'TOOLS', 'DREAM_MEMORY'];
   if (
     Array.isArray(payload.documents) &&
     payload.documents.length === legacyKinds.length &&
+    payload.documents.every((doc) => typeof doc?.markdown === 'string') &&
     legacyKinds.every((kind) => payload.documents.filter((doc) => doc.kind === kind).length === 1)
   ) {
     const documents = [...payload.documents];
     documents.splice(documents.findIndex((doc) => doc.kind === 'ORIENTATION') + 1, 0, {
-      kind: 'PREFERENCES',
+      kind: 'AGENT_RULES',
       markdown: '',
     });
     const repaired = { ...payload, documents };

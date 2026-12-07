@@ -38,6 +38,11 @@ export async function completeSetupOperation({ pool, encryptionKey, body, afterS
       markdown(documents.find(item => item?.kind === 'DREAM_MEMORY').markdown);
       documents = documents.filter(item => item?.kind !== 'DREAM_MEMORY');
     }
+    // Older wizards submitted PREFERENCES in both five- and six-kind sets.
+    // Keep the compatibility alias local to setup. replace() validates the
+    // complete normalized set, including collisions with AGENT_RULES.
+    if (Array.isArray(documents)) documents = documents.map(item => item?.kind === 'PREFERENCES'
+      ? { ...item, kind: 'AGENT_RULES' } : item);
     await new PostgresAgentProfileStore(common).replace(agent.id, documents); await afterStage('profiles');
     if (input.modelSelection) await models.saveModelSelection({ ...input.modelSelection, agentId: agent.id }); await afterStage('model');
     await new PostgresDreamSettingsStore(common).save(agent.id, { enabled: true });

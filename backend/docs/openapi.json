@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Burrow API",
-    "version": "2026.12.01",
-    "description": "Stable Burrow REST surface, contract 2026.12.01. Breaking DreamMemory retirement and client migration are documented in docs/api.md (Contract migration: 2026.08.25 to 2026.12.01). This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
+    "version": "2026.12.07",
+    "description": "Stable Burrow REST surface, contract 2026.12.07. See docs/api.md for the Agent Rules migration and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
   },
   "servers": [
     {
@@ -2791,7 +2791,14 @@
         "operationId": "getAgentProfileDocuments",
         "responses": {
           "200": {
-            "$ref": "#/components/responses/JsonResponse"
+            "description": "Profile snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfileSnapshot"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -2805,7 +2812,7 @@
             "$ref": "#/components/parameters/PathAgentId"
           }
         ],
-        "description": "Returns one coherent snapshot of documents, globalProfile inclusion switches, and per-agent preferencesMode (auto or manual; default auto). Manual keeps PREFERENCES loaded and operator-editable, with system curation and maintenance disabled."
+        "description": "Read the agent profile documents and global inclusion switches in one snapshot."
       },
       "put": {
         "tags": [
@@ -2814,11 +2821,25 @@
         "summary": "Replace agent profile documents",
         "operationId": "updateAgentProfileDocuments",
         "requestBody": {
-          "$ref": "#/components/requestBodies/JsonBody"
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentProfileUpdate"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/JsonResponse"
+            "description": "Profile snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfileSnapshot"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -2832,7 +2853,7 @@
             "$ref": "#/components/parameters/PathAgentId"
           }
         ],
-        "description": "Replace the complete document set with globalProfile booleans and optional preferencesMode (auto or manual). Omitting preferencesMode preserves the saved mode. Mode and documents commit atomically; invalid modes return 400 without changes. In-flight automated curation is fenced when Manual is saved."
+        "description": "Replace the complete five-document set and global inclusion switches atomically."
       }
     },
     "/api/agents/{agentId}/model-selection": {
@@ -27009,6 +27030,109 @@
         "properties": {
           "clientBudgets": {
             "$ref": "#/components/schemas/ClientBudgets"
+          }
+        }
+      },
+      "AgentProfileDocument": {
+        "type": "object",
+        "required": [
+          "kind",
+          "markdown"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SOUL",
+              "RULES",
+              "ORIENTATION",
+              "AGENT_RULES",
+              "TOOLS"
+            ]
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "markdown"
+            ],
+            "readOnly": true
+          },
+          "createdAt": {
+            "type": "string",
+            "readOnly": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "readOnly": true
+          }
+        }
+      },
+      "AgentProfileUpdate": {
+        "type": "object",
+        "required": [
+          "documents",
+          "globalProfile"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentProfileDocument"
+            },
+            "minItems": 5,
+            "maxItems": 5
+          },
+          "globalProfile": {
+            "type": "object",
+            "required": [
+              "useGlobalRules",
+              "useGlobalOrientation"
+            ],
+            "properties": {
+              "useGlobalRules": {
+                "type": "boolean"
+              },
+              "useGlobalOrientation": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AgentProfileSnapshot": {
+        "type": "object",
+        "required": [
+          "ok",
+          "documents",
+          "globalProfile"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentProfileDocument"
+            }
+          },
+          "globalProfile": {
+            "type": "object",
+            "required": [
+              "useGlobalRules",
+              "useGlobalOrientation"
+            ],
+            "properties": {
+              "useGlobalRules": {
+                "type": "boolean"
+              },
+              "useGlobalOrientation": {
+                "type": "boolean"
+              }
+            }
           }
         }
       }

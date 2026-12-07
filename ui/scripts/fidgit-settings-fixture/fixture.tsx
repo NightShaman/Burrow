@@ -346,7 +346,7 @@ const telemetryDestinations = Array.from({ length: 3 }, (_, i) => ({
   credentialsConfigured: false,
   credentialFields: [],
 }));
-const documents = ['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS'].map((kind) => ({
+const documents = ['SOUL', 'RULES', 'ORIENTATION', 'AGENT_RULES', 'TOOLS'].map((kind) => ({
   kind,
   markdown: `# ${kind}\n\nThis is a synthetic profile document.\n\n- Use clear evidence.\n- Preserve operator intent.\n- Keep work scoped.\n${Array.from({ length: 60 }, (_, i) => `\nSynthetic document paragraph ${i + 1}: preserve evidence and operator intent.\n`).join('')}`,
 }));
@@ -391,7 +391,6 @@ const profilesByAgent: Record<
   {
     documents: typeof documents;
     globalProfile: { useGlobalRules: boolean; useGlobalOrientation: boolean };
-    preferencesMode: 'auto' | 'manual';
   }
 > = {};
 let failNextProfileSave = new URLSearchParams(location.search).has('profile-save-error');
@@ -490,7 +489,6 @@ window.fetch = (async (input, init) => {
     const profile = (profilesByAgent[path] ??= {
       documents: structuredClone(documents),
       globalProfile: { useGlobalRules: true, useGlobalOrientation: true },
-      preferencesMode: 'auto',
     });
     if (method === 'PUT') {
       if (failNextProfileSave) {

@@ -311,7 +311,7 @@ const telemetryDestinations = Array.from({ length: 3 }, (_, i) => ({
   credentialsConfigured: false,
   credentialFields: [],
 }));
-const documents = ['SOUL', 'RULES', 'ORIENTATION', 'PREFERENCES', 'TOOLS'].map((kind) => ({
+const documents = ['SOUL', 'RULES', 'ORIENTATION', 'AGENT_RULES', 'TOOLS'].map((kind) => ({
   kind,
   markdown: `# ${kind}\n\nThis is a synthetic profile document.\n\n- Use clear evidence.\n- Preserve operator intent.\n- Keep work scoped.\n${Array.from({ length: 60 }, (_, i) => `\nSynthetic document paragraph ${i + 1}: preserve evidence and operator intent.\n`).join('')}`,
 }));

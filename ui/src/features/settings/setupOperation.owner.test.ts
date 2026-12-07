@@ -20,7 +20,7 @@ describe('setupOperation retained submission', () => {
       'SOUL',
       'RULES',
       'ORIENTATION',
-      'PREFERENCES',
+      'AGENT_RULES',
       'TOOLS',
     ]);
     expect(retry.operationId).toBe(first.operationId);
@@ -32,7 +32,7 @@ describe('setupOperation retained submission', () => {
     const retired = { kind: 'DREAM_MEMORY', markdown: 'Retained legacy content' };
     const legacy = {
       ...first,
-      documents: [...first.documents.filter((d) => d.kind !== 'PREFERENCES'), retired],
+      documents: [...first.documents.filter((d) => d.kind !== 'AGENT_RULES'), retired],
     };
     localStorage.setItem('hc.setupOperation', JSON.stringify(legacy));
     const repaired = setupOperation({ ...form, soul: 'changed' });
@@ -47,7 +47,9 @@ describe('setupOperation retained submission', () => {
     const original = {
       ...setupOperation(form),
       documents: [
-        ...setupOperation(form).documents,
+        ...setupOperation(form).documents.map((document) =>
+          document.kind === 'AGENT_RULES' ? { ...document, kind: 'PREFERENCES' } : document,
+        ),
         { kind: 'DREAM_MEMORY', markdown: 'Original retired content' },
       ],
     };
@@ -58,11 +60,27 @@ describe('setupOperation retained submission', () => {
     );
     expect(localStorage.getItem('hc.setupOperation')).toBe(bytes);
   });
+  it('replays a complete legacy PREFERENCES submission without rewriting its content or ID', () => {
+    const current = setupOperation(form);
+    const documents = current.documents.map((document) =>
+      document.kind === 'AGENT_RULES'
+        ? { kind: 'PREFERENCES', markdown: 'Legacy preferences content' }
+        : document,
+    );
+    const bytes = JSON.stringify({ ...current, documents });
+    localStorage.setItem('hc.setupOperation', bytes);
+    expect(JSON.stringify(setupOperation({ ...form, name: 'Changed' }))).toBe(bytes);
+    expect(localStorage.getItem('hc.setupOperation')).toBe(bytes);
+  });
   it('does not rewrite other incomplete retained submissions or duplicate kinds', () => {
     const first = setupOperation(form);
     for (const documents of [
-      first.documents.filter(({ kind }) => kind !== 'PREFERENCES'),
-      [...first.documents.filter(({ kind }) => kind !== 'PREFERENCES'), first.documents[0]],
+      first.documents.filter(({ kind }) => kind !== 'AGENT_RULES'),
+      [
+        ...first.documents.filter(({ kind }) => kind !== 'AGENT_RULES'),
+        { kind: 'DREAM_MEMORY', markdown: null },
+      ],
+      [...first.documents.filter(({ kind }) => kind !== 'AGENT_RULES'), first.documents[0]],
     ]) {
       const bytes = JSON.stringify({ ...first, documents });
       localStorage.setItem('hc.setupOperation', bytes);

@@ -55,12 +55,3 @@
 .profile-global-controls:disabled label {
   cursor: default;
 }
-
-/* Keep a useful editing area below the mode row. Short panes scroll rather
-   than collapsing Markdown to a single line when Statistics is open. */
-.profile-document-overflow.profile-document-preferences > .setting-section {
-  grid-template-rows: auto auto minmax(16rem, 1fr) auto;
-}
-.profile-preferences-controls .settings-description {
-  margin: var(--settings-control-gap, 8px) 0 var(--settings-field-pair-gap, 12px);
-}
