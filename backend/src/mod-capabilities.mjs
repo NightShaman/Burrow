@@ -20,6 +20,11 @@ function positiveSafeInteger(value) { if (value === undefined) return undefined;
 function optionalTemperature(value) { if (value === undefined) return undefined; if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 2) invalid(); return value; }
 function exactKeys(value, allowed) { if (Object.keys(value).some((key) => !allowed.includes(key))) invalid(); return value; }
 function publicReasoningEfforts(value) { return [...new Set((Array.isArray(value) ? value : []).map((item) => typeof item === 'string' ? item.trim().toLowerCase() : '').filter((item) => MODEL_REASONING_EFFORT_VALUES.includes(item)))]; }
+function modelCatalogSupportsVision(model = {}, connection = {}) {
+  // Use the same declared input capability as resolveModelConfig; discovery
+  // flags alone must not advertise a route that generation will reject.
+  return (model.acceptedInput ?? connection.acceptedInput ?? []).includes('image');
+}
 function plain(value) { if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(); return value; }
 const SCHEDULER_PAGE_MAX_BYTES = 240_000;
 function resultBytes(value) { return Buffer.byteLength(JSON.stringify(value)); }
@@ -616,6 +621,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
               reasoningEfforts,
               defaultReasoningEffort,
               supportsTemperature,
+              supportsVision: modelCatalogSupportsVision(model, connection),
               ...(supportsTemperature ? { defaultTemperature: 0.2 } : {}) });
           }
         }
@@ -667,7 +673,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     generateText: generateTextImpl,
     async submitGeneration(input) {
       if (!generationDispatcher) throw new Error('mod_generations_unavailable');
-      const value = exactKeys(plain(input), ['connectionId', 'model', 'prompt', 'maxTokens', 'effort', 'reasoningEffort', 'temperature', 'idempotencyKey']);
+      const value = exactKeys(plain(input), ['connectionId', 'model', 'prompt', 'maxTokens', 'effort', 'reasoningEffort', 'temperature', 'attachments', 'idempotencyKey']);
       const idempotencyKey = bounded(value.idempotencyKey, 256);
       if (!idempotencyKey.trim()) invalid();
       const payload = canonicalGenerationInput(value);
@@ -762,15 +768,24 @@ export function canonicalGenerationInput(value) {
     if (typeof effort !== 'string') invalid();
     try { normalized = normalizeModelReasoningEffort(effort); } catch { invalid(); }
   }
+  const attachments = normalizeGenerationImages(value.attachments);
   return { connectionId: value.connectionId, model: value.model, prompt: value.prompt,
+    ...(attachments.length ? { attachments } : {}),
     ...(value.maxTokens === undefined ? {} : { maxTokens: value.maxTokens }),
     ...(normalized === undefined ? {} : { effort: normalized }),
     ...(value.temperature === undefined ? {} : { temperature: value.temperature }) };
 }
 
+function normalizeGenerationImages(value) {
+  const attachments = normalizeExternalTurnAttachments(value);
+  if (attachments.some(item => !item.type.toLowerCase().startsWith('image/'))) invalid();
+  return attachments;
+}
+
 export function createModTextGenerator({ models, fetchImpl = fetch }) {
   return async function generateText(input, { signal } = {}) {
       const { connectionId, model, prompt, maxTokens, effort, reasoningEffort, temperature } = plain(input);
+      const attachments = normalizeGenerationImages(plain(input).attachments);
       bounded(connectionId, 128); bounded(model, 256);
       if (typeof prompt !== 'string' || !prompt) invalid();
       if (effort !== undefined && reasoningEffort !== undefined && effort !== reasoningEffort) invalid();
@@ -788,10 +803,15 @@ export function createModTextGenerator({ models, fetchImpl = fetch }) {
         ...(requestedTemperature === undefined ? {} : { temperature: requestedTemperature }) });
       if (requestedEffort !== undefined && requestedEffort !== 'off' && Array.isArray(config.reasoningEfforts) && config.reasoningEfforts.length && !config.reasoningEfforts.includes(requestedEffort)) throw new Error('model_reasoning_effort_not_supported');
       if (requestedTemperature !== undefined && config.supportsTemperature === false) throw new Error('model_temperature_not_supported');
+      if (attachments.length && config.supportsVision !== true) throw new Error('model_vision_not_supported');
       if (signal?.aborted) throw new Error('mod_capability_cancelled');
       let result;
       try {
-        result = await createModelAdapter({ config, fetchImpl }).complete({ prompt, ...(tokens === undefined ? {} : { maxTokens: tokens }), tools: null, signal });
+        const messages = attachments.length ? [{ role: 'user', content: [
+          { type: 'text', text: prompt },
+          ...attachments.map(attachment => ({ type: 'image_url', image_url: { url: attachment.content } })),
+        ] }] : undefined;
+        result = await createModelAdapter({ config, fetchImpl }).complete({ prompt: messages ? null : prompt, ...(messages ? { messages } : {}), ...(tokens === undefined ? {} : { maxTokens: tokens }), tools: null, signal });
       } catch (error) {
         if (signal?.aborted || error?.name === 'AbortError') throw new Error('mod_capability_cancelled');
         throw error;
