@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { secureUuid } from '../../../app/secureUuid';
 import { fetchApi } from '../../../app/api';
-import type { ChatAttachment, SessionAttachment } from '../../../app/api';
+import type { ChatAttachment, SessionAttachment, SessionTurn } from '../../../app/api';
 import './fictionChat.css';
 import { useComposerHistory } from '../useComposerHistory';
 import { ChatComposer } from '../ChatComposer';
@@ -13,7 +13,7 @@ import {
   illustrationTurns,
   withIllustrations,
   pendingAttempt,
-  publicThoughtModelCall,
+  fictionThoughtEntries,
   type ConversationRequest,
   type FictionChatOptions,
   type FictionIllustration,
@@ -26,7 +26,9 @@ function FictionChat({
   options: FictionChatOptions;
   request: ConversationRequest;
 }) {
-  const [conversation] = useState(() => new FictionConversation(options.conversationId, request));
+  const [conversation, setConversation] = useState(
+    () => new FictionConversation(options.conversationId, request),
+  );
   const [, repaint] = useState(0);
   const draftKey = `fiction-draft:${options.conversationId}`;
   const [draft, setDraft] = useState(() => {
@@ -55,6 +57,8 @@ function FictionChat({
   const attachmentRef = useRef(attached);
   attachmentRef.current = attached;
   const [loading, setLoading] = useState(true);
+  const [commandTurns, setCommandTurns] = useState<SessionTurn[]>([]);
+  const commandReceipt = useRef<{ command: string; key: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState('');
@@ -124,7 +128,52 @@ function FictionChat({
   } | null>(null);
   const sendPending = useRef(false);
   const send = async () => {
-    if (sendPending.current || sending || options.disabled) return;
+    if (sendPending.current || sending || options.disabled || loading || !conversation.initialized)
+      return;
+    const command = draft.trim();
+    if (conversation.commandsSupported && /^\/[A-Za-z][A-Za-z0-9_-]*(?:\s+.*)?$/u.test(command)) {
+      const prior = commandReceipt.current;
+      const key = prior?.command === command ? prior.key : secureUuid();
+      commandReceipt.current = { command, key };
+      sendPending.current = true;
+      // Disable admission, not the editor or attachment tray, while awaiting a receipt.
+      setSending(true);
+      try {
+        const { response } = await conversation.command(command, key);
+        commandReceipt.current = null;
+        if (!alive.current) return;
+        const result = response.result;
+        const reset = response.ok && result.command === 'new';
+        if (reset) {
+          setLoading(true);
+          setConversation(new FictionConversation(options.conversationId, request));
+          sendReceipt.current = null;
+        }
+        setCommandTurns((current) => [
+          ...(reset ? [] : current),
+          {
+            id: `command:${key}`,
+            type: 'message',
+            role: 'assistant',
+            content: result.answerText,
+            ts: new Date().toISOString(),
+            metadata: result.contextReport
+              ? { kind: 'context-command-report', contextReport: result.contextReport }
+              : undefined,
+          },
+        ]);
+        if (draftRef.current === draft) updateDraft('');
+        setError('');
+        if (!reset) await conversation.sync();
+        refresh();
+      } catch (cause) {
+        if (alive.current) setError(cause instanceof Error ? cause.message : 'Command failed.');
+      } finally {
+        sendPending.current = false;
+        if (alive.current) setSending(false);
+      }
+      return;
+    }
     const candidate = { message: draft, attachments: attached };
     // Reuse admission identity after an ambiguous transport failure. Editing starts a new input.
     const prior = sendReceipt.current;
@@ -189,7 +238,12 @@ function FictionChat({
   // Bootstrap recreates DTO arrays; unchanged cards must not reset open image previews.
   const cardIdentity = JSON.stringify(options.illustrations ?? []);
   const cards = useMemo(() => JSON.parse(cardIdentity) as FictionIllustration[], [cardIdentity]);
-  const cardTurns = useMemo(() => illustrationTurns(cards ?? []), [cards]);
+  const generationBounded = Boolean(conversation.boundary) || !conversation.initialized;
+  const visibleCards = useMemo(
+    () => (generationBounded ? cards.filter((card) => card.afterTurnId) : cards),
+    [cards, generationBounded],
+  );
+  const cardTurns = useMemo(() => illustrationTurns(visibleCards), [visibleCards]);
   const resolveAttachment = useCallback(
     async (attachment: SessionAttachment) => {
       if (
@@ -215,7 +269,13 @@ function FictionChat({
   const identity = options.participants.find((person) => person.id === active?.speakerId) ??
     options.participants[0] ?? { id: 'fiction', name: 'Character', avatar: '' };
   const live = active ? conversation.live.get(active.id) : undefined;
-  const turns = withIllustrations(conversation.projected(), cards ?? [], cardTurns);
+  const turns = withIllustrations(conversation.projected(), visibleCards, cardTurns);
+  // Insert transient feedback by time without reordering the authoritative import projection.
+  for (const turn of commandTurns) {
+    let index = turns.length;
+    while (index > 0 && (turns[index - 1].ts ?? '') > (turn.ts ?? '')) index--;
+    turns.splice(index, 0, turn);
+  }
   const composerHistory = useComposerHistory(
     draft,
     turns.filter((turn) => turn.role === 'user').map((turn) => turn.content ?? ''),
@@ -238,7 +298,9 @@ function FictionChat({
         }}
         hideChatCommands={false}
         identityForTurn={(turn) =>
-          options.participants.find((person) => person.id === turn.metadata?.fromAgentId)
+          turn.id?.startsWith('command:')
+            ? { name: 'Burrow', avatar: 'B' }
+            : options.participants.find((person) => person.id === turn.metadata?.fromAgentId)
         }
         actionsForTurn={(message) => {
           const attempt = retryable.find((item) => item.id === message.id);
@@ -259,19 +321,7 @@ function FictionChat({
         }}
         isSending={Boolean(active)}
         activeRunId={active?.runId ?? ''}
-        liveProgress={
-          live?.thought && active
-            ? [
-                {
-                  id: `thought:${active.id}`,
-                  text: live.thought,
-                  ts: active.createdAt,
-                  status: 'streaming',
-                  modelCall: publicThoughtModelCall(live.modelCall),
-                },
-              ]
-            : []
-        }
+        liveProgress={live && active ? fictionThoughtEntries(live.segments, active) : []}
         liveAnswer={live?.text ?? ''}
         hasOlder={conversation.hasOlder}
         isLoadingOlder={loadingOlder}
@@ -286,7 +336,7 @@ function FictionChat({
         <p role="status">{pending.length - (active ? 1 : 0)} character replies queued</p>
       )}
       <ChatComposer
-        commandsEnabled={false}
+        commandsEnabled={conversation.commandsSupported}
         projectContextEnabled={false}
         draft={draft}
         setDraft={composerHistory.setDraft}
@@ -307,8 +357,8 @@ function FictionChat({
             setError,
           );
         }}
-        disabled={Boolean(options.disabled) || sending}
-        sendDisabled={loading}
+        disabled={Boolean(options.disabled)}
+        sendDisabled={loading || sending || !conversation.initialized}
         steeringActive={Boolean(active)}
         onCancel={active ? () => void perform(() => conversation.cancel(active.id)) : undefined}
         onSend={() => void send()}

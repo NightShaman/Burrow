@@ -1,3 +1,11 @@
+import { executeChatCommand } from './chat-command-execution.mjs';
+import { parseChatCommand, chatCommandResponse } from './chat-commands.mjs';
+import { commandText, contextMeterLines } from './chat-command-presentation.mjs';
+import { activeConversationLimits } from './context-preparation.mjs';
+import { inspectSessionContextStatus } from './context-engine.mjs';
+import { latestProviderRequest } from './provider-request-inspection.mjs';
+import { contextReport } from './context-report.mjs';
+import { createTraceLogger } from './trace-logger.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { searchSessionEvidence } from './session-search.mjs';
@@ -21,8 +29,9 @@ const identity = (value, max = 128) => { if (typeof value !== 'string' || !value
 const text = value => { if (typeof value !== 'string') invalid(); return value; };
 function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid();
-  if (typeof input.operation !== 'string' || !['create', 'read', 'turns', 'submit', 'status', 'deltas', 'cancel', 'retry', 'admit', 'attempt', 'snapshot', 'history', 'list', 'update', 'delete', 'attachment', 'recall', 'inputs', 'import', 'importedHistory'].includes(input.operation)) invalid();
+  if (typeof input.operation !== 'string' || !['create', 'read', 'turns', 'submit', 'status', 'deltas', 'cancel', 'retry', 'admit', 'attempt', 'snapshot', 'history', 'list', 'update', 'delete', 'attachment', 'recall', 'inputs', 'import', 'importedHistory', 'command'].includes(input.operation)) invalid();
   const fields = {
+    command:['conversationId','command','idempotencyKey'],
     create: ['idempotencyKey', 'connectionId', 'model', 'instructions', 'reasoningEffort', 'temperature'],
     import:['conversationId','idempotencyKey','entries'],
     inputs:['conversationId','cursor','limit','direction'], importedHistory:['conversationId','cursor','limit','direction'],
@@ -37,7 +46,8 @@ function validate(input) {
     cancel: ['conversationId', 'turnId'], retry: ['conversationId', 'turnId', 'idempotencyKey'],
   }[input.operation];
   if (!fields || Object.keys(input).some(key => key !== 'operation' && !fields.includes(key))) invalid();
-  for (const key of fields.filter(key => !['cursor', 'limit', 'attachments', 'message', 'instructions','reasoningEffort','temperature','query','entries','direction'].includes(key) && !(input.operation==='update' && key!=='conversationId' && input[key]===undefined))) identity(input[key], key === 'model' ? 256 : 128);
+  for (const key of fields.filter(key => !(input.operation==='command' && key==='idempotencyKey' && input[key]===undefined) && !['cursor', 'limit', 'attachments', 'message', 'instructions','reasoningEffort','temperature','query','entries','direction'].includes(key) && !(input.operation==='update' && key!=='conversationId' && input[key]===undefined))) identity(input[key], key === 'model' ? 256 : 128);
+  if (input.operation==='command' && (typeof input.command!=='string' || !input.command.startsWith('/'))) invalid();
   if (['create','attempt'].includes(input.operation) || input.instructions!==undefined) text(input.instructions);
   if (input.reasoningEffort!==undefined) { try { if (normalizeModelReasoningEffort(input.reasoningEffort)!==input.reasoningEffort) invalid(); } catch { invalid(); } }
   if (input.temperature!==undefined && (typeof input.temperature!=='number' || !Number.isFinite(input.temperature) || input.temperature<0 || input.temperature>2)) invalid();
@@ -92,8 +102,10 @@ export function fictionalConversationPrompt({ conversation, turn, transcript, mo
 export function createModConversationService({ store, conversations, models, fetchImpl = fetch, resolveModel = null, modelAdapter = null, runtimeRoot = process.env.BURROW_RUNTIME_ROOT || null, contextConfig = {}, getContextConfig = null, getAttachmentRetentionDays = async () => ATTACHMENT_RETENTION_DAYS, logger = console } = {}) {
   if (!store || !conversations || !models) throw new Error('mod_conversation_dependencies_required');
   const lifecycle = createBackgroundLifecycle({ name: 'mod_conversations', logger });
+  const commandBarriers = new Map();
   const controllers = new Map(), receipts = new Map(), deletedConversations = new Set();
   const attachmentWorkspace = (owner,id) => runtimeRoot ? path.join(runtimeRoot,'mod-conversation-artifacts',createHash('sha256').update(owner).digest('hex'),id) : null;
+  const traceRoot = (owner,id) => attachmentWorkspace(owner,id) ? path.join(attachmentWorkspace(owner,id),'traces') : null;
   async function flush(id) {
     const receipt = receipts.get(id);
     if (!receipt) return;
@@ -108,6 +120,7 @@ export function createModConversationService({ store, conversations, models, fet
   async function execute(owner, admitted, controller) {
     const signal = AbortSignal.any([controller.signal, lifecycle.signal]);
     let value = admitted;
+    let traceLogger;
     try {
       signal.throwIfAborted();
       value = await store.claim(owner, admitted.conversationId, admitted.id);
@@ -132,7 +145,8 @@ export function createModConversationService({ store, conversations, models, fet
       prompt.persistProviderTurn = messages => store.providerTurn(owner, value.conversationId, value.id, messages);
       const delta = type => async event => { signal.throwIfAborted(); await store.delta(owner, value.conversationId, value.id, { ...event, type }); };
       await store.delta(owner, value.conversationId, value.id, { type: 'context', budget: prompt.budget });
-      const result = await runPlainModelTurn({ prompt, message: value.message, modelConfig: config, modelAdapter: adapter,
+      if (traceRoot(owner,value.conversationId)) traceLogger=createTraceLogger({rootDir:traceRoot(owner,value.conversationId),runId:value.runId,sessionId:value.conversationId});
+      const result = await runPlainModelTurn({ traceLogger, prompt, message: value.message, modelConfig: config, modelAdapter: adapter,
         sessionId: value.conversationId, conversationId: value.conversationId,
         enableChatToolLoop: false, executionContext: { toolSchemas: [] }, attachments: value.attachments,
         abortSignal: signal, onTextDelta: delta('text'), onThoughtDelta: delta('thought'), onContextUsage: delta('context') });
@@ -145,12 +159,13 @@ export function createModConversationService({ store, conversations, models, fet
       if (receipts.has(admitted.id)) throw error; // Keep failed terminal writes for status/replay repair.
       await terminal(owner, admitted, { status: signal.aborted ? 'interrupted' : 'failed', error: signal.aborted ? lifecycle.stopped ? 'service_shutdown' : 'cancelled_by_mod' : /^(mod_conversation_|context_)[a-z_]+$/.test(error?.message || '') ? error.message : 'mod_conversation_model_failed' });
     } finally {
+      await traceLogger?.terminal?.();
       controllers.delete(admitted.id);
       if (!receipts.has(admitted.id)) await pump(owner,admitted.conversationId);
     }
   }
   async function pump(owner,id) {
-    if (lifecycle.stopped || deletedConversations.has(id)) return;
+    if (lifecycle.stopped || deletedConversations.has(id) || commandBarriers.has(id)) return;
     try { const snapshot=await store.snapshot(owner,id); if (!snapshot.activeAttempt && snapshot.queue.length) launch(owner,snapshot.queue[0]); } catch { /* Deletion or temporary database loss: admission/status can retry the pump. */ }
   }
   function launch(owner, value) {
@@ -180,16 +195,61 @@ export function createModConversationService({ store, conversations, models, fet
     else launch(owner, result.turn);
     return result;
   }
+  async function command(owner,input) {
+    const id=input.conversationId;
+    const parsed=parseChatCommand(input.command);
+    // Use the regular executor for validation, discovery, compression, context
+    // inspection/presentation and status. Only ownership/cancellation adapters
+    // differ: fictional cast members are never operational agent runtimes.
+    commandBarriers.set(id,(commandBarriers.get(id) || 0)+1);
+    try {
+      const snapshot=await store.snapshot(owner,id);
+      const conversation=snapshot.conversation;
+      const resolveConfig=() => resolveModel ? resolveModel(conversation,lifecycle.signal) : resolveModelConfig({modelConnectionId:conversation.connectionId,model:conversation.model,modelSettings:models,reasoningEffort:conversation.reasoningEffort,temperature:conversation.temperature,fetchImpl,abortSignal:lifecycle.signal});
+      const scope=fictionalTranscriptIdentity(owner,id);
+      const root=attachmentWorkspace(owner,id) || runtimeRoot || process.cwd();
+      const active=snapshot.activeAttempt;
+      const runs=new Map(active?[[active.id,{agentId:scope.agentId,sessionId:id,runId:active.runId,phase:active.status,controller:controllers.get(active.id) || new AbortController()}]]:[]);
+      const result=await store.command(owner,id,input.command,input.idempotencyKey,async ({sessions,boundary,currentRun}) => executeChatCommand({
+        postgresApplication:{stores:{conversations:sessions}}, projectRoot:root,
+        runtimeConfig:async () => ({modelConfig:await resolveConfig(),contextConfig:getContextConfig?await getContextConfig():contextConfig,runtimeState:{}}),
+        activeChatRuns:runs, activeConversationLimits, commandText, contextMeterLines,
+        resolveRuntimeTracePath:() => traceRoot(owner,id) || path.join(root,'traces'),
+        latestProviderRequest:async options => {
+          // Never substitute captures from the archived generation after /new.
+          const runId=await currentRun();
+          if (!runId) return null;
+          if (options.runId && options.runId!==runId) return null;
+          return latestProviderRequest({...options,runId});
+        }, contextReport,
+        inspectSessionContextStatus,
+        commandBoundary:async name => {
+          const receipt=await boundary(name);
+          return {status:200,response:chatCommandResponse({command:name,sessionId:id,text:name==='new'?'Started a fresh conversation. Prior history was archived; it was not deleted.':receipt.interruptedAttemptIds.length?'Stopped all admitted character attempts.':'No active run in this session.',receipt})};
+        },
+      },{parsed,sessionId:id,agentRuntime:{agentId:scope.agentId,agentWorkspaceRoot:root},signal:lifecycle.signal}));
+      for (const turnId of result.response?.result?.commandReceipt?.interruptedAttemptIds || []) {
+        controllers.get(turnId)?.abort(new Error('stopped_by_command'));
+        receipts.delete(turnId);
+      }
+      return result;
+    } finally {
+      const count=commandBarriers.get(id)-1;
+      if (count) commandBarriers.set(id,count); else commandBarriers.delete(id);
+      await pump(owner,id);
+    }
+  }
   return Object.freeze({
     async request(owner, raw) {
       identity(owner); const input = validate(raw);
       const { operation, conversationId, turnId } = input;
-      if (['create', 'submit', 'retry','admit','attempt','update','delete','import'].includes(operation) && lifecycle.stopped) throw new Error('mod_conversation_service_stopped');
+      if (['create', 'submit', 'retry','admit','attempt','update','delete','import','command'].includes(operation) && lifecycle.stopped) throw new Error('mod_conversation_service_stopped');
       // Admission belongs to lifecycle drain. Request errors are normal outcomes.
       const outcome = await lifecycle.track(async () => {
         try {
           let value;
-          if (operation === 'create') value = await store.create(owner, input.idempotencyKey, { connectionId: input.connectionId, model: input.model, instructions: input.instructions, ...(input.reasoningEffort!==undefined?{reasoningEffort:input.reasoningEffort}:{}),...(input.temperature!==undefined?{temperature:input.temperature}:{}) });
+          if (operation === 'command') value=await command(owner,input);
+          else if (operation === 'create') value = await store.create(owner, input.idempotencyKey, { connectionId: input.connectionId, model: input.model, instructions: input.instructions, ...(input.reasoningEffort!==undefined?{reasoningEffort:input.reasoningEffort}:{}),...(input.temperature!==undefined?{temperature:input.temperature}:{}) });
           else if (operation==='import') {
             const entries=input.entries.map(entry=>({...entry,attachments:normalizeExternalTurnAttachments(entry.attachments)}));
             value=await store.importTranscript(owner,conversationId,input.idempotencyKey,entries,async attachments=>persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),attachments:attachments.map(item=>({...item,id:randomUUID()})),retentionDays:await getAttachmentRetentionDays()}));

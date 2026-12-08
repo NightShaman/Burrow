@@ -4,6 +4,7 @@ import type {
   SessionAttachment,
   SessionTurn,
 } from '../../../app/api';
+import type { ContextReport } from '../contextReport';
 import { finalizeThoughtProgress } from '../chatThoughtProgress';
 
 export type FictionAttempt = {
@@ -14,11 +15,12 @@ export type FictionAttempt = {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
   message: string;
   attachments: (SessionAttachment & { id: string })[];
-  answerText: string;
+  answerText: string | null;
   /** Durable public thought deltas projected by Core; empty when absent. */
   thoughtText?: string;
   /** Core final public call identity; older responses may omit it. */
   thoughtModelCall?: number | null;
+  thoughtSegments?: PublicThoughtSegment[];
   error?: string;
   createdAt: string;
 };
@@ -34,25 +36,36 @@ export function publicThoughtModelCall(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-/**
- * Terminal reasoning comes from Core's durable projection, not the transient
- * live channel, so it survives a true reload without re-streaming.
- */
-function recordedProgress(
+type PublicThoughtSegment = { modelCall: number | null; text: string };
+
+export function fictionThoughtEntries(
+  segments: PublicThoughtSegment[],
   turn: FictionAttempt,
-): ReturnType<typeof finalizeThoughtProgress> | undefined {
-  const text = turn.thoughtText ?? '';
-  if (!text) return undefined;
-  const entries: ProgressEntry[] = [
-    {
-      id: `${turn.id}:thought`,
-      text,
-      ts: turn.createdAt,
-      status: 'streaming',
-      modelCall: publicThoughtModelCall(turn.thoughtModelCall),
-    },
+): ProgressEntry[] {
+  return segments.flatMap(({ text, modelCall }, index) =>
+    text
+      ? [
+          {
+            id: `${turn.id}:thought:${index}`,
+            text,
+            ts: turn.createdAt,
+            status: 'streaming' as const,
+            modelCall: publicThoughtModelCall(modelCall),
+          },
+        ]
+      : [],
+  );
+}
+
+function recordedProgress(turn: FictionAttempt) {
+  const segments = turn.thoughtSegments ?? [
+    { text: turn.thoughtText ?? '', modelCall: turn.thoughtModelCall ?? null },
   ];
-  return finalizeThoughtProgress(entries, progressStatus(turn), turn.answerText);
+  return finalizeThoughtProgress(
+    fictionThoughtEntries(segments, turn),
+    progressStatus(turn),
+    turn.answerText ?? '',
+  );
 }
 export type FictionInput = {
   id: string;
@@ -69,6 +82,32 @@ export type ImportedEntry = {
   attachments: (SessionAttachment & { id: string })[];
   createdAt: string;
 };
+type Boundary = {
+  generation: number;
+  resetAt: string | null;
+  archiveId: string | null;
+  inputCursor: string;
+  turnCursor: string;
+};
+export type CommandResponse = {
+  status: number;
+  response: {
+    ok: boolean;
+    result: {
+      command: string | null;
+      answerText: string;
+      commandReceipt: { error?: string; interruptedAttemptIds?: string[] };
+      contextReport?: ContextReport;
+    };
+  };
+  replayed: boolean;
+};
+type LiveAttempt = {
+  cursor: string;
+  modelCall?: unknown;
+  text: string;
+  segments: PublicThoughtSegment[];
+};
 type ProjectionPage<T> = { items: T[]; nextCursor: string | null; hasMore: boolean };
 export type ConversationRequest = <T>(input: Record<string, unknown>) => Promise<T>;
 export const pendingAttempt = (turn: FictionAttempt) => ['queued', 'running'].includes(turn.status);
@@ -80,7 +119,10 @@ export class FictionConversation {
   private inputCursor = '0';
   private importCursor = '0';
   attempts = new Map<string, FictionAttempt>();
-  live = new Map<string, { cursor: string; modelCall?: unknown; text: string; thought: string }>();
+  live = new Map<string, LiveAttempt>();
+  initialized = false;
+  commandsSupported = false;
+  boundary: Boundary | null = null;
   olderCursor: string | null = null;
   forwardCursor = '0';
   private attemptHasOlder = false;
@@ -106,6 +148,8 @@ export class FictionConversation {
     }
   }
   async load() {
+    // Do not race a previous visibility cycle that is still consuming cursors.
+    await this.syncing?.catch(() => undefined);
     // Snapshot first: history need not be scanned to recover current work.
     const snapshot = await this.call<{
       activeAttempt: FictionAttempt | null;
@@ -113,7 +157,29 @@ export class FictionConversation {
       turnCursor: string;
       inputCursor: string;
       importCursor: string;
+      boundary?: Boundary | null;
     }>('snapshot');
+    this.commandsSupported = snapshot.boundary !== undefined;
+    if (snapshot.boundary) {
+      const changed =
+        this.boundary?.turnCursor !== snapshot.boundary.turnCursor ||
+        this.boundary?.generation !== snapshot.boundary.generation;
+      this.boundary = snapshot.boundary;
+      if (changed) {
+        this.inputs.clear();
+        this.imported.clear();
+        this.attempts.clear();
+        this.live.clear();
+        this.attemptHasOlder = false;
+        this.inputOlder = this.importOlder = this.olderCursor = null;
+        this.forwardCursor = snapshot.boundary.turnCursor;
+        this.inputCursor = snapshot.boundary.inputCursor;
+      }
+      this.importCursor = snapshot.importCursor;
+      this.merge([...(snapshot.activeAttempt ? [snapshot.activeAttempt] : []), ...snapshot.queue]);
+      this.initialized = true;
+      return;
+    }
     this.forwardCursor = snapshot.turnCursor;
     this.inputCursor = snapshot.inputCursor;
     this.importCursor = snapshot.importCursor;
@@ -127,6 +193,7 @@ export class FictionConversation {
     await this.readOlderProjections();
     this.olderCursor = history.nextCursor;
     this.attemptHasOlder = history.hasMore;
+    this.initialized = true;
   }
   async older() {
     await this.readOlderProjections(false);
@@ -136,11 +203,13 @@ export class FictionConversation {
       nextCursor: string | null;
       hasMore: boolean;
     }>('history', { cursor: this.olderCursor });
+    if (this.boundary) return;
     this.merge([...page.items].reverse());
     this.olderCursor = page.nextCursor;
     this.attemptHasOlder = page.hasMore;
   }
   private async readOlderProjections(initial = true) {
+    if (this.boundary) return;
     // Each stream has its own reverse cursor. Prepend older imports in admission
     // order, never timestamp order (legacy timestamps may regress).
     if (initial || this.inputOlder !== null) {
@@ -149,6 +218,7 @@ export class FictionConversation {
         ...(initial ? {} : { cursor: this.inputOlder }),
         limit: 100,
       });
+      if (this.boundary) return;
       this.inputs = new Map(
         [...page.items]
           .reverse()
@@ -163,6 +233,7 @@ export class FictionConversation {
         ...(initial ? {} : { cursor: this.importOlder }),
         limit: 100,
       });
+      if (this.boundary) return;
       this.imported = new Map(
         [...page.items]
           .reverse()
@@ -186,6 +257,7 @@ export class FictionConversation {
       this.inputCursor = page.nextCursor ?? this.inputCursor;
       more = page.hasMore;
     }
+    if (this.boundary) return;
     more = true;
     while (more) {
       const page = await this.call<ProjectionPage<ImportedEntry>>('importedHistory', {
@@ -220,14 +292,30 @@ export class FictionConversation {
     return this.syncing;
   }
   private async synchronize() {
-    const admissions = await this.call<{ items: FictionAttempt[]; nextCursor: string }>('turns', {
-      cursor: this.forwardCursor,
-    });
-    this.forwardCursor = admissions.nextCursor;
-    this.merge(admissions.items);
+    // A reload after /new starts at the generation floor. Drain each full
+    // page rather than skipping to the snapshot tail or showing archived rows.
+    const limit = 100;
+    let more = true;
+    while (more) {
+      const admissions: { items: FictionAttempt[]; nextCursor: string } = await this.call('turns', {
+        cursor: this.forwardCursor,
+        limit,
+      });
+      more = Boolean(
+        this.boundary &&
+          admissions.items.length === limit &&
+          admissions.nextCursor !== this.forwardCursor,
+      );
+      this.forwardCursor = admissions.nextCursor;
+      this.merge(admissions.items);
+    }
     await this.readProjections();
     for (const attempt of [...this.attempts.values()].filter(pendingAttempt)) {
-      const live = this.live.get(attempt.id) ?? { cursor: '0', text: '', thought: '' };
+      const live: LiveAttempt = this.live.get(attempt.id) ?? {
+        cursor: '0',
+        text: '',
+        segments: [],
+      };
       const page = await this.call<{
         items: { sequence: string; event: { type: string; delta?: string; modelCall?: unknown } }[];
         nextCursor: string;
@@ -235,11 +323,15 @@ export class FictionConversation {
       for (const { event } of page.items) {
         if (event.modelCall !== undefined && event.modelCall !== live.modelCall) {
           live.text = '';
-          live.thought = '';
           live.modelCall = event.modelCall;
         }
         if (event.type === 'text') live.text += event.delta ?? '';
-        if (event.type === 'thought') live.thought += event.delta ?? '';
+        if (event.type === 'thought' && typeof event.delta === 'string') {
+          const modelCall = publicThoughtModelCall(live.modelCall) ?? null;
+          if (live.segments.at(-1)?.modelCall !== modelCall)
+            live.segments.push({ modelCall, text: '' });
+          live.segments.at(-1)!.text += event.delta;
+        }
       }
       live.cursor = page.nextCursor;
       this.live.set(attempt.id, live);
@@ -247,6 +339,9 @@ export class FictionConversation {
       this.merge([turn]);
       if (!pendingAttempt(turn)) this.live.delete(turn.id);
     }
+  }
+  command(command: string, idempotencyKey: string) {
+    return this.call<CommandResponse>('command', { command, idempotencyKey });
   }
   async cancel(turnId: string) {
     const { turn } = await this.call<{ turn: FictionAttempt }>('cancel', { turnId });
@@ -316,7 +411,7 @@ export class FictionConversation {
           id: turn.id,
           type: 'message',
           role: 'assistant',
-          content: turn.answerText,
+          content: turn.answerText ?? '',
           ts: turn.createdAt,
           runId: turn.runId,
           metadata: {

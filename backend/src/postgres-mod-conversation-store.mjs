@@ -1,3 +1,4 @@
+import { createPublicThoughtState, retainPublicThoughtDelta } from './public-thought-segments.mjs';
 import { randomUUID } from 'node:crypto';
 import { createChatTurnRunId } from './chat-turn-run-id.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -44,10 +45,20 @@ CREATE TABLE mod_conversation_deltas (
 );
 CREATE INDEX mod_conversation_delta_page_idx ON mod_conversation_deltas(turn_id,sequence);
 `;
+export const POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL = `
+CREATE TABLE mod_conversation_commands (
+ sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ conversation_id TEXT NOT NULL REFERENCES mod_conversations(id),
+ idempotency_key TEXT, command TEXT NOT NULL, result JSON NOT NULL,
+ input_boundary BIGINT, turn_boundary BIGINT, reset_boundary BOOLEAN NOT NULL DEFAULT false,
+ UNIQUE(conversation_id,idempotency_key)
+);
+CREATE INDEX mod_conversation_reset_boundary_idx ON mod_conversation_commands(conversation_id,sequence DESC) WHERE reset_boundary;
+`;
 export const fictionalTranscriptIdentity = (owner, id) => ({ agentId: `mod-fiction:${owner}`, sessionId: id });
 const conversation = row => row && ({ id: row.id, ...row.input, createdAt: row.created_at });
 const turn = row => row && ({ id: row.id, conversationId: row.conversation_id, ...row.input,
-  runId: row.run_id, status: row.status, answerText: row.answer_text, thoughtText: row.thought_text ?? '', thoughtModelCall: row.thought_model_call ?? null, error: row.error,
+  runId: row.run_id, status: row.status, answerText: row.answer_text, thoughtText: row.thought_text ?? '', thoughtModelCall: row.thought_model_call ?? null, thoughtSegments: row.thought_segments ?? [], error: row.error,
   createdAt: row.created_at, updatedAt: row.updated_at });
 const missing = () => { throw new Error('mod_conversation_not_found'); };
 const canonicalInput = value => ({ ...value, attachments: value.attachments.map(({ id, artifactPath, storedAt, size, ...rest }) => rest) });
@@ -61,20 +72,60 @@ export class PostgresModConversationStore {
     if (!rows.length) return [];
     const deltas = await client.query(`SELECT turn_id,event FROM mod_conversation_deltas
       WHERE turn_id=ANY($1::text[]) ORDER BY sequence`, [rows.map(row => row.id)]);
-    const live = new Map(rows.map(row => [row.id, { modelCall: undefined, thought: [] }]));
+    const live = new Map(rows.map(row => [row.id, createPublicThoughtState()]));
     for (const { turn_id, event } of deltas.rows) {
       const state = live.get(turn_id);
-      if (event.modelCall !== undefined && event.modelCall !== state.modelCall) {
-        state.thought = [];
-        state.modelCall = event.modelCall;
-      }
-      if (event.type === 'thought' && typeof event.delta === 'string') state.thought.push(event.delta);
+      retainPublicThoughtDelta(state,event);
     }
     return rows.map(row => {
       const state = live.get(row.id);
-      return turn({ ...row, thought_text: state.thought.join(''),
+      return turn({ ...row, thought_text: state.thought.join(''), thought_segments: state.segments,
         thought_model_call: Number.isSafeInteger(state.modelCall) && state.modelCall >= 0 ? state.modelCall : null });
     });
+  }
+  async command(owner,id,command,key,execute) {
+    return withPostgresTransaction(this.pool,async client => {
+      await this.owned(owner,id,client,true);
+      if (key) {
+        const prior=await client.query('SELECT command,result FROM mod_conversation_commands WHERE conversation_id=$1 AND idempotency_key=$2',[id,key]);
+        if (prior.rows.length) { same(prior.rows[0].command,command); return {...prior.rows[0].result,replayed:true}; }
+      }
+      await client.query('INSERT INTO agent_identity_registry(agent_id,archived) VALUES($1,false) ON CONFLICT DO NOTHING',[fictionalTranscriptIdentity(owner,id).agentId]);
+      const sessions=new PostgresSessionStore({pool:postgresTransactionContext(client)});
+      const boundary=async name => {
+        const pending=await client.query("UPDATE mod_conversation_turns SET status='interrupted',error=$2,updated_at=$3 WHERE conversation_id=$1 AND status IN ('queued','running') RETURNING id",[id,name==='new'?'superseded_by_new':'stopped_by_command',this.clock()]);
+        const reset=name==='new'?await sessions.reset(fictionalTranscriptIdentity(owner,id)):{};
+        return {...reset,interruptedAttemptIds:pending.rows.map(row=>row.id)};
+      };
+      const currentRun=async () => {
+        const rows=await client.query(`SELECT run_id FROM mod_conversation_turns WHERE conversation_id=$1 AND status<>'queued'
+          AND sequence>COALESCE((SELECT turn_boundary FROM mod_conversation_commands WHERE conversation_id=$1 AND reset_boundary ORDER BY sequence DESC LIMIT 1),0)
+          ORDER BY sequence DESC LIMIT 1`,[id]);
+        return rows.rows[0]?.run_id || null;
+      };
+      const result=await execute({sessions,boundary,currentRun});
+      await client.query(`INSERT INTO mod_conversation_commands(conversation_id,idempotency_key,command,result,input_boundary,turn_boundary,reset_boundary)
+        VALUES($1,$2,$3,$4,(SELECT COALESCE(MAX(sequence),0) FROM mod_conversation_inputs WHERE conversation_id=$1),(SELECT COALESCE(MAX(sequence),0) FROM mod_conversation_turns WHERE conversation_id=$1),$5)`,[id,key || null,command,JSON.stringify(result),result.response?.ok===true && result.response?.command?.name==='new']);
+      return {...result,replayed:false};
+    });
+  }
+  async assertCurrentInput(client,id,input) {
+    const boundary=await client.query("SELECT input_boundary,turn_boundary FROM mod_conversation_commands WHERE conversation_id=$1 AND reset_boundary ORDER BY sequence DESC LIMIT 1",[id]);
+    const origin=input.inputId || input.retryOf;
+    if (!origin) return;
+    const prior=await client.query(`SELECT sequence FROM mod_conversation_inputs WHERE conversation_id=$1 AND id=$2`,[id,origin]);
+    const turn=await client.query('SELECT sequence FROM mod_conversation_turns WHERE conversation_id=$1 AND id=$2',[id,origin]);
+    if (boundary.rows.length && ((prior.rows.length && BigInt(prior.rows[0].sequence)<=BigInt(boundary.rows[0].input_boundary)) || (turn.rows.length && BigInt(turn.rows[0].sequence)<=BigInt(boundary.rows[0].turn_boundary)))) throw new Error('mod_conversation_generation_stale');
+    // Exact receipts were replayed before this check. A deliberate retry may
+    // restart stopped work, but automatic cast admissions cannot cross /stop.
+    // The conversation lock serializes this check with the command receipt.
+    if (input.inputId && !input.retryOf && prior.rows.length) {
+      const stopped=await client.query(`SELECT 1 FROM mod_conversation_commands
+        WHERE conversation_id=$1 AND input_boundary >= $2::bigint
+          AND result->'response'->>'ok'='true'
+          AND result->'response'->'command'->>'name'='stop' LIMIT 1`,[id,prior.rows[0].sequence]);
+      if (stopped.rows.length) throw new Error('mod_conversation_input_stopped');
+    }
   }
   async create(owner, key, input) {
     const inserted = await this.pool.query(`INSERT INTO mod_conversations(id,owner_mod_id,idempotency_key,input,creation_input,created_at)
@@ -185,8 +236,11 @@ export class PostgresModConversationStore {
       const cursor = await client.query('SELECT COALESCE(MAX(sequence),0) AS cursor FROM mod_conversation_turns WHERE conversation_id=$1',[id]);
       const inputTail = await client.query('SELECT COALESCE(MAX(sequence),0) AS cursor FROM mod_conversation_inputs WHERE conversation_id=$1',[id]);
       const importTail = await client.query('SELECT COALESCE(MAX(sequence),0) AS cursor FROM mod_conversation_import_entries WHERE conversation_id=$1',[id]);
+      const reset=await client.query('SELECT input_boundary,turn_boundary,result FROM mod_conversation_commands WHERE conversation_id=$1 AND reset_boundary ORDER BY sequence DESC LIMIT 1',[id]);
+      const row=reset.rows[0], receipt=row?.result.response.result.commandReceipt;
+      const boundary=row?{generation:receipt.generation,resetAt:receipt.metadata?.resetAt || null,archiveId:receipt.archiveId || null,inputCursor:String(row.input_boundary),turnCursor:String(row.turn_boundary)}:null;
       const attempts = await this.projectTurns(pending.rows, client);
-      return {conversation:value,activeAttempt:attempts.find(row=>row.status==='running') || null,queue:attempts.filter(row=>row.status==='queued'),turnCursor:String(cursor.rows[0].cursor),inputCursor:String(inputTail.rows[0].cursor),importCursor:String(importTail.rows[0].cursor)};
+      return {conversation:value,boundary,activeAttempt:attempts.find(row=>row.status==='running') || null,queue:attempts.filter(row=>row.status==='queued'),turnCursor:String(cursor.rows[0].cursor),inputCursor:String(inputTail.rows[0].cursor),importCursor:String(importTail.rows[0].cursor)};
     });
   }
   async delete(owner,id) {
@@ -198,6 +252,7 @@ export class PostgresModConversationStore {
       await client.query('DELETE FROM mod_conversation_inputs WHERE conversation_id=$1',[id]);
       await client.query('DELETE FROM mod_conversation_import_entries WHERE conversation_id=$1',[id]);
       await client.query('DELETE FROM mod_conversation_imports WHERE conversation_id=$1',[id]);
+      await client.query('DELETE FROM mod_conversation_commands WHERE conversation_id=$1',[id]);
       await new PostgresSessionStore({pool:postgresTransactionContext(client)}).deleteSession(fictionalTranscriptIdentity(owner,id));
       await client.query('DELETE FROM mod_conversations WHERE id=$1',[id]);
       return {deleted:true,interruptedAttemptIds:pending.rows.map(row=>row.id)};
@@ -213,6 +268,7 @@ export class PostgresModConversationStore {
         same(canonical(replay.rows[0].input), canonical(input));
         return { turn: (await this.projectTurns(replay.rows, client))[0], replayed: true };
       }
+      await this.assertCurrentInput(client,id,input);
       if (input.inputId) {
         const operator = await this.operatorInput(owner,id,input.inputId,client);
         same(input.message,operator.message); same(input.attachments,operator.attachments);
@@ -303,10 +359,14 @@ export class PostgresModConversationStore {
   }
   async delta(owner, id, turnId, event) {
     return withPostgresTransaction(this.pool, async client => {
-      await this.owned(owner, id, client);
-      const state = await client.query('SELECT status FROM mod_conversation_turns WHERE conversation_id=$1 AND id=$2 FOR UPDATE', [id, turnId]);
+      await this.owned(owner, id, client, true);
+      const state = await client.query('SELECT status,run_id FROM mod_conversation_turns WHERE conversation_id=$1 AND id=$2 FOR UPDATE', [id, turnId]);
       if (state.rows[0]?.status !== 'running') return;
       await client.query('INSERT INTO mod_conversation_deltas(turn_id,event) VALUES($1,$2)', [turnId, JSON.stringify(event)]);
+      if (event.type==='context' && Number.isFinite(event.estimatedTokens)) {
+        const sessions=new PostgresSessionStore({pool:postgresTransactionContext(client)});
+        await sessions.append({...fictionalTranscriptIdentity(owner,id),entry:{id:randomUUID(),type:'event',role:null,content:'Context usage',runId:state.rows[0].run_id,ts:this.clock(),visibility:'debug',entersPrompt:false,metadata:{contextMeter:event}}});
+      }
     });
   }
   async complete(owner, id, turnId, { status, answerText = null, error = null }) {

@@ -1,4 +1,4 @@
-import { POSTGRES_MOD_CONVERSATION_SCHEMA_SQL } from './postgres-mod-conversation-store.mjs';
+import { POSTGRES_MOD_CONVERSATION_SCHEMA_SQL, POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL } from './postgres-mod-conversation-store.mjs';
 import { POSTGRES_GROUP_CHANNEL_SCHEMA_SQL } from './postgres-group-channel-store.mjs';
 import { POSTGRES_MCP_APPS_SQL, POSTGRES_MCP_APP_DOCUMENTS_SQL, POSTGRES_MCP_APP_SANDBOX_SQL } from './postgres-mcp-app-store.mjs';
 import { POSTGRES_MODEL_USAGE_SQL } from './postgres-model-usage.mjs';
@@ -512,4 +512,5 @@ CREATE TABLE auditor_thread_views (ref UUID PRIMARY KEY, audit_id TEXT NOT NULL,
 ` },
   { version: 131, name: 'group-channel-metadata', sql: POSTGRES_GROUP_CHANNEL_SCHEMA_SQL },
   { version: 132, name: 'scoped-mod-conversations-v1', sql: POSTGRES_MOD_CONVERSATION_SCHEMA_SQL },
+  { version: 133, name: 'scoped-mod-conversation-commands', sql: POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL },
 ]);

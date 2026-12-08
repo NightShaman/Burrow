@@ -393,3 +393,107 @@ it('projects durable thought text and call identity onto terminal turns in a fre
   expect(projected.get('empty')?.metadata?.progress).toBeUndefined();
   expect(projected.get('empty')?.metadata?.terminalStatus).toBe('completed');
 });
+
+it('hydrates only post-reset turns and inputs from explicit generation cursors, not the tails', async () => {
+  const { request, calls } = transport((input) => {
+    if (input.operation === 'snapshot')
+      return {
+        activeAttempt: null,
+        queue: [],
+        turnCursor: '59',
+        inputCursor: '42',
+        importCursor: '50',
+        boundary: {
+          generation: 3,
+          resetAt: '2026-12-08T06:00:00Z',
+          archiveId: 'archived',
+          turnCursor: '53',
+          inputCursor: '40',
+        },
+      };
+    if (input.operation === 'inputs')
+      return {
+        items: [
+          {
+            id: 'new-input',
+            message: 'New speech',
+            attachments: [],
+            createdAt: '2026-12-08T07:00:00Z',
+          },
+        ],
+        nextCursor: '42',
+        hasMore: false,
+      };
+    if (input.operation === 'turns')
+      return {
+        items: [
+          turn({
+            inputId: 'new-input',
+            status: 'succeeded',
+            answerText: 'New answer',
+            createdAt: '2026-12-08T07:00:01Z',
+          }),
+        ],
+        nextCursor: '59',
+      };
+    throw new Error('Unexpected archive read');
+  });
+  const conversation = new FictionConversation('fiction', request);
+  await conversation.load();
+  await conversation.sync();
+  await conversation.older();
+  expect(conversation.commandsSupported).toBe(true);
+  expect(conversation.hasOlder).toBe(false);
+  expect(conversation.boundary?.archiveId).toBe('archived');
+  expect(calls.map(({ operation, cursor }) => [operation, cursor])).toEqual([
+    ['snapshot', undefined],
+    ['turns', '53'],
+    ['inputs', '40'],
+  ]);
+  expect(conversation.projected().map((item) => item.content)).toEqual([
+    'New speech',
+    'New answer',
+  ]);
+});
+
+it('keeps live public calls through a context-only call transition and trusts the interrupted DTO', async () => {
+  let cycle = 0;
+  const thoughtSegments = [
+    { modelCall: 1, text: 'First call' },
+    { modelCall: 2, text: 'Second call' },
+  ];
+  const { request } = transport((input) => {
+    if (input.operation === 'turns') return { items: [turn()], nextCursor: '1' };
+    if (input.operation === 'deltas')
+      return {
+        items: [
+          { event: { type: 'thought', modelCall: 1, delta: 'First call' } },
+          { event: { type: 'text', modelCall: 1, delta: 'Superseded answer' } },
+          { event: { type: 'context', modelCall: 2 } },
+          { event: { type: 'thought', delta: 'Second call' } },
+        ],
+        nextCursor: '4',
+      };
+    if (input.operation === 'status')
+      return {
+        turn: cycle
+          ? turn({
+              status: 'interrupted',
+              answerText: null,
+              thoughtSegments,
+              thoughtText: 'legacy must not win',
+            })
+          : turn(),
+      };
+  });
+  const conversation = new FictionConversation('fiction', request);
+  await conversation.sync();
+  expect(conversation.live.get('a')).toMatchObject({ text: '', segments: thoughtSegments });
+  cycle++;
+  await conversation.sync();
+  expect(conversation.live.has('a')).toBe(false);
+  const reply = conversation.projected().at(-1);
+  expect(reply?.content).toBe('');
+  expect(reply?.metadata?.progress?.status).toBe('cancelled');
+  expect(reply?.metadata?.progress?.items).toMatchObject(thoughtSegments);
+});

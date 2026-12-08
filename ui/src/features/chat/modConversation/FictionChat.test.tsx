@@ -364,3 +364,48 @@ it('stops synchronization while inactive and resumes the same composer without l
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(input);
   expect(input.value).toBe('Retained while inactive');
 });
+
+it('dispatches discovered commands outside dialogue and reuses the command receipt on transport loss', async () => {
+  const send = vi.fn();
+  let requests = 0;
+  const { calls } = await mount({ send }, (input) => {
+    if (input.operation === 'snapshot')
+      return {
+        activeAttempt: null,
+        queue: [],
+        turnCursor: '0',
+        inputCursor: '0',
+        importCursor: '0',
+        boundary: null,
+      };
+    if (input.operation === 'command') {
+      if (++requests === 1) throw Error('Command receipt lost');
+      return {
+        status: 200,
+        response: {
+          ok: true,
+          result: {
+            command: 'stop',
+            answerText: 'Stopped all admitted character attempts.',
+            commandReceipt: {},
+          },
+        },
+        replayed: true,
+      };
+    }
+  });
+  const composer = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+  fireEvent.change(composer, { target: { value: '/' } });
+  expect(screen.getAllByRole('option')).toHaveLength(6);
+  fireEvent.change(composer, { target: { value: '/stop' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText('Command receipt lost');
+  expect(composer.value).toBe('/stop');
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText('Stopped all admitted character attempts.');
+  expect(composer.value).toBe('');
+  const commands = calls.filter(({ operation }) => operation === 'command');
+  expect(commands).toHaveLength(2);
+  expect(commands[0]).toEqual(commands[1]);
+  expect(send).not.toHaveBeenCalled();
+});

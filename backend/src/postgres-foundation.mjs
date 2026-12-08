@@ -80,6 +80,7 @@ export function createPostgresPool({ config = postgresConfig(), PoolClass = Pool
 }
 
 const transactionClients = new WeakMap();
+export const isPostgresTransactionContext = pool => transactionClients.has(pool);
 let savepointSequence = 0;
 /** Explicit borrowed transaction context; nested operations cannot commit the owner. */
 export function postgresTransactionContext(client) {

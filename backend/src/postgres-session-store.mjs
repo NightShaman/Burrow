@@ -16,7 +16,7 @@ import { PostgresAgentDeliveryStore } from './postgres-agent-delivery-store.mjs'
 import { purgeModContinuitySource, renameModContinuitySource } from './postgres-mod-continuity-store.mjs';
 import { closeContinuityOwners } from './postgres-continuity-owner.mjs';
 import { randomUUID } from 'node:crypto';
-import { closePostgresPool, withPostgresTransaction, postgresTransactionContext, migrationLockKey } from './postgres-foundation.mjs';
+import { closePostgresPool, withPostgresTransaction, postgresTransactionContext, isPostgresTransactionContext, migrationLockKey } from './postgres-foundation.mjs';
 
 // Caller holds the session row lock: append, compact and delivery share one boundary.
 export async function findSessionReplay(client, agentId, sessionId, entryId, key) {
@@ -176,7 +176,9 @@ export class PostgresSessionStore {
   async sessionSnapshot({ agentId: rawAgentId, sessionId: rawSessionId, signal } = {}) {
     const agentId = required(rawAgentId, 'agentId'); const sessionId = required(rawSessionId, 'sessionId');
     return withPostgresTransaction(this.pool, async client => {
-      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      // Nested snapshots inherit the caller transaction and its authority locks.
+      // PostgreSQL forbids changing isolation/read-only mode after its first query.
+      if (!isPostgresTransactionContext(this.pool)) await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const result = await client.query('SELECT metadata,created_at,updated_at FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', [agentId, sessionId]);
       const row = result.rows[0];
       const metadata = row ? { ...row.metadata, createdAt: row.created_at, updatedAt: row.updated_at } : null;

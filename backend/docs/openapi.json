@@ -27859,6 +27859,38 @@
               }
             },
             "description": "One-time transcript prefix into a pristine conversation. Array order is authoritative. Exact replay is safe after continuation/compression. Conflicting key/payload returns 409. No provider execution."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "command"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "command"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Exact slash command: /help, /context [full], /compact, /status, /new, /stop. Uses regular command execution. Unknown commands/arguments return command errors without inference."
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "description": "Shared chat command. Optional conversation-scoped idempotency; result includes regular status,response,replayed. /stop interrupts admitted cast attempts and fences new attempts for covered inputs with 409 mod_conversation_input_stopped; clients must settle automatic admission recovery as terminal. Exact historical replay, explicit retry after stop, and fresh inputs remain allowed. /new additionally archives and resets the regular session atomically. Historical input attempts/retries after /new return 409 mod_conversation_generation_stale."
           }
         ]
       },
@@ -27923,7 +27955,8 @@
           "createdAt",
           "updatedAt",
           "thoughtText",
-          "thoughtModelCall"
+          "thoughtModelCall",
+          "thoughtSegments"
         ],
         "properties": {
           "id": {
@@ -28021,6 +28054,30 @@
             ],
             "minimum": 0,
             "description": "Latest public delta modelCall identity, or null when absent; never invented for historical records."
+          },
+          "thoughtSegments": {
+            "type": "array",
+            "description": "Ordered public thought segments retained across every model call; never sourced from hidden/encrypted/provider replay reasoning. Live clients accumulate thought delta strings per modelCall without clearing earlier segments on call transitions. Legacy thoughtText retains latest-call behavior.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "modelCall",
+                "text"
+              ],
+              "properties": {
+                "modelCall": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -28140,6 +28197,92 @@
           "importCursor": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "status": {
+            "type": "integer",
+            "description": "Regular command outcome status. The scoped transport envelope remains successful when a command returns a user-facing error."
+          },
+          "response": {
+            "type": "object",
+            "required": [
+              "ok",
+              "command",
+              "summary",
+              "result"
+            ],
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "command": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "summary": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "result": {
+                "type": "object",
+                "required": [
+                  "answerText",
+                  "commandReceipt"
+                ],
+                "properties": {
+                  "answerText": {
+                    "type": "string"
+                  },
+                  "commandReceipt": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "contextReport": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "additionalProperties": true
+          },
+          "boundary": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Latest committed /new boundary, returned by snapshot. Null before first reset. Current-generation input/turn admissions have cursors greater than these boundaries; all imported history belongs to the archived prefix. History stays available.",
+            "required": [
+              "generation",
+              "resetAt",
+              "archiveId",
+              "inputCursor",
+              "turnCursor"
+            ],
+            "properties": {
+              "generation": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "resetAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "archiveId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "inputCursor": {
+                "type": "string"
+              },
+              "turnCursor": {
+                "type": "string"
+              }
+            }
           }
         }
       },

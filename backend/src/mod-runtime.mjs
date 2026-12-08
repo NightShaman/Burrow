@@ -442,7 +442,7 @@ export function createModRoute({ mods = [], getMods = null, readJsonBody, sendJs
         if (['invalid_json', 'json_structure_too_large', 'request_body_too_large', 'request_body_timeout', 'request_body_aborted'].includes(code)) {
           sendJson(res, error.statusCode, { ok: false, error: code }); return true;
         }
-        const status = code === 'mod_capability_input_invalid' ? 400 : code.includes('not_found') ? 404 : /busy|conflict|retry_invalid/.test(code) ? 409 : code.includes('stopped') ? 503 : 500;
+        const status = code === 'mod_capability_input_invalid' ? 400 : code.includes('not_found') ? 404 : /busy|conflict|retry_invalid|generation_stale|input_stopped/.test(code) ? 409 : code.includes('stopped') ? 503 : 500;
         sendJson(res, status, { ok: false, error: /^mod_(?:conversation|capability)_[a-z_]+$/.test(code) ? code : 'mod_conversation_request_failed' });
       }
       return true;
