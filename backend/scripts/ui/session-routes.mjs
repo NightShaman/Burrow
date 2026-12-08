@@ -1,4 +1,25 @@
 import { requestReadOwner } from './request-read-owner.mjs';
+
+// Session discovery is a summary boundary, not a transport for execution evidence.
+// Keep the shared reader and detail/export routes lossless for their other callers.
+const sessionListFields = [
+  'id', 'sessionId', 'agentId', 'label', 'a2aPeerAgentId', 'summary',
+  'createdAt', 'updatedAt', 'archived', 'turnCount', 'chatTurnCount',
+  'parentSessionId', 'ownerTaskId', 'completedAt', 'kind', 'retentionDays', 'archivedAt',
+];
+function sessionListSummary(session) {
+  const summary = {};
+  for (const field of sessionListFields) {
+    if (Object.hasOwn(session, field)) summary[field] = session[field];
+  }
+  if (session.metadata && typeof session.metadata === 'object') {
+    summary.metadata = {};
+    for (const field of ['kind', 'retentionDays', 'archivedAt']) {
+      if (Object.hasOwn(session.metadata, field)) summary.metadata[field] = session.metadata[field];
+    }
+  }
+  return summary;
+}
 export function createSessionRoutes({
   rootDir: projectRoot,
   readJsonBody,
@@ -199,7 +220,7 @@ export function createSessionRoutes({
       const options = { includeArchived: url.searchParams.get('archived') === 'true', query: url.searchParams.get('q') || '', updatedSince: url.searchParams.get('updatedSince'), limit: url.searchParams.get('limit') };
       if (agentId) {
         const agent = await resolveAgentRuntime(agentId);
-        sendJson(res, 200, { ok: true, sessions: await listSessions({ rootDir: agent.agentWorkspaceRoot, agentId: agent.agentId, ...options }) });
+        sendJson(res, 200, { ok: true, sessions: (await listSessions({ rootDir: agent.agentWorkspaceRoot, agentId: agent.agentId, ...options })).map(sessionListSummary) });
         return true;
       }
       const agents = await agentsStore().list({ includeDisabled: false });
@@ -207,7 +228,7 @@ export function createSessionRoutes({
         const runtime = await resolveAgentRuntime(agent.id);
         return listSessions({ rootDir: runtime.agentWorkspaceRoot, agentId: runtime.agentId, ...options });
       }))).flat().sort((left, right) => String(right.updatedAt || '').localeCompare(String(left.updatedAt || ''))).slice(0, options.limit == null ? undefined : Number(options.limit));
-      sendJson(res, 200, { ok: true, sessions });
+      sendJson(res, 200, { ok: true, sessions: sessions.map(sessionListSummary) });
       return true;
     }
     if (url.pathname.startsWith('/api/sessions/')) {
