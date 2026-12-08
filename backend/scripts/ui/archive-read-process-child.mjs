@@ -1,3 +1,5 @@
+import { PostgresGroupChannelStore } from '../../src/postgres-group-channel-store.mjs';
+import { configureGroupChannelStore } from '../../src/group-channel-store.mjs';
 import { boundaryDiagnostic } from '../../src/diagnostic-boundary.mjs';
 import { createWriteStream } from 'node:fs';
 import { checkServerIdentity } from 'node:tls';
@@ -55,6 +57,7 @@ process.on('message', async message => {
         config.ssl.checkServerIdentity = (_name, cert) => checkServerIdentity(hostname, cert);
       }
       pool = createPostgresPool({ config, onIdleError: () => {} });
+      if (message.groupChannelRoot) await configureGroupChannelStore({ rootDir: message.groupChannelRoot, store: new PostgresGroupChannelStore({ pool }), importLegacy: false });
       const conversations = new PostgresSessionStore({ pool });
       const agents = new PostgresAgentRegistryStore({ pool, bootstrapSampleIdentities: false });
       const context = createArchiveAgentContext({ agentsStore: () => agents, rootDir: message.rootDir });

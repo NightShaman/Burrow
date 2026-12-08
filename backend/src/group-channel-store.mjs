@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { conversationAuthority } from './conversation-authority.mjs';
 
@@ -9,16 +8,25 @@ const safe = (value, field) => {
   if (!ID.test(id) || id === '.' || id === '..') throw new Error(`${field}_invalid`);
   return id;
 };
-const channelsRoot = (rootDir) => path.join(rootDir, 'group-channels');
-const channelDir = (rootDir, id) => path.join(channelsRoot(rootDir), safe(id, 'group_channel_id'));
-const metaFile = (rootDir, id) => path.join(channelDir(rootDir, id), 'channel.json');
+const metadataStores = new Map();
+export async function configureGroupChannelStore({ rootDir, store, importLegacy = true }) {
+  if (!rootDir || !store) throw new Error('group_channel_store_required');
+  if (importLegacy) await store.importLegacy(rootDir);
+  metadataStores.set(path.resolve(rootDir), store);
+}
+function metadataStore(rootDir) {
+  const store = metadataStores.get(path.resolve(rootDir));
+  if (!store) throw new Error('group_channel_store_required');
+  return store;
+}
+const admissionKey = (rootDir, id) => path.join(rootDir, 'group-channels', safe(id, 'group_channel_id'));
 const now = () => new Date().toISOString();
 
 // One process owns group metadata and run admission. Hold this same gate from
 // existence check through append/admission, and through cancellation + deletion.
 const channelOperations = new Map();
 export async function withGroupChannelAdmission({ rootDir, channelId }, operation) {
-  const key = metaFile(path.resolve(rootDir), channelId);
+  const key = admissionKey(path.resolve(rootDir), channelId);
   const previous = channelOperations.get(key) || Promise.resolve();
   const pending = previous.catch(() => {}).then(() => operation({
     appendTurn: (turn) => appendTurnUnlocked({ ...turn, rootDir, channelId }),
@@ -42,52 +50,17 @@ export async function deleteGroupChannel({ rootDir, conversationStore, channelId
     }
     // Delete only the display transcript identity, never participant/individual
     // sessions. On database failure leave metadata in place so deletion is retryable.
-    await conversationStore.deleteGroupChannelTranscript({ channelId: id });
-    await fs.rm(channelDir(rootDir, id), { recursive: true, force: true });
-    return true;
+    return metadataStore(rootDir).delete(id);
   });
-}
-
-const metadataWrites = new Map();
-async function atomicMetadata(file, channel) {
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(temp, `${JSON.stringify(channel, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
-    await fs.rename(temp, file);
-  } finally { await fs.rm(temp, { force: true }).catch(() => {}); }
-}
-async function updateGroupChannelMetadata(rootDir, channelId, update) {
-  const file = metaFile(rootDir, channelId);
-  const previous = metadataWrites.get(file) || Promise.resolve();
-  const pending = previous.catch(() => {}).then(async () => {
-    const channel = await readGroupChannel({ rootDir, id: channelId });
-    if (!channel) throw new Error('group_channel_not_found');
-    await update(channel);
-    await atomicMetadata(file, channel);
-    return channel;
-  });
-  metadataWrites.set(file, pending);
-  try { return await pending; } finally { if (metadataWrites.get(file) === pending) metadataWrites.delete(file); }
 }
 
 export async function updateGroupChannelTimestamp(rootDir, channelId, ts) {
-  await updateGroupChannelMetadata(rootDir, channelId, channel => {
-    channel.updatedAt = String(channel.updatedAt) > String(ts) ? channel.updatedAt : ts;
-  });
+  await metadataStore(rootDir).touch(safe(channelId, 'group_channel_id'), ts);
 }
 
-// Caller holds the room admission gate, shared with send/read/delete. Serialize
-// metadata writes with transcript timestamp updates too, so neither loses fields.
 export async function addGroupChannelParticipants({ rootDir, channelId, participantAgentIds } = {}) {
   const participants = participantAgentIds.map(id => safe(id, 'group_participant_agent_id'));
-  return updateGroupChannelMetadata(rootDir, channelId, channel => {
-    const merged = [...new Set([...channel.participantAgentIds, ...participants])];
-    if (merged.length !== channel.participantAgentIds.length) {
-      channel.participantAgentIds = merged;
-      const ts = now();
-      channel.updatedAt = String(channel.updatedAt) > ts ? channel.updatedAt : ts;
-    }
-  });
+  return metadataStore(rootDir).addParticipants(safe(channelId, 'group_channel_id'), participants);
 }
 
 export async function createGroupChannel({ rootDir, id = null, name = '', participantAgentIds = [] } = {}) {
@@ -95,25 +68,23 @@ export async function createGroupChannel({ rootDir, id = null, name = '', partic
   const channelId = safe(id || `group-${randomUUID()}`, 'group_channel_id');
   const participants = [...new Set((participantAgentIds || []).map((agentId) => safe(agentId, 'group_participant_agent_id')))];
   if (!participants.length) throw new Error('group_participants_required');
-  const dir = channelDir(rootDir, channelId);
-  await fs.mkdir(channelsRoot(rootDir), { recursive: true });
-  await fs.mkdir(dir, { recursive: false }).catch((error) => { if (error?.code === 'EEXIST') throw new Error('group_channel_exists'); throw error; });
   const createdAt = now();
   const channel = { id: channelId, name: String(name || '').trim().slice(0, 240) || channelId, participantAgentIds: participants, createdAt, updatedAt: createdAt };
-  await atomicMetadata(metaFile(rootDir, channelId), channel);
+  return metadataStore(rootDir).insert(channel);
+}
+
+export async function readGroupChannel({ rootDir, id, signal, deadline } = {}) {
+  signal?.throwIfAborted();
+  const channel = await metadataStore(rootDir).read(safe(id, 'group_channel_id'), { signal, deadline });
+  signal?.throwIfAborted();
   return channel;
 }
 
-export async function readGroupChannel({ rootDir, id, signal } = {}) {
-  try { return JSON.parse(await fs.readFile(metaFile(rootDir, id), { encoding: 'utf8', signal: signal ?? undefined })); } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
-}
-
-export async function listGroupChannels({ rootDir, signal } = {}) {
+export async function listGroupChannels({ rootDir, signal, deadline } = {}) {
   signal?.throwIfAborted();
-  let entries = [];
-  try { entries = await fs.readdir(channelsRoot(rootDir), { withFileTypes: true }); } catch (error) { if (error?.code === 'ENOENT') return []; throw error; }
-  const channels = (await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => readGroupChannel({ rootDir, id: entry.name, signal })))).filter(Boolean);
-  return channels.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  const channels = await metadataStore(rootDir).list({ signal, deadline });
+  signal?.throwIfAborted();
+  return channels;
 }
 
 export async function appendGroupChannelTurn(options = {}) {

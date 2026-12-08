@@ -1,3 +1,5 @@
+import { PostgresGroupChannelStore } from './postgres-group-channel-store.mjs';
+import { configureGroupChannelStore } from './group-channel-store.mjs';
 import { resolveRuntimeStateConfig } from './config.mjs';
 import { PostgresGroupChatWakeStore } from './postgres-group-chat-wake-store.mjs';
 import { groupChatServiceForStores } from './group-chat-service.mjs';
@@ -81,6 +83,9 @@ export async function createPostgresApplication({
   const common = { pool: sharedPool, ownsPool: false };
   try {
     await migratePostgres(sharedPool);
+    const metadataRoot = typeof groupChannelRoot === 'function' ? await groupChannelRoot() : groupChannelRoot
+      || resolveRuntimeStateConfig({ args: { agent_id: 'hatchet', ...(runtimeRoot ? { runtime_root: runtimeRoot } : {}) } }).agentDataRoot;
+    await configureGroupChannelStore({ rootDir: metadataRoot, store: new PostgresGroupChannelStore({ pool: sharedPool }) });
     const workingMemoryRetention = new PostgresWorkingMemoryRetentionSettingsStore({ ...common, ...(clock ? { clock } : {}) });
     const referenceImages = new PostgresAgentReferenceImageStore({ pool: sharedPool, runtimeRoot, logger });
     const stores = {

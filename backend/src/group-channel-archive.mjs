@@ -9,8 +9,8 @@ import { staleGroupTranscriptCursor } from './postgres-group-channel-read.mjs';
 export const GROUP_CHANNEL_AGENT_ID = '@group-channel';
 const validRoomId = id => typeof id === 'string' && /^[a-zA-Z0-9._-]{1,96}$/.test(id) && id !== '.' && id !== '..';
 
-// The runtime data root is the owner of room metadata, never a mod's own root
-// or a participant's runtime/workspace. Resolve it once per capability call.
+// The runtime data root selects the configured PostgreSQL metadata store, never
+// a mod's own root or a participant's workspace. Resolve it once per capability call.
 export async function resolveGroupChannelArchiveRoot(root) {
   const rootDir = typeof root === 'function' ? await root() : root;
   if (typeof rootDir !== 'string' || !path.isAbsolute(rootDir)) throw new Error('archive_group_channel_root_required');
@@ -27,7 +27,7 @@ function validateRoom(room, id) {
 
 export async function listGroupChannelArchiveMetadata({ rootDir, agentId, ...options }) {
   archiveReadCheckpoint(options);
-  const rooms = await listGroupChannels({ rootDir, signal: options.signal });
+  const rooms = await listGroupChannels({ rootDir, signal: options.signal, deadline: options.deadline });
   archiveReadCheckpoint(options);
   const seen = new Set();
   return rooms.filter(room => {
@@ -57,7 +57,7 @@ export function groupParticipantConversation(record, legacySessions) {
 export async function readGroupArchivePage({ rootDir, conversationStore, sessionId, before, ...options }) {
   if (!validRoomId(sessionId)) throw new Error('archive_group_channel_target_invalid');
   archiveReadCheckpoint(options);
-  const room = await readGroupChannel({ rootDir, id: sessionId, signal: options.signal });
+  const room = await readGroupChannel({ rootDir, id: sessionId, signal: options.signal, deadline: options.deadline });
   archiveReadCheckpoint(options);
   if (!room) {
     if (before) throw staleGroupTranscriptCursor();
@@ -66,9 +66,9 @@ export async function readGroupArchivePage({ rootDir, conversationStore, session
   validateRoom(room, sessionId);
   const page = await conversationStore.readGroupChannelArchivePage({ rootDir, channel: room, before, ...options });
   archiveReadCheckpoint(options);
-  // Metadata is independent of PostgreSQL. Do not expose an old/new mismatch
-  // if the room was deleted or replaced while its transcript was being read.
-  const current = await readGroupChannel({ rootDir, id: sessionId, signal: options.signal });
+  // Metadata and transcript reads use separate PostgreSQL transactions. Recheck
+  // deletion/identity after the transcript transaction has released its checkout.
+  const current = await readGroupChannel({ rootDir, id: sessionId, signal: options.signal, deadline: options.deadline });
   archiveReadCheckpoint(options);
   if (!current || current.createdAt !== room.createdAt) {
     if (before) throw staleGroupTranscriptCursor();

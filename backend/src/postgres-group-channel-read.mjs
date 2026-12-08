@@ -20,8 +20,8 @@ const roomCatalog = `WITH rooms AS (
 const localDay = (clock, zone) => `to_char((${clock}) AT TIME ZONE ${zone},'YYYY-MM-DD')`;
 const utcTimestamp = clock => `to_char((${clock}) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-// Only scalar catalog rows leave SQL. Filesystem inventory/admission owns room
-// identity; stale filesystem updatedAt is never the catalog or cursor clock.
+// Only scalar catalog rows leave SQL. PostgreSQL group metadata owns room
+// identity; its advisory updatedAt is never the catalog or cursor clock.
 export async function listGroupChannelArchiveCatalog(pool, { channels, date = null, timezone = 'UTC', signal, deadline }) {
   if (!channels.length) return [];
   const params = [channels.map(room => room.id), channels.map(room => room.createdAt)];
