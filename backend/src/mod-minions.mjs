@@ -92,7 +92,7 @@ export function createModMinionDispatcher({ store, resolveCatalog, execute, getH
       try {
         result = await execute(claimed.payload, {
           signal: AbortSignal.any([controller.signal, lifecycle.signal]),
-          jobId: job.id, ownerModId: claimed.ownerModId,
+          jobId: job.id, ownerModId: claimed.ownerModId, idempotencyKey: claimed.idempotencyKey,
         });
       } catch (error) {
         executionError = error;
@@ -138,6 +138,7 @@ export function createModMinionDispatcher({ store, resolveCatalog, execute, getH
   }
 
   return Object.freeze({
+    supportsCallingThreadEvidence: execute.supportsCallingThreadEvidence === true,
     catalog: input => resolveCatalog(input),
     async submit({ ownerModId, idempotencyKey, payload }) {
       if (lifecycle.stopped) throw new Error('mod_minion_dispatcher_stopped');
@@ -149,6 +150,7 @@ export function createModMinionDispatcher({ store, resolveCatalog, execute, getH
         else if (!isDeepStrictEqual(existing.payload, payload)) throw new Error('mod_minion_idempotency_conflict');
         return { job: publicMinionJob(existing), replayed: true };
       }
+      if (Object.hasOwn(payload, 'callingThreadEvidenceRef') && execute.supportsCallingThreadEvidence !== true) throw new Error('mod_calling_thread_evidence_unavailable');
       return lifecycle.track(async () => {
         const current = await resolveCatalog({ executionHostIds: [payload.executionHostId] });
         const eligible = await execute.validate?.(payload, current);

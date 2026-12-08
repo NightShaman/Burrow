@@ -1,3 +1,4 @@
+import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -272,6 +273,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
   return Object.freeze({
     dispose,
     continuitySupported: Boolean(modContinuity),
+    supportsCallingThreadEvidence: ownerModId === 'burrow-auditor' && minionDispatcher?.supportsCallingThreadEvidence === true && Boolean(modStore?.get && stores?.minions?.saveThreadView),
     suspendContinuity: () => modContinuity?.suspendOwner(continuityHandle),
     resumeContinuity: () => modContinuity?.resumeOwner(continuityHandle),
     registerContinuity,
@@ -697,7 +699,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     async submitMinion(input) {
       if (!minionDispatcher) throw new Error('mod_minions_unavailable');
       const value = exactKeys(plain(input), ['idempotencyKey', 'task', 'harness', 'connectionId', 'model',
-        'reasoningEffort', 'executionHostId', 'target']);
+        'reasoningEffort', 'executionHostId', 'target', 'callingThreadEvidenceRef']);
       const idempotencyKey = bounded(value.idempotencyKey, 256);
       const task = bounded(value.task, 100_000);
       if (!idempotencyKey.trim() || !task.trim() || !['burrow', 'codex', 'claude', 'gemini', 'antigravity'].includes(value.harness)) invalid();
@@ -711,6 +713,10 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
       const payload = { task, harness: value.harness, connectionId: value.connectionId, model: value.model,
         reasoningEffort: value.reasoningEffort ?? null, executionHostId,
         target: { kind: 'filesystem', root: target.root } };
+      if (Object.hasOwn(value, 'callingThreadEvidenceRef')) {
+        await authorizeAuditorJob({ ref: value.callingThreadEvidenceRef, ownerModId, key: idempotencyKey, payload, db: stores.minions, modStore });
+        payload.callingThreadEvidenceRef = value.callingThreadEvidenceRef;
+      }
       return minionDispatcher.submit({ ownerModId: schedulerOwner(), idempotencyKey, payload });
     },
     async readMinion(input) {

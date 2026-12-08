@@ -32,6 +32,19 @@ export function providerErrorSecrets(config = {}, headers = {}) {
   return [...new Set(values.filter(value => typeof value === 'string' && value.length).flatMap(value => [value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1)]))];
 }
 
+// Recognizable credential syntax only. No truncation or whitespace changes:
+// those policies belong to the diagnostic or private evidence boundary.
+export function redactCredentialSyntax(text, { diagnosticFields = true } = {}) {
+  // Diagnostic payloads have labeled fields. A speaker saying e.g.
+  // “authorization: ship it” is not a structured credential field.
+  const bearerSafe = text.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]');
+  const source = diagnosticFields ? bearerSafe
+    .replace(/((?:["']?)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|credential)(?:["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;]+)/gi, '$1[redacted]') : bearerSafe;
+  return source
+    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[redacted]@')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[redacted]');
+}
+
 export function sanitizeProviderMessage(value, protectedValues = providerErrorScopes.getStore() || []) {
   if (typeof value !== 'string') return undefined;
   // Redact before truncating: a credential crossing the limit must not leak.
@@ -41,11 +54,7 @@ export function sanitizeProviderMessage(value, protectedValues = providerErrorSc
       if (source.endsWith(secret.slice(0, length))) { source = source.slice(0, -length) + '[redacted]'; break; }
     }
   }
-  const message = redactProtectedText(source, protectedValues)
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]')
-    .replace(/((?:["']?)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|credential)(?:["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;]+)/gi, '$1[redacted]')
-    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[redacted]@')
-    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[redacted]')
+  const message = redactCredentialSyntax(redactProtectedText(source, protectedValues))
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
   return message ? message.slice(0, 2048) : undefined;
 }

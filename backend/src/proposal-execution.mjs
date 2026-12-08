@@ -303,7 +303,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     }
 
     if (['mcp_providers', 'mcp_capabilities', 'mcp_call'].includes(action.tool)) {
-      const { result, finishTrace, mcpAppResult } = await executeMcpTool({ action, executionContext, agentId, sessionId, conversationId, resolvedConversationId, workspaceRoot, rootDir, abortSignal, traceLogger, invokeMcp, surface: mcpSurface });
+      const { result, finishTrace, mcpAppResult } = await executeMcpTool({ action, modelConfig, executionContext, agentId, sessionId, conversationId, resolvedConversationId, workspaceRoot, rootDir, abortSignal, traceLogger, invokeMcp, surface: mcpSurface });
       toolResults.push(result);
       await finishTrace?.();
       if (mcpAppResult) onMcpAppResult?.(mcpAppResult);

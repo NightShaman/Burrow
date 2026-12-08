@@ -1,3 +1,4 @@
+import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
 import { diagnosticText, collectDiagnosticSecrets, attachDiagnostics } from './native-minion-diagnostics.mjs';
@@ -44,7 +45,7 @@ export async function discoverCodexExecutable(env = process.env) {
 }
 
 /** Server-only adapter. Admission, session initialization and terminal receipts remain parent-owned. */
-export async function runCodexMinion({ id, task, target, dataRoot, childSessionId, owner = {},
+export async function runCodexMinion({ id, task, reviewerView, target, dataRoot, childSessionId, owner = {},
   modelConfig, traceDir = null, parentExecutionContext = null, onTraceRecord = null,
   signal = parentExecutionContext?.abortSignal, executionPolicy = null, continuation = null, poolRecovery = null } = {}) {
   const cancellation = new AbortController();
@@ -261,7 +262,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
       nativeTelemetry?.start({ model: actualModel, connectionId, poolId:poolEngine ? logicalConnectionId : undefined, fresh: !continuation || Boolean(handoff) });
       const turn = await client.startTurn({ threadId: thread.id,
         ...(modelConfig.extra?.reasoning?.effort ? { effort: modelConfig.extra.reasoning.effort } : {}),
-        input: [{ type: 'text', text: `${handoff || poolRecovery?.replay ? codexHandoffContext(preparedHistory) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${poolRecovery?.reconciled ? 'Continue the unfinished work in the last checkpoint. Completed actions must not be repeated.' : task}` }] }, { signal, onTurnEvent: nativeTelemetry?.observe });
+        input: [{ type: 'text', text: `${handoff || poolRecovery?.replay ? codexHandoffContext(preparedHistory) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${poolRecovery?.reconciled ? 'Continue the unfinished work in the last checkpoint. Completed actions must not be repeated.' : task}${reviewerInput(reviewerView)}` }] }, { signal, onTurnEvent: nativeTelemetry?.observe });
       const final = turn.items.filter((item) => item.type === 'agentMessage' && item.phase === 'final_answer');
       const summary = redact((final.length ? final.map((item) => item.text).join('\n') : turn.text).trim());
       if (!summary) fail('codex_final_response_missing');
@@ -362,7 +363,7 @@ export async function runCodexMinion({ id, task, target, dataRoot, childSessionI
     result = { ...poolRecovery.originalResult, warnings: [...(poolRecovery.originalResult.warnings || []), 'codex_pool_alternate_unavailable'] };
   }
   if (retry && result.blockers?.[0] !== 'codex_cleanup_failed') {
-    return runCodexMinion({ id, task, target, dataRoot, childSessionId, owner, modelConfig, traceDir,
+    return runCodexMinion({ id, task, reviewerView, target, dataRoot, childSessionId, owner, modelConfig, traceDir,
       parentExecutionContext, onTraceRecord, signal, executionPolicy, continuation: recoveryContinuation || continuation, poolRecovery: { ...retry, recorded, originalResult: { ...result,
         model: { requested: modelConfig.model, actual: actualModel, connectionId },
         providerPool: { logicalConnectionId: modelConfig.connectionId, memberId: connectionId, ownerId: route.ownerId, substitute: route.substitute } } } });

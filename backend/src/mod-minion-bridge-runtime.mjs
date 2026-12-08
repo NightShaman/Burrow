@@ -165,8 +165,15 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     return true;
   }
 
-  async function execute(payload, { signal, jobId, ownerModId }) {
+  async function execute(payload, { signal, jobId, ownerModId, idempotencyKey }) {
     validate(payload, await catalog({ executionHostIds: [payload.executionHostId] }));
+    let reviewerView;
+    if (payload.callingThreadEvidenceRef) {
+      const match = /^auditor:([a-f0-9]{64}):.+$/s.exec(idempotencyKey);
+      if (ownerModId !== 'burrow-auditor' || !match) throw new Error('mod_calling_thread_evidence_unavailable');
+      reviewerView = (await stores.minions.readThreadView(payload.callingThreadEvidenceRef, match[1]))?.view_text;
+      if (!reviewerView) throw new Error('mod_calling_thread_evidence_unavailable');
+    }
     const selection = { connectionId: payload.connectionId, model: payload.model };
     let modelConfig;
     if (payload.harness === 'burrow') {
@@ -226,7 +233,7 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
       started = true;
       signal?.throwIfAborted();
       await updateSubagentStatus({ dataRoot: runtimeRoot, id, status: 'running', phase: 'spawned', trace });
-      const result = await runSpawnSubagentChild({ harness: payload.harness, id, task: payload.task, target,
+      const result = await runSpawnSubagentChild({ reviewerView, harness: payload.harness, id, task: payload.task, target,
         dataRoot: runtimeRoot, childSessionId, owner, modelConfig, traceDir,
         preserveTerminalReport: true, workerProfile: 'mod_minion', executionPolicy,
         parentExecutionContext: executionContext, signal });
@@ -254,5 +261,6 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     }
   }
   execute.validate = validate;
+  execute.supportsCallingThreadEvidence = typeof stores.minions?.readThreadView === 'function';
   return Object.freeze({ catalog, validate, execute });
 }

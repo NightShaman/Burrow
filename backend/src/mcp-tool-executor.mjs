@@ -1,3 +1,4 @@
+import { captureAuditorThread } from './auditor-thread-evidence.mjs';
 import { mcpAppActivity, mcpAppDescriptor, mcpCallToolResult, mcpConnectionValues, mcpObject, modelMcpOutput,
   safeMcpAppJson, validMcpResourceUri, MAX_MCP_APP_ARGUMENT_BYTES, MAX_MCP_APP_RESULT_BYTES } from './mcp-app-protocol.mjs';
 import { mcpAppSourceName } from './postgres-mcp-app-store.mjs';
@@ -59,7 +60,8 @@ async function recordMcpApp({ action, selected, store, agentId, sessionId, conve
 
 // Concrete MCP implementation. Dispatch authorization, cancellation and receipts
 // remain the caller's responsibility; grant and live mod checks are local here.
-export async function executeMcpTool({ action, executionContext = null, agentId = null, sessionId = null, conversationId = null, resolvedConversationId = null, workspaceRoot = null, rootDir = null, abortSignal = null, traceLogger = null, invokeMcp = invokeMcpTool, surface = 'model' } = {}) {
+export async function executeMcpTool({ action, modelConfig = null, executionContext = null, agentId = null, sessionId = null, conversationId = null, resolvedConversationId = null, workspaceRoot = null, rootDir = null, abortSignal = null, traceLogger = null, invokeMcp = invokeMcpTool, surface = 'model' } = {}) {
+  const cutoff = Date.now();
   if (action.tool === 'mcp_providers') return { result: mcpProvidersReceipt({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, agentId }) };
   if (action.tool === 'mcp_capabilities') return { result: mcpCapabilitiesReceipt({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, query: action.query, cursor: action.cursor, limit: action.limit }) };
   if (action.tool !== 'mcp_call') throw new Error('mcp_tool_unsupported');
@@ -96,9 +98,12 @@ export async function executeMcpTool({ action, executionContext = null, agentId 
       selected = current;
     }
     abortSignal?.throwIfAborted();
+    const evidenceRef = await captureAuditorThread({ action, modelConfig, connection: selected.connection, context: executionContext, agentId, sessionId, conversationId, cutoff, surface });
+    abortSignal?.throwIfAborted();
     const output = selected.connection.transport === 'mod'
-      ? await selected.connection.invoke(action.mcpToolName, action.mcpArguments, { context: { agentId, sessionId, conversationId, runId: executionContext?.parentRunId || null, followThroughOrigin: executionContext?.followThroughOrigin || null }, abortSignal })
+      ? await selected.connection.invoke(action.mcpToolName, action.mcpArguments, { context: { ...(evidenceRef ? { callingThreadEvidenceRef: evidenceRef } : {}), agentId, sessionId, conversationId, runId: executionContext?.parentRunId || null, followThroughOrigin: executionContext?.followThroughOrigin || null }, abortSignal })
       : await invokeMcp(selected.connection, { apiKey: selected.connection.apiKey, headers: selected.connection.headers, environmentVariables: selected.connection.environmentVariables, toolName: action.mcpToolName, arguments: action.mcpArguments, preserveContentResults: true, signal: abortSignal, ...(surface === 'app' ? { maxStdoutBytes: MAX_MCP_APP_RESULT_BYTES } : {}) });
+    if (evidenceRef) await executionContext.stores.minions.discardUnadmittedThreadView(evidenceRef).catch(() => {});
     const protectedOutput = selected.connection.transport === 'mod'
       ? protectToolOutput(output, { registry: executionContext?.protectedValues,
         managedIssuer: (declaration) => {

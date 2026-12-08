@@ -505,4 +505,7 @@ ALTER TABLE agent_profile_documents ADD CONSTRAINT agent_profile_documents_kind_
 DELETE FROM settings_meta WHERE key ~ '^preference-(mode|signals|learning|audit):';
 DELETE FROM working_memory_meta WHERE key ~ '^preference-(signals|learning|audit):';
 ` },
+  { version: 130, name: 'auditor-frozen-thread-views', sql: `
+CREATE TABLE auditor_thread_views (ref UUID PRIMARY KEY, audit_id TEXT NOT NULL, project_id TEXT NOT NULL, view_text TEXT NOT NULL);
+` },
 ]);

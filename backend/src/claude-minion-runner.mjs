@@ -1,3 +1,4 @@
+import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
 import { createProcessDiagnostics, diagnosticText, collectDiagnosticSecrets, attachDiagnostics } from './native-minion-diagnostics.mjs';
@@ -110,7 +111,7 @@ function processClient(child, onEvent, redact) {
 }
 
 /** Server-only native CLI adapter. Admission/terminal receipts remain parent-owned. */
-export async function runClaudeMinion({ id, task, target, dataRoot, childSessionId, owner = {}, modelConfig,
+export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot, childSessionId, owner = {}, modelConfig,
   traceDir = null, parentExecutionContext = null, onTraceRecord = null, signal = parentExecutionContext?.abortSignal,
   executionPolicy = parentExecutionContext?.executionPolicy, continuation = null } = {}) {
   const cancellation = new AbortController();
@@ -266,7 +267,7 @@ export async function runClaudeMinion({ id, task, target, dataRoot, childSession
     if (signal.aborted) abort();
     else {
       child.start?.();
-      child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content: `${handoff ? claudeHandoffContext(history) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${task}` } })}\n`);
+      child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content: `${handoff ? claudeHandoffContext(history) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${task}${reviewerInput(reviewerView)}` } })}\n`);
     }
     // Polling also bounds a broken transport/process after cancellation or parser
     // failure, without mistaking a result event for process termination.

@@ -1,3 +1,4 @@
+import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
 import { diagnosticText, collectDiagnosticSecrets } from './native-minion-diagnostics.mjs';
@@ -133,7 +134,7 @@ function processClient(child, onEvent, redact) {
 }
 
 /** Server-only native CLI adapter. Admission/terminal receipts remain parent-owned. */
-export async function runGeminiMinion({ id, task, target, dataRoot, childSessionId, owner = {}, modelConfig,
+export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot, childSessionId, owner = {}, modelConfig,
   traceDir = null, parentExecutionContext = null, onTraceRecord = null, signal = parentExecutionContext?.abortSignal,
   executionPolicy = parentExecutionContext?.executionPolicy, continuation = null } = {}) {
   const cancellation = new AbortController();
@@ -281,7 +282,7 @@ export async function runGeminiMinion({ id, task, target, dataRoot, childSession
     if (signal.aborted) abort();
     else {
       child.start?.();
-      child.stdin.end();
+      child.stdin.end(reviewerView ? reviewerInput(reviewerView) : undefined);
     }
     // Polling also bounds a broken transport/process after cancellation or parser
     // failure, without mistaking a result event for process termination.

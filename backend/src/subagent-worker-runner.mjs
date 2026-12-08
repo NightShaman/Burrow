@@ -1,3 +1,4 @@
+import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { runCodexMinion } from './codex-minion-runner.mjs';
 import { runClaudeMinion } from './claude-minion-runner.mjs';
 import { runGeminiMinion } from './gemini-minion-runner.mjs';
@@ -508,6 +509,7 @@ export async function runSpawnSubagentChild(options = {}) {
 
 async function runRegisteredSpawnSubagentChild({
   id,
+  reviewerView,
   task,
   target,
   dataRoot,
@@ -615,6 +617,9 @@ async function runRegisteredSpawnSubagentChild({
       return file;
     },
   };
+  // Provider diagnostics can contain entire request bodies, message previews or
+  // echoed inputs on error. Do not record them for private reviewer input.
+  const providerTrace = reviewerView ? { ...modelTrace, artifact: undefined, model: undefined } : modelTrace;
   let modelCall = 0;
   const adapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: modelConfig }), {
     ...modelRecoveryOptions,
@@ -665,10 +670,12 @@ async function runRegisteredSpawnSubagentChild({
     return result;
   };
   const minionProfiles = [];
-  const messages = normalizeProviderMessages([{ role: 'system', content: 'Internal subagent task. This isolated child request is not parent conversation history.' }, { role: 'user', content: prompt }]);
+  const messages = normalizeProviderMessages([{ role: 'system', content: 'Internal subagent task. This isolated child request is not parent conversation history.' },
+    ...(reviewerView ? [{ role: 'user', content: reviewerInput(reviewerView) }] : []),
+    { role: 'user', content: prompt }]);
   await progress?.({ type: 'subagent-progress', phase: 'model-request', id });
   await recordLiveActivity({ kind: 'model', phase: 'model-request', label: 'Waiting for model response', model: modelConfig?.model || null }, 'model_request');
-  const first = await callModel('complete', { sessionId: childSessionId, messages, tools: subagentToolSchemas({ minionDepth: parentExecutionContext.minionDepth, minionProfiles }), traceLogger: modelTrace, signal });
+  const first = await callModel('complete', { sessionId: childSessionId, messages, tools: subagentToolSchemas({ minionDepth: parentExecutionContext.minionDepth, minionProfiles }), traceLogger: providerTrace, signal });
   if (!first.cancelled && !signal?.aborted) await progress?.({ type: 'subagent-progress', phase: 'model-response', id });
   await recordLiveActivity({ kind: 'model', phase: 'model-response', label: first.ok ? 'Model response received' : 'Model response failed', status: first.ok ? 'completed' : 'error', model: modelConfig?.model || null, error: first.ok ? null : (first.error || first.status) }, first.ok ? 'model_response' : 'model_error');
   if (first.ok) signal?.throwIfAborted();
@@ -747,7 +754,7 @@ async function runRegisteredSpawnSubagentChild({
         modelConfig,
         tools: continuationTools,
         contextThreshold: modelConfig?.contextCompression?.contextThreshold,
-      }, { adapter, signal, traceLogger: modelTrace });
+      }, { adapter, signal, traceLogger: providerTrace });
       if (nativeContinuation) {
         applyFinalProviderDelivery({ toolCalls, toolResults: batch.results, messages: preparedContinuation.messages });
         for (const result of batch.results) {
@@ -763,13 +770,13 @@ async function runRegisteredSpawnSubagentChild({
             toolResults: batch.results,
             preparedMessages: preparedContinuation.messages,
             ...(continuationTools ? { tools: continuationTools, toolChoice: 'auto' } : {}),
-            traceLogger: modelTrace,
+            traceLogger: providerTrace,
             signal,
           })
         : await callModel('complete', { sessionId: childSessionId, previousModel: current,
             messages: preparedContinuation.messages,
             ...(continuationTools ? { tools: continuationTools, toolChoice: 'auto' } : {}),
-            traceLogger: modelTrace,
+            traceLogger: providerTrace,
             signal,
           });
     } catch (error) {
@@ -818,7 +825,7 @@ async function runRegisteredSpawnSubagentChild({
     ]),
     tools: [subagentFinishToolSchema()],
     toolChoice: 'auto',
-    traceLogger: modelTrace,
+    traceLogger: providerTrace,
     signal,
   });
   if (!synthesis.cancelled && !signal?.aborted) await progress?.({ type: 'subagent-progress', phase: 'terminal-response', id });

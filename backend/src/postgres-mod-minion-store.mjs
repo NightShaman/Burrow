@@ -42,6 +42,30 @@ export class PostgresModMinionStore {
     this.clock = clock;
   }
 
+  async saveThreadView({ auditId, projectId, view, agentId, sessionId, conversationId, runId, resetGeneration }) {
+    const ref = randomUUID();
+    // A replay must not retain a second, later snapshot. Auditor remains the
+    // admission authority and uses its saved handle even if this returns none.
+    const inserted = await this.pool.query(`INSERT INTO auditor_thread_views(ref,audit_id,project_id,view_text)
+      SELECT $1,$2,$3,$4 FROM conversation_sessions s JOIN continuity_state c USING(agent_id,session_id)
+      WHERE s.agent_id=$6 AND s.session_id=$7 AND c.head_state='running' AND c.head->>'runId'=$8
+        AND COALESCE(s.metadata->>'resetGeneration','0')=$9 AND COALESCE(NULLIF(s.metadata->>'conversationId',''),s.session_id)=$10
+        AND NOT EXISTS (SELECT 1 FROM mod_settings WHERE mod_id='burrow-auditor' AND name=$5)`,
+    [ref, auditId, projectId, view, `audit:v2:${auditId}`, agentId, sessionId, runId, String(resetGeneration), conversationId]);
+    return inserted.rowCount ? `audit-thread-v1:${ref}` : undefined;
+  }
+
+  async discardUnadmittedThreadView(ref) {
+    // Only after the mod handler has settled. Never guess after lost ACK.
+    await this.pool.query(`DELETE FROM auditor_thread_views v WHERE ref=$1 AND NOT EXISTS
+      (SELECT 1 FROM mod_settings WHERE mod_id='burrow-auditor' AND name='audit:v2:' || v.audit_id
+       AND value_json::json->>'callingThreadEvidenceRef'=$2)`, [ref.slice('audit-thread-v1:'.length), ref]);
+  }
+
+  async readThreadView(ref, auditId) {
+    return (await this.pool.query('SELECT project_id,view_text FROM auditor_thread_views WHERE ref=$1 AND audit_id=$2', [ref.slice('audit-thread-v1:'.length), auditId])).rows[0];
+  }
+
   async create({ ownerModId, idempotencyKey, payload }) {
     const now = this.clock();
     const inserted = await this.pool.query(`INSERT INTO mod_minion_jobs

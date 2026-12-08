@@ -176,7 +176,7 @@ const MOD_LOG_LEVELS = new Set(['debug', 'info', 'warn', 'error']);
 // This is an operational mod-logger boundary, not a conversation/prose policy.
 // Known credential fields/headers and URL credentials are projected locally;
 // exact secrets obtained from this host's store supplement those schemas.
-const MOD_LOG_SENSITIVE_KEY = /^(?:token|accesstoken|refreshtoken|idtoken|apikey|xapikey|secret|clientsecret|password|passwd|credential|credentials|privatekey|auth|authorization|proxyauthorization|cookie|cookies|setcookie|state|oauthstate|oidcstate|code|authorizationcode|authcode|nonce|codeverifier|codechallenge)$/i;
+const MOD_LOG_SENSITIVE_KEY = /^(?:callingthreadevidenceref|token|accesstoken|refreshtoken|idtoken|apikey|xapikey|secret|clientsecret|password|passwd|credential|credentials|privatekey|auth|authorization|proxyauthorization|cookie|cookies|setcookie|state|oauthstate|oidcstate|code|authorizationcode|authcode|nonce|codeverifier|codechallenge)$/i;
 function modLogLocation(value) {
   try {
     const url = new URL(value);
@@ -194,6 +194,7 @@ function projectModLog(args, protectedValues) {
   // Include brackets in URL matches: an exact-value replacement in userinfo
   // must not interrupt parsing and leave a query/auth suffix intact.
   const text = value => redactProtectedText(value, protectedValues)
+    .replace(/audit-thread-v1:[0-9a-f-]{36}/gi, '[redacted]')
     .replace(/\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s<>"'(){}]+/g, modLogLocation)
     .replace(/\b((?:proxy-authorization|authorization)\s*[:=]?\s*(?:Bearer|Basic)\s+)[^\s"',;\]}]+/gi, '$1[redacted]')
     .replace(/\b((?:proxy-authorization|authorization|cookie|set-cookie|x-api-key)\s*:\s*)[^\r\n"'}]+/gi, '$1[redacted]');
@@ -1075,5 +1076,5 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     return closePromise;
   }
 
-  return { child, activated, commitActivation, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
+  return { child, activated, commitActivation, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
 }
