@@ -21,7 +21,13 @@ function transport(respond: (input: Record<string, unknown>) => unknown) {
       if (input.operation === 'inputs' || input.operation === 'importedHistory') {
         return ((await respond(input)) ?? { items: [], nextCursor: '0', hasMore: false }) as T;
       }
-      return respond(input) as T;
+      const result = respond(input);
+      if (input.operation === 'feedback' && result === undefined)
+        throw Object.assign(new Error('mod_capability_input_invalid'), {
+          status: 400,
+          code: 'mod_capability_input_invalid',
+        });
+      return result as T;
     },
   };
 }
@@ -436,6 +442,7 @@ it('hydrates only post-reset turns and inputs from explicit generation cursors, 
         ],
         nextCursor: '59',
       };
+    if (input.operation === 'feedback') return undefined;
     throw new Error('Unexpected archive read');
   });
   const conversation = new FictionConversation('fiction', request);
@@ -445,8 +452,11 @@ it('hydrates only post-reset turns and inputs from explicit generation cursors, 
   expect(conversation.commandsSupported).toBe(true);
   expect(conversation.hasOlder).toBe(false);
   expect(conversation.boundary?.archiveId).toBe('archived');
-  expect(calls.map(({ operation, cursor }) => [operation, cursor])).toEqual([
-    ['snapshot', undefined],
+  expect(
+    calls
+      .filter(({ operation }) => operation !== 'snapshot' && operation !== 'feedback')
+      .map(({ operation, cursor }) => [operation, cursor]),
+  ).toEqual([
     ['turns', '53'],
     ['inputs', '40'],
   ]);
@@ -496,4 +506,202 @@ it('keeps live public calls through a context-only call transition and trusts th
   expect(reply?.content).toBe('');
   expect(reply?.metadata?.progress?.status).toBe('cancelled');
   expect(reply?.metadata?.progress?.items).toMatchObject(thoughtSegments);
+});
+
+it('fences a reset during a delayed page, never publishing mixed or delayed rows', async () => {
+  const boundary = {
+    generation: 1,
+    resetAt: null,
+    archiveId: 'archive',
+    turnCursor: '10',
+    inputCursor: '20',
+  };
+  let reset = false;
+  let release!: (page: unknown) => void;
+  let started!: () => void;
+  const delaying = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  let delay = false;
+  const { request, calls } = transport((input) => {
+    if (input.operation === 'snapshot')
+      return {
+        boundary: reset ? boundary : null,
+        activeAttempt: null,
+        queue: [],
+        turnCursor: reset ? '11' : '1',
+        inputCursor: reset ? '21' : '1',
+        importCursor: '0',
+      };
+    if (input.operation === 'history')
+      return {
+        items: [turn({ status: 'succeeded', answerText: 'Archived answer' })],
+        nextCursor: null,
+        hasMore: false,
+      };
+    if (input.operation === 'turns') {
+      if (delay) {
+        started();
+        return delayed;
+      }
+      return { items: [], nextCursor: input.cursor };
+    }
+    if (input.operation === 'inputs' && reset)
+      return {
+        items: [
+          {
+            id: 'fresh',
+            message: 'Fresh draft accepted elsewhere',
+            createdAt: '2026-12-08T08:00:00Z',
+            attachments: [],
+          },
+        ],
+        nextCursor: '21',
+        hasMore: false,
+      };
+  });
+  const conversation = new FictionConversation('fiction', request);
+  await conversation.load();
+  expect(conversation.projected().map((item) => item.content)).toContain('Archived answer');
+  delay = true;
+  const sync = conversation.sync();
+  await delaying;
+  reset = true;
+  release({
+    items: [turn({ status: 'succeeded', answerText: 'Late archive page' })],
+    nextCursor: '11',
+  });
+  await sync;
+  expect(conversation.projected()).toEqual([]);
+  expect(conversation.generation).toBe(1);
+  delay = false;
+  await conversation.sync();
+  expect(conversation.projected().map((item) => item.content)).toEqual([
+    'Fresh draft accepted elsewhere',
+  ]);
+  expect(calls).toContainEqual(expect.objectContaining({ operation: 'inputs', cursor: '20' }));
+});
+
+it('uses the compatibility retry root even without the original page, and never deduplicates equal text', async () => {
+  const attachment = { id: 'attachment', name: 'receipt.txt', type: 'text/plain' };
+  const { request } = transport((input) => {
+    if (input.operation === 'turns')
+      return {
+        items: [
+          turn({
+            id: 'retry-one',
+            inputId: undefined,
+            retryOf: 'legacy-root',
+            status: 'failed',
+            attachments: [attachment],
+          }),
+          turn({
+            id: 'retry-two',
+            inputId: undefined,
+            retryOf: 'legacy-root',
+            status: 'succeeded',
+            attachments: [attachment],
+          }),
+          turn({ id: 'separate-root', inputId: undefined, status: 'succeeded' }),
+        ],
+        nextCursor: '3',
+      };
+  });
+  const conversation = new FictionConversation('fiction', request);
+  await conversation.sync();
+  const users = conversation.projected().filter((item) => item.role === 'user');
+  expect(users.map((item) => item.id)).toEqual(['legacy-root', 'separate-root']);
+  expect(users.map((item) => item.content)).toEqual(['/stop is dialogue', '/stop is dialogue']);
+  expect(conversation.attachmentOwner(users[0].metadata!.attachments![0])).toEqual({
+    inputId: 'legacy-root',
+    attachmentId: 'attachment',
+  });
+});
+
+it('paginates durable compact feedback independently, dedupes by ID, and resets that cursor', async () => {
+  let reset = false;
+  const item = {
+    id: 'compact-result',
+    createdAt: '2026-12-08T06:00:00Z',
+    displayText: 'Recorded compaction',
+  };
+  const { request, calls } = transport((input) => {
+    if (input.operation === 'snapshot')
+      return {
+        boundary: reset
+          ? {
+              generation: 1,
+              resetAt: null,
+              archiveId: 'archive',
+              turnCursor: '0',
+              inputCursor: '0',
+            }
+          : null,
+        feedbackSupported: true,
+        activeAttempt: null,
+        queue: [],
+        turnCursor: '0',
+        inputCursor: '0',
+        importCursor: '0',
+      };
+    if (input.operation === 'history' || input.operation === 'turns')
+      return { items: [], nextCursor: '0', hasMore: false };
+    if (input.operation === 'feedback') {
+      if (reset) return { items: [], nextCursor: '0', hasMore: false };
+      if (input.cursor === '0') return { items: [item], nextCursor: 'feedback-1', hasMore: true };
+      return { items: [item], nextCursor: 'feedback-2', hasMore: false };
+    }
+  });
+  const conversation = new FictionConversation('fiction', request);
+  await conversation.load();
+  await conversation.sync();
+  await conversation.sync();
+  expect(conversation.projected()).toMatchObject([
+    { id: 'command:compact:compact-result', role: 'assistant', content: 'Recorded compaction' },
+  ]);
+  reset = true;
+  await conversation.sync();
+  expect(conversation.projected()).toEqual([]);
+  expect(
+    calls.filter(({ operation }) => operation === 'feedback').map(({ cursor }) => cursor),
+  ).toEqual(['0', 'feedback-1', 'feedback-2', '0']);
+});
+
+it('never rolls back a known reset or publishes projections bracketed by an older snapshot', async () => {
+  const boundary = (generation: number) => ({
+    generation,
+    resetAt: null,
+    archiveId: `archive-${generation}`,
+    turnCursor: `${generation}`,
+    inputCursor: `${generation}`,
+  });
+  const snapshots = [boundary(2), boundary(1), boundary(2), null];
+  const { request, calls } = transport((input) => {
+    if (input.operation === 'snapshot')
+      return {
+        boundary: snapshots.shift(),
+        activeAttempt: null,
+        queue: [],
+        turnCursor: '0',
+        inputCursor: '0',
+        importCursor: '0',
+      };
+    if (input.operation === 'turns')
+      return {
+        items: [turn({ status: 'succeeded', answerText: 'Do not publish' })],
+        nextCursor: '3',
+      };
+  });
+  const conversation = new FictionConversation('fiction', request);
+  await conversation.load();
+  await conversation.sync();
+  expect(calls.filter(({ operation }) => operation === 'turns')).toHaveLength(0);
+  expect(conversation.generation).toBe(2);
+  await conversation.sync();
+  expect(calls.filter(({ operation }) => operation === 'turns')).toHaveLength(1);
+  expect(conversation.generation).toBe(2);
+  expect(conversation.projected()).toEqual([]);
 });

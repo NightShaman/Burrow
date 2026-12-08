@@ -83,12 +83,22 @@ export class PostgresModConversationStore {
         thought_model_call: Number.isSafeInteger(state.modelCall) && state.modelCall >= 0 ? state.modelCall : null });
     });
   }
-  async command(owner,id,command,key,execute) {
+  async command(owner,id,command,key,execute,{expectedGeneration}={}) {
     return withPostgresTransaction(this.pool,async client => {
       await this.owned(owner,id,client,true);
       if (key) {
         const prior=await client.query('SELECT command,result FROM mod_conversation_commands WHERE conversation_id=$1 AND idempotency_key=$2',[id,key]);
         if (prior.rows.length) { same(prior.rows[0].command,command); return {...prior.rows[0].result,replayed:true}; }
+      }
+      // Exact receipts above remain historical. A missing receipt is a new
+      // admission, not permission to operate on a successor after a lost first
+      // request. Check the display reset boundary under the same ownership lock
+      // as /new; compaction-only session generations do not change this scope.
+      if (expectedGeneration!==undefined) {
+        if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration<0) throw new Error('mod_capability_input_invalid');
+        const reset=await client.query('SELECT result FROM mod_conversation_commands WHERE conversation_id=$1 AND reset_boundary ORDER BY sequence DESC LIMIT 1',[id]);
+        const generation=reset.rows[0]?.result.response.result.commandReceipt.generation ?? 0;
+        if (expectedGeneration!==generation) throw new Error('mod_conversation_generation_stale');
       }
       await client.query('INSERT INTO agent_identity_registry(agent_id,archived) VALUES($1,false) ON CONFLICT DO NOTHING',[fictionalTranscriptIdentity(owner,id).agentId]);
       const sessions=new PostgresSessionStore({pool:postgresTransactionContext(client)});
@@ -100,13 +110,35 @@ export class PostgresModConversationStore {
       const currentRun=async () => {
         const rows=await client.query(`SELECT run_id FROM mod_conversation_turns WHERE conversation_id=$1 AND status<>'queued'
           AND sequence>COALESCE((SELECT turn_boundary FROM mod_conversation_commands WHERE conversation_id=$1 AND reset_boundary ORDER BY sequence DESC LIMIT 1),0)
-          ORDER BY sequence DESC LIMIT 1`,[id]);
-        return rows.rows[0]?.run_id || null;
+          ORDER BY sequence DESC`,[id]);
+        return rows.rows.map(row=>row.run_id);
       };
       const result=await execute({sessions,boundary,currentRun});
       await client.query(`INSERT INTO mod_conversation_commands(conversation_id,idempotency_key,command,result,input_boundary,turn_boundary,reset_boundary)
         VALUES($1,$2,$3,$4,(SELECT COALESCE(MAX(sequence),0) FROM mod_conversation_inputs WHERE conversation_id=$1),(SELECT COALESCE(MAX(sequence),0) FROM mod_conversation_turns WHERE conversation_id=$1),$5)`,[id,key || null,command,JSON.stringify(result),result.response?.ok===true && result.response?.command?.name==='new']);
       return {...result,replayed:false};
+    });
+  }
+  async feedbackPage(owner,id,{cursor='0',limit=50}) {
+    return withPostgresTransaction(this.pool,async client => {
+      await this.owned(owner,id,client,true);
+      const {agentId}=fictionalTranscriptIdentity(owner,id);
+      const result=await client.query(`SELECT c.sequence,e.entry FROM mod_conversation_commands c
+        JOIN LATERAL (
+          SELECT entry FROM (
+            SELECT entry FROM conversation_entries WHERE agent_id=$2 AND session_id=$1
+            UNION ALL
+            SELECT entry FROM conversation_archive_entries WHERE agent_id=$2 AND session_id=$1
+          ) copies WHERE entry->>'runId'=c.result->'response'->'result'->>'runId'
+            AND entry->>'role'='assistant' AND entry->'metadata'->>'command'='compact'
+          LIMIT 1
+        ) e ON true
+        WHERE c.conversation_id=$1 AND c.sequence>$3::bigint
+          AND c.sequence>COALESCE((SELECT MAX(sequence) FROM mod_conversation_commands WHERE conversation_id=$1 AND reset_boundary),0)
+        ORDER BY c.sequence LIMIT $4`,[id,agentId,cursor,limit+1]);
+      const rows=result.rows.slice(0,limit);
+      return {items:rows.map(({entry})=>({id:entry.id,conversationId:id,createdAt:entry.ts,displayText:entry.content})),
+        nextCursor:rows.length?String(rows.at(-1).sequence):cursor,hasMore:result.rows.length>limit};
     });
   }
   async assertCurrentInput(client,id,input) {

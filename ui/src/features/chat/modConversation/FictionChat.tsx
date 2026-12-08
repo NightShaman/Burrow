@@ -26,9 +26,7 @@ function FictionChat({
   options: FictionChatOptions;
   request: ConversationRequest;
 }) {
-  const [conversation, setConversation] = useState(
-    () => new FictionConversation(options.conversationId, request),
-  );
+  const [conversation] = useState(() => new FictionConversation(options.conversationId, request));
   const [, repaint] = useState(0);
   const draftKey = `fiction-draft:${options.conversationId}`;
   const [draft, setDraft] = useState(() => {
@@ -57,8 +55,8 @@ function FictionChat({
   const attachmentRef = useRef(attached);
   attachmentRef.current = attached;
   const [loading, setLoading] = useState(true);
-  const [commandTurns, setCommandTurns] = useState<SessionTurn[]>([]);
-  const commandReceipt = useRef<{ command: string; key: string } | null>(null);
+  const [commandTurns, setCommandTurns] = useState<{ generation: number; turn: SessionTurn }[]>([]);
+  const commandReceipt = useRef<{ command: string; key: string; generation: number } | null>(null);
   const [sending, setSending] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState('');
@@ -122,6 +120,7 @@ function FictionChat({
     }
   };
   const sendReceipt = useRef<{
+    generation: number;
     message: string;
     attachments: ChatAttachment[];
     idempotencyKey: string;
@@ -133,41 +132,106 @@ function FictionChat({
     const command = draft.trim();
     if (conversation.commandsSupported && /^\/[A-Za-z][A-Za-z0-9_-]*(?:\s+.*)?$/u.test(command)) {
       const prior = commandReceipt.current;
-      const key = prior?.command === command ? prior.key : secureUuid();
-      commandReceipt.current = { command, key };
+      const retry = prior?.command === command ? prior : null;
+      const receipt = retry ?? { command, key: secureUuid(), generation: conversation.generation };
+      commandReceipt.current = receipt;
       sendPending.current = true;
       // Disable admission, not the editor or attachment tray, while awaiting a receipt.
       setSending(true);
-      try {
-        const { response } = await conversation.command(command, key);
+      const discardArchivedReceipt = (
+        notice = 'Conversation was reset. Submit again to run this command in the new conversation.',
+      ) => {
         commandReceipt.current = null;
+        setError(notice);
+        refresh();
+      };
+      try {
+        if (retry) {
+          // The first request may never have made it to Core. Don't offer its
+          // old key as a new admission after a reset we've already observed.
+          await conversation.syncAfterWrite();
+          if (!alive.current) return;
+          if (receipt.generation !== conversation.generation) {
+            discardArchivedReceipt();
+            return;
+          }
+        }
+        const { response, replayed } = await conversation.command(
+          command,
+          receipt.key,
+          receipt.generation,
+        );
         if (!alive.current) return;
         const result = response.result;
         const reset = response.ok && result.command === 'new';
-        if (reset) {
-          setLoading(true);
-          setConversation(new FictionConversation(options.conversationId, request));
-          sendReceipt.current = null;
-        }
-        setCommandTurns((current) => [
-          ...(reset ? [] : current),
-          {
-            id: `command:${key}`,
-            type: 'message',
-            role: 'assistant',
-            content: result.answerText,
-            ts: new Date().toISOString(),
-            metadata: result.contextReport
-              ? { kind: 'context-command-report', contextReport: result.contextReport }
+        if (replayed) commandReceipt.current = null;
+        await conversation.syncAfterWrite().catch((cause: unknown) => {
+          // An acknowledged replay stays acknowledged even if catch-up fails.
+          if (!replayed) throw cause;
+        });
+        if (!alive.current) return;
+        const currentGeneration = conversation.generation;
+        // A reset's receipt belongs to the generation it created. Other
+        // commands are scoped to their original admission generation.
+        const feedbackGeneration = reset
+          ? (result.commandReceipt.generation ?? receipt.generation)
+          : receipt.generation;
+        if (feedbackGeneration !== currentGeneration) {
+          discardArchivedReceipt(
+            replayed
+              ? 'This command already ran in the previous conversation. The conversation was reset.'
               : undefined,
-          },
-        ]);
+          );
+          return;
+        }
+        commandReceipt.current = null;
+        if (reset) sendReceipt.current = null;
+        // An exact replay acknowledges previous execution. Even a matching
+        // snapshot cannot make a historical response current at render time.
+        // Durable feedback comes from the synchronized projection instead.
+        if (replayed) {
+          setError('This command already ran. Submit again to run it now.');
+          refresh();
+          return;
+        }
         if (draftRef.current === draft) updateDraft('');
         setError('');
-        if (!reset) await conversation.sync();
+        // Invalid arguments are not recorded. Executed compactions (including a
+        // failed compression) carry a run ID and persist their outcome in Core.
+        const durableCompact =
+          result.command === 'compact' && Boolean(result.runId) && conversation.feedbackSupported;
+        if (!durableCompact) {
+          setCommandTurns((current) => [
+            ...current.filter((item) => item.generation === currentGeneration),
+            {
+              generation: currentGeneration,
+              turn: {
+                id: `command:${receipt.key}`,
+                type: 'message',
+                role: 'assistant',
+                content: result.answerText,
+                ts: new Date().toISOString(),
+                metadata: result.contextReport
+                  ? { kind: 'context-command-report', contextReport: result.contextReport }
+                  : undefined,
+              },
+            },
+          ]);
+        }
         refresh();
       } catch (cause) {
-        if (alive.current) setError(cause instanceof Error ? cause.message : 'Command failed.');
+        if (!alive.current) return;
+        const failure = cause as { status?: number; code?: string } | null;
+        if (failure?.status === 409 && failure.code === 'mod_conversation_generation_stale') {
+          discardArchivedReceipt(
+            'This command did not run because the conversation was reset. Submit again to run it in the new conversation.',
+          );
+          // Refresh the successor, but never re-admit the rejected command.
+          // If catch-up fails, ordinary polling will retry it.
+          await conversation.syncAfterWrite().then(refresh, () => {});
+        } else {
+          setError(cause instanceof Error ? cause.message : 'Command failed.');
+        }
       } finally {
         sendPending.current = false;
         if (alive.current) setSending(false);
@@ -178,14 +242,21 @@ function FictionChat({
     // Reuse admission identity after an ambiguous transport failure. Editing starts a new input.
     const prior = sendReceipt.current;
     const input =
-      prior && prior.message === draft && prior.attachments === attached
+      prior &&
+      prior.generation === conversation.generation &&
+      prior.message === draft &&
+      prior.attachments === attached
         ? prior
-        : { ...candidate, idempotencyKey: secureUuid() };
+        : { ...candidate, generation: conversation.generation, idempotencyKey: secureUuid() };
     sendReceipt.current = input;
     sendPending.current = true;
     setSending(true);
     try {
-      await options.send(input);
+      await options.send({
+        message: input.message,
+        attachments: input.attachments,
+        idempotencyKey: input.idempotencyKey,
+      });
       sendReceipt.current = null;
       if (alive.current) {
         if (draftRef.current === input.message) updateDraft('');
@@ -271,7 +342,8 @@ function FictionChat({
   const live = active ? conversation.live.get(active.id) : undefined;
   const turns = withIllustrations(conversation.projected(), visibleCards, cardTurns);
   // Insert transient feedback by time without reordering the authoritative import projection.
-  for (const turn of commandTurns) {
+  for (const { generation, turn } of commandTurns) {
+    if (generation !== conversation.generation) continue;
     let index = turns.length;
     while (index > 0 && (turns[index - 1].ts ?? '') > (turn.ts ?? '')) index--;
     turns.splice(index, 0, turn);
@@ -303,6 +375,7 @@ function FictionChat({
             : options.participants.find((person) => person.id === turn.metadata?.fromAgentId)
         }
         actionsForTurn={(message) => {
+          if (message.role !== 'assistant') return null;
           const attempt = retryable.find((item) => item.id === message.id);
           if (!attempt || retries.current.get(attempt.id)?.accepted) return null;
           return (

@@ -308,7 +308,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     },
     async createScheduledJob(input) {
       const value = plain(input);
-      if ('ownerModId' in value || 'id' in value) invalid();
+      if ('ownerModId' in value || 'id' in value || value.jobKind === 'mod_callback' || 'callbackId' in value) invalid();
       return await withJobs((store) => store.createJob(value, { ownerModId: schedulerOwner() }));
     },
     async updateScheduledJob(input) {

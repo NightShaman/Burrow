@@ -402,10 +402,207 @@ it('dispatches discovered commands outside dialogue and reuses the command recei
   await screen.findByText('Command receipt lost');
   expect(composer.value).toBe('/stop');
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByText('Stopped all admitted character attempts.');
-  expect(composer.value).toBe('');
+  await screen.findByText('This command already ran. Submit again to run it now.');
+  expect(screen.queryByText('Stopped all admitted character attempts.')).toBeNull();
+  expect(composer.value).toBe('/stop');
   const commands = calls.filter(({ operation }) => operation === 'command');
   expect(commands).toHaveLength(2);
   expect(commands[0]).toEqual(commands[1]);
+  expect(commands[0].expectedGeneration).toBe(0);
   expect(send).not.toHaveBeenCalled();
 });
+
+it('uses one durable compact answer, clears archived feedback on mounted reset, and preserves the unsent draft', async () => {
+  let generation = 0;
+  let compacted = false;
+  const answer = 'No compaction performed: fixture.';
+  const { calls } = await mount({}, (input) => {
+    if (input.operation === 'snapshot')
+      return {
+        activeAttempt: null,
+        queue: [],
+        turnCursor: '0',
+        inputCursor: '0',
+        importCursor: '0',
+        feedbackSupported: true,
+        boundary: generation
+          ? { generation, resetAt: null, archiveId: 'archive', turnCursor: '0', inputCursor: '0' }
+          : null,
+      };
+    if (input.operation === 'command') {
+      compacted = true;
+      return {
+        response: {
+          ok: true,
+          result: {
+            command: 'compact',
+            runId: 'compact-run',
+            answerText: answer,
+            commandReceipt: {},
+          },
+        },
+      };
+    }
+    if (input.operation === 'feedback') {
+      return {
+        items:
+          compacted && !generation
+            ? [{ id: 'compact-id', displayText: answer, createdAt: '2026-12-08T06:00:00Z' }]
+            : [],
+        nextCursor: '0',
+        hasMore: false,
+      };
+    }
+  });
+  const editor = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: '/compact' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText(answer);
+  expect(screen.getAllByText(answer)).toHaveLength(1);
+  expect(screen.getByLabelText('Burrow avatar')).toBeTruthy();
+  expect(calls.some(({ operation }) => operation === 'feedback')).toBe(true);
+  fireEvent.change(editor, { target: { value: 'Unsent next line' } });
+  generation++;
+  await waitFor(() => expect(screen.queryByText(answer)).toBeNull(), { timeout: 2500 });
+  expect(editor.value).toBe('Unsent next line');
+});
+
+it.each(['before retry', 'while retry is in flight'])(
+  'discards an archived context receipt when reset happens %s without consuming the draft',
+  async (resetTiming) => {
+    let generation = 0;
+    let attempts = 0;
+    const archived = {
+      status: 200,
+      response: {
+        ok: true,
+        result: {
+          command: 'context',
+          answerText: 'Archived context answer',
+          commandReceipt: {},
+          contextReport: {
+            version: 1,
+            blocks: [{ title: 'Raw provider request (redacted)', markdown: 'Archived capture' }],
+          },
+        },
+      },
+      replayed: true,
+    };
+    const send = vi.fn();
+    const { calls } = await mount({ send }, (input) => {
+      if (input.operation === 'snapshot')
+        return {
+          activeAttempt: null,
+          queue: [],
+          turnCursor: '0',
+          inputCursor: '0',
+          importCursor: '0',
+          boundary: generation
+            ? { generation, resetAt: null, archiveId: 'archive', turnCursor: '0', inputCursor: '0' }
+            : null,
+        };
+      if (input.operation === 'command') {
+        if (++attempts === 1) throw Error('Context receipt lost');
+        if (resetTiming === 'while retry is in flight' && generation === 0) {
+          generation++;
+          return archived;
+        }
+        return {
+          ...archived,
+          replayed: false,
+          response: {
+            ...archived.response,
+            result: {
+              ...archived.response.result,
+              answerText: 'Current context answer',
+              contextReport: undefined,
+            },
+          },
+        };
+      }
+    });
+    const editor = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+    const click = () => fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    const commands = () => calls.filter(({ operation }) => operation === 'command');
+    fireEvent.change(editor, { target: { value: '/context full' } });
+    click();
+    await screen.findByText('Context receipt lost');
+    if (resetTiming === 'before retry') generation++;
+    click();
+    await screen.findByText(
+      resetTiming === 'before retry'
+        ? 'Conversation was reset. Submit again to run this command in the new conversation.'
+        : 'This command already ran in the previous conversation. The conversation was reset.',
+    );
+    expect(editor.value).toBe('/context full');
+    expect(screen.queryByText('Archived context answer')).toBeNull();
+    expect(screen.queryByText('Raw provider request (redacted)')).toBeNull();
+    if (resetTiming === 'before retry') expect(commands()).toHaveLength(1);
+    else expect(commands()).toEqual([commands()[0], commands()[0]]);
+
+    click();
+    await screen.findByText('Current context answer');
+    expect(commands().at(-1)?.idempotencyKey).not.toBe(commands()[0].idempotencyKey);
+    expect(editor.value).toBe('');
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['/context full', '/compact', '/new'])(
+  'retires a stale %s key without clearing or automatically resubmitting the draft',
+  async (command) => {
+    let generation = 0;
+    let requests = 0;
+    const { calls } = await mount({}, (input) => {
+      if (input.operation === 'snapshot')
+        return {
+          activeAttempt: null,
+          queue: [],
+          turnCursor: '0',
+          inputCursor: '0',
+          importCursor: '0',
+          boundary: generation
+            ? { generation, resetAt: null, archiveId: 'archive', turnCursor: '0', inputCursor: '0' }
+            : null,
+        };
+      if (input.operation === 'command') {
+        if (++requests === 1) throw Error('Request lost before admission');
+        if (requests === 2) {
+          generation++;
+          throw Object.assign(Error('stale wire message'), {
+            status: 409,
+            code: 'mod_conversation_generation_stale',
+          });
+        }
+        return {
+          replayed: false,
+          response: {
+            ok: true,
+            result: { command: 'context', answerText: 'Fresh result', commandReceipt: {} },
+          },
+        };
+      }
+    });
+    const editor = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+    const commands = () => calls.filter(({ operation }) => operation === 'command');
+    fireEvent.change(editor, { target: { value: command } });
+    fireEvent.click(button);
+    await screen.findByText('Request lost before admission');
+    expect(editor.value).toBe(command);
+    fireEvent.click(button);
+    await screen.findByText(
+      'This command did not run because the conversation was reset. Submit again to run it in the new conversation.',
+    );
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(editor.value).toBe(command);
+    expect(commands()).toEqual([commands()[0], commands()[0]]);
+    expect(commands()[0].expectedGeneration).toBe(0);
+
+    fireEvent.click(button);
+    await screen.findByText('Fresh result');
+    expect(commands()).toHaveLength(3);
+    expect(commands()[2].expectedGeneration).toBe(1);
+    expect(commands()[2].idempotencyKey).not.toBe(commands()[0].idempotencyKey);
+  },
+);

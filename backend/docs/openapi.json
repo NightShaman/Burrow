@@ -22818,7 +22818,11 @@
             "type": "string"
           },
           "agentId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for a non-agent Mod callback."
           },
           "sessionId": {
             "type": "string"
@@ -22931,7 +22935,11 @@
             ]
           },
           "agentId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for a non-agent Mod callback."
           },
           "name": {
             "type": "string"
@@ -22940,7 +22948,8 @@
             "type": "string",
             "enum": [
               "prompt",
-              "task"
+              "task",
+              "mod_callback"
             ]
           },
           "taskId": {
@@ -23057,10 +23066,17 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "callbackId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable activation-registered callback identity; null for prompt/task jobs."
           }
         },
         "additionalProperties": true,
-        "description": "Operator-owned prompt or task schedule. Only assigned ToDo tasks start; all other task states, missing targets, or reassigned targets skip without task-status mutation. Existing unchanged ineligible task targets remain editable/pausable."
+        "description": "Durable prompt, task or Mod callback schedule. Only assigned ToDo tasks start; all other task states, missing targets, or reassigned targets skip without task-status mutation. Existing unchanged ineligible task targets remain editable/pausable. Mod callbacks have null agentId and a callbackId; only the owning hosted Mod activation can register them. Operator read/list/pause/resume/delete and run receipts use the existing scheduler endpoints."
       },
       "ScheduledJobResponse": {
         "type": "object",
@@ -27888,9 +27904,45 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128
+              },
+              "expectedGeneration": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Optional compare-and-admit reset generation from snapshot.boundary.generation, or 0 before the first reset. An exact saved key replays before this check; a missing key with a different current reset generation returns 409 mod_conversation_generation_stale without execution or a receipt. Compaction-only session generations do not invalidate this value."
               }
             },
-            "description": "Shared chat command. Optional conversation-scoped idempotency; result includes regular status,response,replayed. /stop interrupts admitted cast attempts and fences new attempts for covered inputs with 409 mod_conversation_input_stopped; clients must settle automatic admission recovery as terminal. Exact historical replay, explicit retry after stop, and fresh inputs remain allowed. /new additionally archives and resets the regular session atomically. Historical input attempts/retries after /new return 409 mod_conversation_generation_stale."
+            "description": "Shared chat command. Optional conversation-scoped idempotency; result includes regular status,response,replayed. /stop interrupts admitted cast attempts and fences new attempts for covered inputs with 409 mod_conversation_input_stopped; clients must settle automatic admission recovery as terminal. Exact historical replay, explicit retry after stop, and fresh inputs remain allowed. /new additionally archives and resets the regular session atomically. Historical input attempts/retries after /new return 409 mod_conversation_generation_stale. Mounted clients send the original expectedGeneration on first admission and ambiguous retries; Core validates it atomically under the conversation lock after exact receipt replay. Omission retains independent invocation semantics for existing direct callers."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "feedback"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              }
+            },
+            "description": "Current /new generation durable compaction feedback. Forward exclusive cursor (default 0). Result: {items:[{id,conversationId,createdAt,displayText}],nextCursor,hasMore}. Render once by durable id; command responses are acknowledgments."
           }
         ]
       },

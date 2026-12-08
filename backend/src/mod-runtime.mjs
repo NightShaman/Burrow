@@ -271,6 +271,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
       // lifetime of the host. A published host can later withdraw/re-register
       // its controller through the normal API without another lifecycle commit.
       let providerPublicationPending = replaceExecutionProviders;
+      let publishScheduledCallbacks = null, unpublishScheduledCallbacks = null;
       if (mod.server) {
         const declaredCapabilities = mod.systemCapabilities || [];
         const grants = modAuthority ? (await modAuthority.read(mod.id)).grants : [];
@@ -292,6 +293,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
             unregisterController = null;
           },
           onUnavailable(code) {
+            unpublishScheduledCallbacks?.();
             unregisterController?.();
             unregisterController = null;
             unpublishModTools(mod);
@@ -302,6 +304,10 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         });
         const activation = await host.activated;
         const descriptions = activation;
+        if (activation.scheduledCallbacks?.length && !scheduledJobScheduler) throw new Error('scheduled_job_scheduler_unavailable');
+        if (typeof scheduledJobScheduler?.prepareModCallbacks === 'function') {
+          publishScheduledCallbacks = await scheduledJobScheduler.prepareModCallbacks(mod.id, host, activation.scheduledCallbacks, () => mod.status === 'loaded' && mod.host === host);
+        }
         mod.agentContextSupported = activation.agentContextSupported;
         mod.agentDeletedSupported = activation.agentDeletedSupported === true;
         mod.sharedContextSupported = activation.sharedContextSupported;
@@ -331,7 +337,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
           return { method, path: routePath, ...compileRoute(routePath), handler: (request) => host.invoke(routeId, request) };
         });
       }
-      Object.assign(mod, { routes, store, lifecycleCleanup: host ? () => host.close() : null, host, status: 'loaded' });
+      Object.assign(mod, { routes, store, lifecycleCleanup: host ? () => { unpublishScheduledCallbacks?.(); return host.close(); } : null, host, status: 'loaded' });
       // The transition coordinator calls this only after replacement catalog
       // persistence succeeds; failed staged hosts cannot displace a live owner.
       mod.commitProviderReplacement = ({ deferAgentProvider = false } = {}) => {
@@ -343,6 +349,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         const publishAgent = () => {
           if (host) publishModAgentProvider(mod);
           else revokeModAgentProvider(mod.id);
+          unpublishScheduledCallbacks ||= publishScheduledCallbacks?.();
           continuityPublished = true;
         };
         if (deferAgentProvider) return publishAgent;
@@ -352,7 +359,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
       if (host && !host.commitActivation()) throw Object.assign(new Error('mod_host_unavailable'), { code: 'mod_host_unavailable' });
       if (host && !replaceExecutionProviders) publishModAgentProvider(mod);
       if (host) await stores?.agents?.registerIdentityDeletionHandler?.(mod.id, mod.agentDeletedSupported);
-      if (host && !replaceExecutionProviders) continuityPublished = true;
+      if (host && !replaceExecutionProviders) { unpublishScheduledCallbacks = publishScheduledCallbacks?.(); continuityPublished = true; }
       emitModEvent(logger, 'mod_activation_succeeded', { modId: modLogIdentity(mod), runtime: host ? 'child' : 'static', routeCount: routes.length, toolCount: mod.tools?.length || 0 });
       loaded.push(mod);
     } catch (error) {

@@ -29,11 +29,12 @@ const identity = (value, max = 128) => { if (typeof value !== 'string' || !value
 const text = value => { if (typeof value !== 'string') invalid(); return value; };
 function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid();
-  if (typeof input.operation !== 'string' || !['create', 'read', 'turns', 'submit', 'status', 'deltas', 'cancel', 'retry', 'admit', 'attempt', 'snapshot', 'history', 'list', 'update', 'delete', 'attachment', 'recall', 'inputs', 'import', 'importedHistory', 'command'].includes(input.operation)) invalid();
+  if (typeof input.operation !== 'string' || !['create', 'read', 'turns', 'submit', 'status', 'deltas', 'cancel', 'retry', 'admit', 'attempt', 'snapshot', 'history', 'list', 'update', 'delete', 'attachment', 'recall', 'inputs', 'import', 'importedHistory', 'feedback', 'command'].includes(input.operation)) invalid();
   const fields = {
-    command:['conversationId','command','idempotencyKey'],
+    command:['conversationId','command','idempotencyKey','expectedGeneration'],
     create: ['idempotencyKey', 'connectionId', 'model', 'instructions', 'reasoningEffort', 'temperature'],
     import:['conversationId','idempotencyKey','entries'],
+    feedback:['conversationId','cursor','limit'],
     inputs:['conversationId','cursor','limit','direction'], importedHistory:['conversationId','cursor','limit','direction'],
     admit: ['conversationId','idempotencyKey','message','attachments'],
     attempt: ['conversationId','idempotencyKey','inputId','speakerId','instructions'],
@@ -46,8 +47,9 @@ function validate(input) {
     cancel: ['conversationId', 'turnId'], retry: ['conversationId', 'turnId', 'idempotencyKey'],
   }[input.operation];
   if (!fields || Object.keys(input).some(key => key !== 'operation' && !fields.includes(key))) invalid();
-  for (const key of fields.filter(key => !(input.operation==='command' && key==='idempotencyKey' && input[key]===undefined) && !['cursor', 'limit', 'attachments', 'message', 'instructions','reasoningEffort','temperature','query','entries','direction'].includes(key) && !(input.operation==='update' && key!=='conversationId' && input[key]===undefined))) identity(input[key], key === 'model' ? 256 : 128);
+  for (const key of fields.filter(key => !(input.operation==='command' && key==='idempotencyKey' && input[key]===undefined) && !['cursor', 'limit', 'attachments', 'message', 'instructions','reasoningEffort','temperature','query','entries','direction','expectedGeneration'].includes(key) && !(input.operation==='update' && key!=='conversationId' && input[key]===undefined))) identity(input[key], key === 'model' ? 256 : 128);
   if (input.operation==='command' && (typeof input.command!=='string' || !input.command.startsWith('/'))) invalid();
+  if (input.expectedGeneration!==undefined && (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration<0)) invalid();
   if (['create','attempt'].includes(input.operation) || input.instructions!==undefined) text(input.instructions);
   if (input.reasoningEffort!==undefined) { try { if (normalizeModelReasoningEffort(input.reasoningEffort)!==input.reasoningEffort) invalid(); } catch { invalid(); } }
   if (input.temperature!==undefined && (typeof input.temperature!=='number' || !Number.isFinite(input.temperature) || input.temperature<0 || input.temperature>2)) invalid();
@@ -217,17 +219,19 @@ export function createModConversationService({ store, conversations, models, fet
         resolveRuntimeTracePath:() => traceRoot(owner,id) || path.join(root,'traces'),
         latestProviderRequest:async options => {
           // Never substitute captures from the archived generation after /new.
-          const runId=await currentRun();
-          if (!runId) return null;
-          if (options.runId && options.runId!==runId) return null;
-          return latestProviderRequest({...options,runId});
+          const runIds=await currentRun();
+          for (const runId of runIds) {
+            const request=await latestProviderRequest({...options,runId,requestId:options.runId===runId?options.requestId:null});
+            if (request) return request;
+          }
+          return null;
         }, contextReport,
         inspectSessionContextStatus,
         commandBoundary:async name => {
           const receipt=await boundary(name);
           return {status:200,response:chatCommandResponse({command:name,sessionId:id,text:name==='new'?'Started a fresh conversation. Prior history was archived; it was not deleted.':receipt.interruptedAttemptIds.length?'Stopped all admitted character attempts.':'No active run in this session.',receipt})};
         },
-      },{parsed,sessionId:id,agentRuntime:{agentId:scope.agentId,agentWorkspaceRoot:root},signal:lifecycle.signal}));
+      },{parsed,sessionId:id,agentRuntime:{agentId:scope.agentId,agentWorkspaceRoot:root},signal:lifecycle.signal}),{expectedGeneration:input.expectedGeneration});
       for (const turnId of result.response?.result?.commandReceipt?.interruptedAttemptIds || []) {
         controllers.get(turnId)?.abort(new Error('stopped_by_command'));
         receipts.delete(turnId);
@@ -254,6 +258,7 @@ export function createModConversationService({ store, conversations, models, fet
             const entries=input.entries.map(entry=>({...entry,attachments:normalizeExternalTurnAttachments(entry.attachments)}));
             value=await store.importTranscript(owner,conversationId,input.idempotencyKey,entries,async attachments=>persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),attachments:attachments.map(item=>({...item,id:randomUUID()})),retentionDays:await getAttachmentRetentionDays()}));
           }
+          else if (operation==='feedback') value=await store.feedbackPage(owner,conversationId,input);
           else if (operation==='inputs' || operation==='importedHistory') value=await store.projectionPage(owner,conversationId,input);
           else if (operation==='admit') {
             const attachments=normalizeExternalTurnAttachments(input.attachments).map(item=>({...item,id:randomUUID()}));

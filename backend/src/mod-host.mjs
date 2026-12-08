@@ -638,6 +638,8 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       activationSettled = true;
       clearTimeout(activationTimer);
       const routes = message.routes || [];
+      if (message.scheduledCallbacks !== undefined && (!Array.isArray(message.scheduledCallbacks) || message.scheduledCallbacks.some(value => !value || typeof value.id !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(value.id)) || new Set(message.scheduledCallbacks.map(value => value.id)).size !== message.scheduledCallbacks.length)) { rejectActivation(hostError('mod_activation_failed')); return; }
+      routes.scheduledCallbacks = message.scheduledCallbacks || [];
       routes.diagnosticsSupported = message.diagnostics === true;
       routes.secretReferenceSchemes = Array.isArray(message.secretReferenceSchemes) && message.secretReferenceSchemes.every(scheme => typeof scheme === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(scheme)) ? [...new Set(message.secretReferenceSchemes)] : [];
       if (message.runCompletionHandler !== undefined && typeof message.runCompletionHandler !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }

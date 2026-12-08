@@ -16,7 +16,7 @@ function boundedResult(result = {}) {
 export function createScheduledJobScheduler({ storeFactory, closeStore: closeStoreOverride, resolveAgentRuntime, rootDir, stores = null, executeTurn, executeGroupTurn = null, executeTask = null, createRunId, telemetry = null, intervalMs = 30_000, retryDelayMs = intervalMs, activeOwnerModIds = () => [], clock = () => new Date().toISOString() } = {}) {
   if (typeof storeFactory !== 'function' || typeof resolveAgentRuntime !== 'function' || typeof executeTurn !== 'function' || typeof createRunId !== 'function') throw new Error('scheduled_job_scheduler_dependencies_required');
   const lifecycle = createBackgroundLifecycle({ name: 'scheduled_job_scheduler', clock });
-  const active = new Map(), receipts = new Map();
+  const active = new Map(), receipts = new Map(), callbackOwners = new Map();
   const availableOwners = () => { const owners = activeOwnerModIds(); return Array.isArray(owners) ? owners : []; };
   const ownerAvailable = (job) => !job.ownerModId || availableOwners().includes(job.ownerModId);
   const openStore = () => Promise.resolve(storeFactory());
@@ -74,10 +74,26 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     scheduleReceiptRetry();
     return run;
   }
-  function launch(job, run) {
+  async function prepareModCallbacks(ownerModId, host, registrations, isLoaded) {
+    const store = await openStore();
+    try { for (const { id, ...input } of registrations) await store.registerCallback(ownerModId, { ...input, callbackId: id }); }
+    finally { await closeStore(store); }
+    const registration = { host, ids: new Set(registrations.map(value => value.id)), isLoaded };
+    return () => {
+      const previous = callbackOwners.get(ownerModId);
+      callbackOwners.set(ownerModId, registration);
+      for (const record of active.values()) if (previous && record.callbackRegistration === previous) record.controller.abort('scheduled_job_registration_replaced');
+      return () => {
+        if (callbackOwners.get(ownerModId) === registration) callbackOwners.delete(ownerModId);
+        for (const record of active.values()) if (record.callbackRegistration === registration) record.controller.abort('scheduled_job_owner_inactive');
+      };
+    };
+  }
+  const callbackRegistrationFor = (job, registrations = callbackOwners) => job.jobKind === 'mod_callback' ? registrations.get(job.ownerModId) || null : null;
+  function launch(job, run, callbackRegistration) {
     let admit;
     const admission = job.jobKind === 'task' ? new Promise(resolve => { admit = resolve; }) : null;
-    void lifecycle.track(() => dispatch(job, run, admit), 'dispatch').catch(error => { admit?.({ ok: false, error: String(error?.message || error), job, run }); reportFailure(error, 'failure_persistence', run); });
+    void lifecycle.track(() => dispatch(job, run, admit, callbackRegistration), 'dispatch').catch(error => { admit?.({ ok: false, error: String(error?.message || error), job, run }); reportFailure(error, 'failure_persistence', run); });
     return admission;
   }
   function timerTick() {
@@ -88,10 +104,10 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     });
   }
 
-  async function dispatch(job, run, admit = null) {
+  async function dispatch(job, run, admit = null, callbackRegistration = null) {
     const controller = new AbortController();
-    const runId = createRunId({ sessionId: job.sessionId, prefix: 'scheduled' });
-    const record = { jobId: job.id, runId: run.id, chatRunId: runId, controller, startedAt: clock() };
+    const runId = job.jobKind === 'mod_callback' ? null : createRunId({ sessionId: job.sessionId, prefix: 'scheduled' });
+    const record = { callbackRegistration, jobId: job.id, runId: run.id, chatRunId: runId, controller, startedAt: clock() };
     active.set(run.id, record);
     let taskAdmitted = false, retryTaskReceipt = null;
     const taskTerminal = result => {
@@ -103,6 +119,26 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
       if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
       controller.signal.throwIfAborted();
       if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
+      if (job.jobKind === 'mod_callback') {
+        const store = await openStore();
+        let current;
+        try {
+          await store.markDispatched?.(run.id, { at: record.startedAt });
+          current = await store.getOwnedJob(job.ownerModId, job.id);
+        }
+        finally { await closeStore(store); }
+        controller.signal.throwIfAborted();
+        if (!current?.enabled || current.jobKind !== 'mod_callback' || current.callbackId !== job.callbackId) throw new Error('scheduled_job_callback_disabled_or_changed');
+        const valid = () => callbackRegistration && callbackOwners.get(job.ownerModId) === callbackRegistration && callbackRegistration.isLoaded() && callbackRegistration.host.isAvailable() && callbackRegistration.ids.has(job.callbackId);
+        if (!valid() || !ownerAvailable(job)) throw new Error('scheduled_job_callback_unavailable');
+        // Invoke immediately after the last durable enabled/identity and loaded
+        // registration checks. Host admission fences unload/disable transitions.
+        const result = await callbackRegistration.host.invoke(`scheduled-callback:${job.callbackId}`, { jobId: job.id, scheduledRunId: run.id, scheduledFor: run.scheduledFor }, { abortSignal: controller.signal });
+        controller.signal.throwIfAborted();
+        if (result?.ok === false) throw new Error(result.error || 'scheduled_job_callback_failed');
+        await persistOutcome(job, run, { status: 'completed', ok: true, dispatchedAt: record.startedAt, result: { callbackId: job.callbackId } });
+        return;
+      }
       const grouped = job.groupChannelId != null;
       const validate = async () => {
         const validationStore = await openStore();
@@ -194,9 +230,16 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     try {
       await flushReceipts();
       const store = await openStore();
-      let claims;
-      try { if (lifecycle.stopped) return []; claims = await store.claimDueJobs({ at: clock(), activeOwnerModIds: availableOwners() }); } finally { await closeStore(store); }
-      for (const claim of claims) if (claim.run.status === 'running') launch(claim.job, claim.run);
+      let claims, registrations;
+      try {
+        if (lifecycle.stopped) return [];
+        // Bind the occurrence before awaiting its durable claim. Replacement
+        // may happen after SQL commits but before delivery; launch must never
+        // rebind an already-claimed occurrence to the successor registration.
+        registrations = new Map(callbackOwners);
+        claims = await store.claimDueJobs({ at: clock(), activeOwnerModIds: availableOwners() });
+      } finally { await closeStore(store); }
+      for (const claim of claims) if (claim.run.status === 'running') launch(claim.job, claim.run, callbackRegistrationFor(claim.job, registrations));
       return claims;
     } finally { ticking = false; }
   }
@@ -216,14 +259,16 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     await flushReceipts(job.id);
     if (lifecycle.stopped) return { ok: false, error: 'scheduled_job_scheduler_stopped' };
     const store = await openStore();
+    let callbackRegistration;
     try {
+      callbackRegistration = callbackRegistrationFor(job);
       run = await store.createManualRun(job.id, { at: clock(), ownerModId, expectedAgentId });
       if (!run) return { ok: false, error: 'scheduled_job_not_found' };
       job = run.job || job;
       if (run.onceConsumed) return { ok: false, error: 'scheduled_job_once_consumed', job };
       if (run.overlap) return { ok: false, error: 'scheduled_job_already_running', job, run };
     } finally { await closeStore(store); }
-    const admission = launch(job, run);
+    const admission = launch(job, run, callbackRegistration);
     return admission || { ok: true, job, run };
   }
 
@@ -241,7 +286,7 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     for (const record of active.values()) record.controller.abort(lifecycle.signal.reason);
   }
   function close() { stop(); return closing ||= lifecycle.close().then(() => flushReceipts()); }
-  const scheduler = { start, stop, close, tick, trigger, cancel, health: () => ({ stopped: lifecycle.stopped, pending: lifecycle.health().pending, terminalReceipts: receipts.size, failureCount, lastFailure: lastFailure && { ...lastFailure }, retryAt }), activeRuns: () => [...active.values()].map(({ controller, ...record }) => ({ ...record, cancelled: controller.signal.aborted })) };
+  const scheduler = { prepareModCallbacks, start, stop, close, tick, trigger, cancel, health: () => ({ stopped: lifecycle.stopped, pending: lifecycle.health().pending, terminalReceipts: receipts.size, failureCount, lastFailure: lastFailure && { ...lastFailure }, retryAt }), activeRuns: () => [...active.values()].map(({ controller, callbackRegistration, ...record }) => ({ ...record, cancelled: controller.signal.aborted })) };
   if (stores) applicationSchedulers.set(stores, scheduler);
   return scheduler;
 }

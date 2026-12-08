@@ -10,6 +10,7 @@ import { finalizeThoughtProgress } from '../chatThoughtProgress';
 export type FictionAttempt = {
   id: string;
   inputId?: string;
+  retryOf?: string | null;
   speakerId: string;
   runId: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
@@ -24,6 +25,9 @@ export type FictionAttempt = {
   error?: string;
   createdAt: string;
 };
+
+const operatorInputId = (attempt: FictionAttempt) =>
+  attempt.inputId ?? attempt.retryOf ?? attempt.id;
 
 const terminalStatus = (status: FictionAttempt['status']) =>
   status === 'succeeded' ? 'completed' : status === 'interrupted' ? 'cancelled' : 'failed';
@@ -89,14 +93,25 @@ type Boundary = {
   inputCursor: string;
   turnCursor: string;
 };
+type Snapshot = {
+  activeAttempt: FictionAttempt | null;
+  queue: FictionAttempt[];
+  turnCursor: string;
+  inputCursor: string;
+  importCursor: string;
+  boundary?: Boundary | null;
+  feedbackSupported?: boolean;
+};
+type CompactFeedback = { id: string; createdAt: string; displayText: string };
 export type CommandResponse = {
   status: number;
   response: {
     ok: boolean;
     result: {
       command: string | null;
+      runId?: string;
       answerText: string;
-      commandReceipt: { error?: string; interruptedAttemptIds?: string[] };
+      commandReceipt: { error?: string; interruptedAttemptIds?: string[]; generation?: number };
       contextReport?: ContextReport;
     };
   };
@@ -114,24 +129,66 @@ export const pendingAttempt = (turn: FictionAttempt) => ['queued', 'running'].in
 
 /** Mod-local transport over Core authority. Cursors are opaque: never derive them from IDs. */
 export class FictionConversation {
-  inputs = new Map<string, FictionInput>();
-  imported = new Map<string, ImportedEntry>();
-  private inputCursor = '0';
-  private importCursor = '0';
-  attempts = new Map<string, FictionAttempt>();
-  live = new Map<string, LiveAttempt>();
+  private state = {
+    inputs: new Map<string, FictionInput>(),
+    imported: new Map<string, ImportedEntry>(),
+    attempts: new Map<string, FictionAttempt>(),
+    live: new Map<string, LiveAttempt>(),
+    feedback: new Map<string, CompactFeedback>(),
+    inputCursor: '0',
+    importCursor: '0',
+    feedbackCursor: '0',
+    forwardCursor: '0',
+    olderCursor: null as string | null,
+    attemptHasOlder: false,
+    inputOlder: null as string | null,
+    importOlder: null as string | null,
+    boundary: null as Boundary | null,
+    feedbackSupported: undefined as boolean | undefined,
+  };
   initialized = false;
   commandsSupported = false;
-  boundary: Boundary | null = null;
-  olderCursor: string | null = null;
-  forwardCursor = '0';
-  private attemptHasOlder = false;
-  private inputOlder: string | null = null;
-  private importOlder: string | null = null;
+  get inputs() {
+    return this.state.inputs;
+  }
+  get imported() {
+    return this.state.imported;
+  }
+  get attempts() {
+    return this.state.attempts;
+  }
+  get live() {
+    return this.state.live;
+  }
+  get boundary() {
+    return this.state.boundary;
+  }
+  get generation() {
+    return this.boundary?.generation ?? 0;
+  }
+  get feedbackSupported() {
+    return this.state.feedbackSupported === true;
+  }
+  get olderCursor() {
+    return this.state.olderCursor;
+  }
+  get forwardCursor() {
+    return this.state.forwardCursor;
+  }
   get hasOlder() {
-    return this.attemptHasOlder || this.inputOlder !== null || this.importOlder !== null;
+    return (
+      this.state.attemptHasOlder ||
+      this.state.inputOlder !== null ||
+      this.state.importOlder !== null
+    );
   }
   private syncing: Promise<void> | null = null;
+  private tail = Promise.resolve();
+  private enqueue(action: () => Promise<void>) {
+    const queued = this.tail.then(action);
+    this.tail = queued.catch(() => undefined);
+    return queued;
+  }
   constructor(
     readonly id: string,
     readonly request: ConversationRequest,
@@ -147,42 +204,43 @@ export class FictionConversation {
       this.attempts.set(item.id, item);
     }
   }
-  async load() {
-    // Do not race a previous visibility cycle that is still consuming cursors.
-    await this.syncing?.catch(() => undefined);
-    // Snapshot first: history need not be scanned to recover current work.
-    const snapshot = await this.call<{
-      activeAttempt: FictionAttempt | null;
-      queue: FictionAttempt[];
-      turnCursor: string;
-      inputCursor: string;
-      importCursor: string;
-      boundary?: Boundary | null;
-    }>('snapshot');
+  private reset(snapshot: Snapshot & { boundary: Boundary }) {
+    this.state = {
+      inputs: new Map(),
+      imported: new Map(),
+      attempts: new Map(),
+      live: new Map(),
+      feedback: new Map(),
+      feedbackCursor: '0',
+      inputCursor: snapshot.boundary.inputCursor,
+      forwardCursor: snapshot.boundary.turnCursor,
+      importCursor: snapshot.importCursor,
+      olderCursor: null,
+      attemptHasOlder: false,
+      inputOlder: null,
+      importOlder: null,
+      boundary: snapshot.boundary,
+      feedbackSupported: snapshot.feedbackSupported ?? this.state.feedbackSupported,
+    };
+  }
+  load() {
+    return this.enqueue(async () => {
+      if (this.initialized) return;
+      await this.initialize(await this.call<Snapshot>('snapshot'));
+    });
+  }
+  private async initialize(snapshot: Snapshot) {
     this.commandsSupported = snapshot.boundary !== undefined;
+    this.state.feedbackSupported = snapshot.feedbackSupported;
     if (snapshot.boundary) {
-      const changed =
-        this.boundary?.turnCursor !== snapshot.boundary.turnCursor ||
-        this.boundary?.generation !== snapshot.boundary.generation;
-      this.boundary = snapshot.boundary;
-      if (changed) {
-        this.inputs.clear();
-        this.imported.clear();
-        this.attempts.clear();
-        this.live.clear();
-        this.attemptHasOlder = false;
-        this.inputOlder = this.importOlder = this.olderCursor = null;
-        this.forwardCursor = snapshot.boundary.turnCursor;
-        this.inputCursor = snapshot.boundary.inputCursor;
-      }
-      this.importCursor = snapshot.importCursor;
+      this.reset({ ...snapshot, boundary: snapshot.boundary });
       this.merge([...(snapshot.activeAttempt ? [snapshot.activeAttempt] : []), ...snapshot.queue]);
       this.initialized = true;
       return;
     }
-    this.forwardCursor = snapshot.turnCursor;
-    this.inputCursor = snapshot.inputCursor;
-    this.importCursor = snapshot.importCursor;
+    this.state.forwardCursor = snapshot.turnCursor;
+    this.state.inputCursor = snapshot.inputCursor;
+    this.state.importCursor = snapshot.importCursor;
     this.merge([...(snapshot.activeAttempt ? [snapshot.activeAttempt] : []), ...snapshot.queue]);
     const history = await this.call<{
       items: FictionAttempt[];
@@ -191,13 +249,20 @@ export class FictionConversation {
     }>('history');
     this.merge([...history.items].reverse());
     await this.readOlderProjections();
-    this.olderCursor = history.nextCursor;
-    this.attemptHasOlder = history.hasMore;
+    this.state.olderCursor = history.nextCursor;
+    this.state.attemptHasOlder = history.hasMore;
     this.initialized = true;
   }
-  async older() {
+  older() {
+    return this.enqueue(async () => {
+      if (this.commandsSupported) {
+        await this.readGeneration((draft) => draft.readOlder());
+      } else await this.readOlder();
+    });
+  }
+  private async readOlder() {
     await this.readOlderProjections(false);
-    if (!this.attemptHasOlder || !this.olderCursor) return;
+    if (!this.state.attemptHasOlder || !this.olderCursor) return;
     const page = await this.call<{
       items: FictionAttempt[];
       nextCursor: string | null;
@@ -205,42 +270,42 @@ export class FictionConversation {
     }>('history', { cursor: this.olderCursor });
     if (this.boundary) return;
     this.merge([...page.items].reverse());
-    this.olderCursor = page.nextCursor;
-    this.attemptHasOlder = page.hasMore;
+    this.state.olderCursor = page.nextCursor;
+    this.state.attemptHasOlder = page.hasMore;
   }
   private async readOlderProjections(initial = true) {
     if (this.boundary) return;
     // Each stream has its own reverse cursor. Prepend older imports in admission
     // order, never timestamp order (legacy timestamps may regress).
-    if (initial || this.inputOlder !== null) {
+    if (initial || this.state.inputOlder !== null) {
       const page = await this.call<ProjectionPage<FictionInput>>('inputs', {
         direction: 'reverse',
-        ...(initial ? {} : { cursor: this.inputOlder }),
+        ...(initial ? {} : { cursor: this.state.inputOlder }),
         limit: 100,
       });
       if (this.boundary) return;
-      this.inputs = new Map(
+      this.state.inputs = new Map(
         [...page.items]
           .reverse()
           .map((item) => [item.id, item] as const)
           .concat([...this.inputs]),
       );
-      this.inputOlder = page.hasMore ? page.nextCursor : null;
+      this.state.inputOlder = page.hasMore ? page.nextCursor : null;
     }
-    if (initial || this.importOlder !== null) {
+    if (initial || this.state.importOlder !== null) {
       const page = await this.call<ProjectionPage<ImportedEntry>>('importedHistory', {
         direction: 'reverse',
-        ...(initial ? {} : { cursor: this.importOlder }),
+        ...(initial ? {} : { cursor: this.state.importOlder }),
         limit: 100,
       });
       if (this.boundary) return;
-      this.imported = new Map(
+      this.state.imported = new Map(
         [...page.items]
           .reverse()
           .map((item) => [item.id, item] as const)
           .concat([...this.imported]),
       );
-      this.importOlder = page.hasMore ? page.nextCursor : null;
+      this.state.importOlder = page.hasMore ? page.nextCursor : null;
     }
   }
   private async readProjections() {
@@ -250,11 +315,11 @@ export class FictionConversation {
     while (more) {
       const page = await this.call<ProjectionPage<FictionInput>>('inputs', {
         direction: 'forward',
-        cursor: this.inputCursor,
+        cursor: this.state.inputCursor,
         limit: 100,
       });
       for (const item of page.items) this.inputs.set(item.id, item);
-      this.inputCursor = page.nextCursor ?? this.inputCursor;
+      this.state.inputCursor = page.nextCursor ?? this.state.inputCursor;
       more = page.hasMore;
     }
     if (this.boundary) return;
@@ -262,12 +327,40 @@ export class FictionConversation {
     while (more) {
       const page = await this.call<ProjectionPage<ImportedEntry>>('importedHistory', {
         direction: 'forward',
-        cursor: this.importCursor,
+        cursor: this.state.importCursor,
         limit: 100,
       });
       for (const item of page.items) this.imported.set(item.id, item);
-      this.importCursor = page.nextCursor ?? this.importCursor;
+      this.state.importCursor = page.nextCursor ?? this.state.importCursor;
       more = page.hasMore;
+    }
+  }
+  private async readFeedback() {
+    let more = true;
+    while (more) {
+      const cursor = this.state.feedbackCursor;
+      let page: ProjectionPage<CompactFeedback>;
+      try {
+        page = await this.call<ProjectionPage<CompactFeedback>>('feedback', { cursor });
+      } catch (error) {
+        // Older Core accepts snapshots with boundaries, but rejects the new
+        // operation. Only the first schema-valid probe may downgrade support.
+        const failure = error as { status?: number; code?: string } | null;
+        if (
+          this.state.feedbackSupported === undefined &&
+          cursor === '0' &&
+          failure?.status === 400 &&
+          failure.code === 'mod_capability_input_invalid'
+        ) {
+          this.state.feedbackSupported = false;
+          return;
+        }
+        throw error;
+      }
+      this.state.feedbackSupported = true;
+      for (const item of page.items) this.state.feedback.set(item.id, item);
+      this.state.feedbackCursor = page.nextCursor ?? cursor;
+      more = page.hasMore && cursor !== this.state.feedbackCursor;
     }
   }
   attachmentOwner(
@@ -279,17 +372,74 @@ export class FictionConversation {
     }
     for (const attempt of this.attempts.values()) {
       const found = attempt.attachments.find((item) => item === attachment);
-      if (found) return { inputId: attempt.inputId ?? attempt.id, attachmentId: found.id };
+      if (found) return { inputId: operatorInputId(attempt), attachmentId: found.id };
     }
   }
   sync(): Promise<void> {
     // Polling and post-send catch-up share one cursor consumer.
     if (!this.syncing) {
-      this.syncing = this.synchronize().finally(() => {
+      this.syncing = this.enqueue(() =>
+        this.commandsSupported
+          ? this.readGeneration((draft) => draft.synchronize())
+          : this.synchronize(),
+      ).finally(() => {
         this.syncing = null;
       });
     }
     return this.syncing;
+  }
+  /** Post-write catch-up must start after any polling read already in flight. */
+  syncAfterWrite() {
+    return this.enqueue(() =>
+      this.commandsSupported
+        ? this.readGeneration((draft) => draft.synchronize())
+        : this.synchronize(),
+    );
+  }
+  private async readGeneration(read: (draft: FictionConversation) => Promise<void>) {
+    const start = await this.call<Snapshot>('snapshot');
+    const startGeneration = start.boundary?.generation ?? 0;
+    // A snapshot fetched before a boundary we already observed cannot rewind it.
+    if (startGeneration < this.generation) return;
+    if (start.boundary && startGeneration > this.generation)
+      this.reset({ ...start, boundary: start.boundary });
+
+    // Do not publish any page or live delta before a closing boundary check.
+    // Core serializes each read, not this sequence of requests as a whole.
+    const draft = new FictionConversation(this.id, this.request);
+    draft.commandsSupported = true;
+    draft.state = {
+      ...this.state,
+      inputs: new Map(this.inputs),
+      imported: new Map(this.imported),
+      attempts: new Map(this.attempts),
+      feedback: new Map(this.state.feedback),
+      live: new Map(
+        [...this.live].map(([id, entry]) => [
+          id,
+          {
+            ...entry,
+            segments: entry.segments.map((segment) => ({ ...segment })),
+          },
+        ]),
+      ),
+      feedbackSupported: start.feedbackSupported ?? this.state.feedbackSupported,
+    };
+    let failure: { cause: unknown } | undefined;
+    try {
+      await read(draft);
+    } catch (cause) {
+      failure = { cause };
+    }
+    const end = await this.call<Snapshot>('snapshot');
+    const endGeneration = end.boundary?.generation ?? 0;
+    if (endGeneration < this.generation) return;
+    if (end.boundary && endGeneration > this.generation) {
+      this.reset({ ...end, boundary: end.boundary });
+      return; // Next poll drains only the new generation from its floors.
+    }
+    if (failure) throw failure.cause;
+    this.state = draft.state;
   }
   private async synchronize() {
     // A reload after /new starts at the generation floor. Drain each full
@@ -306,10 +456,11 @@ export class FictionConversation {
           admissions.items.length === limit &&
           admissions.nextCursor !== this.forwardCursor,
       );
-      this.forwardCursor = admissions.nextCursor;
+      this.state.forwardCursor = admissions.nextCursor;
       this.merge(admissions.items);
     }
     await this.readProjections();
+    if (this.commandsSupported && this.state.feedbackSupported !== false) await this.readFeedback();
     for (const attempt of [...this.attempts.values()].filter(pendingAttempt)) {
       const live: LiveAttempt = this.live.get(attempt.id) ?? {
         cursor: '0',
@@ -340,16 +491,18 @@ export class FictionConversation {
       if (!pendingAttempt(turn)) this.live.delete(turn.id);
     }
   }
-  command(command: string, idempotencyKey: string) {
-    return this.call<CommandResponse>('command', { command, idempotencyKey });
+  command(command: string, idempotencyKey: string, expectedGeneration: number) {
+    return this.call<CommandResponse>('command', { command, idempotencyKey, expectedGeneration });
   }
   async cancel(turnId: string) {
     const { turn } = await this.call<{ turn: FictionAttempt }>('cancel', { turnId });
-    this.merge([turn]);
+    if (this.commandsSupported) await this.syncAfterWrite();
+    else this.merge([turn]);
   }
   async retry(turnId: string, idempotencyKey: string) {
     const { turn } = await this.call<{ turn: FictionAttempt }>('retry', { turnId, idempotencyKey });
-    this.merge([turn]);
+    if (this.commandsSupported) await this.syncAfterWrite();
+    else this.merge([turn]);
   }
   async attachment(inputId: string, attachmentId: string) {
     const { attachment } = await this.call<{
@@ -383,7 +536,7 @@ export class FictionConversation {
     const inputs = new Map(this.inputs);
     // Compatibility fallback for a history page whose input stream is not caught up.
     for (const turn of attempts) {
-      const id = turn.inputId ?? turn.id;
+      const id = operatorInputId(turn);
       if (!inputs.has(id))
         inputs.set(id, {
           id,
@@ -425,6 +578,15 @@ export class FictionConversation {
           },
         });
       }
+    }
+    for (const item of this.state.feedback.values()) {
+      live.push({
+        id: `command:compact:${item.id}`,
+        type: 'message',
+        role: 'assistant',
+        content: item.displayText,
+        ts: item.createdAt,
+      });
     }
     return [...result, ...live.sort((a, b) => (a.ts ?? '').localeCompare(b.ts ?? ''))];
   }
