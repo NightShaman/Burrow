@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createModConversationService } from '../src/mod-conversations.mjs';
 import { createAntigravityOAuth } from '../src/antigravity-oauth.mjs';
 import { listWorkspaceFilePage } from './ui/workspace-files.mjs';
 import { isMcpAppSandboxNamespace, mcpAppDocumentFailure } from '../src/mcp-app-sandbox.mjs';
@@ -269,6 +270,15 @@ await postgresApplication.stores.forge.reconcileAbandonedRuntimeJobs(runtimeOwne
 // callers can admit a new Run Now. Missed recurrences also need loaded mod IDs.
 await postgresApplication.stores.tasks.reconcileInterruptedExecutions();
 await postgresApplication.stores.scheduledJobs.markMissedRuns();
+const conversationService = createModConversationService({
+  store: postgresApplication.stores.modConversations,
+  conversations: postgresApplication.stores.conversations,
+  models: postgresApplication.stores.models,
+  runtimeRoot,
+  getContextConfig: async () => (await runtimeConfig()).contextConfig,
+  getAttachmentRetentionDays: async () => (await postgresApplication.stores.albdruck.readRetention()).attachmentDays,
+  logger: serverLogger,
+});
 const generationDispatcher = createModGenerationDispatcher({ logger: serverLogger, store: postgresApplication.stores.generations, generateText: createModTextGenerator({ models: postgresApplication.stores.models }) });
 const minionBridgeRuntime = createModMinionBridgeRuntime({ stores: postgresApplication.stores, runtimeRoot, executionProviders, telemetry: otelRuntime, logger: serverLogger });
 let modLifecycle = null;
@@ -1753,7 +1763,7 @@ const coreApi = createCoreApiDispatcher({
     sessionId: actor?.caller.sessionId, runId: actor?.caller.runId,
   }, { component: 'api' }),
 });
-const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, modAuthority, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
+const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, modAuthority, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
   const agent = await agentsStore().get(id);
   if (!agent) throw new Error('agent_not_found');
   return agentRuntimeContext({ runtimeState: (await runtimeConfig()).runtimeState, agent }).agentWorkspaceRoot;
@@ -1764,7 +1774,7 @@ modLifecycle = createModLifecycleService({
   managedSkillSyncIntervalMs: Math.max(60_000, Number(process.env.BURROW_MANAGED_SKILL_SYNC_INTERVAL_MS || 6 * 60 * 60 * 1000)),
 });
 const managedSkillSynchronizer = modLifecycle.managedSkillSynchronizer;
-const modRoute = createModRoute({ getMods: modLifecycle.getMods, readJsonBody, sendJson });
+const modRoute = createModRoute({ getMods: modLifecycle.getMods, readJsonBody, sendJson, conversationService });
 const modDistribution = createModDistribution({
   logger: serverLogger,
   runtimeRoot: modsRuntimeRoot,
@@ -2046,7 +2056,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
     httpClosePromise = Promise.all([new Promise(resolve => server.close(() => resolve())), mcpAppListener?.close()]);
     server.closeIdleConnections?.();
   },
-  producers: () => [groupChatService, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, minionDispatcher, requestLifecycle, startupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
+  producers: () => [groupChatService, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, requestLifecycle, startupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
   beforeDrain: async () => {
     try {
       await recordActiveRunInterruptions({ stores: postgresApplication.stores, activeRuns: activeChatRuns, resolveAgentRuntime, reason: shutdownReason });

@@ -357,12 +357,16 @@ export function TerminalErrorCard({ terminal }: { terminal: ChatTerminalMetadata
   );
 }
 
+export type AttachmentResolver = (attachment: SessionAttachment) => Promise<Blob>;
+
 function MessageAttachment({
   attachment,
   agentId,
+  resolveAttachment,
 }: {
   attachment: SessionAttachment;
   agentId?: string;
+  resolveAttachment?: AttachmentResolver;
 }) {
   const isImage = /^image\/(?:png|jpeg|gif|webp)$/i.test(attachment.type);
   const path = attachment.artifactPath;
@@ -374,12 +378,16 @@ function MessageAttachment({
       ? `/api/attachments/${encodeURIComponent(agentId)}/${path.split('/').map(encodeURIComponent).join('/')}`
       : null;
   const download = async () => {
-    if (!url || downloadState === 'downloading') return;
+    if ((!url && !resolveAttachment) || downloadState === 'downloading') return;
     setDownloadState('downloading');
     try {
-      const response = await fetchApi(url);
-      if (!response.ok) throw new Error('Attachment unavailable');
-      const objectUrl = URL.createObjectURL(await response.blob());
+      const blob = resolveAttachment
+        ? await resolveAttachment(attachment)
+        : await fetchApi(url!).then((response) => {
+            if (!response.ok) throw new Error('Attachment unavailable');
+            return response.blob();
+          });
+      const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
       link.download = attachment.name;
@@ -393,7 +401,7 @@ function MessageAttachment({
     }
   };
   useEffect(() => {
-    if (!isImage || !path || !agentId) {
+    if (!isImage || (!resolveAttachment && (!path || !agentId))) {
       setSource(null);
       setFailed(false);
       return;
@@ -402,11 +410,18 @@ function MessageAttachment({
     let objectUrl: string | undefined;
     setSource(null);
     setFailed(false);
-    const url = `/api/attachments/${encodeURIComponent(agentId)}/${path.split('/').map(encodeURIComponent).join('/')}`;
-    void fetchApi(url, { signal: controller.signal, headers: { accept: 'image/*' } })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Attachment unavailable');
-        const blob = await response.blob();
+    const url = `/api/attachments/${encodeURIComponent(agentId ?? '')}/${(path ?? '').split('/').map(encodeURIComponent).join('/')}`;
+    void (
+      resolveAttachment
+        ? resolveAttachment(attachment)
+        : fetchApi(url, { signal: controller.signal, headers: { accept: 'image/*' } }).then(
+            async (response) => {
+              if (!response.ok) throw new Error('Attachment unavailable');
+              return response.blob();
+            },
+          )
+    )
+      .then(async (blob) => {
         if (!blob.type.startsWith('image/')) throw new Error('Not an image');
         if (!controller.signal.aborted) {
           objectUrl = URL.createObjectURL(blob);
@@ -420,7 +435,7 @@ function MessageAttachment({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [agentId, isImage, path]);
+  }, [agentId, isImage, path, resolveAttachment, attachment]);
   const imageSource = isImage && !failed ? (source ?? attachment.preview ?? null) : null;
   return (
     <div className={`message-attachment-card${imageSource ? ' image' : ''}`}>
@@ -444,7 +459,7 @@ function MessageAttachment({
           <span>{attachment.name}</span>
         </span>
       )}
-      {url && (
+      {(url || resolveAttachment) && (
         <button
           type="button"
           onClick={download}
@@ -594,6 +609,7 @@ export const ChatMessage = memo(function ChatMessage({
   attachments = [],
   outputArtifacts = [],
   attachmentAgentId,
+  resolveAttachment,
   chatInput,
   input,
   onPromote,
@@ -603,7 +619,9 @@ export const ChatMessage = memo(function ChatMessage({
   replyTo,
   replyTarget,
   onReply,
+  actions,
 }: {
+  actions?: ReactNode;
   chatInput?: ChatInputMetadata;
   input?: ChatInput;
   onPromote?: (id: string, text: string) => void;
@@ -629,6 +647,7 @@ export const ChatMessage = memo(function ChatMessage({
   attachments?: SessionAttachment[];
   outputArtifacts?: GeneratedArtifact[];
   attachmentAgentId?: string;
+  resolveAttachment?: AttachmentResolver;
 }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const image = avatarSource(avatar);
@@ -680,6 +699,7 @@ export const ChatMessage = memo(function ChatMessage({
                 key={`${attachment.index ?? index}-${attachment.name}`}
                 attachment={attachment}
                 agentId={attachmentAgentId}
+                resolveAttachment={resolveAttachment}
               />
             ))}
           </div>
@@ -771,8 +791,9 @@ export const ChatMessage = memo(function ChatMessage({
               Use in main conversation
             </button>
           )}
-        {(copyText || reply) && (
+        {(copyText || reply || actions) && (
           <div className="message-actions">
+            {actions}
             {reply && (
               <button
                 type="button"

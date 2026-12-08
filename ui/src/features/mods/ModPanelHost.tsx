@@ -1,3 +1,5 @@
+import { mountFictionChat } from '../chat/modConversation/FictionChat';
+import type { FictionChatOptions } from '../chat/modConversation/transport';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import type { ModPanel } from '../../app/modPanels';
@@ -5,6 +7,13 @@ import type { ModPanel } from '../../app/modPanels';
 type Cleanup = void | (() => void) | { unmount: () => void };
 type ControlModule = {
   mountControl?: (context: {
+    chat: {
+      version: 1;
+      mount: (
+        root: HTMLElement,
+        options: FictionChatOptions,
+      ) => ReturnType<typeof mountFictionChat>;
+    };
     modId: string;
     root: HTMLElement;
     api: <T = unknown>(path: string, init?: RequestInit) => Promise<T>;
@@ -18,6 +27,7 @@ export function ModPanelHost({ panel }: { panel: ModPanel }) {
   useEffect(() => {
     let disposed = false;
     let cleanup: (() => void) | undefined;
+    const chatMounts = new Set<ReturnType<typeof mountFictionChat>>();
     const host = root.current;
     if (!host) return;
     const node = document.createElement('div');
@@ -35,6 +45,8 @@ export function ModPanelHost({ panel }: { panel: ModPanel }) {
       window.clearTimeout(timer);
       node.remove();
       disposeSafely(cleanup);
+      for (const mount of chatMounts) disposeSafely(mount.unmount);
+      chatMounts.clear();
       node.replaceChildren();
     };
     const fail = (message: string) => {
@@ -53,6 +65,28 @@ export function ModPanelHost({ panel }: { panel: ModPanel }) {
         if (typeof module.mountControl !== 'function')
           throw new Error('The mod does not export mountControl.');
         const result = await module.mountControl({
+          chat: {
+            version: 1,
+            mount: (chatRoot, options) => {
+              if (disposed || !node.contains(chatRoot))
+                throw new Error('Chat root must belong to this Mod panel.');
+              const mount = mountFictionChat(chatRoot, options, (input) =>
+                api(`/api/mods/${panel.modId}/_core/conversations/v1`, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify(input),
+                }),
+              );
+              const wrapped = {
+                update: mount.update,
+                unmount: () => {
+                  if (chatMounts.delete(wrapped)) mount.unmount();
+                },
+              };
+              chatMounts.add(wrapped);
+              return wrapped;
+            },
+          },
           modId: panel.modId,
           root: node,
           api: <T,>(path: string, init?: RequestInit) => {

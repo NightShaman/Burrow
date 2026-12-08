@@ -54,7 +54,9 @@ export async function acquirePostgresRuntimeOwnership({ pool, config = pool?.opt
         const generations = await stores.generations.interruptIncomplete('core_restart_before_completion');
         await assertOwned();
         const minions = stores.minions ? await stores.minions.interruptIncomplete('core_restart_before_completion') : 0;
-        return { externalTurns, generations, minions };
+        await assertOwned();
+        const modConversations = stores.modConversations ? await stores.modConversations.interruptIncomplete('core_restart_before_completion') : 0;
+        return { externalTurns, generations, minions, ...(stores.modConversations ? { modConversations } : {}) };
       },
       // Production retains ownership through drain/store teardown until exit.
       // Explicit close is for callers that have already stopped all owned work.

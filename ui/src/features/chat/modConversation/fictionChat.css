@@ -1,0 +1,6 @@
+.fiction-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 6px;
+}

@@ -1,0 +1,253 @@
+import { randomUUID, createHash } from 'node:crypto';
+import path from 'node:path';
+import { searchSessionEvidence } from './session-search.mjs';
+import { rm } from 'node:fs/promises';
+import { persistChatAttachments, readAttachmentArtifact, ATTACHMENT_RETENTION_DAYS } from './attachment-store.mjs';
+import { prepareSessionTurnContext, compressContextForPromptPressure } from './context-preparation.mjs';
+import { normalizeModelReasoningEffort } from './config.mjs';
+import { createBackgroundLifecycle } from './background-lifecycle.mjs';
+import { createModelAdapter } from './model-adapter.mjs';
+import { resolveModelConfig } from './config.mjs';
+import { runPlainModelTurn, modelInputForPlainTurn } from './runtime-orchestrator.mjs';
+import { buildConversationContext } from './conversation-context.mjs';
+import { normalizeProviderMessage } from './provider-messages.mjs';
+import { historicalProviderMessage, historicalProviderTurnMessages } from './provider-turn-replay.mjs';
+import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
+import { normalizeExternalTurnAttachments } from './mod-external-turn-attachments.mjs';
+import { fictionalTranscriptIdentity } from './postgres-mod-conversation-store.mjs';
+
+const invalid = () => { throw new Error('mod_capability_input_invalid'); };
+const identity = (value, max = 128) => { if (typeof value !== 'string' || !value.trim() || value.length > max || !value.isWellFormed() || value.includes('\0')) invalid(); return value; };
+const text = value => { if (typeof value !== 'string') invalid(); return value; };
+function validate(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) invalid();
+  if (typeof input.operation !== 'string' || !['create', 'read', 'turns', 'submit', 'status', 'deltas', 'cancel', 'retry', 'admit', 'attempt', 'snapshot', 'history', 'list', 'update', 'delete', 'attachment', 'recall', 'inputs', 'import', 'importedHistory'].includes(input.operation)) invalid();
+  const fields = {
+    create: ['idempotencyKey', 'connectionId', 'model', 'instructions', 'reasoningEffort', 'temperature'],
+    import:['conversationId','idempotencyKey','entries'],
+    inputs:['conversationId','cursor','limit','direction'], importedHistory:['conversationId','cursor','limit','direction'],
+    admit: ['conversationId','idempotencyKey','message','attachments'],
+    attempt: ['conversationId','idempotencyKey','inputId','speakerId','instructions'],
+    recall:['conversationId','query','limit'], snapshot: ['conversationId'], history:['conversationId','cursor','limit'], list:['cursor','limit'],
+    update:['conversationId','connectionId','model','instructions','reasoningEffort','temperature'], delete:['conversationId'],
+    attachment:['conversationId','inputId','attachmentId'],
+    read: ['conversationId'], turns: ['conversationId', 'cursor', 'limit'],
+    submit: ['conversationId', 'idempotencyKey', 'speakerId', 'message', 'attachments'],
+    status: ['conversationId', 'turnId'], deltas: ['conversationId', 'turnId', 'cursor', 'limit'],
+    cancel: ['conversationId', 'turnId'], retry: ['conversationId', 'turnId', 'idempotencyKey'],
+  }[input.operation];
+  if (!fields || Object.keys(input).some(key => key !== 'operation' && !fields.includes(key))) invalid();
+  for (const key of fields.filter(key => !['cursor', 'limit', 'attachments', 'message', 'instructions','reasoningEffort','temperature','query','entries','direction'].includes(key) && !(input.operation==='update' && key!=='conversationId' && input[key]===undefined))) identity(input[key], key === 'model' ? 256 : 128);
+  if (['create','attempt'].includes(input.operation) || input.instructions!==undefined) text(input.instructions);
+  if (input.reasoningEffort!==undefined) { try { if (normalizeModelReasoningEffort(input.reasoningEffort)!==input.reasoningEffort) invalid(); } catch { invalid(); } }
+  if (input.temperature!==undefined && (typeof input.temperature!=='number' || !Number.isFinite(input.temperature) || input.temperature<0 || input.temperature>2)) invalid();
+  if (input.direction!==undefined && !['forward','reverse'].includes(input.direction)) invalid();
+  if (input.operation==='import') {
+    if (!Array.isArray(input.entries)) invalid();
+    const seen=new Set();
+    for (const entry of input.entries) {
+      if (!entry || typeof entry!=='object' || Array.isArray(entry) || Object.keys(entry).some(key=>!['sourceId','role','speakerId','content','createdAt','attachments'].includes(key))) invalid();
+      identity(entry.sourceId); if (seen.has(entry.sourceId)) invalid(); seen.add(entry.sourceId);
+      if (!['user','assistant'].includes(entry.role)) invalid();
+      if (entry.speakerId!==undefined) identity(entry.speakerId);
+      text(entry.content);
+      if (typeof entry.createdAt!=='string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(entry.createdAt) || !Number.isFinite(Date.parse(entry.createdAt))) invalid();
+      normalizeExternalTurnAttachments(entry.attachments);
+    }
+  }
+  if (input.operation==='recall') text(input.query);
+  if (['submit','admit'].includes(input.operation)) text(input.message);
+  if (input.operation==='list' && input.cursor!==undefined) identity(input.cursor);
+  if (input.operation!=='list' && input.cursor !== undefined && (typeof input.cursor !== 'string' || input.cursor.length > 19 || !/^(0|[1-9][0-9]*)$/.test(input.cursor) || BigInt(input.cursor) > 9223372036854775807n)) invalid();
+  if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)) invalid();
+  return input;
+}
+
+// Capacity is measured with the actual regular-chat provider request estimator,
+// including current media and configured output reservation. Never slice speech.
+export function fictionalConversationPrompt({ conversation, turn, transcript, modelConfig, modelAdapter, context = null }) {
+  const conversationContext = context || buildConversationContext({ transcript, limits: { rawRecentChars: Infinity, priorSummaryChars: Infinity, minRawRecentTurns: 1 } });
+  const history = conversationContext.recentMessages;
+  const currentId = turn.inputId || turn.retryOf || turn.id;
+  const currentIndex = history.findIndex(entry => entry.id === currentId);
+  const content = [turn.message, ...turn.attachments.filter(item => !item.type.startsWith('image/')).map(item => `Attachment: ${item.name}\n${item.content}`)].filter(Boolean).join('\n\n');
+  const prior = history.flatMap(entry => entry.id === currentId
+    ? [{role:'user',content}]
+    : entry.metadata?.providerTurn
+    ? historicalProviderTurnMessages(entry.metadata.providerTurn, { attachments: entry.metadata.attachments })
+    : [historicalProviderMessage(entry.role === 'assistant' && entry.metadata?.speakerId ? { ...entry, content: `[Fictional speaker ${JSON.stringify(entry.metadata.speakerId)}]\n${entry.content}` } : entry)]).map(normalizeProviderMessage).filter(Boolean);
+  const system = { role: 'system', content: [
+    'This is a fictional conversation. Respond only as the requested fictional speaker. No tools or operational actions are available.',
+    `Fictional speaker identity: ${JSON.stringify(turn.speakerId)}`, conversation.instructions, turn.instructions || '',
+  ].join('\n\n') };
+  const messages = [system, ...(conversationContext.priorSummary ? [{role:'system',content:conversationContext.priorSummary}] : []), ...prior];
+  if (currentIndex < 0) messages.push({role:'user',content});
+  // Replace the current entry in place with complete upload text. If compression
+  // covered it, restore one current user message; prior uploads stay references.
+  const prepared = modelInputForPlainTurn({promptMessages:messages,attachments:turn.attachments,modelConfig,modelAdapter});
+  const budget = inspectAssembledPromptBudget({prompt:{modelMessages:prepared.messages || messages},modelConfig,tools:[]});
+  return {text:content || ' ',modelMessages:messages,budget};
+}
+
+export function createModConversationService({ store, conversations, models, fetchImpl = fetch, resolveModel = null, modelAdapter = null, runtimeRoot = process.env.BURROW_RUNTIME_ROOT || null, contextConfig = {}, getContextConfig = null, getAttachmentRetentionDays = async () => ATTACHMENT_RETENTION_DAYS, logger = console } = {}) {
+  if (!store || !conversations || !models) throw new Error('mod_conversation_dependencies_required');
+  const lifecycle = createBackgroundLifecycle({ name: 'mod_conversations', logger });
+  const controllers = new Map(), receipts = new Map(), deletedConversations = new Set();
+  const attachmentWorkspace = (owner,id) => runtimeRoot ? path.join(runtimeRoot,'mod-conversation-artifacts',createHash('sha256').update(owner).digest('hex'),id) : null;
+  async function flush(id) {
+    const receipt = receipts.get(id);
+    if (!receipt) return;
+    receipt.writing ||= store.complete(...receipt.args).then(async value => { receipts.delete(id); if (!controllers.has(id)) await pump(receipt.args[0],receipt.args[1]); return value; }).finally(() => { receipt.writing = null; });
+    return receipt.writing;
+  }
+  async function terminal(owner, value, patch) {
+    if (deletedConversations.has(value.conversationId)) return;
+    receipts.set(value.id, { args: [owner, value.conversationId, value.id, patch] });
+    return flush(value.id);
+  }
+  async function execute(owner, admitted, controller) {
+    const signal = AbortSignal.any([controller.signal, lifecycle.signal]);
+    let value = admitted;
+    try {
+      signal.throwIfAborted();
+      value = await store.claim(owner, admitted.conversationId, admitted.id);
+      if (!value) return;
+      const conversation = await store.owned(owner, value.conversationId);
+      const config = await (resolveModel ? resolveModel(conversation, signal) : resolveModelConfig({ modelConnectionId: conversation.connectionId, model: conversation.model, modelSettings: models, reasoningEffort: conversation.reasoningEffort, temperature: conversation.temperature, fetchImpl, abortSignal: signal }));
+      const adapter = modelAdapter || createModelAdapter({ config, fetchImpl });
+      if (['image', 'audio'].includes(adapter.outputKind)) throw new Error('mod_conversation_text_model_required');
+      signal.throwIfAborted();
+      const scope = fictionalTranscriptIdentity(owner,value.conversationId);
+      const boundedConversations = await store.contextStore(owner, value.conversationId, value, conversations);
+      const preparationOptions = {sessionId:value.conversationId,agentId:scope.agentId,stores:{conversations:boundedConversations},modelConfig:config,contextConfig:getContextConfig ? await getContextConfig() : contextConfig,signal};
+      let prepared = await prepareSessionTurnContext(preparationOptions);
+      let prompt = fictionalConversationPrompt({conversation,turn:value,transcript:[],context:prepared.conversationContext,modelConfig:config,modelAdapter:adapter});
+      const pressurePrompt = {...prompt,modelMessages:modelInputForPlainTurn({promptMessages:prompt.modelMessages,attachments:value.attachments,modelConfig:config,modelAdapter:adapter}).messages};
+      const pressure = await compressContextForPromptPressure({...preparationOptions,prompt:pressurePrompt,tools:[],includeProfileFiles:false});
+      if (pressure.compressed) {
+        prepared = await prepareSessionTurnContext(preparationOptions);
+        prompt = fictionalConversationPrompt({conversation,turn:value,transcript:[],context:prepared.conversationContext,modelConfig:config,modelAdapter:adapter});
+      }
+      if (prompt.budget.pressure==='blocked') throw new Error('mod_conversation_context_over_budget');
+      prompt.persistProviderTurn = messages => store.providerTurn(owner, value.conversationId, value.id, messages);
+      const delta = type => async event => { signal.throwIfAborted(); await store.delta(owner, value.conversationId, value.id, { ...event, type }); };
+      await store.delta(owner, value.conversationId, value.id, { type: 'context', budget: prompt.budget });
+      const result = await runPlainModelTurn({ prompt, message: value.message, modelConfig: config, modelAdapter: adapter,
+        sessionId: value.conversationId, conversationId: value.conversationId,
+        enableChatToolLoop: false, executionContext: { toolSchemas: [] }, attachments: value.attachments,
+        abortSignal: signal, onTextDelta: delta('text'), onThoughtDelta: delta('thought'), onContextUsage: delta('context') });
+      signal.throwIfAborted();
+      if (result.model?.choice?.toolCalls?.length || result.model?.choice?.tool_calls?.length || result.model?.toolCalls?.length || result.model?.tool_calls?.length) throw new Error('mod_conversation_tool_call_rejected');
+      if (!result.model?.ok || typeof result.model?.choice?.text !== 'string') throw new Error('mod_conversation_model_failed');
+      // Raw provider speech, not action-proposal parsing, is fictional output.
+      await terminal(owner, value, { status: 'succeeded', answerText: result.model.choice.text });
+    } catch (error) {
+      if (receipts.has(admitted.id)) throw error; // Keep failed terminal writes for status/replay repair.
+      await terminal(owner, admitted, { status: signal.aborted ? 'interrupted' : 'failed', error: signal.aborted ? lifecycle.stopped ? 'service_shutdown' : 'cancelled_by_mod' : /^(mod_conversation_|context_)[a-z_]+$/.test(error?.message || '') ? error.message : 'mod_conversation_model_failed' });
+    } finally {
+      controllers.delete(admitted.id);
+      if (!receipts.has(admitted.id)) await pump(owner,admitted.conversationId);
+    }
+  }
+  async function pump(owner,id) {
+    if (lifecycle.stopped || deletedConversations.has(id)) return;
+    try { const snapshot=await store.snapshot(owner,id); if (!snapshot.activeAttempt && snapshot.queue.length) launch(owner,snapshot.queue[0]); } catch { /* Deletion or temporary database loss: admission/status can retry the pump. */ }
+  }
+  function launch(owner, value) {
+    if (controllers.has(value.id) || deletedConversations.has(value.conversationId)) return;
+    const controller = new AbortController(); controllers.set(value.id, controller);
+    void lifecycle.track(() => execute(owner, value, controller), 'dispatch').catch(() => {});
+  }
+  async function submit(owner, input) {
+    let payload;
+    if (input.operation === 'retry') {
+      const prior = await store.status(owner, input.conversationId, input.turnId);
+      payload = { speakerId: prior.speakerId, message: prior.message, attachments: prior.attachments,
+        // Root user turn remains stable through chains of attempts.
+        retryOf: prior.retryOf || prior.id, ...(prior.inputId ? {inputId:prior.inputId,instructions:prior.instructions} : {}) };
+      if (!['failed', 'interrupted'].includes(prior.status)) throw new Error('mod_conversation_retry_invalid');
+    } else if (input.operation==='attempt') {
+      const operator = await store.operatorInput(owner,input.conversationId,input.inputId);
+      payload={inputId:operator.id,speakerId:input.speakerId,instructions:input.instructions,message:operator.message,attachments:operator.attachments,retryOf:null};
+    } else {
+      const attachments = normalizeExternalTurnAttachments(input.attachments).map(item => ({ ...item, id: randomUUID() }));
+      if (!input.message.trim() && !attachments.length) invalid();
+      payload = { speakerId: input.speakerId, message: input.message, attachments, retryOf: null };
+    }
+    const result = await store.submit(owner, input.conversationId, input.idempotencyKey, payload, async value => value.retryOf || value.inputId ? value : {...value,attachments:await persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,input.conversationId),attachments:value.attachments,retentionDays:await getAttachmentRetentionDays()})});
+    if (result.replayed) result.turn = await flush(result.turn.id) || result.turn;
+    else if (lifecycle.stopped) result.turn = await terminal(owner, result.turn, { status: 'interrupted', error: 'service_shutdown' });
+    else launch(owner, result.turn);
+    return result;
+  }
+  return Object.freeze({
+    async request(owner, raw) {
+      identity(owner); const input = validate(raw);
+      const { operation, conversationId, turnId } = input;
+      if (['create', 'submit', 'retry','admit','attempt','update','delete','import'].includes(operation) && lifecycle.stopped) throw new Error('mod_conversation_service_stopped');
+      // Admission belongs to lifecycle drain. Request errors are normal outcomes.
+      const outcome = await lifecycle.track(async () => {
+        try {
+          let value;
+          if (operation === 'create') value = await store.create(owner, input.idempotencyKey, { connectionId: input.connectionId, model: input.model, instructions: input.instructions, ...(input.reasoningEffort!==undefined?{reasoningEffort:input.reasoningEffort}:{}),...(input.temperature!==undefined?{temperature:input.temperature}:{}) });
+          else if (operation==='import') {
+            const entries=input.entries.map(entry=>({...entry,attachments:normalizeExternalTurnAttachments(entry.attachments)}));
+            value=await store.importTranscript(owner,conversationId,input.idempotencyKey,entries,async attachments=>persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),attachments:attachments.map(item=>({...item,id:randomUUID()})),retentionDays:await getAttachmentRetentionDays()}));
+          }
+          else if (operation==='inputs' || operation==='importedHistory') value=await store.projectionPage(owner,conversationId,input);
+          else if (operation==='admit') {
+            const attachments=normalizeExternalTurnAttachments(input.attachments).map(item=>({...item,id:randomUUID()}));
+            if (!input.message.trim() && !attachments.length) invalid();
+            // Persistence is owner-scoped; clients never supply artifact paths.
+            value=await store.admit(owner,conversationId,input.idempotencyKey,{message:input.message,attachments},async payload => ({...payload,attachments:await persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),attachments:payload.attachments,retentionDays:await getAttachmentRetentionDays()})}));
+          }
+          else if (operation==='attachment') {
+            const operator=await store.operatorInput(owner,conversationId,input.inputId,undefined,true);
+            const attachment=operator.attachments.find(item=>item.id===input.attachmentId);
+            if (!attachment) throw new Error('mod_conversation_not_found');
+            const artifact=await readAttachmentArtifact({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),artifactPath:attachment.artifactPath,attachment});
+            if (!artifact) throw new Error('mod_conversation_not_found');
+            value={attachment:artifact};
+          }
+          else if (operation==='recall') {
+            await store.owned(owner,conversationId);
+            value=await searchSessionEvidence({conversationStore:conversations,...fictionalTranscriptIdentity(owner,conversationId),query:input.query,limit:input.limit,includeSummaries:false});
+          }
+          else if (operation==='snapshot') { await pump(owner,conversationId); value=await store.snapshot(owner,conversationId); }
+          else if (operation==='list') value=await store.inventory(owner,input);
+          else if (operation==='update') { const {operation:op,conversationId:id,...patch}=input; value=await store.update(owner,conversationId,patch); }
+          else if (operation==='delete') {
+            await store.owned(owner,conversationId);
+            deletedConversations.add(conversationId);
+            let deletion;
+            try { deletion=await store.delete(owner,conversationId); }
+            catch(error) { deletedConversations.delete(conversationId); throw error; }
+            for (const id of deletion.interruptedAttemptIds) controllers.get(id)?.abort(new Error('conversation_deleted'));
+            for (const [id,receipt] of receipts) if (receipt.args[1]===conversationId) receipts.delete(id);
+            value={deleted:true};
+            const workspace=attachmentWorkspace(owner,conversationId);
+            if (workspace) await rm(workspace,{recursive:true,force:true});
+          }
+          else if (operation === 'read') value = { conversation: await store.owned(owner, conversationId) };
+          else if (operation === 'turns' || operation === 'deltas' || operation==='history') value = await store.page(owner, conversationId, { ...input, turnId });
+          else if (operation === 'submit' || operation === 'retry' || operation==='attempt') value = await submit(owner, input);
+          else {
+            const current = await store.status(owner, conversationId, turnId);
+            if (operation === 'cancel') {
+              value = { turn: await store.complete(owner, conversationId, turnId, { status: 'interrupted', error: 'cancelled_by_mod' }) };
+              controllers.get(turnId)?.abort(new Error('cancelled_by_mod'));
+              receipts.delete(turnId);
+            } else value = { turn: await flush(turnId) || current };
+          }
+          return { value };
+        } catch (error) { return { error }; }
+      }, 'request');
+      if (outcome.error) throw outcome.error;
+      return outcome.value;
+    },
+    stop: reason => lifecycle.stop(reason),
+    async close(reason) { await lifecycle.close(reason); for (const id of receipts.keys()) await flush(id); },
+    pendingCount: () => lifecycle.health().pending,
+    health: () => ({ ...lifecycle.health(), active: controllers.size, terminalReceipts: receipts.size }),
+  });
+}

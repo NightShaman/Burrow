@@ -218,7 +218,7 @@ async function activate(message) {
     runtimeDiagnostics: Object.freeze({ read: (input, options) => capabilityRequest("readRuntimeDiagnostics", input, options) }),
     settings: settingsApi(),
     secrets: secretsApi(),
-    conversations: Object.freeze({ list: (input) => capabilityRequest("listConversations", input), read: (input, options) => capabilityRequest("readConversation", input, options) }),
+    conversations: Object.freeze({ v1: Object.freeze({ request: input => capabilityRequest("requestModConversationV1", input) }), list: (input) => capabilityRequest("listConversations", input), read: (input, options) => capabilityRequest("readConversation", input, options) }),
     models: Object.freeze({ list: () => capabilityRequest("listModels", {}), generateText: (input, options) => capabilityRequest("generateText", input, options), generations: Object.freeze({ submit: (input) => capabilityRequest("submitGeneration", input), read: (jobId) => capabilityRequest("readGeneration", { jobId }) }) }),
     minions: Object.freeze({ catalog: (input = {}) => capabilityRequest('minionCatalog', input), submit: input => capabilityRequest('submitMinion', input), read: jobId => capabilityRequest('readMinion', {jobId}), cancel: jobId => capabilityRequest('cancelMinion', {jobId}), onCompleted(handler) { if (minionCompletionHandler || typeof handler !== 'function') throw new Error('mod_minion_handler_invalid'); minionCompletionHandler = handler; } }),
     followThrough: Object.freeze({ register: input => capabilityRequest('registerFollowThrough', input), complete: input => capabilityRequest('completeFollowThrough', input) }),

@@ -29,7 +29,8 @@ function compressionEntryText(entry) {
   if (isCanonicalExecutionEntry(entry)) {
     return `${entry.type === 'tool_call' ? 'tool call' : 'tool result'}: ${String(entry.content || '').trim()}`;
   }
-  return `${entry.role}: ${String(entry.content || '').trim()}`;
+  const speaker = entry.metadata?.speakerId ? ` [Fictional speaker ${JSON.stringify(entry.metadata.speakerId)}]` : '';
+  return `${entry.role}${speaker}: ${String(entry.content || '').trim()}`;
 }
 
 function nowIso() {

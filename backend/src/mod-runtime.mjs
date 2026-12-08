@@ -1,3 +1,4 @@
+import { coreApiCaller } from './core-api-dispatch.mjs';
 import { boundaryFailure, boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { createAgentDeletionDispatch } from './agent-deletion-dispatch.mjs';
 import { publishModAgentProvider, unpublishModAgentProvider, revokeModAgentProvider } from './mod-agent-runtime.mjs';
@@ -237,7 +238,7 @@ export async function cleanupMods(mods = [], { logger = console } = {}) {
   }
 }
 
-export async function loadMods({ runtimeRoot, logger = console, executionProviders = null, replaceExecutionProviders = false, resolveAgentRuntime = null, resolveAgentWorkspaceRoot = null, capabilityFetch = fetch, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, onlyModIds = null, modStoreFactory = null, enabledModIds = null, modCatalogWriter = null, deletionDispatch = null, modContinuity = null, groupChannelRoot = null } = {}) {
+export async function loadMods({ runtimeRoot, logger = console, executionProviders = null, replaceExecutionProviders = false, resolveAgentRuntime = null, resolveAgentWorkspaceRoot = null, capabilityFetch = fetch, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, onlyModIds = null, modStoreFactory = null, enabledModIds = null, modCatalogWriter = null, deletionDispatch = null, modContinuity = null, groupChannelRoot = null } = {}) {
   const discoveredAll = await discoverMods({ runtimeRoot, logger });
   const selectedIds = onlyModIds ? new Set(onlyModIds) : null;
   const discovered = selectedIds ? discoveredAll.filter((mod) => selectedIds.has(mod.id)) : discoveredAll;
@@ -278,7 +279,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         let unregisterController = null;
         store = await modStoreFactory(mod.id);
         host = startModHost({
-          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, groupChannelRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, groupChannelRuns, pendingHttpRuns, modAuthority, modContinuity,
+          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, groupChannelRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, groupChannelRuns, pendingHttpRuns, modAuthority, modContinuity,
             isContinuityAvailable: () => continuityPublished && mod.status === 'loaded' && host?.isAvailable(),
             modManagement: effectiveCapabilities.includes('mod-management-v1') ? modManagement : null, coreApi: effectiveCapabilities.includes('core-api-v1') ? coreApi : null }) : null, capabilityTimeoutMs, modelCapabilityTimeoutMs, activationTimeoutMs, routeTimeoutMs, cleanupTimeoutMs, systemProcessWatchdogGraceMs,
           onSystemControllerReady(controllerProxy) {
@@ -416,7 +417,7 @@ function sendModResult(res, sendJson, result) {
   res.end(payload);
 }
 
-export function createModRoute({ mods = [], getMods = null, readJsonBody, sendJson } = {}) {
+export function createModRoute({ mods = [], getMods = null, readJsonBody, sendJson, conversationService = null } = {}) {
   const currentMods = () => getMods ? getMods() : mods;
   return async function handleModRoute({ req, res, url } = {}) {
     const activeMods = currentMods();
@@ -428,6 +429,24 @@ export function createModRoute({ mods = [], getMods = null, readJsonBody, sendJs
     const mod = byId.get(id);
     if (!mod || mod.status !== 'loaded') { sendJson(res, 404, { ok: false, error: 'mod_not_found' }); return true; }
     const relative = (match[2] || '').split('/').filter(Boolean).map(decodeURIComponent).join('/');
+    // Core-owned control transport. HTTP is operator authority; hosted Mods use
+    // their owner-bound capability. Never let an agent's Core API grant choose
+    // another installed Mod's fictional conversation namespace.
+    if (relative === '_core/conversations/v1') {
+      if (coreApiCaller(req) || req.burrowApiToken) { sendJson(res, 403, { ok: false, error: 'boss_authorization_required' }); return true; }
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method_not_allowed' }); return true; }
+      if (!conversationService) { sendJson(res, 503, { ok: false, error: 'mod_conversations_unavailable' }); return true; }
+      try { sendJson(res, 200, { ok: true, ...await conversationService.request(id, await readJsonBody(req)) }); }
+      catch (error) {
+        const code = String(error?.message || '');
+        if (['invalid_json', 'json_structure_too_large', 'request_body_too_large', 'request_body_timeout', 'request_body_aborted'].includes(code)) {
+          sendJson(res, error.statusCode, { ok: false, error: code }); return true;
+        }
+        const status = code === 'mod_capability_input_invalid' ? 400 : code.includes('not_found') ? 404 : /busy|conflict|retry_invalid/.test(code) ? 409 : code.includes('stopped') ? 503 : 500;
+        sendJson(res, status, { ok: false, error: /^mod_(?:conversation|capability)_[a-z_]+$/.test(code) ? code : 'mod_conversation_request_failed' });
+      }
+      return true;
+    }
     if (req.method === 'GET' && relative) {
       const filePath = inside(mod.root, relative);
       const uiRoots = [...new Set([mod.ui.control?.filePath, mod.ui.settings?.filePath, mod.ui.archive?.filePath].filter(Boolean).map((entry) => path.dirname(entry)))];

@@ -34,15 +34,21 @@ function isHiddenChatCommand(value: string) {
   return /^\/[A-Za-z][A-Za-z0-9_-]*(?:\s+.*)?$/u.test(text) && !/^\/compact$/i.test(text);
 }
 
+export type ChatParticipant = Pick<Agent, 'id' | 'name' | 'avatar' | 'resourceId'>;
+
 type ChatTranscriptProps = {
+  /** Fictional dialogue is literal, including slash-prefixed messages. */
+  hideChatCommands?: boolean;
+  actionsForTurn?: (turn: SessionTurn) => import('react').ReactNode;
+  identityForTurn?: (turn: SessionTurn) => { name: string; avatar: string } | undefined;
   chatInputs?: ChatInput[];
   onReply?: (reference: ChatReplyReference) => void;
   onPromote?: (id: string, text: string) => void;
   onInputAction?: (id: string, action: 'cancel' | 'resume') => void;
   inputActionPending?: string;
   showInputResume?: boolean;
-  selected: Agent | Subagent;
-  parent: Agent;
+  selected: ChatParticipant | Subagent;
+  parent: ChatParticipant;
   agents?: Agent[];
   parentSessionName?: string;
   operator: OperatorProfile;
@@ -68,11 +74,15 @@ type ChatTranscriptProps = {
   backgroundActivities?: BackgroundRuntimeActivity[];
   onOpenBackgroundMinion?: (child: BackgroundMinion) => void;
   attachmentAgentId?: string;
+  resolveAttachment?: import('./ChatMessage').AttachmentResolver;
 };
 
 const noBackgroundActivities: BackgroundRuntimeActivity[] = [];
 
 export const ChatTranscript = memo(function ChatTranscript({
+  hideChatCommands = true,
+  identityForTurn,
+  actionsForTurn,
   selected,
   parent,
   agents = [],
@@ -100,6 +110,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   backgroundActivities = noBackgroundActivities,
   onOpenBackgroundMinion,
   attachmentAgentId,
+  resolveAttachment,
   chatInputs = [],
   onReply,
   onPromote,
@@ -138,6 +149,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           contextReport(turn.metadata.contextReport))) &&
       (turn.role === 'user' || turn.role === 'assistant' || turn.role === 'agent') &&
       !(
+        hideChatCommands &&
         turn.role === 'user' &&
         !turn.metadata?.chatInput &&
         isHiddenChatCommand(textFromChatValue(turn.content))
@@ -147,7 +159,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   // Background runs and commands whose input is intentionally hidden need no bubble.
   const waitingForUserTurn =
     submittedMessage !== undefined &&
-    !isHiddenChatCommand(submittedMessage) &&
+    (!hideChatCommands || !isHiddenChatCommand(submittedMessage)) &&
     !messages.some(
       (turn) =>
         turn.role === 'user' &&
@@ -298,6 +310,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 />
               )}
             {messages.map((turn, index) => {
+              const identity = identityForTurn?.(turn);
               const { name: userName, avatar: userAvatar } = userIdentity(turn.metadata);
               const isAgentMessage = turn.role === 'agent';
               const senderId = turn.metadata?.fromAgentId;
@@ -325,7 +338,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                           ? userName
                           : isAgentMessage
                             ? senderName
-                            : selected.name,
+                            : (identity?.name ?? selected.name),
                     }
                   : undefined;
               const persistedActivity = turn.metadata?.toolActivity;
@@ -342,6 +355,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 );
               return (
                 <ChatMessage
+                  actions={actionsForTurn?.(turn)}
                   chatInput={turn.metadata?.chatInput}
                   input={
                     turn.metadata?.chatInput ? inputById.get(turn.metadata.chatInput.id) : undefined
@@ -357,14 +371,16 @@ export const ChatTranscript = memo(function ChatTranscript({
                       : 'agent'
                   }
                   name={
-                    turn.role === 'user' ? userName : isAgentMessage ? messageName : selected.name
+                    identity?.name ??
+                    (turn.role === 'user' ? userName : isAgentMessage ? messageName : selected.name)
                   }
                   avatar={
-                    turn.role === 'user'
+                    identity?.avatar ??
+                    (turn.role === 'user'
                       ? userAvatar
                       : isAgentMessage && !fromCurrentAgent
                         ? sender?.avatar?.trim() || senderName.slice(0, 1).toUpperCase()
-                        : selected.avatar
+                        : selected.avatar)
                   }
                   time={
                     turn.metadata?.steering
@@ -410,6 +426,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                     turn.role === 'assistant' ? turn.metadata?.outputArtifacts : undefined
                   }
                   attachmentAgentId={attachmentAgentId ?? parent.id}
+                  resolveAttachment={resolveAttachment}
                 />
               );
             })}

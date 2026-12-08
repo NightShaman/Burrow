@@ -47,6 +47,9 @@ export function projectContextQuery(value: string): string | null {
 }
 
 type ChatComposerProps = {
+  /** Operational integrations are opt-out for shared fictional chat surfaces. */
+  commandsEnabled?: boolean;
+  projectContextEnabled?: boolean;
   inputRef?: RefObject<ComposerInputHandle | null>;
   reply?: ChatReplyReference;
   replyBlockedReason?: string;
@@ -81,6 +84,8 @@ type ChatComposerProps = {
 };
 
 export function ChatComposer({
+  commandsEnabled = true,
+  projectContextEnabled = true,
   inputRef,
   reply,
   replyBlockedReason,
@@ -149,19 +154,19 @@ export function ChatComposer({
     setEmojiOpen(false);
     messageInput.current?.focus();
   };
-  const query = commandQuery(draft.trim());
+  const query = commandsEnabled ? commandQuery(draft.trim()) : null;
   const commandMatches =
     query === null ? [] : CHAT_COMMANDS.filter((command) => command.name.startsWith(query));
-  const projectQuery = projectContextQuery(draft);
+  const projectQuery = projectContextEnabled ? projectContextQuery(draft) : null;
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   useEffect(() => {
-    if (!selectedAgentId || !sessionId) return;
+    if (!projectContextEnabled || !selectedAgentId || !sessionId) return;
     void api<{ ok: boolean; project?: ProjectOption | null }>(
       `/api/task-board/conversation-project?agentId=${encodeURIComponent(resourceAgentId)}&sessionId=${encodeURIComponent(sessionId)}`,
     )
       .then((result) => setProjectContext(result.project ?? null))
       .catch(() => setProjectContext(null));
-  }, [resourceAgentId, selectedAgentId, sessionId]);
+  }, [projectContextEnabled, resourceAgentId, selectedAgentId, sessionId]);
   useEffect(() => {
     if (projectQuery === null) return;
     void api<{ projects: ProjectOption[] }>('/api/task-board/projects')

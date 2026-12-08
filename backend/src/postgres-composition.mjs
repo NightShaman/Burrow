@@ -1,3 +1,4 @@
+import { PostgresModConversationStore } from './postgres-mod-conversation-store.mjs';
 import { PostgresGroupChannelStore } from './postgres-group-channel-store.mjs';
 import { configureGroupChannelStore } from './group-channel-store.mjs';
 import { resolveRuntimeStateConfig } from './config.mjs';
@@ -100,6 +101,7 @@ export async function createPostgresApplication({
     mcp: new PostgresMcpSettingsStore({ ...common, key: encryptionKey }),
     mcpApps: new PostgresMcpAppStore(common),
     tasks: new PostgresTaskBoardStore({ ...common, ...(clock ? { clock } : {}) }),
+    modConversations: new PostgresModConversationStore(common),
     generations: new PostgresModGenerationStore({ ...common, ...(clock ? { clock } : {}) }),
     minions: new PostgresModMinionStore({ ...common, ...(clock ? { clock } : {}) }),
     followThrough: new PostgresModFollowThroughStore(common),

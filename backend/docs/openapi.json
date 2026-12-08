@@ -11667,6 +11667,82 @@
           }
         }
       }
+    },
+    "/api/mods/{modId}/_core/conversations/v1": {
+      "post": {
+        "tags": [
+          "Mods"
+        ],
+        "summary": "Operate an installed Mod fictional conversation",
+        "operationId": "requestModConversationV1",
+        "description": "Core-owned operator HTTP transport for scoped, tool-free fictional chat. Requires a loaded Mod; rejects API tokens and internal agent Core API callers. Durable admission is keyed by conversation and idempotencyKey. Poll status and deltas; reconnect never automatically repeats provider execution. See docs/theater-chat-contract.md.",
+        "parameters": [
+          {
+            "name": "modId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModConversationV1Request"
+              },
+              "example": {
+                "operation": "read",
+                "conversationId": "conversation-id"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Conversation, durable turn receipt, or ordered page, according to operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModConversationV1Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "405": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "408": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -27133,6 +27209,1079 @@
                 "type": "boolean"
               }
             }
+          }
+        }
+      },
+      "ModConversationV1Request": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "idempotencyKey",
+              "connectionId",
+              "model",
+              "instructions"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "create"
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "reasoningEffort": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              "temperature": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 2
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "read"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "turns"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "default": "0"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "idempotencyKey",
+              "speakerId",
+              "message"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "submit"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "speakerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "message": {
+                "type": "string"
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatAttachment"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "turnId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "status"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "turnId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "turnId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "deltas"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "turnId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "default": "0"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "turnId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "cancel"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "turnId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "turnId",
+              "idempotencyKey"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "retry"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "turnId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "idempotencyKey",
+              "message"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "admit"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "message": {
+                "type": "string"
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatAttachment"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "idempotencyKey",
+              "inputId",
+              "speakerId",
+              "instructions"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "attempt"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "inputId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "speakerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "instructions": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "snapshot"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "history"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "list"
+              },
+              "cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "update"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "reasoningEffort": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              "temperature": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 2
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "delete"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "inputId",
+              "attachmentId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "attachment"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "inputId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "attachmentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "query"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "recall"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "query": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "inputs"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "reverse"
+                ],
+                "default": "forward"
+              }
+            },
+            "description": "Durable keyset projection; forward default cursor 0, reverse default newest. Cursors are exclusive and specific to this collection."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "importedHistory"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 50
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "reverse"
+                ],
+                "default": "forward"
+              }
+            },
+            "description": "Durable keyset projection; forward default cursor 0, reverse default newest. Cursors are exclusive and specific to this collection."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "conversationId",
+              "idempotencyKey",
+              "entries"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "import"
+              },
+              "conversationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ModImportedEntryInput"
+                }
+              }
+            },
+            "description": "One-time transcript prefix into a pristine conversation. Array order is authoritative. Exact replay is safe after continuation/compression. Conflicting key/payload returns 409. No provider execution."
+          }
+        ]
+      },
+      "ModFictionalConversation": {
+        "type": "object",
+        "required": [
+          "id",
+          "connectionId",
+          "model",
+          "instructions",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "reasoningEffort": {
+            "type": "string",
+            "enum": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ]
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          }
+        }
+      },
+      "ModFictionalTurn": {
+        "type": "object",
+        "required": [
+          "id",
+          "conversationId",
+          "speakerId",
+          "runId",
+          "status",
+          "message",
+          "attachments",
+          "answerText",
+          "error",
+          "retryOf",
+          "createdAt",
+          "updatedAt",
+          "thoughtText",
+          "thoughtModelCall"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "speakerId": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted"
+            ]
+          },
+          "answerText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retryOf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "type",
+                "content"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "inputId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "thoughtText": {
+            "type": "string",
+            "description": "Public streamed thought event.delta text from durable deltas in sequence order. A different defined modelCall on any delta resets the text; only the last call remains. Empty when absent. Excludes private/encrypted provider reasoning; no truncation."
+          },
+          "thoughtModelCall": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Latest public delta modelCall identity, or null when absent; never invented for historical records."
+          }
+        }
+      },
+      "ModConversationV1Response": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/ModFictionalConversation"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/ModFictionalTurn"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModFictionalTurn"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "sequence",
+                    "event"
+                  ],
+                  "properties": {
+                    "sequence": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                },
+                {
+                  "$ref": "#/components/schemas/ModFictionalConversation"
+                },
+                {
+                  "$ref": "#/components/schemas/ModImportedEntry"
+                },
+                {
+                  "$ref": "#/components/schemas/ModFictionalOperatorInput"
+                }
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "turnCursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "activeAttempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModFictionalTurn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModFictionalTurn"
+            }
+          },
+          "input": {
+            "$ref": "#/components/schemas/ModFictionalOperatorInput"
+          },
+          "attachment": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "integer"
+          },
+          "totalMatches": {
+            "type": "integer"
+          },
+          "importedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputCursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "importCursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        }
+      },
+      "ModFictionalOperatorInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "conversationId",
+          "message",
+          "attachments",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "conversationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "message": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "speakerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "ModImportedEntryInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceId",
+          "role",
+          "content",
+          "createdAt"
+        ],
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "speakerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatAttachment"
+            }
+          }
+        }
+      },
+      "ModImportedEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceId",
+          "role",
+          "content",
+          "createdAt",
+          "id",
+          "conversationId"
+        ],
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "speakerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "conversationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
           }
         }
       }

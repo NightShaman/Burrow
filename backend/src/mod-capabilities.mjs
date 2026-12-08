@@ -87,7 +87,7 @@ function summarizedRun(run) {
 }
 
 // Only this core-side service has access to PostgreSQL secrets and provider credentials.
-export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
+export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
   if (typeof resolveAgentRuntime !== 'function') throw new Error('mod_agent_resolver_required');
   const injected = stores || {};
   for (const key of ['agents','models','scheduledJobs','conversations']) if (!injected[key]) throw new Error(`mod_${key}_store_required`);
@@ -272,6 +272,10 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
   }
   return Object.freeze({
     dispose,
+    async requestModConversationV1(input) {
+      if (!conversationService) throw new Error('mod_conversations_unavailable');
+      return conversationService.request(schedulerOwner(), input);
+    },
     continuitySupported: Boolean(modContinuity),
     supportsCallingThreadEvidence: ownerModId === 'burrow-auditor' && minionDispatcher?.supportsCallingThreadEvidence === true && Boolean(modStore?.get && stores?.minions?.saveThreadView),
     suspendContinuity: () => modContinuity?.suspendOwner(continuityHandle),
