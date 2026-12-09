@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { effectiveAgentModelSelection } from '../src/agent-model-selection.mjs';
 import { commandText, contextMeterLines } from '../src/chat-command-presentation.mjs';
 import { createModConversationService } from '../src/mod-conversations.mjs';
 import { createAntigravityOAuth } from '../src/antigravity-oauth.mjs';
@@ -124,7 +125,7 @@ import { agentRuntimeContext, ensureAgentRoots } from '../src/agent-registry.mjs
 import { createDreamCycleScheduler, runDreamCycle } from '../src/dream-cycle-runner.mjs';
 import { createModContinuityService } from '../src/mod-continuity.mjs';
 import { createTiddleScheduler, listTiddleCards, tiddleHistory, tiddleStatus } from '../src/tiddle-continuity.mjs';
-import { cleanupAgentAttachments, deleteAttachmentArtifact, pageSessionAttachments, resolveAttachmentArtifact } from '../src/attachment-store.mjs';
+import { cleanupAgentAttachments, deleteAttachmentArtifact, pageSessionAttachments, resolveAttachmentArtifact, MODEL_VISIBLE_IMAGE_TYPES } from '../src/attachment-store.mjs';
 import { resolveGeneratedArtifact } from '../src/generated-artifact-store.mjs';
 import { TASK_PRIORITIES, TASK_STATUSES } from '../src/task-board-store.mjs';
 import { createScheduledJobScheduler } from '../src/scheduled-job-scheduler.mjs';
@@ -602,7 +603,9 @@ async function saveCuratorSettings(body = {}) {
 const { readUiAuthRecord, uiAuthSettings, saveUiAuthSettings } = createUiAuthService({ metadataStore, uiAuthSecretStore, runtimeConfig });
 
 async function runtimeConfig(agentId = 'hatchet') {
-  const runtime = await loadRuntimeConfig({ rootDir: projectRoot, args: { agent_id: String(agentId || 'hatchet') }, stores: postgresApplication.stores, tolerateModelResolutionError: true });
+  // HTTP authorization, identity, status and context inspect model metadata,
+  // not execution credentials. Actual turns resolve those in app-runtime.
+  const runtime = await loadRuntimeConfig({ rootDir: projectRoot, args: { agent_id: String(agentId || 'hatchet') }, stores: postgresApplication.stores, tolerateModelResolutionError: true, resolveModelCredentials: false });
   observeAuthEnvironmentOverride(runtime);
   return runtime;
 }
@@ -699,13 +702,14 @@ async function agentDreamSettings(agentId, body = null) {
   const store = dreamSettingsStore();
   try {
     const settings = body === null ? await store.get(agentId) : await store.save(agentId, body);
-    // Resolve exactly as the Dream runner does; never persist the inherited result.
+    // Use the runner's selection rules, but only inspect model identity here.
+    // Credential resolution/refresh belongs to actual Dream execution.
     let effectiveModel = null;
     let modelResolutionError = null;
     try {
       const config = await resolveModelConfig(settings.modelConnectionId && settings.model
         ? { modelConnectionId: settings.modelConnectionId, model: settings.model, stores: postgresApplication.stores, }
-        : { agentId, stores: postgresApplication.stores, });
+        : { agentId, stores: postgresApplication.stores, }, { resolveCredentials: false });
       if (config) effectiveModel = { modelConnectionId: config.connectionId, model: config.model };
     } catch (error) { modelResolutionError = String(error?.message || error); }
     return { ok: true, settings, effectiveModel, modelResolutionError };
@@ -958,16 +962,18 @@ const MIME_TYPES = new Map([
   ['.jpg', 'image/jpeg'],
   ['.jpeg', 'image/jpeg'],
   ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'],
   ['.ico', 'image/x-icon'],
 ]);
 
-async function sendStaticFile(res, filePath, { downloadName = null } = {}) {
+async function sendStaticFile(res, filePath, { downloadName = null, mimeType = null, recordedMimeType = null } = {}) {
   const data = await fs.readFile(filePath);
+  const contentType = mimeType || MIME_TYPES.get(path.extname(filePath).toLowerCase()) || 'application/octet-stream';
   res.writeHead(200, {
-    'content-type': MIME_TYPES.get(path.extname(filePath).toLowerCase()) || 'application/octet-stream',
+    'content-type': contentType,
     'content-length': data.byteLength,
     'cache-control': path.basename(filePath) === 'index.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
-    ...(downloadName ? artifactResponseHeaders({ name: downloadName, mimeType: MIME_TYPES.get(path.extname(filePath).toLowerCase()) || 'application/octet-stream' }) : {}),
+    ...(downloadName ? artifactResponseHeaders({ name: downloadName, mimeType: contentType, recordedMimeType }) : {}),
   });
   res.end(data);
 }
@@ -1133,8 +1139,7 @@ async function runtimeStatus(agentId = null) {
   try {
     const runtime = await runtimeConfig();
     const agentRuntime = await selectedAgentRuntime(agentId);
-    const selected = agentRuntime ? await modelsStore().modelSelection(agentRuntime.agentId) : null;
-    const selectedRuntime = selected ? await loadRuntimeConfig({ rootDir: projectRoot, args: { agent_id: agentRuntime.agentId }, stores: postgresApplication.stores, tolerateModelResolutionError: true }) : runtime;
+    const selectedRuntime = agentRuntime ? await runtimeConfig(agentRuntime.agentId) : runtime;
     const traceRoot = path.join(runtime.runtimeState.cacheRoot, 'traces');
     const traces = await cachedTraceObservability(traceRoot);
     return {
@@ -1146,7 +1151,7 @@ async function runtimeStatus(agentId = null) {
       state: { sourceRoot: runtime.runtimeState.sourceRoot, workspaceRoot: runtime.runtimeState.workspaceRoot, agentWorkspaceRoot: runtime.runtimeState.agentWorkspaceRoot, agentDataRoot: runtime.runtimeState.agentDataRoot, dataRoot: runtime.runtimeState.dataRoot },
       ui: { host, port, authEnabled: runtime.ui.authEnabled, authMode: runtime.ui.authMode, authSource: runtime.ui.authSource },
       memory: { configured: false, owner: 'local_session_and_mcp' },
-      model: selectedRuntime.modelConfig ? { configured: Boolean(selectedRuntime.modelConfig.model), selectionRequired: !selectedRuntime.modelConfig.model, provider: selectedRuntime.modelConfig.provider, providerName: selectedRuntime.modelConfig.providerName || selectedRuntime.modelConfig.provider, api: selectedRuntime.modelConfig.api, baseUrl: selectedRuntime.modelConfig.baseUrl, model: selectedRuntime.modelConfig.model, selectedProfile: selectedRuntime.modelConfig.selectedProfile || null, profiles: selectedRuntime.modelConfig.availableProfiles || [], hasApiKey: Boolean(selectedRuntime.modelConfig.apiKey), reasoningEffort: selectedRuntime.modelConfig.reasoningEffort ?? selectedRuntime.modelConfig.extra?.reasoning?.effort ?? 'off', thinkingMode: selectedRuntime.modelConfig.thinkingMode ?? null, temperature: selectedRuntime.modelConfig.temperature ?? 0.2, thinkingModes: selectedRuntime.modelConfig.availableModels?.find(m => m.id === selectedRuntime.modelConfig.model)?.thinkingModes, thinkingEfforts: selectedRuntime.modelConfig.availableModels?.find(m => m.id === selectedRuntime.modelConfig.model)?.thinkingEfforts, reasoningEfforts: selectedRuntime.modelConfig.reasoningEfforts || ['off', 'minimal', 'low', 'medium', 'high'], contextWindow: selectedRuntime.modelConfig.contextWindow || null, contextTokens: selectedRuntime.modelConfig.contextTokens || null, selectionSource: selectedRuntime.modelConfig.selectionSource || null, agentId: agentRuntime?.agentId || null } : { configured: false, selectionRequired: true, selectedProfile: null, profiles: [], reasoningEfforts: ['off', 'minimal', 'low', 'medium', 'high'], contextWindow: null, contextTokens: null },
+      model: selectedRuntime.modelConfig ? { configured: Boolean(selectedRuntime.modelConfig.model), selectionRequired: !selectedRuntime.modelConfig.model, provider: selectedRuntime.modelConfig.provider, providerName: selectedRuntime.modelConfig.providerName || selectedRuntime.modelConfig.provider, api: selectedRuntime.modelConfig.api, baseUrl: selectedRuntime.modelConfig.baseUrl, model: selectedRuntime.modelConfig.model, selectedProfile: selectedRuntime.modelConfig.selectedProfile || null, profiles: selectedRuntime.modelConfig.availableProfiles || [], hasApiKey: selectedRuntime.modelConfig.hasApiKey ?? Boolean(selectedRuntime.modelConfig.apiKey), reasoningEffort: selectedRuntime.modelConfig.reasoningEffort ?? selectedRuntime.modelConfig.extra?.reasoning?.effort ?? 'off', thinkingMode: selectedRuntime.modelConfig.thinkingMode ?? null, temperature: selectedRuntime.modelConfig.temperature ?? 0.2, thinkingModes: selectedRuntime.modelConfig.availableModels?.find(m => m.id === selectedRuntime.modelConfig.model)?.thinkingModes, thinkingEfforts: selectedRuntime.modelConfig.availableModels?.find(m => m.id === selectedRuntime.modelConfig.model)?.thinkingEfforts, reasoningEfforts: selectedRuntime.modelConfig.reasoningEfforts || ['off', 'minimal', 'low', 'medium', 'high'], contextWindow: selectedRuntime.modelConfig.contextWindow || null, contextTokens: selectedRuntime.modelConfig.contextTokens || null, selectionSource: selectedRuntime.modelConfig.selectionSource || null, agentId: agentRuntime?.agentId || null } : { configured: false, selectionRequired: true, selectedProfile: null, profiles: [], reasoningEfforts: ['off', 'minimal', 'low', 'medium', 'high'], contextWindow: null, contextTokens: null },
       policy: runtimePolicyStatus(runtime),
       retention: runtime.retention,
       traces,
@@ -1470,7 +1475,7 @@ async function agentOverview(body = {}) {
     const sessionId = typeof body.sessions?.[agent.id] === 'string' && body.sessions[agent.id].trim()
       ? body.sessions[agent.id].trim()
       : 'default';
-    const base = { agent, identity: identitiesByAgentId.get(agent.id) || null, sessionId, selection: await modelsStore().modelSelection(agent.id) };
+    const base = { agent, identity: identitiesByAgentId.get(agent.id) || null, sessionId, selection: await effectiveAgentModelSelection({ models: modelsStore(), agent, agentId: agent.id }) };
     try {
       if (!agent.enabled) {
         const snapshot = await postgresApplication.stores.conversations.agentActivitySnapshot({ agentId: agent.id });
@@ -1976,9 +1981,15 @@ async function handleRequest(req, res) {
       if (!agentId || !artifactPath) return sendJson(res, 400, { ok: false, error: 'attachment_target_required' });
       const agentRuntime = await resolveAgentRuntime(agentId);
       if (req.method === 'GET') {
-        const artifact = await resolveAttachmentArtifact({ agentWorkspaceRoot: agentRuntime.agentWorkspaceRoot, artifactPath });
+        const artifact = await resolveAttachmentArtifact({ agentWorkspaceRoot: agentRuntime.agentWorkspaceRoot, artifactPath, includeMetadata: true });
         if (!artifact) return sendJson(res, 404, { ok: false, error: 'attachment_not_found' });
-        return sendStaticFile(res, artifact.filePath, { downloadName: path.basename(artifact.filePath).replace(/^\d{4}-\d{2}-\d{2}T[^-]+-\d+-/, '') });
+        // Known inert image MIME comes from the artifact-owned upload record,
+        // not a caller hint or mutable display name (which may lack a suffix).
+        // Other/legacy files retain extension fallback. Recorded active types
+        // independently tighten response policy even with a misleading suffix.
+        const imageType = String(artifact.metadata?.type || '').toLowerCase();
+        return sendStaticFile(res, artifact.filePath, { mimeType: MODEL_VISIBLE_IMAGE_TYPES.has(imageType) ? imageType : null, recordedMimeType: artifact.metadata?.type,
+          downloadName: artifact.metadata?.name || path.basename(artifact.filePath).replace(/^\d{4}-\d{2}-\d{2}T[^-]+-\d+-/, '') });
       }
       if (req.method === 'DELETE') return sendJson(res, 200, await deleteAttachmentArtifact({ agentWorkspaceRoot: agentRuntime.agentWorkspaceRoot, artifactPath }));
     }

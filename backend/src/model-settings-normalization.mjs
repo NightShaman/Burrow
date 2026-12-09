@@ -43,7 +43,7 @@ function normalizedOutput(value) {
 }
 
 function capabilityValues(model = {}, metadata = {}, capabilities = {}, names = []) {
-  return names.flatMap((name) => [model[name], metadata[name], capabilities[name]]).find(Array.isArray) || null;
+  return names.flatMap((name) => [model[name], metadata[name], capabilities[name], model.architecture?.[name]]).find(Array.isArray) || null;
 }
 
 function discoveredOutput(model = {}, metadata = {}, capabilities = {}) {
@@ -53,12 +53,15 @@ function discoveredOutput(model = {}, metadata = {}, capabilities = {}) {
 }
 
 function discoveredInput(model = {}, metadata = {}, capabilities = {}) {
-  const modalities = [model.input_modalities, model.inputModalities, metadata.input_modalities, metadata.inputModalities, capabilities.input_modalities, capabilities.inputModalities]
-    .find(Array.isArray) || [];
-  const explicitImage = [model.supports_images, model.supportsImages, model.supports_vision, model.supportsVision, capabilities.supports_images, capabilities.supportsImages, capabilities.supports_vision, capabilities.supportsVision].some(asBoolean);
-  const knowsInput = modalities.length > 0 || [model.supports_images, model.supportsImages, model.supports_vision, model.supportsVision, capabilities.supports_images, capabilities.supportsImages, capabilities.supports_vision, capabilities.supportsVision].some((value) => value !== undefined);
-  if (!knowsInput) return null;
-  return normalizedInput(['text', ...(explicitImage || modalities.map(normalize).includes('image') ? ['image'] : [])]);
+  const modalities = [model.input_modalities, model.inputModalities, metadata.input_modalities, metadata.inputModalities, capabilities.input_modalities, capabilities.inputModalities, model.architecture?.input_modalities, model.architecture?.inputModalities]
+    .find(Array.isArray);
+  // An explicit provider list is authoritative, including an empty list. Do not
+  // invent text capability for image/audio-only models. Boolean-only legacy
+  // vision flags describe an addition to the historical text default instead.
+  if (modalities) return normalizedCatalogModalities(modalities, { input: true });
+  const imageFlags = [model.supports_images, model.supportsImages, model.supports_vision, model.supportsVision, capabilities.supports_images, capabilities.supportsImages, capabilities.supports_vision, capabilities.supportsVision];
+  if (!imageFlags.some(value => value !== undefined)) return null;
+  return normalizedInput(['text', ...(imageFlags.some(asBoolean) ? ['image'] : [])]);
 }
 
 function knownModelCapabilities({ provider = '', apiType = '', modelId = '' } = {}) {

@@ -452,6 +452,7 @@
   overflow-y: hidden;
 }
 .workspace-toolbar.owner-editor-toolbar {
+  min-width: 0;
   flex-wrap: wrap;
   overflow: visible;
 }

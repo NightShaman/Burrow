@@ -168,7 +168,9 @@ it('keeps Antigravity inventory but excludes it from native runtime defaults and
   });
   expect(runtimeProviders.current).toEqual([expect.objectContaining({ id: 'regular' })]);
   const { chatProvider } = await import('../../app/modelSelectionOptions');
-  expect(chatProvider(undefined, savedProviders)?.id).toBe('regular');
+  expect(chatProvider({ modelConnectionId: 'regular', provider: '' }, savedProviders)?.id).toBe(
+    'regular',
+  );
   expect(
     chatProvider({ modelConnectionId: 'ag', provider: 'Google Work' }, savedProviders),
   ).toBeUndefined();

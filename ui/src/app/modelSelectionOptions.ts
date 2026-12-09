@@ -1,21 +1,71 @@
-import type { ModelConnection } from './api';
+import type { ModelConnection, RuntimeModel } from './api';
 import type { Agent, SavedProvider } from './types';
+
+const supportsTextConversation = (model: RuntimeModel) =>
+  (model.acceptedInput ?? model.discoveredInput ?? ['text']).includes('text') &&
+  (model.acceptedOutput ?? model.discoveredOutput ?? ['text']).includes('text');
 
 /** Antigravity enrolls real catalog entries only. Disconnected accounts remain in Settings. */
 export function antigravitySelectableModels(connection: ModelConnection) {
   if (connection.enabled === false || connection.authConfigured !== true) return [];
   return connection.models.filter(
-    (model) =>
-      model.selected !== false &&
-      model.manual !== true &&
-      (model.acceptedInput ?? model.discoveredInput ?? ['text']).includes('text') &&
-      (model.acceptedOutput ?? model.discoveredOutput ?? ['text']).includes('text'),
+    (model) => model.selected !== false && model.manual !== true && supportsTextConversation(model),
   );
 }
 
 // The inventory includes native-runner connections; conversational execution does not.
 export const selectableConversationProviders = (providers: SavedProvider[]) =>
   providers.filter((provider) => provider.apiType !== 'antigravity');
+
+/** Explicit choices include the OpenAI-compatible generated-artifact adapter.
+ * Core alone resolves the unsaved default, which still requires text in/out. */
+export function selectableChatProviders(providers: SavedProvider[]): SavedProvider[] {
+  return selectableConversationProviders(providers).flatMap((provider) => {
+    if (
+      provider.enabled === false ||
+      provider.disabled === true ||
+      provider.pool?.enabled === false
+    )
+      return [];
+    const metadata = new Map(provider.connectionModels?.map((model) => [model.id, model]));
+    const isGoogleNative = ['google-generative-language', 'google-gemini', 'gemini'].includes(
+      provider.apiType,
+    );
+    const canGenerate = ['openai-chat-completions', 'openai-responses', 'openai-lb'].includes(
+      provider.apiType,
+    );
+    const text: string[] = [];
+    const generated: string[] = [];
+    for (const id of provider.models) {
+      const model = metadata.get(id);
+      if (!id.trim() || model?.selected === false) continue;
+      // Match Core's googleSupportsChat: omitted metadata is legacy-compatible;
+      // a declared method list (including an empty one) is binding.
+      const methods = model?.supportedGenerationMethods;
+      if (isGoogleNative && methods && !methods.includes('generateContent')) continue;
+      if (!model || supportsTextConversation(model)) {
+        text.push(id);
+      } else if (canGenerate) {
+        const outputs = model.acceptedOutput ?? model.discoveredOutput ?? ['text'];
+        if (
+          !outputs.includes('text') &&
+          (outputs.includes('image') || outputs.includes('gif') || outputs.includes('audio'))
+        )
+          generated.push(id);
+      }
+    }
+    // Changing providers still starts with text when that provider offers it.
+    const models = [...text, ...generated];
+    return models.length
+      ? [
+          models.every((id, index) => id === provider.models[index]) &&
+          models.length === provider.models.length
+            ? provider
+            : { ...provider, models },
+        ]
+      : [];
+  });
+}
 
 export const reasoningEffortsForModel = (provider: SavedProvider | undefined, model: string) => [
   'off',
@@ -85,16 +135,15 @@ export function nativeThinkingOptions(
   return { modes, efforts, modeInvalid, effortInvalid, legacyLabel, issue };
 }
 
-/** A persisted connection identity is authoritative, including when unavailable.
- * Legacy engineering agents without a saved identity retain their default;
- * mod-owned residents must never inherit the first catalog entry. */
+/** Keep a known connection authoritative, even if it is no longer eligible.
+ * A blank Core selection never inherits a browser catalog default. */
 export function chatProvider(
   selected: Pick<Agent, 'provider' | 'modelConnectionId' | 'modAgent'> | undefined,
   providers: SavedProvider[],
 ): SavedProvider | undefined {
-  const available = selectableConversationProviders(providers);
+  const available = selectableChatProviders(providers);
   if (selected?.modelConnectionId)
     return available.find((item) => item.id === selected.modelConnectionId);
-  const named = available.find((item) => item.provider === selected?.provider);
-  return named ?? (selected?.modAgent ? undefined : available[0]);
+  if (selected?.provider && !selected.modAgent)
+    return available.find((item) => item.provider === selected.provider);
 }

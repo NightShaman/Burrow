@@ -87,12 +87,14 @@ export async function pageSessionAttachments({ limit = 200, cursor = null, ...op
   return { attachments: page.items, hasMore: page.hasMore, nextCursor: page.nextCursor };
 }
 
-export async function resolveAttachmentArtifact({ agentWorkspaceRoot, artifactPath } = {}) {
+export async function resolveAttachmentArtifact({ agentWorkspaceRoot, artifactPath, includeMetadata = false } = {}) {
   if (!agentWorkspaceRoot || !artifactPath) return null;
   const root = path.resolve(agentWorkspaceRoot);
   const filePath = path.resolve(root, String(artifactPath));
   if (!contained(root, filePath) || !filePath.startsWith(`${attachmentRoot(root)}${path.sep}`)) return null;
-  return resolveRegularFileWithoutSymlinks(root, filePath);
+  const resolved = await resolveRegularFileWithoutSymlinks(root, filePath);
+  if (!resolved || !includeMetadata) return resolved;
+  return { ...resolved, metadata: await persistedAttachmentMetadata(root, filePath) };
 }
 
 function mimeFromAttachment(attachment = {}, filePath = '') {

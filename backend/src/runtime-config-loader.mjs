@@ -2,7 +2,7 @@ import { loadBurrowConfig, resolveModelConfig, configDefaults, resolveRuntimeSta
 import { readExecutionBoundaries } from './execution-boundaries.mjs';
 import { otelSettings } from './otel-settings.mjs';
 
-export async function loadRuntimeConfig({ rootDir, args = {}, stores = null, runtimeStores = null, tolerateModelResolutionError = false } = {}) {
+export async function loadRuntimeConfig({ rootDir, args = {}, stores = null, runtimeStores = null, tolerateModelResolutionError = false, resolveModelCredentials = true } = {}) {
   // Store injection is an async runtime boundary. Keep args-compatible callers,
   // while making the composed application stores available to every resolver.
   const injectedStores = stores || runtimeStores || args.stores || args.runtimeStores;
@@ -16,7 +16,7 @@ export async function loadRuntimeConfig({ rootDir, args = {}, stores = null, run
   let modelConfig = null;
   let modelResolutionError = null;
   try {
-    modelConfig = await resolveModelConfig(resolverArgs, loaded.config);
+    modelConfig = await resolveModelConfig(resolverArgs, { resolveCredentials: resolveModelCredentials });
   } catch (error) {
     if (!tolerateModelResolutionError) throw error;
     modelResolutionError = String(error?.message || error);

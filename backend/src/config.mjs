@@ -1,3 +1,4 @@
+import { effectiveAgentModelSelection } from './agent-model-selection.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { MODEL_USAGE_RECORDER, MODEL_USAGE_AGENT } from './model-usage-recording.mjs';
 import { createPostgresAnthropicCoordinationStore } from './anthropic-coordination-store.mjs';
@@ -92,7 +93,7 @@ function poolUsageService(store, fetchImpl) {
 
 // Internal capability: only a pool resolver may bypass direct-selection flags.
 const POOL_MEMBER_MODEL = Symbol('pool-member-model');
-async function resolveInjectedModel(connectionId, modelId, args = {}) {
+async function resolveInjectedModel(connectionId, modelId, args = {}, { resolveCredentials = true } = {}) {
   const store = args.modelSettings || args.stores?.models || args.runtimeStores?.models;
   if (!store) throw new Error('model_settings_store_required');
   const connection = await store.get(connectionId);
@@ -102,34 +103,40 @@ async function resolveInjectedModel(connectionId, modelId, args = {}) {
   const catalog = poolMember?.connectionId === connectionId && poolMember?.modelId === modelId && !isProviderPool(connection) ? connection.models || [] : selectedModels(connection);
   const model = catalog.find((item) => item.id === modelId);
   if (!model) throw new Error('model_not_enabled_for_connection');
-  const auth = isProviderPool(connection) ? null : await store.resolveAuth(connection.id, { fetchImpl: args.fetchImpl ?? fetch, signal: args.abort_signal ?? args.abortSignal });
+  // Metadata inspection must not decrypt or refresh execution credentials. The
+  // public connection already owns credential-presence metadata; never invent
+  // a token merely to preserve a boolean in status responses.
+  const auth = !resolveCredentials || isProviderPool(connection) ? null : await store.resolveAuth(connection.id, { fetchImpl: args.fetchImpl ?? fetch, signal: args.abort_signal ?? args.abortSignal });
   const token = auth?.token ?? auth?.apiKey ?? auth?.accessToken;
-  return { connection, model, auth: { ...auth, token } };
+  return { connection, model, auth: resolveCredentials ? { ...auth, token } : null };
 }
 
 function hasInjectedModelStore(args = {}) {
   return Boolean(args.modelSettings || args.stores?.models || args.runtimeStores?.models);
 }
 
-async function resolveModelSelection(args, agentId) {
+async function resolveModelSelection(args, agentId, allowDefault) {
   const injected = args.modelSettings || args.stores?.models || args.runtimeStores?.models;
   if (!injected || !agentId) return null;
-  return injected.modelSelection(agentId);
+  return effectiveAgentModelSelection({ models: injected, agents: (args.stores || args.runtimeStores)?.agents, agentId, allowDefault });
 }
 
 /** Models are selected only by an enabled authoritative connection/model pair. */
-export async function resolveModelConfig(args = {}) {
+export async function resolveModelConfig(args = {}, { resolveCredentials = true } = {}) {
   if (!hasInjectedModelStore(args)) throw new Error('model_settings_store_required');
   let connectionId = text(args.model_connection_id ?? args.modelConnectionId);
   let modelId = text(args.model ?? args.model_id ?? args.modelId);
   let agentSelection = null;
   if (text(args.agent_id ?? args.agentId) && args.model_selection_snapshot !== true) {
-    agentSelection = await resolveModelSelection(args, text(args.agent_id ?? args.agentId));
+    agentSelection = await resolveModelSelection(args, text(args.agent_id ?? args.agentId), !connectionId && !modelId);
     connectionId = connectionId || agentSelection?.connectionId || '';
     modelId = modelId || agentSelection?.model || '';
   }
-  if (!connectionId || !modelId) return null;
-  const { connection, model, auth } = await resolveInjectedModel(connectionId, modelId, args);
+  if (!connectionId || !modelId) {
+    if (connectionId || modelId) throw Object.assign(new Error('A model connection and model must be selected together.'), { code: 'model_selection_incomplete' });
+    return null;
+  }
+  const { connection, model, auth } = await resolveInjectedModel(connectionId, modelId, args, { resolveCredentials });
   const reasoningEffort = normalizeModelReasoningEffort(args.model_reasoning_effort ?? args.reasoning_effort ?? args.reasoningEffort ?? agentSelection?.reasoningEffort ?? 'off');
   const suppliedTemperature = args.temperature ?? args.model_temperature;
   const temperature = suppliedTemperature === undefined || suppliedTemperature === null || suppliedTemperature === '' ? (agentSelection?.temperature ?? 0.2) : Number(suppliedTemperature);
@@ -153,8 +160,9 @@ export async function resolveModelConfig(args = {}) {
     baseUrl: connection.baseUrl,
     // Deployment-owned explicit connection allowlist; never inferred from API host.
     trustProviderImageUrls: splitCsv(process.env.BURROW_TRUSTED_IMAGE_URL_CONNECTION_IDS).includes(connection.id),
-    apiKey: auth.token,
+    apiKey: auth?.token,
     auth,
+    ...(!resolveCredentials ? { hasApiKey: Boolean(connection.authConfigured || connection.apiKeyConfigured) } : {}),
     model: model.id,
     temperature,
     contextWindow: model.contextWindow ?? undefined,
@@ -193,9 +201,9 @@ export async function resolveModelConfig(args = {}) {
     runtimeId: 'direct-api',
     selectionSource: agentSelection ? 'agent-default' : 'turn-override',
   };
-  if (isProviderPool(connection)) {
+  if (isProviderPool(connection) && !connection.pool?.enabled) throw new Error('provider_pool_disabled');
+  if (resolveCredentials && isProviderPool(connection)) {
     const store = args.modelSettings || args.stores?.models || args.runtimeStores?.models;
-    if (!connection.pool?.enabled) throw new Error('provider_pool_disabled');
     const usageService = args.providerUsageService || poolUsageService(store, args.fetchImpl || fetch);
     result.providerPool = {
       connection, store, usageService,
@@ -209,6 +217,7 @@ export async function resolveModelConfig(args = {}) {
       resolveMember: id => resolveModelConfig({ ...args, model_selection_snapshot: true, [POOL_MEMBER_MODEL]: { connectionId: id, modelId: model.id }, model_connection_id: id, modelConnectionId: id, model: model.id, model_thinking_mode: thinkingMode, ...(effortSelected ? { model_reasoning_effort: reasoningEffort } : {}) }),
     };
   }
+  if (!resolveCredentials) return result;
   Object.defineProperty(result, 'resolveChildModel', { enumerable: false, value: async (childId = null) => {
     if (childId) return resolveModelConfig({ ...args, model_selection_snapshot: true, model_connection_id: connection.id, modelConnectionId: connection.id, model: childId, model_thinking_mode: thinkingMode, thinkingMode, model_reasoning_effort: effortSelected ? reasoningEffort : undefined, reasoning_effort: undefined, reasoningEffort: undefined, temperature });
     const configured = args.modelSettings || args.stores?.models || args.runtimeStores?.models;
@@ -220,7 +229,7 @@ export async function resolveModelConfig(args = {}) {
 }
 export function redactModelConfig(modelConfig) {
   if (!modelConfig) return null;
-  return { capacityDiagnostics: modelConfig.capacityDiagnostics ?? null, provider: modelConfig.provider, providerName: modelConfig.providerName, api: modelConfig.api, baseUrl: modelConfig.baseUrl, model: modelConfig.model, temperature: modelConfig.temperature ?? 0.2, hasApiKey: Boolean(modelConfig.apiKey), contextWindow: modelConfig.contextWindow || null, contextTokens: modelConfig.contextTokens || null, outputTokens: modelConfig.outputTokens || null, maxTokens: modelConfig.maxTokens || null, connectionId: modelConfig.connectionId || null, selectedModel: modelConfig.selectedModel || null };
+  return { capacityDiagnostics: modelConfig.capacityDiagnostics ?? null, provider: modelConfig.provider, providerName: modelConfig.providerName, api: modelConfig.api, baseUrl: modelConfig.baseUrl, model: modelConfig.model, temperature: modelConfig.temperature ?? 0.2, hasApiKey: modelConfig.hasApiKey ?? Boolean(modelConfig.apiKey), contextWindow: modelConfig.contextWindow || null, contextTokens: modelConfig.contextTokens || null, outputTokens: modelConfig.outputTokens || null, maxTokens: modelConfig.maxTokens || null, connectionId: modelConfig.connectionId || null, selectedModel: modelConfig.selectedModel || null };
 }
 
 

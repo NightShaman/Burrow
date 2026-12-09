@@ -1,3 +1,5 @@
+import { projectModelRecoveryMetadata } from '../model-recovery-projection.mjs';
+import { sanitizeProviderMessage } from '../model-failure.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readProviderChunk, readProviderText } from './provider-fetch.mjs';
 import { configuredProviderId, configuredProviderName } from './provider-responsiveness.mjs';
@@ -277,12 +279,17 @@ function nativeToolReceipt(result = {}) {
   // Agent-to-agent replies are a bounded, attributed result of this tool call.
   // Keep the actual reply visible to the initiating model on native provider
   // continuations; arbitrary nested tool output remains excluded.
+  if (result?.tool === 'agent_send_message' && typeof result.error === 'string') receipt.error = sanitizeProviderMessage(result.error) || null;
   if (result?.tool === 'agent_send_message' && result?.reply && typeof result.reply === 'object') {
     receipt.recipientReply = {
       ok: result.reply.ok === true,
+      decision: result.reply.decision || null,
+      runId: result.reply.runId || null,
+      ...projectModelRecoveryMetadata(result.reply),
+      ...(typeof result.reply.retryable === 'boolean' ? { retryable: result.reply.retryable } : {}),
       ...(result.reply.roomEntryId ? { roomEntryId: result.reply.roomEntryId, fromAgentId: result.recipientAgentId } : {}),
       content: typeof result.reply.content === 'string' ? result.reply.content : null,
-      error: typeof result.reply.error === 'string' ? result.reply.error : null,
+      error: sanitizeProviderMessage(result.reply.error) || null,
     };
   }
   if (result?.tool === 'attachment_view' && result?.attachment && typeof result.attachment === 'object') {

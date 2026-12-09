@@ -400,8 +400,10 @@ function MessageAttachment({
       setDownloadState('failed');
     }
   };
+  // Standard previews are keyed by their artifact URL, not the hydrated attachment object.
+  const resolverAttachment = resolveAttachment ? attachment : undefined;
   useEffect(() => {
-    if (!isImage || (!resolveAttachment && (!path || !agentId))) {
+    if (!isImage || (!resolveAttachment && !url)) {
       setSource(null);
       setFailed(false);
       return;
@@ -410,11 +412,10 @@ function MessageAttachment({
     let objectUrl: string | undefined;
     setSource(null);
     setFailed(false);
-    const url = `/api/attachments/${encodeURIComponent(agentId ?? '')}/${(path ?? '').split('/').map(encodeURIComponent).join('/')}`;
     void (
-      resolveAttachment
-        ? resolveAttachment(attachment)
-        : fetchApi(url, { signal: controller.signal, headers: { accept: 'image/*' } }).then(
+      resolveAttachment && resolverAttachment
+        ? resolveAttachment(resolverAttachment)
+        : fetchApi(url!, { signal: controller.signal, headers: { accept: 'image/*' } }).then(
             async (response) => {
               if (!response.ok) throw new Error('Attachment unavailable');
               return response.blob();
@@ -435,7 +436,7 @@ function MessageAttachment({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [agentId, isImage, path, resolveAttachment, attachment]);
+  }, [isImage, url, resolveAttachment, resolverAttachment]);
   const imageSource = isImage && !failed ? (source ?? attachment.preview ?? null) : null;
   return (
     <div className={`message-attachment-card${imageSource ? ' image' : ''}`}>
@@ -696,7 +697,12 @@ export const ChatMessage = memo(function ChatMessage({
           >
             {attachments.map((attachment, index) => (
               <MessageAttachment
-                key={`${attachment.index ?? index}-${attachment.name}`}
+                key={JSON.stringify([
+                  attachment.index ?? index,
+                  attachment.artifactPath
+                    ? [attachmentAgentId, attachment.artifactPath]
+                    : attachment.name,
+                ])}
                 attachment={attachment}
                 agentId={attachmentAgentId}
                 resolveAttachment={resolveAttachment}

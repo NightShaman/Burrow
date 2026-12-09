@@ -769,7 +769,10 @@ function AppContent() {
               onOperatorProfileChanged={setOperatorProfile}
               onFirstRunComplete={completeFirstRun}
               savedProviders={savedProviders}
-              onModelConnectionsChanged={refreshModelConnections}
+              onModelConnectionsChanged={async () => {
+                await refreshModelConnections();
+                await refreshAgents();
+              }}
               onAgentsChanged={refreshAgents}
               availablePanels={ownerPanels}
               leftTopPanel={leftTopPanel}

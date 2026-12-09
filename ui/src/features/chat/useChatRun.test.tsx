@@ -39,6 +39,59 @@ beforeEach(() => {
 });
 
 describe('useChatRun', () => {
+  it.each(['unsaved', 'saved', 'deselected'])(
+    'honors %s generated-image selection',
+    async (intent) => {
+      const saved = intent !== 'unsaved';
+      streamChatMock.mockResolvedValue({ terminalType: 'run.completed', finalResult: {} });
+      const session = createSession();
+      const selected = {
+        id: 'a',
+        provider: '',
+        model: saved ? 'art' : '',
+        modelConnectionId: saved ? 'mixed' : undefined,
+        effort: 'medium',
+        temperature: 0.2,
+      } as import('../../app/types').Agent;
+      const { result } = renderHook(() =>
+        useChatRun({
+          selectedAgentId: 'a',
+          selected,
+          session,
+          setAgentActivity: vi.fn(),
+          savedProviders: [
+            {
+              id: 'mixed',
+              provider: 'Mixed',
+              apiType: 'openai-chat-completions',
+              url: '',
+              apiKey: '',
+              models: ['art', 'text'],
+              connectionModels: [
+                { id: 'art', acceptedOutput: ['image'], selected: intent !== 'deselected' },
+                { id: 'text' },
+              ],
+            },
+          ],
+        }),
+      );
+      await act(async () => result.current.sendMessage());
+      if (intent === 'deselected') {
+        expect(streamChatMock).not.toHaveBeenCalled();
+        expect(session.reportError).toHaveBeenCalledWith(expect.stringContaining('unavailable'));
+      } else {
+        expect(streamChatMock).toHaveBeenCalledOnce();
+        const { requestBody } = streamChatMock.mock.calls[0][0];
+        if (saved) {
+          expect(requestBody).toMatchObject({ model: 'art', modelConnectionId: 'mixed' });
+          return;
+        }
+        for (const key of ['model', 'modelConnectionId', 'reasoningEffort', 'temperature'])
+          expect(requestBody).not.toHaveProperty(key);
+      }
+    },
+  );
+
   it('sends only the durable reply ID and projects the quote on the accepted user turn', async () => {
     streamChatMock.mockImplementation(async ({ onAccepted }) => {
       onAccepted?.();

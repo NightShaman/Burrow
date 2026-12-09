@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { redactProtectedText } from './redaction.mjs';
+import { redactProtectedText, redactStructuredJsonText } from './redaction.mjs';
 
 const providerErrorScopes = new AsyncLocalStorage();
 export const withProviderErrorScope = (protectedValues, operation) => providerErrorScopes.run(
@@ -32,14 +32,31 @@ export function providerErrorSecrets(config = {}, headers = {}) {
   return [...new Set(values.filter(value => typeof value === 'string' && value.length).flatMap(value => [value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1)]))];
 }
 
-// Recognizable credential syntax only. No truncation or whitespace changes:
-// those policies belong to the diagnostic or private evidence boundary.
+// Known diagnostic fields and recognizable credential syntax only. JSON uses
+// the existing structured redactor; public conversation text is not a schema.
 export function redactCredentialSyntax(text, { diagnosticFields = true } = {}) {
+  // Valid diagnostic JSON is a structured boundary: use the existing parser-
+  // based redactor so field whitespace, escapes and nested values follow JSON
+  // grammar rather than HTTP line-folding rules. Public dialogue is untouched.
+  if (diagnosticFields) text = redactStructuredJsonText(text);
   // Diagnostic payloads have labeled fields. A speaker saying e.g.
   // “authorization: ship it” is not a structured credential field.
-  const bearerSafe = text.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]');
+  // Authorization is a complete header value, not just its first word. Schemes
+  // can carry multiple tokens or comma-separated parameters (e.g. Digest).
+  // Quoted fields retain their boundary; an unquoted header owns its whole line
+  // and any whitespace-folded continuation lines.
+  // Do not guess a scheme allowlist or leave the credential after a redacted one.
+  const quotedSafe = diagnosticFields ? text.replace(
+    /((?:["']?)\b(?:proxy-)?authorization(?:["']?)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/gi,
+    (_match, label, value) => `${label}${value[0]}[redacted]${value[0]}`,
+  ) : text;
+  const headerSafe = diagnosticFields ? quotedSafe.replace(
+    /((?:["']?)\b(?:proxy-)?authorization(?:["']?)\s*[:=][ \t]*(?:\r?\n[ \t]+)?)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n]+(?:\r?\n[ \t]+[^\r\n]*)*)/gi,
+    (_match, label, value) => `${label}${value[0] === '"' || value[0] === "'" ? `${value[0]}[redacted]${value[0]}` : '[redacted]'}`,
+  ) : quotedSafe;
+  const bearerSafe = headerSafe.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '$1 [redacted]');
   const source = diagnosticFields ? bearerSafe
-    .replace(/((?:["']?)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|credential)(?:["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;]+)/gi, '$1[redacted]') : bearerSafe;
+    .replace(/((?:["']?)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret|credential)(?:["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;]+)/gi, '$1[redacted]') : bearerSafe;
   return source
     .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[redacted]@')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[redacted]');
@@ -96,6 +113,8 @@ const INVALID_CONFIGURATION_CODES = new Set([
 // These are exact application-owned guard codes, not vendor messages matched
 // by substring. Unknown thrown exceptions remain unknown and non-retryable.
 const BURROW_CODES = new Set([
+  'model_selection_required', 'model_selection_incomplete',
+  'model_connection_not_found', 'model_not_enabled_for_connection', 'model_settings_store_required', 'provider_pool_disabled',
   'model_result_invalid', 'superseded_by_newer_session_run', 'mod_continuity_unavailable',
   'provider_diagnostic_persistence_failed', 'runtime_database_ownership_lost',
   'provider_pool_signed_history_owner_missing', 'provider_pool_continuation_owner_missing',

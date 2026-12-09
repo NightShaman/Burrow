@@ -707,6 +707,188 @@ it('renders empty Forge attachment turns after completion and refresh, with auth
   }
 });
 
+it('keeps the loaded Forge preview when transcript hydration adds activity and corrects the display name', async () => {
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () =>
+        new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'image/png' } }),
+    );
+  const create = vi.fn().mockReturnValueOnce('blob:forge').mockReturnValue('blob:replacement');
+  const revoke = vi.fn();
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = create;
+  URL.revokeObjectURL = revoke;
+  try {
+    const name = 'Forge image.png';
+    const attachment = { name, type: 'image/png', artifactPath: 'artifacts/attachments/forge.png' };
+    const turn: SessionTurn = {
+      type: 'message',
+      role: 'assistant',
+      content: '',
+      runId: 'forge-run',
+      metadata: { attachments: [attachment] },
+    };
+    const transcript = (turns: SessionTurn[], isSending = false) => (
+      <ChatTranscript
+        selected={parent}
+        parent={parent}
+        operator={{ name: 'Rob', avatar: 'R' }}
+        isNewSession={false}
+        turns={turns}
+        isLoading={false}
+        error=""
+        isSending={isSending}
+        activeRunId={isSending ? 'follow-up' : ''}
+        liveProgress={[]}
+        liveAnswer={isSending ? 'Streaming follow-up' : ''}
+      />
+    );
+    const { rerender, unmount } = render(transcript([turn]));
+    const image = await screen.findByRole('img', { name });
+    expect(image.getAttribute('src')).toBe('blob:forge');
+    rerender(transcript([turn], true));
+    const hydrated: SessionTurn = {
+      ...turn,
+      metadata: {
+        attachments: [{ ...attachment }],
+        toolActivity: {
+          runId: 'forge-run',
+          items: [{ id: 'forge', label: 'Forge', status: 'ok' }],
+        },
+      },
+    };
+    const correctedName = 'Corrected Forge image.png';
+    hydrated.metadata!.attachments = [{ ...attachment, name: correctedName }];
+    const followUp: SessionTurn = { type: 'message', role: 'assistant', content: 'Follow-up done' };
+    rerender(transcript([hydrated, followUp]));
+    expect(screen.getByText('1 runtime action')).toBeTruthy();
+    expect(screen.getByRole('img', { name: correctedName })).toBe(image);
+    expect(screen.getByRole('button', { name: `Download ${correctedName}` })).toBeTruthy();
+    expect(image.getAttribute('src')).toBe('blob:forge');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(revoke).not.toHaveBeenCalled();
+
+    rerender(
+      transcript([
+        {
+          ...hydrated,
+          metadata: {
+            ...hydrated.metadata,
+            attachments: [{ ...attachment, artifactPath: 'artifacts/attachments/replacement.png' }],
+          },
+        },
+        followUp,
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name }).getAttribute('src')).toBe('blob:replacement'),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/attachments/hatchet/artifacts/attachments/replacement.png',
+    );
+    expect(revoke.mock.calls).toEqual([['blob:forge']]);
+    unmount();
+    expect(revoke.mock.calls).toEqual([['blob:forge'], ['blob:replacement']]);
+  } finally {
+    fetchMock.mockRestore();
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+
+it('keeps the decoded Forge image and distinct message rows mounted when loading older history', async () => {
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () =>
+        new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'image/png' } }),
+    );
+  const create = vi.fn().mockReturnValueOnce('blob:forge').mockReturnValue('blob:replacement');
+  const revoke = vi.fn();
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = create;
+  URL.revokeObjectURL = revoke;
+  const name = 'Forge image.png';
+  const sameRun = {
+    type: 'message',
+    role: 'assistant',
+    runId: 'shared-run',
+    ts: '2026-12-09T10:00:00Z',
+  };
+  const recent: SessionTurn[] = [
+    {
+      ...sameRun,
+      id: 'image',
+      metadata: {
+        attachments: [{ name, type: 'image/png', artifactPath: 'artifacts/attachments/forge.png' }],
+      },
+    },
+    { ...sameRun, id: 'caption', content: 'Another delivery in the same run' },
+    { ...sameRun, content: 'Legacy reply without an id' },
+    { ...sameRun, content: 'Second legacy reply without an id' },
+    message('Undated idless message'),
+    message('Undated idless message'),
+  ];
+  const transcript = (turns: SessionTurn[], onLoadOlder?: () => Promise<void>) => (
+    <ChatTranscript
+      selected={parent}
+      parent={parent}
+      operator={{ name: 'Rob', avatar: 'R' }}
+      isNewSession={false}
+      turns={turns}
+      isLoading={false}
+      error=""
+      isSending={false}
+      activeRunId=""
+      liveProgress={[]}
+      liveAnswer=""
+      hasOlder={Boolean(onLoadOlder)}
+      onLoadOlder={onLoadOlder}
+    />
+  );
+  try {
+    const { rerender, unmount } = render(
+      transcript(recent, async () => {
+        rerender(
+          transcript([
+            { ...message('Earlier history'), id: 'older' },
+            ...recent.map((turn) => ({ ...turn })),
+          ]),
+        );
+      }),
+    );
+    const image = await screen.findByRole('img', { name });
+    const sameRunCaption = screen.getByText('Another delivery in the same run');
+    const legacy = screen.getByText('Legacy reply without an id');
+    const otherLegacy = screen.getByText('Second legacy reply without an id');
+    const undated = screen.getAllByText('Undated idless message');
+    expect(undated).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
+    await screen.findByText('Earlier history');
+    expect(screen.getByRole('img', { name })).toBe(image);
+    expect(image.getAttribute('src')).toBe('blob:forge');
+    expect(screen.getByText('Another delivery in the same run')).toBe(sameRunCaption);
+    expect(screen.getByText('Legacy reply without an id')).toBe(legacy);
+    expect(screen.getByText('Second legacy reply without an id')).toBe(otherLegacy);
+    const retainedUndated = screen.getAllByText('Undated idless message');
+    expect(retainedUndated).toHaveLength(2);
+    retainedUndated.forEach((node, index) => expect(node).toBe(undated[index]));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(revoke).not.toHaveBeenCalled();
+    unmount();
+    expect(revoke.mock.calls).toEqual([['blob:forge']]);
+  } finally {
+    fetchMock.mockRestore();
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+
 it('still hides debug attachment turns and truly empty messages', () => {
   show(
     [

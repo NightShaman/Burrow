@@ -225,6 +225,7 @@ export type ProviderPool = {
 };
 
 export type ModelConnection = {
+  disabled?: boolean;
   codexEligible?: boolean;
   claudeEligible?: boolean;
   geminiEligible?: boolean;

@@ -3,7 +3,7 @@ import { providerIdentity, providerUsageValues } from './provider-responsiveness
 import { redactStructuredJsonText } from '../redaction.mjs';
 import { buildProviderMessageManifest } from './adapter-primitives.mjs';
 import { randomUUID, normalizeProviderMessages, normalizeToolCall, toolOutputText, providerInputAccounting, contextUsageFromRequest, contextUsageFromResponse, contextUsageCallback, providerResponseModel, providerResponseIdentifier, readResponseTextBounded, DEFAULT_MAX_RESPONSE_BYTES } from './adapter-primitives.mjs';
-import { googleNativeBase, googleNativeHeaders, googleModelId } from './google-native-catalog.mjs';
+import { googleNativeBase, googleNativeHeaders, googleModelId, googleSupportsChat } from './google-native-catalog.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
 import { providerErrorSecrets, classifyModelFailure, providerFailureResult, markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
 
@@ -212,7 +212,7 @@ export async function readGoogleSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_
 export function createGoogleNativeModelAdapter({ config = {}, fetchImpl = fetch, clock = () => new Date().toISOString(), idFactory = randomUUID } = {}) {
   const base = googleNativeBase(config), headers = googleNativeHeaders(config), model = googleModelId(config.model), api = 'google-generative-language';
   if (!model) throw new Error('model is required');
-  if (config.supportedGenerationMethods && !config.supportedGenerationMethods.includes('generateContent')) throw new Error('google_chat_method_unsupported');
+  if (!googleSupportsChat(config)) throw new Error('google_chat_method_unsupported');
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
   const build = ({ prompt, messages, tools, maxTokens = config.maxTokens, temperature = config.temperature } = {}) => {
     const source = normalizeProviderMessages(messages?.length ? messages : [{ role: 'user', content: prompt || '' }]);

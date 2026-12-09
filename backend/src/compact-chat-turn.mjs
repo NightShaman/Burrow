@@ -1,6 +1,7 @@
 import { chatTurnResultProjection } from './chat-result-metadata.mjs';
 import { compactDelegationMetadata } from './compact-delegation-metadata.mjs';
 import { publicFollowThroughSubagent } from './workflow-follow-through-progress.mjs';
+import { normalizeModelOutputArtifacts } from './model-output-artifacts.mjs';
 import { redactText } from './redaction.mjs';
 
 function compactAttachmentMetadata(attachment = {}, index = 0) {
@@ -40,6 +41,10 @@ export function compactChatTurn(turn = {}) {
     const attachments = turn.metadata.attachments.map(compactAttachmentMetadata).filter(Boolean);
     if (attachments.length) metadata.attachments = attachments;
   }
+  // Keep durable generated-artifact references through hydration, never the
+  // adapter's private byte/local-file sources or other provider payloads.
+  const outputArtifacts = normalizeModelOutputArtifacts(turn.metadata?.outputArtifacts);
+  if (outputArtifacts.length) metadata.outputArtifacts = outputArtifacts;
   const replyTo = turn.metadata?.replyTo;
   if (typeof replyTo?.entryId === 'string' && replyTo.entryId) {
     metadata.replyTo = { entryId: replyTo.entryId };

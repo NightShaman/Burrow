@@ -4,7 +4,8 @@ import { contextSessionId } from './model-context-boundary.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { assertModAgentAvailable } from './mod-agent-runtime.mjs';
 import { chatTerminalStatus } from './chat-result-metadata.mjs';
-import { projectModelFailure } from './model-recovery-projection.mjs';
+import { classifyModelFailure, sanitizeProviderMessage } from './model-failure.mjs';
+import { projectModelFailure, projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
 import { assertTrustedGroupChannelContext, assertGroupChannelMembers, refreshGroupChannelContext, appendGroupChannelA2A } from './group-channel-a2a.mjs';
 
 const ID = /^[a-zA-Z0-9._-]{1,96}$/;
@@ -238,11 +239,21 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   // observes the same durable terminal result rather than waking the recipient twice.
   abortSignal?.throwIfAborted();
   const claim = await conversationStore.claimAgentMessageDelivery({ deliveryId, request: deliveryRequest });
+  const safeDelivery = result => {
+    if (!result?.reply || typeof result.reply !== 'object') return result;
+    // Old completed deliveries predate the diagnostic boundary. Sanitize the
+    // outward projection on every replay, without rewriting durable evidence
+    // or executing the recipient again. Public answer text is not diagnostic.
+    const { error, modelFailure, modelRecovery, ...reply } = result.reply;
+    return { ...result, ...(typeof result.error === 'string' ? { error: sanitizeProviderMessage(result.error) || null } : {}),
+      reply: { ...reply, error: sanitizeProviderMessage(error) || null,
+        ...projectModelRecoveryMetadata({ modelFailure, modelRecovery }) } };
+  };
   const observedDelivery = result => {
     // Durable replay may skip deliver(); only a persisted ingress receipt is
     // evidence that this canonical peer was actually addressed.
     if (result?.recipientEntryId && result.recipientAgentId === recipient) onAddressedParticipant?.(recipientRuntime);
-    return result;
+    return safeDelivery(result);
   };
   if (!claim.execute) {
     abortSignal?.throwIfAborted();
@@ -257,7 +268,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   }
 
   const ownership = { deliveryId, ownerId: claim.ownerId };
-  const complete = result => conversationStore.completeAgentMessageDelivery({ ...ownership, result });
+  const complete = async result => safeDelivery(await conversationStore.completeAgentMessageDelivery({ ...ownership, result }));
   const assertOwner = () => conversationStore.assertAgentMessageDeliveryOwner?.(ownership);
   const execute = work => typeof conversationStore.executeAgentMessageDelivery === 'function'
     ? conversationStore.executeAgentMessageDelivery(ownership, work) : work();
@@ -299,23 +310,40 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
           await assertOwner();
           await assertFreshA2AParticipant(senderRuntime, resolveRecipientRuntime);
           const currentRecipientRuntime = await assertFreshA2AParticipant(recipientRuntime, resolveRecipientRuntime);
-          const response = await runRecipientReply({ recipientRuntime: currentRecipientRuntime, recipientSessionId: session, content: body, senderAgentId: sender, sourceSessionId: room ? sourceSessionId || 'default' : source, sourceRunId: runId, messageMode: resolvedMode, inboundEntryId: delivery.recipientEntry.id, contextBoundary, parentTraceContext, parentSignal: abortSignal,
-            groupChannelContext: room ? await refreshGroupChannelContext(room, { conversationStore, sender, recipient }) : null });
+          const currentRoom = room ? await refreshGroupChannelContext(room, { conversationStore, sender, recipient }) : null;
+          let response;
+          try {
+            response = await runRecipientReply({ recipientRuntime: currentRecipientRuntime, recipientSessionId: session, content: body, senderAgentId: sender, sourceSessionId: room ? sourceSessionId || 'default' : source, sourceRunId: runId, messageMode: resolvedMode, inboundEntryId: delivery.recipientEntry.id, contextBoundary, parentTraceContext, parentSignal: abortSignal,
+              groupChannelContext: currentRoom });
+          } catch (error) {
+            // Only the nested execution boundary classifies thrown model/config
+            // failures. Keep the ingress receipt; never serialize the exception.
+            const modelFailure = projectModelFailure(classifyModelFailure(error, { signal: abortSignal }));
+            response = { ok: false, decision: modelFailure.origin === 'cancelled' ? 'cancelled' : 'model_failed',
+              error: modelFailure.message || modelFailure.code, modelFailure };
+          }
           return { ...delivery, reply: response };
         },
       });
       const { sourceEntry, receipt, reply } = exchange;
       const replyText = text(reply?.answerText);
+      const recovery = projectModelRecoveryMetadata(reply);
+      const replyDecision = reply?.decision || reply?.reply?.decision || null;
+      const replyError = (recovery.modelFailure?.origin !== 'unknown' && recovery.modelFailure?.code)
+        || sanitizeProviderMessage(reply?.error || reply?.reply?.error) || recovery.modelFailure?.code || null;
+      const replyIdentity = { runId: reply?.runId || null, recipientReplyEntryId: reply?.recipientReplyEntryId || null };
       if (!replyText) {
-        const failed = { ...receipt, ok: false, reply: { ok: Boolean(reply?.ok), decision: reply?.decision || reply?.reply?.decision || null, error: reply?.error || reply?.reply?.error || 'agent_message_reply_empty', content: null } };
+        const failed = { ...receipt, ok: false, reply: { ok: false, decision: replyDecision,
+          error: replyError || 'agent_message_reply_empty', content: null, ...replyIdentity, ...recovery,
+          ...(recovery.modelFailure ? { retryable: recovery.modelFailure.retryable } : {}) } };
         return await complete(failed);
       }
       await assertOwner();
       // A blocked peer answer is a legitimate attributed answer. Failed, cancelled
       // and incomplete partials remain visible, but never become prompt history.
-      const replyDecision = reply?.decision || null;
       const replyStatus = chatTerminalStatus({ ...reply, ok: reply?.ok !== false });
       const failedPartial = replyDecision !== 'blocked' && replyStatus !== 'completed';
+      if (failedPartial) recovery.modelFailure ||= projectModelFailure({ code: replyDecision || 'model_failed' });
       // Mirrored final answers are incoming A2A too, not an exception to the
       // sender's inbox preference. Resolve afresh: the owner may toggle mid-run.
       const replyRecipientRuntime = await resolveRecipientRuntime(sender);
@@ -331,7 +359,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
         sender: recipient, senderRuntime: recipientRuntime, recipient: sender,
         sourceSessionId: session, sourceRunId: reply?.runId || null,
         messageMode: 'reply', direction: 'inbound', deliveryId: `${deliveryId}:reply`, replyToEntryId: sourceEntry.id,
-        entersPrompt: !failedPartial, replyOutcome: { decision: replyDecision, terminalStatus: replyDecision === 'blocked' ? 'blocked' : replyStatus, ...(failedPartial ? { modelFailure: projectModelFailure(reply?.modelFailure || { code: replyDecision || 'model_failed' }) } : {}) },
+        entersPrompt: !failedPartial, replyOutcome: { decision: replyDecision, terminalStatus: replyDecision === 'blocked' ? 'blocked' : replyStatus, ...recovery },
       });
       const roomReply = room ? await appendGroupChannelA2A(room, { conversationStore, sender, recipient,
         role: 'agent', content: replyText, runId: reply.runId || null, idempotencyKey: `${deliveryId}:room-reply`,
@@ -339,18 +367,19 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
           recipientAgentIds: [sender], delivery: 'targeted-reply', messageMode: 'reply', deliveryId,
           replyToEntryId: receipt.roomEntryId, replyEntersPrompt: !failedPartial,
           decision: replyDecision, terminalStatus: replyDecision === 'blocked' ? 'blocked' : replyStatus,
-          ...(failedPartial ? { modelFailure: projectModelFailure(reply?.modelFailure || { code: replyDecision || 'model_failed' }) } : {}) } }) : null;
+          ...recovery } }) : null;
       const result = {
         ...receipt,
         ok: reply?.ok !== false && !failedPartial && replyDecision !== 'blocked',
         reply: {
           ok: reply?.ok !== false && !failedPartial && replyDecision !== 'blocked',
-          decision: reply?.decision || null,
-          error: reply?.error || null,
-          runId: reply.runId || null,
+          decision: replyDecision,
+          error: replyError,
+          ...replyIdentity,
+          ...recovery,
+          ...(recovery.modelFailure ? { retryable: recovery.modelFailure.retryable } : {}),
           entryId: replyEntry.id,
           ...(roomReply ? { roomEntryId: roomReply.id } : {}),
-          recipientReplyEntryId: reply.recipientReplyEntryId || null,
           // This bounded reply is the explicit result of the sender's tool call,
           // so it must reach the sender's continuation as well as its transcript.
           content: replyText,
@@ -368,9 +397,10 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
         ...(exchange?.receipt || {}), tool: 'agent_send_message', ok: false,
         messageMode: resolvedMode, deliveryId, senderAgentId: sender, recipientAgentId: recipient,
         sourceSessionId: source, targetSessionId: session, autoExecuted: false,
-        reply: { ok: false, decision: reply?.decision || null, error: error?.message || String(error),
+        reply: { ok: false, decision: reply?.decision || null,
+          error: sanitizeProviderMessage(typeof error === 'string' ? error : error?.message) || 'agent_message_reply_failed',
           content: null, runId: reply?.runId || null, recipientReplyEntryId: reply?.recipientReplyEntryId || null,
-          executionOutcome: reply ? 'returned' : 'unknown', retryable: false },
+          ...projectModelRecoveryMetadata(reply), executionOutcome: reply ? 'returned' : 'unknown', retryable: false },
       };
       // If persistence acknowledged an earlier terminal result, the store returns
       // that exact winner. If it is unavailable, propagate rather than invent one.

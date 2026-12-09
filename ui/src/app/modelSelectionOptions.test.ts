@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SavedProvider } from './types';
-import { nativeThinkingOptions, thinkingModeLabel } from './modelSelectionOptions';
+import {
+  chatProvider,
+  nativeThinkingOptions,
+  selectableChatProviders,
+  thinkingModeLabel,
+} from './modelSelectionOptions';
 const provider: SavedProvider = {
   id: 'native',
   provider: 'Native',
@@ -85,3 +90,40 @@ it('validates legacy adaptive aliases without silently converting their stored v
   expect(result.effortInvalid).toBe(false);
   expect(result.efforts).toEqual(['ultra']);
 });
+
+it('keeps a saved GIF-only model available without selecting it as a conversational default', () => {
+  const gifProvider: SavedProvider = {
+    id: 'compatible',
+    provider: 'Compatible',
+    apiType: 'openai-chat-completions',
+    url: '',
+    apiKey: '',
+    models: ['gif-only'],
+    connectionModels: [{ id: 'gif-only', discoveredOutput: ['gif'] }],
+  };
+
+  expect(
+    chatProvider({ provider: '', modelConnectionId: gifProvider.id }, [gifProvider])?.models,
+  ).toEqual(['gif-only']);
+  expect(chatProvider({ provider: '' }, [gifProvider])).toBeUndefined();
+  expect(selectableChatProviders([{ ...gifProvider, apiType: 'anthropic-messages' }])).toEqual([]);
+});
+
+it.each(['google-generative-language', 'google-gemini', 'gemini'])(
+  'honors declared Google chat methods for %s without excluding legacy models',
+  (apiType) => {
+    const google = {
+      ...provider,
+      apiType,
+      models: ['embed', 'empty', 'chat', 'manual'],
+      connectionModels: [
+        { id: 'embed', supportedGenerationMethods: ['embedContent'] },
+        { id: 'empty', supportedGenerationMethods: [] },
+        { id: 'chat', supportedGenerationMethods: ['countTokens', 'generateContent'] },
+        { id: 'manual', manual: true },
+      ],
+    };
+    expect(selectableChatProviders([google])[0]?.models).toEqual(['chat', 'manual']);
+    expect(selectableChatProviders([{ ...google, models: ['embed', 'empty'] }])).toEqual([]);
+  },
+);

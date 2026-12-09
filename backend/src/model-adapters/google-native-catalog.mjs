@@ -1,6 +1,9 @@
 // Developer API only. Never reinterpret a Vertex URL or OAuth credential.
 export const GOOGLE_NATIVE_API = 'google-generative-language';
 export const googleNativeApi = (config = {}) => [GOOGLE_NATIVE_API, 'google-gemini', 'gemini'].includes(config.api || config.apiType);
+// The native conversation adapter and unsaved selector share one method law.
+// Missing metadata keeps legacy/manual support; a declared method set is binding.
+export const googleSupportsChat = (config = {}) => !config.supportedGenerationMethods || config.supportedGenerationMethods.includes('generateContent');
 export function googleNativeBase(config = {}) {
   const url = new URL(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
   if (url.protocol !== 'https:' || url.hostname !== 'generativelanguage.googleapis.com' || url.port || url.username || url.password || url.search || url.hash) throw new Error('google_developer_api_endpoint_unsupported');

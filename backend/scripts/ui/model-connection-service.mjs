@@ -1,3 +1,4 @@
+import { effectiveAgentModelSelection } from '../../src/agent-model-selection.mjs';
 import path from 'node:path';
 import {
   assertConnection,
@@ -250,7 +251,7 @@ export function createModelConnectionService({
 
   async function agentModelSelection(agentId) {
     const runtime = await resolveAgentRuntime(agentId);
-    return { ok: true, selection: await modelsStore().modelSelection(runtime.agentId) };
+    return { ok: true, selection: await effectiveAgentModelSelection({ models: modelsStore(), agent: runtime.agent, agentId: runtime.agentId }) };
   }
 
   async function saveAgentModelSelection(agentId, body = {}) {

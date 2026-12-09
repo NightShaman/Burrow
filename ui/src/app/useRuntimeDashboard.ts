@@ -1,8 +1,4 @@
-import {
-  antigravitySelectableModels,
-  isNativeThinkingProvider,
-  selectableConversationProviders,
-} from './modelSelectionOptions';
+import { antigravitySelectableModels, selectableChatProviders } from './modelSelectionOptions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ModelConnection } from './api';
 import type { Agent, SavedProvider } from './types';
@@ -31,6 +27,8 @@ export const asSavedProvider = (connection: ModelConnection): SavedProvider => (
   id: connection.id,
   provider: connection.provider,
   apiType: connection.apiType,
+  enabled: connection.enabled,
+  disabled: connection.disabled,
   url: connection.baseUrl,
   apiKey: '',
   apiKeyConfigured: connection.apiKeyConfigured,
@@ -92,42 +90,11 @@ export const asSavedProvider = (connection: ModelConnection): SavedProvider => (
   ),
 });
 
-/** Catalog arrival must not erase an overview selection that arrived first. */
+/** Catalog arrival only resolves the label; Core owns the selection, including null. */
 export function reconcileModelCatalog(agents: Agent[], providers: SavedProvider[]): Agent[] {
-  if (!providers.length) return agents;
   return agents.map((agent) => {
-    if (agent.modAgent) {
-      const provider = providers.find((item) => item.id === agent.modelConnectionId);
-      return { ...agent, provider: provider?.provider ?? '' };
-    }
-    // Existing saved identity/model are not catalog defaults: keep them even
-    // when the catalog no longer contains either one, so sending remains blocked.
-    const savedConnection = agent.modelConnectionId;
-    const provider = savedConnection
-      ? providers.find((item) => item.id === savedConnection)
-      : (providers.find((item) => item.provider === agent.provider) ?? providers[0]);
-    if (!provider) return { ...agent, provider: '' };
-    const model = savedConnection
-      ? agent.model
-      : provider.models.includes(agent.model)
-        ? agent.model
-        : provider.models[0];
-    if (savedConnection && !provider.models.includes(model))
-      return { ...agent, provider: provider.provider };
-    const efforts = [
-      'off',
-      ...(provider.modelEfforts?.[model] ?? []).filter((item) => item !== 'off'),
-    ];
-    return {
-      ...agent,
-      provider: provider.provider,
-      modelConnectionId: provider.id,
-      model,
-      effort:
-        isNativeThinkingProvider(provider) || efforts.includes(agent.effort)
-          ? agent.effort
-          : (provider.defaultEfforts?.[model] ?? 'off'),
-    };
+    const provider = providers.find((item) => item.id === agent.modelConnectionId);
+    return { ...agent, provider: provider?.provider ?? '' };
   });
 }
 
@@ -154,13 +121,10 @@ export function useRuntimeDashboard({
     );
     if (scope.current.generation !== generation) return;
     const saved = connections.map(asSavedProvider);
-    const providers = selectableConversationProviders(saved).filter(
-      (provider) => provider.models.length,
-    );
+    const providers = selectableChatProviders(saved);
     runtimeProviders.current = providers;
     setSavedProviders(saved);
     setModelConnectionsLoaded(true);
-    if (!providers.length) return;
     setAgents((all) => reconcileModelCatalog(all, providers));
   }, [setAgents, generation]);
 

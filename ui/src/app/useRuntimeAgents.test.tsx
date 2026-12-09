@@ -1314,7 +1314,7 @@ it.each(['missing connection', 'missing model', 'catalog delayed'])(
   },
 );
 
-it('still assigns first-time ordinary agent defaults when no selection was saved', async () => {
+it('keeps an authoritative null selection across hydration and later catalog arrival', async () => {
   apiMock.mockReset();
   runtimeProviders.current = [
     {
@@ -1345,12 +1345,12 @@ it('still assigns first-time ordinary agent defaults when no selection was saved
   });
   const { result, unmount } = renderRuntimeAgents('smatchet');
   await waitFor(() => expect(result.current.registryState).toBe('ready'));
-  expect(result.current.agents[0]).toMatchObject({
-    provider: 'Load balancer',
-    modelConnectionId: 'lb',
-    model: 'fallback',
-    effort: 'low',
-  });
+  const [hydrated] = result.current.agents;
+  expect(hydrated).toMatchObject({ provider: '', model: '' });
+  expect(hydrated.modelConnectionId).toBeUndefined();
+  const [reconciled] = reconcileModelCatalog([hydrated], runtimeProviders.current);
+  expect(reconciled).toEqual(hydrated);
+  expect(chatProvider(reconciled, runtimeProviders.current)).toBeUndefined();
   unmount();
   runtimeProviders.current = [];
 });

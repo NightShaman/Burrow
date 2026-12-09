@@ -1,3 +1,5 @@
+import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
+import { sanitizeProviderMessage } from './model-failure.mjs';
 import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { normalizeOutcomeCheck } from './outcome-verification.mjs';
 import { compactSearchMatch } from './search-match-receipt.mjs';
@@ -207,7 +209,7 @@ export function summarizeToolResults(toolResults = []) {
     returnedBytes: Number.isFinite(Number(toolResult.returnedBytes)) ? Number(toolResult.returnedBytes) : undefined,
     bytes: Number.isFinite(Number(toolResult.bytes)) ? Number(toolResult.bytes) : undefined,
     exitCode: Number.isSafeInteger(toolResult.exitCode) ? toolResult.exitCode : undefined,
-    error: toolResult.error ? compactText(toolResult.error, RECEIPT_TEXT_LIMITS.error) : null,
+    error: toolResult.error ? compactText(toolResult.tool === 'agent_send_message' ? sanitizeProviderMessage(toolResult.error) || '' : toolResult.error, RECEIPT_TEXT_LIMITS.error) : null,
     failureClass: toolResult.failureClass || null,
     profile: toolResult.profile || undefined,
     requestedProfile: toolResult.requestedProfile || undefined,
@@ -229,11 +231,14 @@ export function summarizeToolResults(toolResults = []) {
     reply: toolResult.reply && typeof toolResult.reply === 'object'
       ? {
           ok: toolResult.reply.ok ?? null,
+          decision: toolResult.reply.decision || null,
+          ...projectModelRecoveryMetadata(toolResult.reply),
+          ...(typeof toolResult.reply.retryable === 'boolean' ? { retryable: toolResult.reply.retryable } : {}),
           runId: toolResult.reply.runId || null,
           entryId: toolResult.reply.entryId || null,
           recipientReplyEntryId: toolResult.reply.recipientReplyEntryId || null,
           content: toolResult.reply.content ? compactText(toolResult.reply.content, RECEIPT_TEXT_LIMITS.content) : null,
-          error: toolResult.reply.error ? compactText(toolResult.reply.error, RECEIPT_TEXT_LIMITS.error) : null,
+          error: toolResult.reply.error ? compactText(sanitizeProviderMessage(toolResult.reply.error) || '', RECEIPT_TEXT_LIMITS.error) : null,
         }
       : undefined,
     blockers: compactList(toolResult.blockers),

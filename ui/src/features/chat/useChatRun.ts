@@ -188,13 +188,9 @@ export function useChatRun({
     const sentAt = performance.now();
     const runId = createRunId(target.sessionId);
     const provider = chatProvider(selected, savedProviders);
-    const model =
-      selected?.model ||
-      (selected?.modAgent || selected?.modelConnectionId ? '' : provider?.models[0]);
-    if (
-      (selected?.modAgent || selected?.modelConnectionId) &&
-      (!provider || !model || !provider.models.includes(model))
-    ) {
+    const model = selected?.model;
+    const validSelection = provider && model && provider.models.includes(model);
+    if ((selected?.modAgent || selected?.modelConnectionId || model) && !validSelection) {
       session.reportError(
         'The saved model connection or model is unavailable. Select an available provider and model before sending.',
       );
@@ -208,12 +204,19 @@ export function useChatRun({
       message,
       ...(reply ? { replyToEntryId: reply.entryId } : {}),
       ...(attachments.length ? { attachments } : {}),
-      reasoningEffort: selected?.effort,
-      ...(isNativeThinkingProvider(provider)
-        ? { thinkingMode: selected?.thinkingMode ?? null }
+      // With no effective selection, let Core handle commands or return the
+      // same no-model failure as headless chat; don't send synthetic tuning.
+      ...(validSelection
+        ? {
+            model,
+            modelConnectionId: provider.id,
+            reasoningEffort: selected?.effort,
+            ...(isNativeThinkingProvider(provider)
+              ? { thinkingMode: selected?.thinkingMode ?? null }
+              : {}),
+            temperature: selected?.temperature,
+          }
         : {}),
-      temperature: selected?.temperature,
-      ...(model && provider ? { model, modelConnectionId: provider.id } : {}),
     };
     const abortController = new AbortController();
     const targetKey = runKey(target.agentId, target.sessionId);

@@ -28,6 +28,13 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
   const url = mode === 'openai-responses' ? responsesUrl(config) : completionUrl(config);
   const model = config.model;
   const wireModel = googleCompatibleWireModel(config);
+  // Core carries selected effort in the shared reasoning envelope. Chat
+  // Completions takes it as a top-level field, unlike the Responses API.
+  let wireExtra = config.extra || {};
+  if (mode === 'openai-chat-completions' && wireExtra.reasoning?.effort !== undefined) {
+    const { reasoning, ...extra } = wireExtra;
+    wireExtra = { ...extra, reasoning_effort: extra.reasoning_effort ?? reasoning.effort };
+  }
   const ENCRYPTED_INCLUDE = 'reasoning.encrypted_content';
   const configuredIncludes = Array.isArray(config.extra?.include) ? config.extra.include : [];
   let publicOpenAI = false;
@@ -120,7 +127,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
           ...(config.supportsTemperature === false ? {} : { temperature }),
           ...(resolvedTools ? { tools: resolvedTools, tool_choice: toolChoice } : {}),
           ...(maxTokens ? { max_tokens: maxTokens } : {}),
-          ...(config.extra || {}),
+          ...wireExtra,
           ...(streaming ? { stream: true } : {}),
         };
     if (mode === 'openai-responses') {

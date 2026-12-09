@@ -1,4 +1,3 @@
-import { isNativeThinkingProvider } from './modelSelectionOptions';
 import { modelSelectionWriteVersion } from './useModelSelectionWriter';
 import { chatAgents } from './agentCatalog';
 import { minionOutcome } from './minionOutcome';
@@ -343,43 +342,6 @@ export function useRuntimeAgents({
               contextDetails: contextDetails(childContext),
             };
           });
-          const selection = entry.selection;
-          const selectedProvider = runtimeProviders.current.find(
-            (item) => item.id === selection?.connectionId,
-          );
-          // A saved identity is authoritative even if the connection or model
-          // disappeared. Only an agent without a saved selection gets defaults.
-          const provider = selection ? selectedProvider : runtimeProviders.current[0];
-          const configured = !provider
-            ? agent
-            : (() => {
-                const model = selection ? selection.model : provider.models[0];
-                const efforts = [
-                  'off',
-                  ...(provider.modelEfforts?.[model] ?? []).filter((item) => item !== 'off'),
-                ];
-                const effort =
-                  selection &&
-                  (!provider.models.includes(model) ||
-                    isNativeThinkingProvider(provider) ||
-                    efforts.includes(selection.reasoningEffort))
-                    ? selection.reasoningEffort
-                    : (provider.defaultEfforts?.[model] ?? agent.effort);
-                const temperature =
-                  typeof selection?.temperature === 'number' &&
-                  Number.isFinite(selection.temperature)
-                    ? selection.temperature
-                    : agent.temperature;
-                return {
-                  ...agent,
-                  provider: provider.provider,
-                  modelConnectionId: provider.id,
-                  model,
-                  effort,
-                  thinkingMode: selection?.thinkingMode ?? null,
-                  temperature,
-                };
-              })();
           // An agent-level failure is not an authoritative empty minion list or
           // proof of agent-wide coverage. Keep every known child until a good load.
           const minionsDeferred = entry.status.subagentsIncluded === false;
@@ -396,7 +358,10 @@ export function useRuntimeAgents({
                   : 'unavailable'
                 : 'current';
           return {
-            ...configured,
+            ...agent,
+            provider:
+              runtimeProviders.current.find((item) => item.id === agent.modelConnectionId)
+                ?.provider ?? '',
             activity: overviewActivity(entry, parentStatus?.status),
             context: contextPercent(parentContext),
             contextDetails: contextDetails(parentContext),

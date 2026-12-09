@@ -44,7 +44,8 @@ import { subagentVisibilitySummary, listSubagentRecords } from './subagent-store
 import './working-context.mjs';
 import { captureModContinuityTurn } from './mod-continuity.mjs';
 import { appendTiddleResidueAsync } from './tiddle-continuity.mjs';
-import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
+import { projectModelFailure, projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
+import { classifyModelFailure } from './model-failure.mjs';
 import { persistChatAttachments } from './attachment-store.mjs';
 
 import { assertPrivateGroupSession } from './group-chat-session.mjs';
@@ -555,6 +556,13 @@ async function runAskChatUnserialized({
         args: { abort_signal: lifecycle?.signal || parentSignal || normalizedArgs.abort_signal || null },
       });
       return { ok: reply.ok === true, decision: reply.decision || null, answerText: reply.answerText || null, runId: reply.runId || null, recipientReplyEntryId: reply.assistantTurn?.id || null, error: reply.error || null, ...projectModelRecoveryMetadata(reply) };
+    } catch (error) {
+      // Configuration can fail after nested execution has been registered but
+      // before runAskChat returns. This boundary owns that exact identity.
+      const modelFailure = projectModelFailure(classifyModelFailure(error, { signal: lifecycle?.signal || parentSignal }));
+      return { ok: false, decision: modelFailure.origin === 'cancelled' ? 'cancelled' : 'model_failed',
+        answerText: null, runId: nestedRunId, recipientReplyEntryId: null,
+        error: modelFailure.message || modelFailure.code, modelFailure };
     } finally {
       lifecycle?.finish?.();
     }

@@ -342,7 +342,10 @@ export async function runPlainModelTurn({
   const completedToolCallHistory = [];
   let outputOnlyArtifact = false;
   try {
-    const adapter = recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: modelConfig || {} }), {
+    // Fail at the conversational admission boundary, before constructing an
+    // empty provider adapter. No-call/modelAdapter test paths remain valid.
+    if (!modelAdapter && !modelConfig) throw Object.assign(new Error('No conversational model is available. Select a model connection and model for this agent.'), { code: 'model_selection_required' });
+    const adapter = recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: modelConfig }), {
       ...modelRecoveryOptions,
       protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,

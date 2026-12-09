@@ -18,6 +18,108 @@ const agent: Agent = {
   subagents: [],
 };
 
+const googleProvider = {
+  id: 'google-connection',
+  provider: 'Google',
+  apiType: 'google-generative-language',
+  url: '',
+  apiKey: '',
+  models: ['models/a-embed', 'models/b-chat'],
+  connectionModels: [
+    { id: 'models/a-embed', supportedGenerationMethods: ['embedContent'] },
+    { id: 'models/b-chat', supportedGenerationMethods: ['generateContent'] },
+  ],
+};
+
+describe('Chat provider selection', () => {
+  const props: Parameters<typeof ChatModelSelector>[0] = {
+    selected: agent,
+    savedProviders: [googleProvider],
+    updateAgent: vi.fn(),
+    sessions: [],
+    sessionId: 'default',
+    onSessionChange: vi.fn(),
+    onNewSession: vi.fn(),
+    onNewNamedSession: vi.fn(),
+    onCreateGroup: vi.fn(),
+  };
+
+  it('pins the first eligible Google model when changing only the provider', () => {
+    const updateAgent = vi.fn();
+    render(<ChatModelSelector {...props} updateAgent={updateAgent} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), {
+      target: { value: googleProvider.id },
+    });
+    expect(updateAgent).toHaveBeenCalledExactlyOnceWith({
+      provider: 'Google',
+      modelConnectionId: googleProvider.id,
+      model: 'models/b-chat',
+      effort: 'off',
+      thinkingMode: null,
+    });
+  });
+
+  it.each([
+    ['medium', undefined],
+    ['high', ['low']],
+  ])('shows an unlisted generic effort (%s) without offering or rewriting it', (effort, levels) => {
+    const updateAgent = vi.fn();
+    render(
+      <ChatModelSelector
+        {...props}
+        selected={{ ...agent, effort }}
+        savedProviders={[
+          {
+            id: 'generic',
+            provider: agent.provider,
+            apiType: 'openai-chat-completions',
+            url: '',
+            apiKey: '',
+            models: [agent.model],
+            modelEfforts: levels ? { [agent.model]: levels } : undefined,
+          },
+        ]}
+        updateAgent={updateAgent}
+      />,
+    );
+    const picker = screen.getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement;
+    expect(picker.value).toBe(effort);
+    expect(picker.selectedOptions[0].text).toBe(`${effort} (not listed)`);
+    expect(
+      Array.from(picker.options)
+        .filter((option) => !option.disabled)
+        .map((option) => option.value),
+    ).toEqual(['off', ...(levels ?? [])]);
+    expect(updateAgent).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { value: 'off' } });
+    expect(updateAgent).toHaveBeenCalledExactlyOnceWith({ effort: 'off' });
+  });
+
+  it('keeps a saved unsupported Google model visible and blocked without rewriting it', () => {
+    const updateAgent = vi.fn();
+    const onSelectionBlockedChange = vi.fn();
+    render(
+      <ChatModelSelector
+        {...props}
+        selected={{
+          ...agent,
+          provider: 'Google',
+          modelConnectionId: googleProvider.id,
+          model: 'models/a-embed',
+        }}
+        updateAgent={updateAgent}
+        onSelectionBlockedChange={onSelectionBlockedChange}
+      />,
+    );
+    const picker = screen.getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
+    expect(picker.value).toBe('models/a-embed');
+    expect(picker.selectedOptions[0].text).toBe('Unavailable · models/a-embed');
+    expect(within(picker).getByRole('option', { name: 'models/b-chat' })).toBeTruthy();
+    expect(onSelectionBlockedChange).toHaveBeenLastCalledWith(true);
+    expect(updateAgent).not.toHaveBeenCalled();
+  });
+});
+
 function renderChat(overrides: Partial<Parameters<typeof Chat>[0]> = {}) {
   const setDraft = vi.fn();
   const onSend = vi.fn((_draft?: string, accepted?: () => void) => accepted?.());

@@ -259,6 +259,7 @@ export const ChatTranscript = memo(function ChatTranscript({
       error,
       onLoadOlder,
     });
+  const legacyMessageOccurrences = new Map<string, number>();
   return (
     <div className="chat-transcript">
       <div
@@ -309,7 +310,18 @@ export const ChatTranscript = memo(function ChatTranscript({
                   text={runtimeUserMessage}
                 />
               )}
-            {messages.map((turn, index) => {
+            {messages.map((turn) => {
+              // A run can emit multiple messages. Persisted entry IDs survive
+              // prepends and hydration; synthetic/legacy rows have no such ID.
+              let key: string;
+              if (turn.id) {
+                key = `entry:${turn.id}`;
+              } else {
+                const identity = JSON.stringify([turn.type, turn.role, turn.runId, turn.ts]);
+                const occurrence = legacyMessageOccurrences.get(identity) ?? 0;
+                legacyMessageOccurrences.set(identity, occurrence + 1);
+                key = `legacy:${identity}:${occurrence}`;
+              }
               const identity = identityForTurn?.(turn);
               const { name: userName, avatar: userAvatar } = userIdentity(turn.metadata);
               const isAgentMessage = turn.role === 'agent';
@@ -364,7 +376,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                   onInputAction={onInputAction}
                   inputActionPending={inputActionPending}
                   showInputResume={showInputResume}
-                  key={`${turn.runId ?? 'turn'}-${index}`}
+                  key={key}
                   side={
                     turn.role === 'user' || (isAgentMessage && !fromCurrentAgent)
                       ? 'operator'

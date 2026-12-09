@@ -1,6 +1,6 @@
 import {
   chatProvider,
-  selectableConversationProviders,
+  selectableChatProviders,
   isNativeThinkingProvider,
   nativeThinkingOptions,
   thinkingModeLabel,
@@ -46,15 +46,10 @@ export function ChatModelSelector({
   savingSelection?: boolean;
   onSelectionBlockedChange?: (blocked: boolean) => void;
 }) {
-  const providers = selectableConversationProviders(savedProviders);
+  const providers = selectableChatProviders(savedProviders);
   const provider = chatProvider(selected, providers);
   const models = provider?.models ?? [];
-  const model =
-    selected.modAgent || selected.modelConnectionId
-      ? selected.model
-      : models.includes(selected.model)
-        ? selected.model
-        : (models[0] ?? '');
+  const model = selected.model;
   const native = isNativeThinkingProvider(provider);
   const identity = JSON.stringify([selected.id, provider?.id, model]);
   type Draft = { patch: Partial<Agent>; displayPair: boolean; pending: boolean; failed: boolean };
@@ -76,18 +71,14 @@ export function ChatModelSelector({
   const thinkingMode = nativeDraft?.displayPair
     ? (nativeDraft.patch.thinkingMode ?? null)
     : (selected.thinkingMode ?? null);
-  const effort = nativeDraft?.displayPair
-    ? nativeDraft.patch.effort!
-    : native
-      ? selected.effort
-      : reasoningEffortsForModel(provider, model).includes(selected.effort)
-        ? selected.effort
-        : defaultReasoningEffort(provider, model);
+  // Catalog efforts are editable choices, not a substitute for the effort Core returned.
+  const effort = nativeDraft?.displayPair ? nativeDraft.patch.effort! : selected.effort;
   const thinking = nativeThinkingOptions(provider, model, thinkingMode, effort);
   const efforts = native ? thinking.efforts : reasoningEffortsForModel(provider, model);
   const blocked =
     Boolean(
-      (selected.modAgent || selected.modelConnectionId) && (!provider || !models.includes(model)),
+      (selected.modAgent || selected.modelConnectionId || model) &&
+        (!provider || !models.includes(model)),
     ) ||
     savingNative ||
     Boolean(nativeDraft) ||
@@ -221,7 +212,11 @@ export function ChatModelSelector({
           (savingOnly && !!provider && (!native || thinkingMode != null)) || undefined
         }
       >
-        {!efforts.includes(effort) && <option value={effort}>Unavailable · {effort}</option>}
+        {!efforts.includes(effort) && (
+          <option value={effort} disabled={!native}>
+            {native ? `Unavailable · ${effort}` : `${effort} (not listed)`}
+          </option>
+        )}
         {efforts.map((value) => (
           <option key={value} value={value}>
             {native && thinkingMode != null && value === 'off' ? 'Default' : value}
