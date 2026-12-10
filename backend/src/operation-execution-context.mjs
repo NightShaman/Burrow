@@ -1,9 +1,11 @@
+export const executionTargetDiscoveryHint = 'Call runtime_context_inspect with {"section":"environment"} and omit executionTarget. Use the exact environment.executionTargets[].id, not a hostname, display label, or targetId.';
+
 /** Select an assigned host for a single operation; never probe or fall back. */
 export function selectOperationExecutionContext(context, selection) {
   if (selection === undefined) return context;
-  if (typeof selection !== 'string' || !selection) throw new Error('execution_target_selection_invalid');
+  if (typeof selection !== 'string' || !selection) throw new Error(`execution_target_selection_invalid: ${executionTargetDiscoveryHint}`);
   const assignment = context?.executionTargets?.find(target => target.id === selection);
-  if (!assignment) throw new Error(`execution_target_not_assigned:${selection}`);
+  if (!assignment) throw new Error(`execution_target_not_assigned:${selection.slice(0, 80)}. ${executionTargetDiscoveryHint}`);
   if (!['local', 'remote'].includes(assignment.kind)) throw new Error(`execution_target_unresolved:${selection}`);
   const { id, ...environment } = assignment;
   // Even explicit default selection must not mask an unavailable provider.

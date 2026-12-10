@@ -1,3 +1,4 @@
+import { executionTargetDiscoveryHint } from '../operation-execution-context.mjs';
 import { projectModelRecoveryMetadata } from '../model-recovery-projection.mjs';
 import { sanitizeProviderMessage } from '../model-failure.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -209,6 +210,10 @@ function nativeToolReceipt(result = {}) {
     const value = result?.[key];
     if (value === null || typeof value === 'boolean' || typeof value === 'number') receipt[key] = value;
     else if (typeof value === 'string') receipt[key] = truncatedNativeText(value, 1_000);
+  }
+  // Keep the rejection code stable; expose recovery guidance without echoing the rejected selector.
+  if (result.ok === false && ['execution_target_selection_invalid', 'execution_target_not_assigned'].includes(result.error)) {
+    receipt.reason = executionTargetDiscoveryHint;
   }
   if (result.readiness && typeof result.readiness === 'object') receipt.readiness = result.readiness;
   if (result.retrieval && typeof result.retrieval === 'object') {

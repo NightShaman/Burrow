@@ -1,6 +1,6 @@
 import { GROUP_CHAT_TOOLS, groupChatToolSchemas, validateGroupChatArguments } from './group-chat-contract.mjs';
 import { validProcessTimeout, DEFAULT_PROCESS_TIMEOUT_MS, MAX_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
-import { selectOperationExecutionContext } from './operation-execution-context.mjs';
+import { executionTargetDiscoveryHint, selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath, isInvalidRemotePath } from './remote-execution-path.mjs';
 import { workflowFollowThroughToolSchemas, WORKFLOW_FOLLOW_THROUGH_TOOLS } from './workflow-follow-through-tools.mjs';
 import { taskWorkflowWaitToolSchemas } from './task-workflow-wait-tools.mjs';
@@ -316,7 +316,7 @@ export function parseActionProposal(text, executionContext = null) {
 // First-class spawn_subagent is the sole child-work surface.
 export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = true, includeMutations = true, includeWorkingMemory = false, includeBrainMemory = false, includeAgentProfile = false, includeAgentChat = false, includeTaskBoard = false, includeWorkflowFollowThrough = false, includeDelegateWork = false, includeMcpMenu = false } = {}) {
   const tools = [
-    { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments pages reopenable attachments in this session without loading bytes; follow nextCursor as cursor until hasMore is false. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
+    { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment lists assigned execution target IDs in environment.executionTargets[].id and returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments pages reopenable attachments in this session without loading bytes; follow nextCursor as cursor until hasMore is false. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
     outcomeToolSchema,
     { type: 'function', function: { name: 'run_evidence_search', description: 'Find what this agent actually ran and what its tools recorded on a previous run, even across sessions. For what someone said, use session_search. Historical proof is subject to retention; it does not establish current state or authorize repeating an action.', parameters: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', minLength: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, reason: { type: 'string' } }, required: ['query'] } } },
     ...Object.entries({
@@ -561,7 +561,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
   ];
   for (const tool of tools) {
     if (['shell_exec', 'files_list', 'files_find', 'files_inspect', 'files_read', 'files_search', 'files_write', 'files_edit', 'files_patch', 'git_status', 'git_diff', 'spawn_subagent', 'runtime_context_inspect'].includes(tool.function?.name)) {
-      tool.function.parameters.properties.executionTarget = { type: 'string', minLength: 1, description: 'Optional assigned execution target ID for this operation only. Omit for the default; discover assigned IDs with runtime_context_inspect environment. Paths and commands use the selected host.' };
+      tool.function.parameters.properties.executionTarget = { type: 'string', minLength: 1, description: `Optional assigned execution target ID for this operation only. Omit for the default. To discover IDs: ${executionTargetDiscoveryHint} Paths and commands use the selected host.` };
     }
   }
   return tools.filter((tool) => (includeSpawnSubagent || tool.function?.name !== 'spawn_subagent')
