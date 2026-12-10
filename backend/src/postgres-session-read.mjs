@@ -246,6 +246,9 @@ export class PostgresSessionReadStore {
       timer.unref?.();
       try {
         await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        // JIT compilation of the history candidate probes can exhaust the page budget.
+        // Keep this override local to the history snapshot on the pooled connection.
+        await client.query('SET LOCAL jit=off');
         await client.query("SELECT set_config('lock_timeout',$1,true)", [String(Math.min(budgetMs, resolveAlbdruckConfig().historyLockTimeoutMs))]);
         let position = after?.map(sortKey) || null;
         for (;;) {
