@@ -2,7 +2,7 @@ function text(value) { return String(value ?? '').trim(); }
 
 function compactTask(task) {
   return task && {
-    id: task.id, projectId: task.projectId, title: task.title,
+    id: task.id, projectId: task.projectId, prerequisiteTaskId: task.prerequisiteTaskId ?? null, title: task.title,
     description: task.description, status: task.status, priority: task.priority,
     assignedAgentId: task.assignedAgentId, metadata: task.metadata,
     execution: task.execution, createdAt: task.createdAt, updatedAt: task.updatedAt,
@@ -40,7 +40,7 @@ export async function executeTaskBoardCreateTool({ arguments: args = {}, agentId
     if (!store) throw new Error('task_board_store_required');
     const task = await store.createTask({
       projectId: await resolveProjectId(store, args.projectId), title: args.title, description: args.description,
-      status: args.status, priority: args.priority, metadata: args.metadata,
+      status: args.status, priority: args.priority, metadata: args.metadata, prerequisiteTaskId: args.prerequisiteTaskId,
       assignedAgentId: args.assignedAgentId === undefined ? agentId : (text(args.assignedAgentId) || null),
     }, { actor: { type: 'agent', id: agentId }, sessionId, runId });
     return { tool: 'tasks_create', ok: true, task: compactTask(task), error: null };
@@ -57,7 +57,7 @@ export async function executeTaskBoardUpdateTool({ arguments: args = {}, agentId
       if (!current) return { tool: 'tasks_update', ok: false, error: 'task_not_found' };
       const task = await store.updateTask(args.taskId, {
         title: args.title, description: args.description, status: args.status,
-        priority: args.priority, metadata: args.metadata,
+        priority: args.priority, metadata: args.metadata, prerequisiteTaskId: args.prerequisiteTaskId,
         ...(args.assignedAgentId === undefined ? {} : { assignedAgentId: text(args.assignedAgentId) || null }),
       }, { actor: { type: 'agent', id: agentId }, sessionId, runId });
       return { tool: 'tasks_update', ok: true, task: compactTask(task), error: null };

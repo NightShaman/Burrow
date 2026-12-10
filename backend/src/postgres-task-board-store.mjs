@@ -96,6 +96,7 @@ function taskRow(r, at = new Date()) {
   return {
     id: r.id,
     projectId: r.project_id,
+    prerequisiteTaskId: r.prerequisite_task_id ?? null,
     title: r.title,
     description: r.description || "",
     status: r.status,
@@ -130,6 +131,10 @@ function taskInput(input = {}, partial = false) {
     r.priority = text(input.priority).toLowerCase();
     if (!PRIORITY_SET.has(r.priority)) throw new Error("task_priority_invalid");
   }
+  if (input.prerequisiteTaskId !== undefined) {
+    if (input.prerequisiteTaskId !== null && typeof input.prerequisiteTaskId !== 'string') throw new Error('task_prerequisite_id_invalid');
+    r.prerequisiteTaskId = input.prerequisiteTaskId === null ? null : id(input.prerequisiteTaskId, 'task_prerequisite_id');
+  }
   if (input.assignedAgentId !== undefined)
     r.assignedAgentId =
       input.assignedAgentId == null || input.assignedAgentId === ""
@@ -145,6 +150,20 @@ function taskInput(input = {}, partial = false) {
     r.metadata = input.metadata;
   }
   return r;
+}
+// Serialize edge additions before row locking, so concurrent opposite links cannot form a cycle.
+async function lockPrerequisites(client) {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('task-board-prerequisites'))");
+}
+async function validatePrerequisite(client, taskId, projectId, prerequisiteId) {
+  if (taskId === prerequisiteId) throw new Error('task_prerequisite_cycle');
+  const { rows } = await client.query(`WITH RECURSIVE chain AS (
+    SELECT id, prerequisite_task_id FROM task_board_tasks WHERE project_id=$1 AND id=$2
+    UNION
+    SELECT t.id,t.prerequisite_task_id FROM task_board_tasks t JOIN chain c ON t.id=c.prerequisite_task_id
+  ) SELECT id FROM chain`, [projectId, prerequisiteId]);
+  if (!rows.length) throw new Error('task_prerequisite_not_in_project');
+  if (rows.some(row => row.id === taskId)) throw new Error('task_prerequisite_cycle');
 }
 function projectInput(input = {}, current = null) {
   const name = input.name === undefined ? current?.name : text(input.name);
@@ -356,6 +375,10 @@ export class PostgresTaskBoardStore {
     return withPostgresTransaction(this.pool, async (c) => {
       const p = await this.getProject(t.projectId, c);
       if (!p) throw new Error("task_project_not_found");
+      if (t.prerequisiteTaskId) {
+        await lockPrerequisites(c);
+        await validatePrerequisite(c, taskId, t.projectId, t.prerequisiteTaskId);
+      }
       const metadata = createdMetadata(
         t.metadata || {},
         audit.actor?.type === 'agent' ? audit.actor.id : null,
@@ -363,7 +386,7 @@ export class PostgresTaskBoardStore {
       );
       if (["done", "cancelled"].includes(t.status)) metadata.terminalAt = stamp;
       await c.query(
-        "INSERT INTO task_board_tasks(id,project_id,title,description,status,priority,assigned_agent_id,metadata_json,execution_json,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$10)",
+        "INSERT INTO task_board_tasks(id,project_id,title,description,status,priority,assigned_agent_id,metadata_json,execution_json,created_at,updated_at,prerequisite_task_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$10,$11)",
         [
           taskId,
           t.projectId,
@@ -375,14 +398,16 @@ export class PostgresTaskBoardStore {
           json(metadata),
           json({}),
           stamp,
+          t.prerequisiteTaskId ?? null,
         ],
       );
-      await this.audit.append(c, taskId, 'created', { ...audit, at: stamp, details: { projectId: t.projectId, title: t.title, status: t.status || 'backlog', priority: t.priority || 'normal', assignedAgentId: t.assignedAgentId || null } });
+      await this.audit.append(c, taskId, 'created', { ...audit, at: stamp, details: { projectId: t.projectId, prerequisiteTaskId: t.prerequisiteTaskId ?? null, title: t.title, status: t.status || 'backlog', priority: t.priority || 'normal', assignedAgentId: t.assignedAgentId || null } });
       return this.getTask(taskId, c);
     });
   }
   async updateTask(taskId, input = {}, audit = {}) {
     return withPostgresTransaction(this.pool, async (c) => {
+      if (input.prerequisiteTaskId != null || input.projectId !== undefined) await lockPrerequisites(c);
       const r = await c.query(
         "SELECT * FROM task_board_tasks WHERE id=$1 FOR UPDATE",
         [id(taskId, "task_id")],
@@ -392,6 +417,9 @@ export class PostgresTaskBoardStore {
         t = taskInput(input, true);
       if (t.projectId && !(await this.getProject(t.projectId, c)))
         throw new Error("task_project_not_found");
+      const prerequisiteTaskId = t.prerequisiteTaskId === undefined ? current.prerequisiteTaskId : t.prerequisiteTaskId;
+      if (prerequisiteTaskId && (t.prerequisiteTaskId !== undefined || t.projectId !== undefined))
+        await validatePrerequisite(c, current.id, t.projectId ?? current.projectId, prerequisiteTaskId);
       const stamp = this.clock(),
         status = t.status ?? current.status,
         metadata = { ...(t.metadata ?? current.metadata) };
@@ -405,6 +433,7 @@ export class PostgresTaskBoardStore {
       if (!["done", "cancelled"].includes(status)) delete metadata.terminalAt;
       const fields = [
         "projectId",
+        "prerequisiteTaskId",
         "title",
         "description",
         "status",
@@ -422,6 +451,7 @@ export class PostgresTaskBoardStore {
         fields,
       });
       const values = {
+        prerequisiteTaskId,
         projectId: t.projectId ?? current.projectId,
         title: t.title ?? current.title,
         description: t.description ?? current.description,
@@ -431,8 +461,8 @@ export class PostgresTaskBoardStore {
         metadata: next,
       };
       await c.query(
-        "UPDATE task_board_tasks SET project_id=$1,title=$2,description=$3,status=$4,priority=$5,assigned_agent_id=$6,metadata_json=$7::jsonb,updated_at=$8 WHERE id=$9",
-        [values.projectId, values.title, values.description, values.status, values.priority, values.assignedAgentId, json(values.metadata), stamp, current.id],
+        "UPDATE task_board_tasks SET project_id=$1,title=$2,description=$3,status=$4,priority=$5,assigned_agent_id=$6,metadata_json=$7::jsonb,updated_at=$8,prerequisite_task_id=$10 WHERE id=$9",
+        [values.projectId, values.title, values.description, values.status, values.priority, values.assignedAgentId, json(values.metadata), stamp, current.id, prerequisiteTaskId],
       );
       if (fields.length) {
         const changes = Object.fromEntries(fields.map((field) => [field, { before: field === 'metadata' ? current.metadata : current[field], after: values[field] }]));

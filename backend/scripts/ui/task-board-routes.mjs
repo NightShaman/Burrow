@@ -114,7 +114,8 @@ export function createTaskBoardRoutes({ readJsonBody, sendJson, validateBoundary
         }
       }
       if (req.method === 'PATCH' && !action) {
-        const task = await withTaskBoard(async (store) => store.updateTask(taskId, await readJsonBody(req), operatorAudit(req)));
+        const body = validateBoundaryBody('task-patch', await readJsonBody(req));
+        const task = await withTaskBoard(async (store) => store.updateTask(taskId, body, operatorAudit(req)));
         sendJson(res, task ? 200 : 404, task ? { ok: true, task } : { ok: false, error: 'task_not_found' }); return true;
       }
       if (req.method === 'DELETE' && !action) {

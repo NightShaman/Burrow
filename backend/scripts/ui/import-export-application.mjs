@@ -12,6 +12,22 @@ import { planUiAuthSettings, safeUiAuthSettings, createUiAuthService } from '../
 // Keep this allowlist distinct from the export catalog: sessions, traces and
 // api-contract can be exported, but are intentionally not importable.
 export const IMPORT_SUPPORTED_CATEGORIES = new Set(['agents', 'settings', 'task-board', 'model-connections', 'mcp-connections', 'ui-auth', 'scheduled-jobs', 'skills']);
+// Board exports are sorted by priority/activity, not dependency order.
+function prerequisiteFirst(tasks) {
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const done = new Set(), result = [];
+  for (const task of tasks) {
+    const chain = [], visiting = new Set();
+    let current = task;
+    while (current && !done.has(current.id)) {
+      if (visiting.has(current.id)) throw new Error('task_prerequisite_cycle');
+      chain.push(current); visiting.add(current.id);
+      current = byId.get(current.prerequisiteTaskId);
+    }
+    for (const entry of chain.reverse()) { done.add(entry.id); result.push(entry); }
+  }
+  return result;
+}
 /**
  * Construct the import/export application owner around the existing PostgreSQL
  * stores and runtime services. Store authority stays grouped in `stores`;
@@ -287,7 +303,7 @@ export function createImportExportApplication({ stores, runtime, metadataStore: 
       imported.push(`skills:assignments:${assignment.agentId}`);
     }
     if (categories['task-board']) for (const project of (categories['task-board'].projects || [])) { if (conflictPolicy === 'skip' && conflicts.some((c) => c.category === 'task-board.projects' && c.id === project.id)) continue; const existing = await withTaskBoard((store) => store.getProject(project.id)); if (!existing) await write(`task-board.projects:${project.id}`, () => withTaskBoard((store) => store.createProject(project))); else if (conflictPolicy === 'replace') await write(`task-board.projects:${project.id}`, () => withTaskBoard((store) => store.updateProject(project.id, project))); else continue; imported.push(`task-board.projects:${project.id}`); }
-    if (categories['task-board']) for (const task of (categories['task-board'].tasks || [])) { const exists = await withTaskBoard((store) => store.getTask(task.id)); if (exists && conflictPolicy !== 'replace') continue; if (!exists) await write(`task-board.tasks:${task.id}`, () => withTaskBoard((store) => store.createTask(task))); else await write(`task-board.tasks:${task.id}`, () => withTaskBoard((store) => store.updateTask(task.id, task))); imported.push(`task-board.tasks:${task.id}`); }
+    if (categories['task-board']) for (const task of prerequisiteFirst(categories['task-board'].tasks || [])) { const exists = await withTaskBoard((store) => store.getTask(task.id)); if (exists && conflictPolicy !== 'replace') continue; if (!exists) await write(`task-board.tasks:${task.id}`, () => withTaskBoard((store) => store.createTask(task))); else await write(`task-board.tasks:${task.id}`, () => withTaskBoard((store) => store.updateTask(task.id, task))); imported.push(`task-board.tasks:${task.id}`); }
     for (const job of (categories['scheduled-jobs']?.jobs || [])) {
       if (conflictPolicy === 'skip' && conflicts.some(c => c.category === 'scheduled-jobs' && c.id === job.id)) continue;
       const store = postgresApplication.stores.scheduledJobs;

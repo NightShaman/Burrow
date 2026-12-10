@@ -529,4 +529,12 @@ ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
   ((job_kind='prompt' AND task_id IS NULL) OR (job_kind='task' AND task_id IS NOT NULL AND session_id='default' AND context_mode='continue'))));
 CREATE UNIQUE INDEX scheduled_jobs_mod_callback_idx ON scheduled_jobs(owner_mod_id,callback_id) WHERE job_kind='mod_callback';
 ` },
+  { version: 135, name: 'task-board-prerequisite', sql: `
+ALTER TABLE task_board_tasks
+ ADD COLUMN prerequisite_task_id TEXT,
+ ADD UNIQUE (project_id,id),
+ ADD CHECK (id <> prerequisite_task_id),
+ ADD FOREIGN KEY (project_id,prerequisite_task_id) REFERENCES task_board_tasks(project_id,id) ON DELETE SET NULL (prerequisite_task_id);
+CREATE INDEX task_board_prerequisite_idx ON task_board_tasks(project_id,prerequisite_task_id) WHERE prerequisite_task_id IS NOT NULL;
+` },
 ]);

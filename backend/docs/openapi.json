@@ -3373,7 +3373,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "Optional prerequisite in this project. Null removes the link; omission on update preserves it. Does not change task status."
       },
       "delete": {
         "tags": [
@@ -13657,6 +13658,14 @@
               "string",
               "null"
             ]
+          },
+          "prerequisiteTaskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Za-z0-9._-]{1,96}$",
+            "description": "Optional prerequisite in this project. Null removes the link; omission on update preserves it. Does not change task status."
           }
         },
         "additionalProperties": false

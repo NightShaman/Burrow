@@ -1015,6 +1015,7 @@ function validateBoundaryBody(kind, input = {}) {
   if (kind === 'workspace-write') { requireStringField(body, 'path'); if (typeof body.content !== 'string') throw Object.assign(new Error('content_required'), { statusCode: 400 }); }
   if (kind === 'project-create') requireStringField(body, 'name');
   if (kind === 'task-create') { requireStringField(body, 'projectId'); requireStringField(body, 'title'); }
+  if ((kind === 'task-create' || kind === 'task-patch') && body.prerequisiteTaskId != null && (typeof body.prerequisiteTaskId !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(body.prerequisiteTaskId))) throw Object.assign(new Error('task_prerequisite_id_invalid'), { statusCode: 400 });
   if (kind === 'scheduled-job-create') {
     for (const field of ['agentId', 'name']) requireStringField(body, field);
     requireStringField(body, body.jobKind === 'task' ? 'taskId' : 'prompt');

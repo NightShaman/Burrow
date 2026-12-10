@@ -416,13 +416,13 @@ function compactPromptEvidenceResult(result = {}) {
     title: typeof task?.title === 'string' ? task.title.slice(0, 500) : null,
     description: typeof task?.description === 'string' ? task.description.slice(0, CHAT_TOOL_SINGLE_EXCERPT_CHARS) : null,
     status: task?.status || null, priority: task?.priority || null,
-    assignedAgentId: task?.assignedAgentId || null, updatedAt: task?.updatedAt || null,
+    prerequisiteTaskId: task?.prerequisiteTaskId ?? null, assignedAgentId: task?.assignedAgentId || null, updatedAt: task?.updatedAt || null,
   }));
   if (result.task && typeof result.task === 'object') compact.task = {
     id: result.task.id || null, projectId: result.task.projectId || null,
     title: typeof result.task.title === 'string' ? result.task.title.slice(0, 500) : null,
     status: result.task.status || null, priority: result.task.priority || null,
-    assignedAgentId: result.task.assignedAgentId || null, updatedAt: result.task.updatedAt || null,
+    prerequisiteTaskId: result.task.prerequisiteTaskId ?? null, assignedAgentId: result.task.assignedAgentId || null, updatedAt: result.task.updatedAt || null,
   };
   // Retain only declared answer-bearing payloads, never arbitrary result graphs.
   const payloadFields = {
