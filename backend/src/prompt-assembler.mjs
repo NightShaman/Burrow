@@ -1,6 +1,5 @@
 import { renderChatMessageReply } from './chat-message-reply.mjs';
 import { renderObservationProvenance } from './read-evidence.mjs';
-import { historicalExecutionEvidence } from './historical-execution-evidence.mjs';
 import { renderRecoveryCheckpoint, renderRuntimeRecovery } from './recovery-prompt.mjs';
 import { a2aReplyMechanics } from './a2a-reply-context.mjs';
 import { localTimestamp } from './timezone.mjs';
@@ -660,7 +659,6 @@ export async function assemblePrompt({
   const renderedConversation = hasPreparedConversation
     ? renderConversation(conversation)
     : clampText(renderConversation(conversation), limits.conversationChars ?? limits.recentDialogueChars ?? 6_000);
-  const historicalEvidence = historicalExecutionEvidence(conversation.historicalExecutionReceipts || [], { projected: true, maxChars: limits.historicalExecutionChars, maxItems: limits.historicalExecutionItems, currentRunId: runId || traceLogger?.runId });
   const renderedAttachments = renderAttachmentSections(attachments, { totalBudget: attachmentBudget, perFileBudget: attachmentPerFileBudget });
   // Retained references belong in diagnostics and explicit lookup, not in the
   // next model request. The old aggregate argument is a retained fallback.
@@ -698,7 +696,6 @@ export async function assemblePrompt({
     section('profile', modContext ? '' : clampText(renderModelProfile(modelProfile), profileLimit)),
     section('action-output-contract', outputMode === 'proposal' ? renderActionProposalContract() : ''),
     section('conversation', renderedConversation),
-    section('historical-execution-evidence', historicalEvidence),
     section('prior-conversation-summary', hasPreparedConversation ? renderPriorConversationSummary(conversation) : clampText(renderPriorConversationSummary(conversation), limits.priorSummaryChars ?? 4_000)),
     section('support-group-channel', renderGroupChannel(supportContext?.groupChannel || null, limits.groupChannelChars ?? 12_000)),
     section('support-dream-preload', modContext ? '' : renderDreamPreload(supportContext?.dreamPreload || null)),
@@ -745,7 +742,7 @@ export async function assemblePrompt({
   const identitySectionNames = new Set(['profile-files', 'mod-profile-files', 'profile']);
   const identitySections = staticSections.filter((item) => identitySectionNames.has(item.name));
   const operatingSections = staticSections.filter((item) => !identitySectionNames.has(item.name));
-  const conversationSectionNames = new Set(['chat-reply-reference', 'conversation', 'prior-conversation-summary', 'current-message', 'task', 'Interrupted Run Recovery', 'historical-execution-evidence']);
+  const conversationSectionNames = new Set(['chat-reply-reference', 'conversation', 'prior-conversation-summary', 'current-message', 'task', 'Interrupted Run Recovery']);
   const supportSections = volatileSections.filter((item) => !conversationSectionNames.has(item.name) && !['mod-shared-context', 'mod-context', 'attachment', 'support-group-channel'].includes(item.name));
   // Operator-supplied text files belong with the current turn, not in the
   // higher-priority runtime channel. The rendered excerpt stays attributed.
@@ -766,7 +763,6 @@ export async function assemblePrompt({
     ...supportMessages,
     ...groupChannelMessages(supportContext?.groupChannel, limits.groupChannelChars ?? 12_000),
     ...(renderedModContext?.text ? [{ role: 'user', content: `# mod-context\n\n${renderedModContext.text}`, metadata: { providerMessageSource: 'mod-agent-context-provider', providerSpeaker: 'mod' } }] : []),
-    ...(historicalEvidence ? [{ role: 'user', content: historicalEvidence, metadata: { providerMessageSource: 'historical-execution-evidence', providerSpeaker: 'runtime' } }] : []),
     ...sharedModContextMessages(sharedContext, limits),
     ...(renderedChatReply ? [{ role: 'user', content: `# chat-reply-reference\n\n${renderedChatReply}`, metadata: { providerMessageSource: 'chat-reply-reference', providerSpeaker: 'runtime' } }] : []),
     recoveryContext ? { role: 'developer', content: `# Interrupted Run Recovery\n\n${recoveryContext}`, metadata: { providerMessageSource: 'recovery-context-provider', providerSpeaker: 'runtime' } }
