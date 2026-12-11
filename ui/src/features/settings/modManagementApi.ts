@@ -46,6 +46,7 @@ export type SourceRefreshConfig = { enabled: boolean; intervalMs: number; staleM
 export type ModManagementState = {
   ok?: boolean;
   restartRequired?: boolean;
+  secretReferencePages?: { version?: number };
   sourceRefresh?: Partial<SourceRefreshState>;
   mods?: ModRecord[];
   sources?: ModSource[];
@@ -53,6 +54,7 @@ export type ModManagementState = {
 export type NormalizedModManagement = {
   ok?: boolean;
   restartRequired: boolean;
+  secretReferencePages?: 1;
   sourceRefresh?: SourceRefreshState;
   mods: ModRecord[];
   sources: ModSource[];
@@ -66,6 +68,7 @@ export function normalizeModManagement(value: unknown): NormalizedModManagement 
     body.sourceRefresh && typeof body.sourceRefresh === 'object' ? body.sourceRefresh : {};
   return {
     ok: body.ok,
+    ...(body.secretReferencePages?.version === 1 ? { secretReferencePages: 1 as const } : {}),
     restartRequired: body.restartRequired === true,
     sourceRefresh: {
       enabled: refresh.enabled === true,
@@ -150,15 +153,47 @@ export async function saveModAutoUpdate(modId: string, enabled: boolean): Promis
   return saved.autoUpdateEnabled;
 }
 
-export async function loadSecretReferences(scheme = 'gss'): Promise<SecretReference[]> {
-  const response = await api<{ references?: SecretReference[] }>(
-    `/api/mod-management/secret-references?scheme=${encodeURIComponent(scheme)}`,
-  );
-  return Array.isArray(response.references)
-    ? response.references.filter(
-        (item) => item && typeof item.reference === 'string' && typeof item.label === 'string',
-      )
-    : [];
+export async function loadSecretReferencePage(cursor: string | null, signal: AbortSignal) {
+  const params = new URLSearchParams({ scheme: 'gss' });
+  if (cursor !== null) params.set('cursor', cursor);
+  const page = await api<{
+    references?: SecretReference[];
+    hasMore?: boolean;
+    nextCursor?: unknown;
+  }>(`/api/mod-management/secret-reference-pages?${params}`, { signal });
+  if (
+    !Array.isArray(page?.references) ||
+    page.references.length > 100 ||
+    typeof page.hasMore !== 'boolean' ||
+    (page.hasMore
+      ? typeof page.nextCursor !== 'string' || !page.nextCursor || page.nextCursor === cursor
+      : page.nextCursor !== null) ||
+    ((cursor !== null || page.hasMore) && page.references.length === 0)
+  )
+    throw new Error('Invalid credential page');
+
+  const references = page.references.map((item, index, rows): SecretReference => {
+    if (
+      !item ||
+      typeof item.reference !== 'string' ||
+      !item.reference ||
+      typeof item.label !== 'string' ||
+      typeof item.type !== 'string' ||
+      (index > 0 && item.reference <= rows[index - 1].reference)
+    ) {
+      throw new Error('Invalid credential page');
+    }
+    const { reference, label, type, url, service, username } = item;
+    return {
+      reference,
+      label,
+      type,
+      ...(typeof url === 'string' ? { url } : {}),
+      ...(typeof service === 'string' ? { service } : {}),
+      ...(typeof username === 'string' ? { username } : {}),
+    };
+  });
+  return { references, nextCursor: page.nextCursor as string | null };
 }
 
 export async function loadSourceRefreshConfig(): Promise<SourceRefreshConfig> {

@@ -41,7 +41,7 @@ export function useModsManagement(section: 'installed' | 'sources' | 'automatic-
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  const sources = useSourcesCredentials(section, state, setState, setBusy, setError);
+  const sources = useSourcesCredentials(section, state, setState, setBusy, setError, refresh);
   const sourceRefresh = state.sourceRefresh ?? defaultSourceRefresh;
   const run = async (key: string, path: string, init?: RequestInit, onSubmitted?: () => void) => {
     setBusy(key);

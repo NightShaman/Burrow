@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import {
   loadModManagement,
-  loadSecretReferences,
+  loadSecretReferencePage,
   modManagementAction,
   type NormalizedModManagement,
   type SecretReference,
@@ -61,6 +61,7 @@ export function useSourcesCredentials(
   setState: Dispatch<SetStateAction<NormalizedModManagement>>,
   setBusy: Dispatch<SetStateAction<string | null>>,
   setError: Dispatch<SetStateAction<string | null>>,
+  refreshManagement: () => Promise<void>,
 ) {
   const [sourceUrl, setSourceUrl] = useState('');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
@@ -69,7 +70,58 @@ export function useSourcesCredentials(
   const [selectedSecretReference, setSelectedSecretReference] = useState<SecretReference | null>(
     null,
   );
-  const [secretReferenceError, setSecretReferenceError] = useState<string | null>(null);
+  const [credentialPage, setCredentialPage] = useState({
+    loaded: false,
+    nextCursor: null as string | null,
+    loading: false,
+    error: null as 'unavailable' | 'stale' | null,
+  });
+  const pageRequest = useRef<AbortController | null>(null);
+  const pagingSupported = state.secretReferencePages === 1;
+  const requestCredentialPage = useCallback(
+    async (cursor: string | null, lastReference?: string) => {
+      if (pageRequest.current) return;
+      const controller = new AbortController();
+      pageRequest.current = controller;
+      setCredentialPage((page) => ({ ...page, loading: true, error: null }));
+      try {
+        const { references, nextCursor } = await loadSecretReferencePage(cursor, controller.signal);
+        if (controller.signal.aborted) return;
+        if (
+          lastReference !== undefined &&
+          (!references[0] || references[0].reference <= lastReference)
+        ) {
+          throw new Error('Invalid credential continuation');
+        }
+        setSecretReferences((current) =>
+          cursor === null ? references : [...current, ...references],
+        );
+        setCredentialPage({ loaded: true, nextCursor, loading: false, error: null });
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        const failure = cause as { status?: number; code?: string } | null;
+        const stale =
+          cursor !== null &&
+          failure?.status === 409 &&
+          failure.code === 'secret_reference_cursor_stale';
+        if (failure?.status !== undefined && failure.status < 500 && failure.status !== 429) {
+          setSecretReferences([]);
+          setSelectedSecretReference(null);
+          setCredentialPage({
+            loaded: false,
+            nextCursor: null,
+            loading: false,
+            error: stale ? 'stale' : 'unavailable',
+          });
+        } else {
+          setCredentialPage((page) => ({ ...page, loading: false, error: 'unavailable' }));
+        }
+      } finally {
+        if (pageRequest.current === controller) pageRequest.current = null;
+      }
+    },
+    [],
+  );
   const [credentialPickerOpen, setCredentialPickerOpen] = useState(false);
   const [credentialQuery, setCredentialQuery] = useState('');
   const [credentialVisibleCount, setCredentialVisibleCount] = useState(100);
@@ -85,17 +137,19 @@ export function useSourcesCredentials(
     };
   }, []);
   useEffect(() => {
-    if (section !== 'sources') return;
-    setSecretReferenceError(null);
-    void loadSecretReferences()
-      .then(setSecretReferences)
-      .catch((cause) => {
-        setSecretReferences([]);
-        setSecretReferenceError(
-          cause instanceof Error ? cause.message : 'Stored credentials are unavailable.',
-        );
-      });
-  }, [section]);
+    setCredentialPage({ loaded: false, nextCursor: null, loading: false, error: null });
+    setSecretReferences([]);
+    if (!pagingSupported) setSelectedSecretReference(null);
+    if (section !== 'sources') {
+      setCredentialPickerOpen(false);
+      return;
+    }
+    if (pagingSupported) void requestCredentialPage(null);
+    return () => {
+      pageRequest.current?.abort();
+      pageRequest.current = null;
+    };
+  }, [section, pagingSupported, requestCredentialPage]);
   useEffect(() => {
     if (!credentialPickerOpen) return;
     const close = (event: PointerEvent) => {
@@ -124,7 +178,11 @@ export function useSourcesCredentials(
   useEffect(() => {
     setActiveCredentialIndex(0);
     setCredentialVisibleCount(100);
-  }, [credentialQuery, sourceUrl, sourceUsername, selectedSourceId, secretReferences]);
+  }, [credentialQuery, sourceUrl, sourceUsername, selectedSourceId]);
+  const credentialIndex = Math.min(
+    activeCredentialIndex,
+    Math.max(visibleSecretReferences.length - 1, 0),
+  );
 
   const chooseSecretReference = (item: SecretReference) => {
     setSelectedSecretReference(item);
@@ -144,20 +202,25 @@ export function useSourcesCredentials(
       sourceSecretRef.current?.focus();
       return;
     }
+    if (event.key === 'Enter') event.preventDefault();
     if (!visibleSecretReferences.length) return;
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
-      setActiveCredentialIndex((index) =>
+      const nextIndex =
         event.key === 'Home'
           ? 0
           : event.key === 'End'
             ? visibleSecretReferences.length - 1
-            : (index + (event.key === 'ArrowDown' ? 1 : -1) + visibleSecretReferences.length) %
-              visibleSecretReferences.length,
-      );
+            : (credentialIndex +
+                (event.key === 'ArrowDown' ? 1 : -1) +
+                visibleSecretReferences.length) %
+              visibleSecretReferences.length;
+      setActiveCredentialIndex(nextIndex);
+      credentialPickerRef.current
+        ?.querySelector(`#mod-source-credential-${nextIndex}`)
+        ?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'Enter') {
-      event.preventDefault();
-      chooseSecretReference(visibleSecretReferences[activeCredentialIndex]);
+      chooseSecretReference(visibleSecretReferences[credentialIndex]);
     }
   };
 
@@ -272,12 +335,21 @@ export function useSourcesCredentials(
     secretReferences,
     selectedSecretReference,
     setSelectedSecretReference,
-    secretReferenceError,
+    credentialPage,
+    pagingSupported,
+    advanceCredentialPage: () => {
+      credentialSearchRef.current?.focus();
+      if (!pagingSupported) {
+        void refreshManagement();
+        return;
+      }
+      void requestCredentialPage(credentialPage.nextCursor, secretReferences.at(-1)?.reference);
+    },
     credentialPickerOpen,
     setCredentialPickerOpen,
     credentialQuery,
     setCredentialQuery,
-    activeCredentialIndex,
+    activeCredentialIndex: credentialIndex,
     setActiveCredentialIndex,
     credentialPickerRef,
     credentialSearchRef,

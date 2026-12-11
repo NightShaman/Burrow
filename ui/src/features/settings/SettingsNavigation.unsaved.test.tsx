@@ -41,7 +41,6 @@ beforeEach(() => {
     if (path === '/api/mod-management') return { mods: [], sources: [] };
     if (path === '/api/mod-management/source-refresh')
       return { sourceRefresh: { enabled: false, intervalMs: 3_600_000, staleMs: 60_000 } };
-    if (path.startsWith('/api/mod-management/secret-references')) return { references: [] };
     if (path === '/api/setup/status') return { wizardStep: 'ready' };
     if (path === '/api/settings/retention')
       return {

@@ -17,17 +17,27 @@ window.fetch = async (input, init) => {
         attachmentBatchBytes: 48 * 1024 * 1024,
       },
     });
-  if (path.includes('/secret-references'))
+  if (path.startsWith('/api/mod-management/secret-reference-pages?')) {
+    const start = Number(new URL(path, window.location.origin).searchParams.get('cursor') ?? 0);
+    const end = Math.min(start + 100, 219);
     return Response.json({
-      references: Array.from({ length: 219 }, (_, i) => ({
-        reference: `{{gss:fixture-${i}/token}}`,
-        label: `Credential ${String(i).padStart(3, '0')}`,
+      hasMore: end < 219,
+      nextCursor: end < 219 ? String(end) : null,
+      references: Array.from({ length: end - start }, (_, i) => ({
+        reference: `{{gss:fixture-${String(start + i).padStart(3, '0')}/token}}`,
+        label: `Credential ${String(start + i).padStart(3, '0')}`,
         type: 'token',
         service: 'Fixture repository',
       })),
     });
+  }
   if (path === '/api/mod-management')
-    return Response.json({ mods: [], sources: [], restartRequired: false });
+    return Response.json({
+      mods: [],
+      sources: [],
+      restartRequired: false,
+      secretReferencePages: { version: 1, maxRows: 100, maxBytes: 524288 },
+    });
   throw new Error(`Unexpected fixture request ${path}`);
 };
 Object.assign(window, {

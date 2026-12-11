@@ -6,7 +6,7 @@ vi.mock('./modManagementApi', async (original) => ({
   ...(await original<typeof import('./modManagementApi')>()),
   loadModManagement: vi.fn(),
   modManagementAction: vi.fn(),
-  loadSecretReferences: vi.fn(),
+  loadSecretReferencePage: vi.fn(),
 }));
 afterEach(() => {
   cleanup();
@@ -41,7 +41,7 @@ it('keeps busy through post-submit catalog reload and merges restart signals onl
 });
 it('preserves the source draft across section changes and preserves it after ambiguous failed submission', async () => {
   vi.mocked(api.loadModManagement).mockResolvedValue(catalog);
-  vi.mocked(api.loadSecretReferences).mockResolvedValue([]);
+  vi.mocked(api.loadSecretReferencePage).mockResolvedValue({ references: [], nextCursor: null });
   vi.mocked(api.modManagementAction).mockRejectedValue(new Error('discovery'));
   const { result, rerender } = renderHook(({ section }) => useModsManagement(section), {
     initialProps: { section: 'sources' as 'sources' | 'installed' },

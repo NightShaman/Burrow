@@ -29,7 +29,9 @@ export function SourcesCredentialsView({
     | 'secretReferences'
     | 'selectedSecretReference'
     | 'setSelectedSecretReference'
-    | 'secretReferenceError'
+    | 'credentialPage'
+    | 'pagingSupported'
+    | 'advanceCredentialPage'
     | 'credentialPickerOpen'
     | 'setCredentialPickerOpen'
     | 'credentialQuery'
@@ -67,7 +69,9 @@ export function SourcesCredentialsView({
     secretReferences,
     selectedSecretReference,
     setSelectedSecretReference,
-    secretReferenceError,
+    credentialPage,
+    pagingSupported,
+    advanceCredentialPage,
     credentialPickerOpen,
     setCredentialPickerOpen,
     credentialQuery,
@@ -237,31 +241,26 @@ export function SourcesCredentialsView({
                   ? 'Stored credential selected'
                   : 'Paste a credential or type {{gss:…}}'
               }
-              aria-haspopup={secretReferences.length ? 'listbox' : undefined}
-              aria-expanded={secretReferences.length ? credentialPickerOpen : undefined}
-              aria-controls={credentialPickerOpen ? 'mod-source-credentials' : undefined}
               onChange={(event) => {
                 const exact =
                   secretReferences.find((item) => item.reference === event.target.value) || null;
                 setSelectedSecretReference(exact);
-                if (event.target.value === '{{' && secretReferences.length) openCredentialPicker();
+                if (event.target.value === '{{') openCredentialPicker();
               }}
             />
-            {secretReferences.length > 0 && (
-              <button
-                className="credential-browse"
-                type="button"
-                disabled={busy !== null}
-                aria-label="Browse stored credentials"
-                aria-expanded={credentialPickerOpen}
-                aria-controls="mod-source-credentials"
-                onClick={() =>
-                  credentialPickerOpen ? setCredentialPickerOpen(false) : openCredentialPicker()
-                }
-              >
-                Browse
-              </button>
-            )}
+            <button
+              className="credential-browse"
+              type="button"
+              disabled={busy !== null}
+              aria-label="Browse stored credentials"
+              aria-expanded={credentialPickerOpen}
+              aria-controls={credentialPickerOpen ? 'mod-source-credentials' : undefined}
+              onClick={() =>
+                credentialPickerOpen ? setCredentialPickerOpen(false) : openCredentialPicker()
+              }
+            >
+              Browse
+            </button>
           </div>
         </div>
         {selectedSecretReference && (
@@ -325,6 +324,7 @@ export function SourcesCredentialsView({
                 <button
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   id={`mod-source-credential-${index}`}
                   aria-selected={selectedSecretReference?.reference === item.reference}
                   className={activeCredentialIndex === index ? 'active' : ''}
@@ -342,29 +342,58 @@ export function SourcesCredentialsView({
                   </span>
                 </button>
               ))}
-              {visibleSecretReferences.length === 0 && (
-                <p className="credential-empty">No compatible credentials match.</p>
-              )}
             </div>
+            <p className="credential-empty" role="status">
+              {!pagingSupported
+                ? 'Stored credential discovery unavailable on this Core.'
+                : credentialPage.error === 'stale'
+                  ? 'Credential list changed or expired. Start again to refresh your choices.'
+                  : credentialPage.loading && !credentialPage.loaded
+                    ? 'Loading stored credentials…'
+                    : !credentialPage.loaded
+                      ? 'Stored credentials unavailable.'
+                      : credentialPage.nextCursor !== null
+                        ? `${visibleSecretReferences.length === 0 ? 'No matches yet. ' : ''}Search covers ${secretReferences.length.toLocaleString()} loaded references only. More available.${credentialPage.error ? ' Could not load the next page.' : credentialPage.loading ? ' Loading…' : ''}`
+                        : secretReferences.length === 0
+                          ? 'No stored credentials available.'
+                          : visibleSecretReferences.length === 0
+                            ? 'No compatible credentials match. All references searched.'
+                            : secretReferences.length === 1
+                              ? 'Searched the only stored reference.'
+                              : `All ${secretReferences.length.toLocaleString()} references searched.`}
+            </p>
             {rankedSecretReferences.length > visibleSecretReferences.length && (
               <div className="credential-limit">
                 <span>
                   Showing {visibleSecretReferences.length} of {rankedSecretReferences.length}.
                 </span>{' '}
                 <button type="button" onClick={showMoreCredentials}>
-                  Show more credentials
+                  Show more loaded matches
+                </button>
+              </div>
+            )}
+            {(!pagingSupported || credentialPage.error || credentialPage.nextCursor !== null) && (
+              <div className="credential-limit">
+                <button
+                  type="button"
+                  disabled={credentialPage.loading}
+                  onClick={advanceCredentialPage}
+                >
+                  {credentialPage.error === 'stale'
+                    ? 'Start again'
+                    : !pagingSupported
+                      ? 'Check again'
+                      : credentialPage.error
+                        ? 'Retry'
+                        : credentialPage.loading
+                          ? 'Loading…'
+                          : 'Load more references'}
                 </button>
               </div>
             )}
           </div>
         )}
       </div>
-      {secretReferenceError && (
-        <p className="settings-help">
-          Stored credentials unavailable. You can still paste a credential or enter a secret
-          reference.
-        </p>
-      )}
       <p className="settings-help">
         Public repositories need only a URL. Credentials are for HTTPS Git repositories only.
         Stored-secret references are resolved only by Core; the browser never receives their values.

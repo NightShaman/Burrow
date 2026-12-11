@@ -9,7 +9,7 @@ vi.mock('./modManagementApi', async (importOriginal) => {
   return {
     ...actual,
     loadModManagement: vi.fn(),
-    loadSecretReferences: vi.fn(),
+    loadSecretReferencePage: vi.fn(),
     loadSourceRefreshConfig: vi.fn(),
     saveSourceRefreshConfig: vi.fn(),
     modManagementAction: vi.fn(),
@@ -17,12 +17,12 @@ vi.mock('./modManagementApi', async (importOriginal) => {
 });
 
 const loadMock = vi.mocked(management.loadModManagement);
-const loadSecretReferencesMock = vi.mocked(management.loadSecretReferences);
+const loadSecretReferencePageMock = vi.mocked(management.loadSecretReferencePage);
 const loadRefreshMock = vi.mocked(management.loadSourceRefreshConfig);
 const saveRefreshMock = vi.mocked(management.saveSourceRefreshConfig);
 
 beforeEach(() => {
-  loadSecretReferencesMock.mockResolvedValue([]);
+  loadSecretReferencePageMock.mockResolvedValue({ references: [], nextCursor: null });
   loadRefreshMock.mockResolvedValue({ enabled: true, intervalMs: 21_600_000, staleMs: 900_000 });
 });
 afterEach(() => {
@@ -478,7 +478,7 @@ describe('Git mod sources', () => {
 
   it('preserves millisecond precision and surfaces save failures', async () => {
     loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
-    loadSecretReferencesMock.mockResolvedValue([]);
+    loadSecretReferencePageMock.mockResolvedValue({ references: [], nextCursor: null });
     loadRefreshMock.mockResolvedValue({ enabled: true, intervalMs: 1_234, staleMs: 5_678 });
     saveRefreshMock.mockRejectedValue(new Error('refresh settings unavailable'));
     render(<ModsSettings section="automatic-checks" />);
@@ -770,27 +770,36 @@ describe('Git mod sources', () => {
 
   it('discovers and selects a stored reference on demand without exposing a button wall', async () => {
     const reference = '{{gss:00000000-0000-4000-8000-000000000000/token}}';
-    loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
-    loadSecretReferencesMock.mockResolvedValue([
-      {
-        reference: '{{gss:11111111-0000-4000-8000-000000000000/token}}',
-        label: 'GitLab — Other team',
-        type: 'token',
-        username: 'oauth2',
-        service: 'GitLab',
-      },
-      {
-        reference,
-        label: 'GitHub — NightShaman PAT',
-        type: 'token',
-        username: 'oauth2',
-        service: 'GitHub',
-        url: 'https://github.com/NightShaman',
-      },
-    ]);
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    loadSecretReferencePageMock.mockResolvedValue({
+      nextCursor: null,
+      references: [
+        {
+          reference: '{{gss:11111111-0000-4000-8000-000000000000/token}}',
+          label: 'GitLab — Other team',
+          type: 'token',
+          username: 'oauth2',
+          service: 'GitLab',
+        },
+        {
+          reference,
+          label: 'GitHub — NightShaman PAT',
+          type: 'token',
+          username: 'oauth2',
+          service: 'GitHub',
+          url: 'https://github.com/NightShaman',
+        },
+      ],
+    });
     vi.mocked(management.modManagementAction).mockResolvedValue({ ok: true });
     render(<ModsSettings section="sources" />);
     const browse = await screen.findByRole('button', { name: 'Browse stored credentials' });
+    await waitFor(() => expect(loadSecretReferencePageMock).toHaveBeenCalled());
     expect(screen.queryByRole('option')).toBeNull();
     fireEvent.change(screen.getByLabelText('Git repository URL'), {
       target: { value: 'https://github.com/NightShaman/private.git' },
@@ -820,25 +829,32 @@ describe('Git mod sources', () => {
   });
 
   it('opens discovery when typing a reference prefix and supports keyboard navigation at scale', async () => {
-    loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
-    loadSecretReferencesMock.mockResolvedValue(
-      Array.from({ length: 120 }, (_, index) => ({
-        reference: `{{gss:00000000-0000-4000-8000-${String(index).padStart(12, '0')}/token}}`,
-        label: `Credential ${String(index).padStart(3, '0')}`,
-        type: index === 119 ? 'private-key' : 'token',
-        service: index % 2 ? 'GitHub' : 'GitLab',
-      })),
-    );
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    const references = Array.from({ length: 120 }, (_, index) => ({
+      reference: `{{gss:00000000-0000-4000-8000-${String(index).padStart(12, '0')}/token}}`,
+      label: `Credential ${String(index).padStart(3, '0')}`,
+      type: index === 119 ? 'private-key' : 'token',
+      service: index % 2 ? 'GitHub' : 'GitLab',
+    }));
+    loadSecretReferencePageMock
+      .mockResolvedValueOnce({ references: references.slice(0, 100), nextCursor: 'page-2' })
+      .mockResolvedValueOnce({ references: references.slice(100), nextCursor: null });
     render(<ModsSettings section="sources" />);
     const secret = screen.getByLabelText('Password or access token (optional)');
-    await screen.findByRole('button', { name: 'Browse stored credentials' });
+    await waitFor(() => expect(loadSecretReferencePageMock).toHaveBeenCalled());
     fireEvent.change(secret, { target: { value: '{{' } });
     const search = screen.getByRole('combobox', { name: 'Search stored credentials' });
     expect(screen.getAllByRole('option')).toHaveLength(100);
-    fireEvent.click(screen.getByRole('button', { name: 'Show more credentials' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load more references' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more loaded matches' }));
     expect(screen.getAllByRole('option')).toHaveLength(119);
     expect(document.activeElement).toBe(search);
-    expect(screen.queryByRole('button', { name: 'Show more credentials' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show more loaded matches' })).toBeNull();
     fireEvent.keyDown(search, { key: 'End' });
     expect(search.getAttribute('aria-activedescendant')).toBe('mod-source-credential-118');
     fireEvent.change(search, { target: { value: 'Credential 118' } });
@@ -851,13 +867,19 @@ describe('Git mod sources', () => {
 
   it('clears a pasted known credential reference from both the chip and submitted auth', async () => {
     const reference = '{{gss:00000000-0000-4000-8000-000000000000/token}}';
-    loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
-    loadSecretReferencesMock.mockResolvedValue([
-      { reference, label: 'Repository token', type: 'token', username: 'oauth2' },
-    ]);
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    loadSecretReferencePageMock.mockResolvedValue({
+      nextCursor: null,
+      references: [{ reference, label: 'Repository token', type: 'token', username: 'oauth2' }],
+    });
     vi.mocked(management.modManagementAction).mockResolvedValue({ ok: true });
     render(<ModsSettings section="sources" />);
-    await screen.findByRole('button', { name: 'Browse stored credentials' });
+    await waitFor(() => expect(loadSecretReferencePageMock).toHaveBeenCalled());
     fireEvent.change(screen.getByLabelText('Git repository URL'), {
       target: { value: 'https://git.example.com/private.git' },
     });
@@ -874,6 +896,88 @@ describe('Git mod sources', () => {
         body: JSON.stringify({ url: 'https://git.example.com/private.git' }),
       }),
     );
+  });
+
+  it('can continue through zero local matches and retries the exact opaque cursor', async () => {
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    const reference = (label: string) => ({
+      reference: `{{gss:${label}/token}}`,
+      label,
+      type: 'token',
+    });
+    loadSecretReferencePageMock
+      .mockResolvedValueOnce({ references: [reference('Alpha')], nextCursor: 'opaque:next/+' })
+      .mockRejectedValueOnce({ status: 503 })
+      .mockResolvedValueOnce({ references: [reference('Zulu')], nextCursor: null });
+    render(<ModsSettings section="sources" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse stored credentials' }));
+    const search = screen.getByRole('combobox', { name: 'Search stored credentials' });
+    fireEvent.change(search, { target: { value: 'Zulu' } });
+    const more = await screen.findByRole('button', { name: 'Load more references' });
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    expect(screen.getByText(/No matches yet.*loaded references only/)).toBeTruthy();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(loadSecretReferencePageMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('option', { name: /Zulu/ })).toBeTruthy();
+    expect(screen.getByText('All 2 references searched.')).toBeTruthy();
+    expect(loadSecretReferencePageMock.mock.calls.map(([cursor]) => cursor)).toEqual([
+      null,
+      'opaque:next/+',
+      'opaque:next/+',
+    ]);
+  });
+
+  it('discards stale choices and starts from page one without clearing the search', async () => {
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    loadSecretReferencePageMock
+      .mockResolvedValueOnce({
+        references: [{ reference: '{{gss:old/token}}', label: 'Old credential', type: 'token' }],
+        nextCursor: 'stale',
+      })
+      .mockRejectedValueOnce({ status: 409, code: 'secret_reference_cursor_stale' })
+      .mockResolvedValueOnce({ references: [], nextCursor: null });
+    render(<ModsSettings section="sources" />);
+    const browse = screen.getByRole('button', { name: 'Browse stored credentials' });
+    fireEvent.click(browse);
+    fireEvent.click(await screen.findByRole('option', { name: /Old credential/ }));
+    expect(screen.getByRole('button', { name: 'Clear Old credential' })).toBeTruthy();
+    fireEvent.click(browse);
+    const search = screen.getByRole('combobox') as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'lookup' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load more references' }));
+    const restart = await screen.findByRole('button', { name: 'Start again' });
+    expect(screen.queryByRole('button', { name: 'Clear Old credential' })).toBeNull();
+    expect(screen.queryByText('No stored credentials available.')).toBeNull();
+    fireEvent.click(restart);
+    expect(await screen.findByText('No stored credentials available.')).toBeTruthy();
+    expect(search.value).toBe('lookup');
+    expect(loadSecretReferencePageMock.mock.calls.map(([cursor]) => cursor)).toEqual([
+      null,
+      'stale',
+      null,
+    ]);
+  });
+
+  it('does not request discovery without an advertised capability', async () => {
+    loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
+    render(<ModsSettings section="sources" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse stored credentials' }));
+    expect(
+      await screen.findByText('Stored credential discovery unavailable on this Core.'),
+    ).toBeTruthy();
+    expect(loadSecretReferencePageMock).not.toHaveBeenCalled();
   });
 
   it('preserves a pasted raw secret reference even when it is not in discovery metadata', async () => {

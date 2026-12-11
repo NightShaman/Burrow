@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   isModBusyError,
   loadModManagement,
+  loadSecretReferencePage,
   loadSourceRefreshConfig,
   saveSourceRefreshConfig,
   modLifecyclePath,
@@ -161,6 +162,77 @@ describe('automatic source-check response validation', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/mod-management/source-refresh',
       expect.objectContaining({ method: 'PUT', body: JSON.stringify(config) }),
+    );
+  });
+});
+
+describe('protected reference pages', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const row = { reference: '{{gss:fixture/token}}', label: 'Fixture repository', type: 'token' };
+  const signal = new AbortController().signal;
+
+  it('recognizes only the advertised v1 contract', () => {
+    expect(normalizeModManagement({}).secretReferencePages).toBeUndefined();
+    expect(
+      normalizeModManagement({ secretReferencePages: { version: 2 } }).secretReferencePages,
+    ).toBeUndefined();
+    expect(
+      normalizeModManagement({
+        secretReferencePages: { version: 1, maxRows: 100, maxBytes: 524288 },
+      }).secretReferencePages,
+    ).toBe(1);
+  });
+
+  it('encodes an opaque cursor using only the v1 route and projects allowlisted metadata', async () => {
+    const cursor = 'opaque:/+?=';
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        references: [{ ...row, ignoredField: 'fixture sentinel' }],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(loadSecretReferencePage(cursor, signal)).resolves.toEqual({
+      references: [row],
+      nextCursor: null,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/mod-management/secret-reference-pages?scheme=gss&cursor=opaque%3A%2F%2B%3F%3D',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it.each([
+    [{ references: [], hasMore: true, nextCursor: 'next' }, null],
+    [{ references: [], hasMore: false, nextCursor: null }, 'cursor'],
+    [{ references: [], hasMore: false }, null],
+    [{ references: [row], hasMore: true, nextCursor: 'cursor' }, 'cursor'],
+    [{ references: [row, row], hasMore: false, nextCursor: null }, null],
+  ])(
+    'rejects malformed responses rather than treating them as empty (%j)',
+    async (body, cursor) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json(body)),
+      );
+      await expect(loadSecretReferencePage(cursor, signal)).rejects.toThrow(
+        'Invalid credential page',
+      );
+    },
+  );
+
+  it.each([404, 403, 503])('does not downgrade after HTTP %s', async (status) => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({ ok: false, error: 'synthetic_failure' }, { status }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(loadSecretReferencePage(null, signal)).rejects.toMatchObject({ status });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/mod-management/secret-reference-pages?scheme=gss',
+      expect.any(Object),
     );
   });
 });

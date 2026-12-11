@@ -444,11 +444,18 @@ window.fetch = (async (input, init) => {
   else if (path.match(/\/api\/agents\/[^/]+\/skills$/))
     data = { assignedSkillIds: ['skill-1'], globalSkillIds: [] };
   else if (path === '/api/mod-management')
-    data = { mods, sources: modSources, restartRequired: false };
+    data = {
+      mods,
+      sources: modSources,
+      restartRequired: false,
+      secretReferencePages: { version: 1, maxRows: 100, maxBytes: 524288 },
+    };
   else if (path === '/api/mod-management/source-refresh')
     data = { sourceRefresh: { enabled: false, intervalMs: 3600000, staleMs: 86400000 } };
-  else if (path.startsWith('/api/mod-management/secret-references'))
+  else if (path.startsWith('/api/mod-management/secret-reference-pages'))
     data = {
+      hasMore: false,
+      nextCursor: null,
       references: Array.from({ length: 3 }, (_, i) => ({
         reference: `{{gss:synthetic-credential-${i + 1}}}`,
         label: `Synthetic repository credential ${i + 1}`,
