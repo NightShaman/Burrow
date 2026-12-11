@@ -3,7 +3,7 @@ import { providerIdentity, providerUsageValues } from './provider-responsiveness
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback } from './provider-fetch.mjs';
 import { providerErrorSecrets, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult } from '../model-failure.mjs';
 import { apiMode, isChatGptBackendBaseUrl, isCodexBackendConfig, responsesUrl, completionUrl } from './openai-transport.mjs';
-import { toolNames, responseApiTool, messagesToResponsesInput, readResponseSseBounded, normalizeResponseChoice, normalizeChoice, validateOpenAIEnvelope } from './openai-transport.mjs';
+import { toolNames, responseApiTool, messagesToResponsesInput, readResponseSseBounded, normalizeResponseChoice, normalizeChoice, validateOpenAIEnvelope, portableResponsesOutputOrder } from './openai-transport.mjs';
 import { responseReasoningMessage, isResponsesReasoning } from './openai-reasoning.mjs';
 import { redactStructuredJsonText, redactProtectedText } from '../redaction.mjs';
 import { googleCompatibleWireModel } from './google-wire.mjs';
@@ -49,7 +49,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     if (!message) return message;
     if (Array.isArray(message?.responsesOutputOrder) && message.responsesOutputOwner !== reasoningOwner && !estimate) {
       const { responsesOutputOwner: _orderOwner, responsesReasoning: _opaque, ...plain } = message;
-      plain.responsesOutputOrder = message.responsesOutputOrder.filter(item => item.kind !== 'reasoning');
+      plain.responsesOutputOrder = portableResponsesOutputOrder(message.responsesOutputOrder);
       return plain;
     }
     if (!message || !Object.hasOwn(message, 'responsesReasoning') || (isResponsesReasoning(message.responsesReasoning) &&

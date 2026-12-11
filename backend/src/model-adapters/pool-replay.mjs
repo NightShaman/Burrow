@@ -1,4 +1,5 @@
 import { isResponsesReasoning } from './openai-reasoning.mjs';
+import { portableResponsesOutputOrder } from './openai-transport.mjs';
 import { chatToolContinuationMessages } from './adapter-primitives.mjs';
 import { isPreparedPoolReplay } from '../pool-replay-attestation.mjs';
 import { normalizeProviderMessages } from '../provider-messages.mjs';
@@ -6,6 +7,10 @@ import { normalizeProviderMessages } from '../provider-messages.mjs';
 const fail = (reason) => { throw new Error(`provider_pool_replay_${reason}`); };
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MESSAGE_KEYS = ['role', 'phase', 'content', 'tool_calls', 'tool_call_id', 'continuationRecap', 'responsesOutputOrder', 'responsesOutputOwner'];
+// Phases the provider grammar actually labels assistant turns with. A label is
+// visible turn structure, not account-bound state, so it travels; an unknown
+// label is not portable grammar and is never rewritten into a known one.
+const REPLAY_PHASES = ['commentary', 'final_answer'];
 const validReplayFields = (message, family) => Object.keys(message).every(key => MESSAGE_KEYS.includes(key) ||
   (key === 'responsesReasoning' && family === 'openai' && message.role === 'assistant' && isResponsesReasoning(message.responsesReasoning)));
 
@@ -58,6 +63,12 @@ export function portableReplayMessages(messages, family) {
     if (Object.hasOwn(message, 'continuationRecap') && message.continuationRecap !== true) fail('nonportable_history');
     if (!['system', 'developer', 'user', 'assistant', 'tool'].includes(message.role) ||
         !validReplayFields(message, family)) fail('nonportable_history');
+    // An explicitly supplied assistant phase is part of the original turn, like
+    // its text. Carry the supplied value through the handoff rather than
+    // silently relabeling the turn as unlabeled; never infer one for a message
+    // that arrived without it.
+    if (Object.hasOwn(message, 'phase') &&
+        !(message.role === 'assistant' && REPLAY_PHASES.includes(message.phase))) fail('nonportable_history');
     // OpenAI Responses reasoning is omitted from the outbound copy below,
     // after the original, unsanitized history has been proven.
     // Anthropic thinking/signatures are bound to the account that produced
@@ -74,8 +85,9 @@ export function portableReplayMessages(messages, family) {
       !call?.id || call.type !== 'function' || !call.function?.name || typeof call.function.arguments !== 'string' ||
       Object.keys(call).some(key => !['id', 'type', 'function'].includes(key)) ||
       Object.keys(call.function).some(key => !['name', 'arguments'].includes(key))))) fail('nonportable_history');
-    return { role: message.role, content, ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}), ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
-      ...(Array.isArray(message.responsesOutputOrder) ? { responsesOutputOrder: message.responsesOutputOrder.filter(item => item.kind !== 'reasoning') } : {}) };
+    return { role: message.role, content, ...(Object.hasOwn(message, 'phase') ? { phase: message.phase } : {}),
+      ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}), ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
+      ...(Array.isArray(message.responsesOutputOrder) ? { responsesOutputOrder: portableResponsesOutputOrder(message.responsesOutputOrder) } : {}) };
   });
 }
 

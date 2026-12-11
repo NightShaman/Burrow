@@ -116,7 +116,7 @@ function compactResponseToolOutput(output = []) {
       type: item.type === 'tool_call' ? 'tool_call' : 'function_call',
       id: String((item.call_id || item.id || `tool-call-${index}`) ?? ''),
       call_id: String((item.call_id || item.id || `tool-call-${index}`) ?? ''),
-      providerItemId: String((item.providerItemId || item.id || item.call_id || `tool-call-${index}`) ?? ''),
+      providerItemId: String(item.providerItemId ?? item.id ?? ''),
       name: String((item.name || item.function?.name) ?? ''),
       arguments: typeof item.arguments === 'string' ? item.arguments : jsonText(item.arguments !== undefined ? item.arguments : item.function?.arguments),
     }));
@@ -129,7 +129,8 @@ function mergeResponseFunctionCall(calls, fragment = {}) {
   const explicitCallId = fragment.call_id || fragment.item?.call_id;
   const matchingIndex = explicitCallId ? calls.findIndex((call) => call?.call_id === explicitCallId) : -1;
   if (matchingIndex >= 0) outputIndex = matchingIndex;
-  const providerItemId = fragment.providerItemId || fragment.item?.id || fragment.id || callId;
+  const providerItemId = Object.hasOwn(fragment, 'providerItemId')
+    ? fragment.providerItemId : fragment.item?.id || fragment.id || '';
   const prior = calls[outputIndex] || { type: 'function_call', id: callId, call_id: callId, providerItemId, name: null, arguments: '' };
   const name = fragment.name || fragment.item?.name || fragment.function?.name || prior.name;
   const argumentFragment = typeof fragment.delta === 'string'
@@ -157,6 +158,58 @@ function mergeResponseFunctionCall(calls, fragment = {}) {
   return true;
 }
 
+// A Responses output item carries more than the prose and call payload the
+// runtime consumes: the provider's item identity, its terminal status, and the
+// structure of its output text. Those fields belong to the round the provider
+// returned, so ordered replay must return them unchanged. Nothing is
+// synthesized, and unknown vendor fields stay excluded.
+function supportedOutputTextPart(part) {
+  if (part?.type !== 'output_text' || typeof part.text !== 'string') return null;
+  return {
+    type: 'output_text',
+    text: part.text,
+    ...(Array.isArray(part.annotations) ? { annotations: structuredClone(part.annotations) } : {}),
+    ...(Array.isArray(part.logprobs) ? { logprobs: structuredClone(part.logprobs) } : {}),
+  };
+}
+
+function structuredOutputContent(content) {
+  if (!Array.isArray(content)) return null;
+  const parts = content.map(supportedOutputTextPart);
+  // Retain every supported part, including plain text and empty parts: their
+  // boundaries cannot be recovered from the flattened display text.
+  return parts.every(Boolean) ? parts : null;
+}
+
+function supportedMessageItemFields(item) {
+  const content = structuredOutputContent(item?.content);
+  return {
+    ...(typeof item?.id === 'string' && item.id ? { id: item.id } : {}),
+    ...(item && Object.hasOwn(item, 'status') ? { status: item.status } : {}),
+    ...(content ? { content } : {}),
+  };
+}
+
+function supportedCallItemFields(item) {
+  // Raw provider items carry their own identity in `id`. The streaming assembly
+  // mirrors `call_id` there and keeps a supplied item id in `providerItemId`,
+  // which is empty when no item id was supplied. Equality with call_id does
+  // not imply that a supplied identity is a fallback.
+  const itemId = item && Object.hasOwn(item, 'providerItemId') ? item.providerItemId : item?.id;
+  return {
+    ...(typeof itemId === 'string' && itemId ? { itemId } : {}),
+    ...(item && Object.hasOwn(item, 'status') ? { status: item.status } : {}),
+  };
+}
+
+// Opaque continuation state is the account-bound part of a round: only it is
+// withheld from another adapter owner. A supplied item id, status and
+// output-text structure are visible fields of items replayed in full, so they
+// travel with the text and calls they belong to.
+function portableResponsesOutputOrder(order) {
+  return (Array.isArray(order) ? order : []).filter(item => item?.kind !== 'reasoning');
+}
+
 function normalizeResponseChoice(data = {}) {
   const text = textFromResponses(data);
   return {
@@ -166,10 +219,10 @@ function normalizeResponseChoice(data = {}) {
     text,
     toolCalls: normalizeResponseToolCalls(data),
     outputOrder: (Array.isArray(data.output) ? data.output : []).flatMap(item => {
-      if (item?.type === 'function_call' || item?.type === 'tool_call') return [{ kind: 'call', callId: item.call_id || item.id }];
+      if (item?.type === 'function_call' || item?.type === 'tool_call') return [{ kind: 'call', callId: item.call_id || item.id, ...supportedCallItemFields(item) }];
       if (responseReasoningItem(item)) return [{ kind: 'reasoning', id: item.id }];
       const text = (Array.isArray(item?.content) ? item.content : []).filter(part => typeof part?.text === 'string').map(part => part.text).join('');
-      return item?.type === 'message' ? [{ kind: 'text', text, ...(Object.hasOwn(item, 'phase') ? { phase: item.phase } : {}) }] : [];
+      return item?.type === 'message' ? [{ kind: 'text', text, ...(Object.hasOwn(item, 'phase') ? { phase: item.phase } : {}), ...supportedMessageItemFields(item) }] : [];
     }),
   };
 }
@@ -185,6 +238,33 @@ function messageContentToResponses(content) {
   return content.map(contentPartToResponses);
 }
 
+// Replay the provider's supported message content, including plain-part
+// boundaries. Legacy entries without retained content or item fields use their
+// prose fallback. Both shapes are rebuilt from supported fields so unknown
+// fields in stored or foreign order entries stay off the wire.
+function orderedResponsesMessage(part) {
+  const identity = {
+    ...(typeof part.id === 'string' && part.id ? { id: part.id } : {}),
+    ...(Object.hasOwn(part, 'status') ? { status: part.status } : {}),
+  };
+  const content = structuredOutputContent(part.content);
+  const phase = Object.hasOwn(part, 'phase') ? { phase: part.phase } : {};
+  if (!content && !Object.keys(identity).length) return { role: 'assistant', content: String(part.text ?? ''), ...phase };
+  return { type: 'message', role: 'assistant', ...identity, content: content || [{ type: 'output_text', text: String(part.text ?? '') }], ...phase };
+}
+
+function orderedResponsesFunctionCall(call, part = {}) {
+  const fn = call.function || call;
+  return {
+    type: 'function_call',
+    ...(typeof part.itemId === 'string' && part.itemId ? { id: part.itemId } : {}),
+    call_id: String(call.id || call.call_id),
+    name: String(fn.name || ''),
+    arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}),
+    ...(Object.hasOwn(part, 'status') ? { status: part.status } : {}),
+  };
+}
+
 function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estimate = false) {
   if (!messages?.length) return String(prompt || '');
   const input = [];
@@ -194,22 +274,18 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
       const calls = message.tool_calls || [];
       let callIndex = 0;
       for (const part of order) {
-        if (part.kind === 'text') input.push({ role: 'assistant', content: part.text, ...(Object.hasOwn(part, 'phase') ? { phase: part.phase } : {}) });
+        if (part.kind === 'text') input.push(orderedResponsesMessage(part));
         else if (part.kind === 'call') {
           const call = calls[callIndex++];
           if (!call) continue;
-          const fn = call.function || call;
-          input.push({ type: 'function_call', call_id: String(call.id || call.call_id), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
+          input.push(orderedResponsesFunctionCall(call, part));
         } else if (part.kind === 'reasoning' && (estimate || message.responsesOutputOwner === reasoningOwner)) {
           const state = message.responsesReasoning?.items?.find(item => item.id === part.id);
           const reasoning = responseReasoningItem({ ...state, type: 'reasoning' });
           if (reasoning) input.push(reasoning);
         }
       }
-      for (; callIndex < calls.length; callIndex++) {
-        const call = calls[callIndex], fn = call.function || call;
-        input.push({ type: 'function_call', call_id: String(call.id || call.call_id), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
-      }
+      for (; callIndex < calls.length; callIndex++) input.push(orderedResponsesFunctionCall(calls[callIndex]));
       continue;
     }
     const state = message?.role === 'assistant' && message.responsesReasoning;
@@ -406,16 +482,22 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
   const responseToolCalls = [];
   const responseReasoning = new Map();
   const responseOutputItems = new Map();
+  // The incremental call assembly below owns call identity and arguments. Only
+  // the supported item fields it does not model are kept here, and only from
+  // completed snapshots: an added item's status is not the round's status.
+  const responseCallItems = new Map();
+  const collectCallItem = (item) => {
+    if (!['function_call', 'tool_call'].includes(item?.type) || !Object.hasOwn(item, 'status')) return;
+    const key = String(item.call_id ?? item.id ?? '');
+    if (key) responseCallItems.set(key, { status: item.status });
+  };
   const collectReasoning = (item, index) => {
     const reasoning = responseReasoningItem(item);
     if (!reasoning || !Number.isInteger(index) || index < 0) return;
-    // Item snapshots repeat across added/done/completed. Keep updated fields
-    // even without ciphertext, but do not erase earlier continuation bytes
-    // when a later snapshot omits them or supplies null.
-    const prior = responseReasoning.get(reasoning.id);
-    const merged = { ...prior?.item, ...reasoning };
-    if (prior?.item.encrypted_content && reasoning.encrypted_content == null) merged.encrypted_content = prior.item.encrypted_content;
-    responseReasoning.set(reasoning.id, { index: prior?.index ?? index, item: merged });
+    // Only completed snapshots are collected. Replace rather than merge: an
+    // added item's ciphertext may be incomplete, and absence/null in the
+    // completed snapshot must remain authoritative.
+    responseReasoning.set(reasoning.id, { index, item: reasoning });
   };
   let toolCallFailure = null;
   const recordToolCallFailure = (failure) => {
@@ -491,7 +573,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
       if (event?.type === 'response.output_text.done' && (typeof event.text !== 'string' || event.text.trim())) emptyStream = false;
       if (event?.type === 'response.output_text.delta' && typeof event.delta === 'string') await emit(event.delta);
       if ((event?.type === 'response.reasoning.delta' || event?.type === 'response.reasoning_summary_text.delta') && typeof event.delta === 'string') await emitThought(event.delta);
-      if (event?.type === 'response.output_item.added' || event?.type === 'response.output_item.done') collectReasoning(event.item, event.output_index);
+      if (event?.type === 'response.output_item.done') { collectReasoning(event.item, event.output_index); collectCallItem(event.item); }
       if (event?.type === 'response.output_item.done' && Number.isInteger(event.output_index) && event.item && !['function_call', 'tool_call', 'reasoning'].includes(event.item.type)) responseOutputItems.set(event.output_index, event.item);
       if ((event?.type === 'response.output_item.added' || event?.type === 'response.output_item.done') && (event.item?.type === 'function_call' || event.item?.type === 'tool_call')) {
         recordToolCallFailure(responseFunctionCallFailure(responseToolCalls, event));
@@ -532,6 +614,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
           collectReasoning(item, index);
           if (item?.type === 'message') responseOutputItems.set(index, item);
           if (!['function_call', 'tool_call'].includes(item?.type)) continue;
+          collectCallItem(item);
           const call = finalData.output[callIndex++];
           const prior = responseToolCalls.find((item) => item?.call_id === call.call_id);
           if (prior && ((prior.name && prior.name !== call.name) || (prior.arguments && prior.arguments !== call.arguments))) {
@@ -679,7 +762,11 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
     return providerErrorEnvelope ? markProviderEnvelopeFailure(failure, providerErrorEnvelope) : failure;
   }
   const orderedResponseOutput = mode === 'openai-responses' ? [
-    ...Object.keys(responseToolCalls).map(index => ({ index: Number(index), item: responseToolCalls[index] })),
+    ...Object.keys(responseToolCalls).map(index => {
+      const call = responseToolCalls[index];
+      const supported = responseCallItems.get(String(call?.call_id ?? ''));
+      return { index: Number(index), item: supported ? { ...call, ...supported } : call };
+    }),
     ...responseReasoning.values(), ...[...responseOutputItems].map(([index, item]) => ({ index, item })),
   ].sort((a, b) => a.index - b.index).map(entry => entry.item) : null;
   const data = mode === 'openai-responses'
@@ -699,4 +786,4 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
 }
 
 
-export { normalizeChoice, normalizeResponseChoice, responseApiTool, messagesToResponsesInput, toolNames, readResponseSseBounded, compactResponseCompletion, mergeStreamToolCall };
+export { normalizeChoice, normalizeResponseChoice, responseApiTool, messagesToResponsesInput, toolNames, readResponseSseBounded, compactResponseCompletion, mergeStreamToolCall, portableResponsesOutputOrder };
