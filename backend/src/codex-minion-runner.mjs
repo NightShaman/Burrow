@@ -1,7 +1,7 @@
 import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
-import { diagnosticText, collectDiagnosticSecrets, attachDiagnostics } from './native-minion-diagnostics.mjs';
+import { diagnosticText, collectDiagnosticSecrets, cleanupFailure, attachDiagnostics } from './native-minion-diagnostics.mjs';
 import { projectCodexCheckpoint, codexHandoffContext, codexObservedEvidence } from './codex-native-checkpoint.mjs';
 import { createCodexPoolRouting } from './codex-pool-routing.mjs';
 import { openRemoteCodexProcess } from './codex-remote-process.mjs';
@@ -264,8 +264,9 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
         ...(modelConfig.extra?.reasoning?.effort ? { effort: modelConfig.extra.reasoning.effort } : {}),
         input: [{ type: 'text', text: `${handoff || poolRecovery?.replay ? codexHandoffContext(preparedHistory) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${poolRecovery?.reconciled ? 'Continue the unfinished work in the last checkpoint. Completed actions must not be repeated.' : task}${reviewerInput(reviewerView)}` }] }, { signal, onTurnEvent: nativeTelemetry?.observe });
       const final = turn.items.filter((item) => item.type === 'agentMessage' && item.phase === 'final_answer');
-      const summary = redact((final.length ? final.map((item) => item.text).join('\n') : turn.text).trim());
-      if (!summary) fail('codex_final_response_missing');
+      if (!final.length || final.some(item => typeof item.text !== 'string')) fail('codex_final_response_missing');
+      const summary = redact(final.map(item => item.text).join('\n'));
+      if (!summary.trim()) fail('codex_final_response_missing');
       await writes;
       if (persistenceFailed) fail('codex_transcript_write_failed');
       await append(summary);
@@ -352,13 +353,13 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
       if (nativeSession) {
         try { await saveNative({ state: 'running', cleanupUnconfirmed: true }); } catch { /* Fail closed where possible. */ }
       }
-      result = { ...result, ...base, ok: false, summary: 'Codex process cleanup could not be confirmed.',
-        blockers: ['codex_cleanup_failed'], warnings: [], sideEffectsApplied: dispatched ? null : false };
+      result = cleanupFailure(result, 'codex_cleanup_failed', dispatched ? null : false);
     }
   }
   await nativeTelemetry?.flush();
   await nativeActivity.flush();
-  if (client && !result.ok) attachDiagnostics(result, client.diagnostics.snapshot());
+  if (client && !result.ok) attachDiagnostics(result, client.diagnostics.snapshot(),
+    { includeInSummary: result.blockers[0] !== 'codex_cleanup_failed' });
   if (poolRecovery?.originalResult && !route) {
     result = { ...poolRecovery.originalResult, warnings: [...(poolRecovery.originalResult.warnings || []), 'codex_pool_alternate_unavailable'] };
   }

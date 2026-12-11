@@ -1,7 +1,7 @@
 import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
-import { diagnosticText, collectDiagnosticSecrets } from './native-minion-diagnostics.mjs';
+import { diagnosticText, collectDiagnosticSecrets, cleanupFailure } from './native-minion-diagnostics.mjs';
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -332,7 +332,7 @@ export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot
       result.diagnostics = client.diagnostics();
       const detail = [result.diagnostics.nativeError, result.diagnostics.processError, result.diagnostics.stderr,
         ...(client.closed ? [`Process exit: ${result.diagnostics.exitCode ?? 'none'}${result.diagnostics.signal ? ` (${result.diagnostics.signal})` : ''}.`] : [])].filter(Boolean).join(' ');
-      if (detail) result.summary += ` ${detail}`;
+      if (!cleanupUnconfirmed && detail) result.summary += ` ${detail}`;
     }
     client?.dispose();
     clearTimeout(killTimer);
@@ -340,7 +340,7 @@ export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot
     if (nativeSession && (!result?.ok || cleanupUnconfirmed)) {
       try { await save({ state: cleanupUnconfirmed ? 'running' : signal.aborted ? 'interrupted' : 'failed', ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) }); } catch { /* Fail closed: running metadata cannot resume. */ }
     }
-    if (cleanupUnconfirmed) result = { ...result, ...base, ok: false, summary: 'Gemini process cleanup could not be confirmed.', blockers: ['gemini_cleanup_failed'], warnings: [], sideEffectsApplied: null };
+    if (cleanupUnconfirmed) result = cleanupFailure(result, 'gemini_cleanup_failed');
   }
   await nativeTelemetry?.flush();
   await nativeActivity.flush();

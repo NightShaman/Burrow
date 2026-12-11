@@ -20,7 +20,23 @@ CREATE TABLE mod_minion_jobs (
 CREATE INDEX mod_minion_jobs_owner_updated_idx ON mod_minion_jobs(owner_mod_id,updated_at DESC,id DESC);
 `;
 
+class ResultEncodingFailure extends Error {}
+
 const iso = value => value instanceof Date ? value.toISOString() : String(value);
+// JSONB cannot decode NUL or lone surrogate escapes. For affected results
+// store the serialized JSON as a JSONB string; row() already decodes that
+// representation once. Leave ordinary JSONB objects queryable as before.
+function terminalJson(result) {
+  if (result === null) return null;
+  let needsEncoding = false;
+  const incompatible = text => text.includes('\0') || !text.isWellFormed();
+  const json = JSON.stringify(result, (key, value) => {
+    if (incompatible(key) || (typeof value === 'string' && incompatible(value))) needsEncoding = true;
+    return value;
+  });
+  return needsEncoding ? JSON.stringify(json) : json;
+}
+
 function row(record) {
   if (!record) return null;
   return {
@@ -108,30 +124,45 @@ export class PostgresModMinionStore {
     return row(result.rows[0]);
   }
 
-  async markRunning(id) {
+  async markRunning(id, { ownerModId, idempotencyKey, claimToken }) {
     const now = this.clock();
     const result = await this.pool.query(`UPDATE mod_minion_jobs
-      SET status='running',started_at=$2,updated_at=$2
-      WHERE id=$1 AND status='queued' RETURNING *`, [id, now]);
+      SET status='running',started_at=$2,updated_at=$2,claim_token=$5
+      WHERE id=$1 AND status='queued' AND owner_mod_id=$3 AND idempotency_key=$4
+        AND claim_token IS NULL AND $5::uuid IS NOT NULL RETURNING *`,
+    [id, now, ownerModId, idempotencyKey, claimToken]);
     return row(result.rows[0]);
   }
 
-  async complete(id, { status, result = null, error = null }) {
+  async readClaim(id, { ownerModId, idempotencyKey, claimToken }) {
+    const result = await this.pool.query(`SELECT * FROM mod_minion_jobs
+      WHERE id=$1 AND owner_mod_id=$2 AND idempotency_key=$3 AND claim_token=$4 AND status='running'`,
+    [id, ownerModId, idempotencyKey, claimToken]);
+    return row(result.rows[0]);
+  }
+
+  isResultEncodingFailure(error) { return error instanceof ResultEncodingFailure; }
+
+  async complete(id, { status, result = null, error = null }, claim = null) {
+    let encoded;
+    try { encoded = terminalJson(result); }
+    catch { throw new ResultEncodingFailure('mod_minion_result_encoding_failed'); }
     const now = this.clock();
     const updated = await this.pool.query(`UPDATE mod_minion_jobs
       SET status=$2,result=$3::jsonb,error=$4,completed_at=$5,updated_at=$5
-      WHERE id=$1 AND status IN ('queued','running') RETURNING *`,
-    [id, status, result === null ? null : JSON.stringify(result), error, now]);
+      WHERE id=$1 AND status='running' AND claim_token=$6 AND owner_mod_id=$7 AND idempotency_key=$8
+      RETURNING *`, [id, status, encoded, error, now, claim?.claimToken, claim?.ownerModId, claim?.idempotencyKey]);
     return row(updated.rows[0]);
   }
 
   // Atomic claim for cancellation/shutdown: if dispatch already claimed the
   // queued job, the caller signals its running worker instead of overwriting it.
-  async completeQueued(id, { status, error }) {
+  async completeQueued(id, { status, error }, { ownerModId, idempotencyKey }) {
     const now = this.clock();
     const updated = await this.pool.query(`UPDATE mod_minion_jobs
       SET status=$2,error=$3,completed_at=$4,updated_at=$4
-      WHERE id=$1 AND status='queued' RETURNING *`, [id, status, error, now]);
+      WHERE id=$1 AND status='queued' AND owner_mod_id=$5 AND idempotency_key=$6
+      RETURNING *`, [id, status, error, now, ownerModId, idempotencyKey]);
     return row(updated.rows[0]);
   }
 

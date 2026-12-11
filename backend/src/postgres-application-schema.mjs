@@ -537,4 +537,7 @@ ALTER TABLE task_board_tasks
  ADD FOREIGN KEY (project_id,prerequisite_task_id) REFERENCES task_board_tasks(project_id,id) ON DELETE SET NULL (prerequisite_task_id);
 CREATE INDEX task_board_prerequisite_idx ON task_board_tasks(project_id,prerequisite_task_id) WHERE prerequisite_task_id IS NOT NULL;
 ` },
+  { version: 136, name: 'mod-minion-claim-token', sql: `
+ALTER TABLE mod_minion_jobs ADD COLUMN claim_token UUID;
+` },
 ]);

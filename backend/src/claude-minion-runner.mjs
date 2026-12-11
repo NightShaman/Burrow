@@ -1,7 +1,7 @@
 import { reviewerInput } from './auditor-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
-import { createProcessDiagnostics, diagnosticText, collectDiagnosticSecrets, attachDiagnostics } from './native-minion-diagnostics.mjs';
+import { createProcessDiagnostics, diagnosticText, collectDiagnosticSecrets, cleanupFailure, attachDiagnostics } from './native-minion-diagnostics.mjs';
 import { createClaudePoolRouting } from './claude-pool-routing.mjs';
 import { createClaudeCheckpoint, claudeHandoffContext } from './claude-native-checkpoint.mjs';
 import { spawn } from 'node:child_process';
@@ -319,9 +319,10 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     if (nativeSession && (!result?.ok || cleanupUnconfirmed)) {
       try { await save({ state: cleanupUnconfirmed ? 'running' : signal.aborted ? 'interrupted' : 'failed', ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) }); } catch { /* Fail closed: running metadata cannot resume. */ }
     }
-    if (cleanupUnconfirmed) result = { ...result, ...base, ok: false, summary: 'Claude process cleanup could not be confirmed.', blockers: ['claude_cleanup_failed'], warnings: [], sideEffectsApplied: null };
+    if (cleanupUnconfirmed) result = cleanupFailure(result, 'claude_cleanup_failed');
   }
-  if (client && !result.ok) attachDiagnostics(result, client.diagnostics());
+  if (client && !result.ok) attachDiagnostics(result, client.diagnostics(),
+    { includeInSummary: result.blockers[0] !== 'claude_cleanup_failed' });
   await nativeTelemetry?.flush();
   await nativeActivity.flush();
   return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned, cancelled: signal.aborted };

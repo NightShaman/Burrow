@@ -39,9 +39,15 @@ export function createProcessDiagnostics(redact = value => value) {
   };
 }
 
-export function attachDiagnostics(result, diagnostics) {
+// Cleanup uncertainty invalidates success, not a captured, redacted report.
+// Keep the cleanup blocker first: native recovery must not retry this run.
+export function cleanupFailure(result, blocker, sideEffectsApplied = null) {
+  return { ...result, ok: false, blockers: [blocker, ...result.blockers], sideEffectsApplied };
+}
+
+export function attachDiagnostics(result, diagnostics, { includeInSummary = true } = {}) {
   result.diagnostics = { ...result.diagnostics, ...diagnostics };
   const detail = [diagnostics.nativeError, diagnostics.processError, diagnostics.stderr,
     ...(diagnostics.exitCode != null || diagnostics.signal ? [`Process exit: ${diagnostics.exitCode ?? 'none'}${diagnostics.signal ? ` (${diagnostics.signal})` : ''}.`] : [])].filter(Boolean).join(' ');
-  if (detail) result.summary += ` ${detail}`;
+  if (includeInSummary && detail) result.summary += ` ${detail}`;
 }
