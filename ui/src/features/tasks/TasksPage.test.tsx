@@ -400,3 +400,110 @@ it('keeps newer create-task text when a queued document upload fails after creat
   expect(screen.getByRole('button', { name: 'Remove doc.txt' })).toBeTruthy();
   expect(creates).toBe(1);
 });
+
+it('creates, edits and clears a project prerequisite without changing workflow status', async () => {
+  const c = { ...a, id: 'c', title: 'Foreign task', projectId: 'q' };
+  const writes: unknown[] = [];
+  const tasks = [a, b, c];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/projects'))
+        return response({
+          projects: [
+            { id: 'p', name: 'Project' },
+            { id: 'q', name: 'Other' },
+          ],
+        });
+      if (url.endsWith('/tasks') && init?.method === 'POST') {
+        const payload = JSON.parse(String(init.body));
+        writes.push(payload);
+        const task = { ...a, ...payload, id: 'd' };
+        tasks.push(task);
+        return response({ task });
+      }
+      if (init?.method === 'PATCH') {
+        const index = tasks.findIndex((task) => url.endsWith(`/tasks/${task.id}`));
+        const payload = JSON.parse(String(init.body));
+        writes.push(payload);
+        tasks[index] = { ...tasks[index], ...payload };
+        return response({ task: tasks[index] });
+      }
+      if (url.endsWith('/tasks')) return response({ tasks });
+      return response({ waits: [], activities: [], attachments: [], events: [] });
+    }),
+  );
+  render(
+    <ConfirmProvider>
+      <Tasks agents={[]} />
+    </ConfirmProvider>,
+  );
+  await screen.findByText('Task A');
+  fireEvent.click(screen.getByRole('button', { name: /New task/ }));
+  const depends = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Depends on' });
+  expect(screen.queryByRole('option', { name: /Foreign task/ })).toBeNull();
+  fireEvent.change(depends(), { target: { value: 'b' } });
+  const dialog = screen.getByRole('dialog');
+  const project = dialog.querySelector('select[name="projectId"]')!;
+  fireEvent.change(project, { target: { value: 'q' } });
+  expect(depends().value).toBe('');
+  expect(screen.getByRole('option', { name: /Foreign task/ })).toBeTruthy();
+  fireEvent.change(project, { target: { value: 'p' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Title/ }), {
+    target: { value: 'Dependent task' },
+  });
+  fireEvent.change(depends(), { target: { value: 'b' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create task' }));
+  await screen.findByText('Waiting on');
+  expect(writes).toEqual([expect.objectContaining({ prerequisiteTaskId: 'b', status: 'todo' })]);
+  fireEvent.click(screen.getByText('Dependent task'));
+  expect(depends().value).toBe('b');
+  expect(screen.queryByRole('option', { name: /Dependent task/ })).toBeNull();
+  fireEvent.change(depends(), { target: { value: 'a' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes[1]).toEqual(expect.objectContaining({ prerequisiteTaskId: 'a', status: 'todo' }));
+  // The wait is available even if the prerequisite card is filtered out.
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Dependent task' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Waiting on: Task A' }));
+  expect(screen.getByDisplayValue('Task A')).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'done' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await vi.waitFor(() => expect(screen.queryByText('Waiting on')).toBeNull());
+  expect(writes[2]).not.toHaveProperty('prerequisiteTaskId');
+  fireEvent.click(screen.getByText('Dependent task'));
+  expect(depends().value).toBe('a');
+  fireEvent.change(depends(), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes[3]).toEqual(expect.objectContaining({ prerequisiteTaskId: null, status: 'todo' }));
+});
+
+it('shows backend prerequisite validation in the editor without discarding the draft', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/projects'))
+        return response({ projects: [{ id: 'p', name: 'Project' }] });
+      if (init?.method === 'PATCH')
+        return Response.json({ error: 'task_prerequisite_cycle' }, { status: 400 });
+      if (String(input).endsWith('/tasks'))
+        return response({ tasks: [a, { ...b, prerequisiteTaskId: 'a' }] });
+      return response({ waits: [], activities: [], attachments: [], events: [] });
+    }),
+  );
+  render(
+    <ConfirmProvider>
+      <Tasks agents={[]} />
+    </ConfirmProvider>,
+  );
+  fireEvent.click(await screen.findByText('Task A', { selector: 'strong' }));
+  const depends = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Depends on' });
+  fireEvent.change(depends, { target: { value: 'b' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  const alert = await screen.findByRole('alert');
+  expect(screen.getByRole('dialog').contains(alert)).toBe(true);
+  expect(alert.textContent).toContain('does not depend on this task');
+  expect(depends.value).toBe('b');
+});

@@ -54,7 +54,7 @@ it('keeps parked cards and column absent until explicitly opened, without a coun
   expect(document.querySelector('#parked-task-column')).toBeNull();
   fireEvent.click(toggle);
   const card = screen.getByRole('button', { name: new RegExp(task.title) });
-  expect(card.className).toBe('task-card');
+  expect(card.closest('.task-card')).not.toBeNull();
   const column = document.querySelector('#parked-task-column')!;
   expect(column.className).toBe('kanban-column');
   expect(column.querySelector('header strong')).toBeNull();

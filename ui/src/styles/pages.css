@@ -138,12 +138,11 @@
   overflow: auto;
 }
 .task-card {
-  display: grid;
-  gap: 7px;
-  padding: 14px;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  overflow-wrap: anywhere;
 }
 .task-card strong {
   color: var(--text-strong);
@@ -333,12 +332,40 @@
 }
 .task-card {
   width: 100%;
+}
+.task-card-open {
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  padding: 14px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
   text-align: left;
   cursor: pointer;
 }
-.task-card:hover {
+.task-card:hover,
+.task-card:focus-within {
   border-color: var(--accent-border);
   background: var(--panel-3);
+}
+.task-card-wait {
+  display: block;
+  margin: 0 14px;
+  padding: 8px 0 12px;
+  border-top: 1px solid var(--line);
+}
+.task-card-wait button {
+  display: inline;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .task-priority {
   font-size: 10px;
@@ -457,6 +484,10 @@
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
+}
+.task-form-field select[name='prerequisiteTaskId'] {
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .task-form-field span b {
   color: #e98091;

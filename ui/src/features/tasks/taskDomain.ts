@@ -23,6 +23,7 @@ export type BoardTask = {
   status: string;
   priority: string;
   assignedAgentId: string | null;
+  prerequisiteTaskId?: string | null;
   metadata: Record<string, unknown>;
   execution?: {
     runId?: string;
@@ -41,7 +42,7 @@ export type BoardTask = {
 export type TaskDraft = Pick<
   BoardTask,
   'title' | 'description' | 'status' | 'priority' | 'assignedAgentId' | 'projectId'
->;
+> & { prerequisiteTaskId: string | null };
 export type TaskEditorState = ({ mode: 'create' } | { mode: 'edit'; task: BoardTask }) & {
   draft?: TaskDraft;
   owner?: symbol;
@@ -53,6 +54,7 @@ export const taskDraft = (task?: BoardTask, projectId = ''): TaskDraft => ({
   status: task?.status ?? 'todo',
   priority: task?.priority ?? 'normal',
   assignedAgentId: task?.assignedAgentId ?? null,
+  prerequisiteTaskId: task?.prerequisiteTaskId ?? null,
   projectId: task?.projectId ?? projectId,
 });
 export function reconcileEditor(

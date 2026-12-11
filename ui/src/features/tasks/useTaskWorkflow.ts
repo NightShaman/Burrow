@@ -12,6 +12,12 @@ import {
   type TaskEditorState,
 } from './taskDomain';
 
+const prerequisiteErrors: Record<string, string> = {
+  task_prerequisite_cycle: 'Choose a prerequisite that does not depend on this task.',
+  task_prerequisite_not_in_project:
+    'Choose an existing prerequisite in the same project, or select None.',
+};
+
 /** Owns board IO and task-opening continuations together. Polling updates the board only;
  * editor reconciliation remains exclusive to the owning save/execute continuation. */
 export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string) => void) {
@@ -24,6 +30,7 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
   const editorRef = useRef<TaskEditorState | null>(null);
   function setEditor(action: SetStateAction<TaskEditorState | null>) {
     const next = typeof action === 'function' ? action(editorRef.current) : action;
+    if (typeof action !== 'function') setError('');
     editorRef.current = next ? { ...next, owner: next.owner ?? Symbol('task editor') } : null;
     storeEditor(editorRef.current);
   }
@@ -92,7 +99,11 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
                   current.mode === 'edit' ? current.task : undefined,
                   selectedProjectId || projects[0]?.id || '',
                 )),
-              [key]: key === 'assignedAgentId' ? value || null : value,
+              [key]:
+                key === 'assignedAgentId' || key === 'prerequisiteTaskId' ? value || null : value,
+              ...(key === 'projectId' && current.mode === 'create'
+                ? { prerequisiteTaskId: null }
+                : {}),
             },
           }
         : current,
@@ -116,6 +127,10 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
       status: String(form.get('status') ?? 'todo'),
       priority: String(form.get('priority') ?? 'normal'),
       assignedAgentId: draft.assignedAgentId,
+      // An unchanged edit must not overwrite a dependency updated elsewhere.
+      ...(editingTask && draft.prerequisiteTaskId === (editingTask.prerequisiteTaskId ?? null)
+        ? {}
+        : { prerequisiteTaskId: draft.prerequisiteTaskId }),
     };
     if (pending.has(owner)) return;
     const submittedDraft = editorRef.current?.draft;
@@ -166,10 +181,16 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
           current ? reconcileSavedDraft(current, persistedTask, submittedDraft, files) : current,
         );
       }
-      owns() &&
+      if (owns()) {
+        const { code, message } = saveError as Error & { code?: string };
+        const detail =
+          !savedTask && code && Object.hasOwn(prerequisiteErrors, code)
+            ? prerequisiteErrors[code]
+            : message;
         setError(
-          `${savedTask ? 'Task saved, but a document could not be attached. Save changes to retry remaining documents' : 'Could not save the task'}: ${(saveError as Error).message}`,
+          `${savedTask ? 'Task saved, but a document could not be attached. Save changes to retry remaining documents' : 'Could not save the task'}: ${detail}`,
         );
+      }
     } finally {
       setSaving(owner, false);
     }
@@ -196,7 +217,15 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
       await api(`/api/task-board/tasks/${encodeURIComponent(editingTask.id)}`, {
         method: 'DELETE',
       });
-      setTasks((current) => current.filter((task) => task.id !== editingTask.id));
+      setTasks((current) =>
+        current
+          .filter((task) => task.id !== editingTask.id)
+          .map((task) =>
+            task.prerequisiteTaskId === editingTask.id
+              ? { ...task, prerequisiteTaskId: null }
+              : task,
+          ),
+      );
       if (owns()) setEditor(null);
     } catch (deleteError) {
       owns() && setError(`Could not delete the task: ${(deleteError as Error).message}`);

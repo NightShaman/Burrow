@@ -18,6 +18,7 @@ const columns = [
 ];
 
 const statusLabel = (status: string) =>
+  columns.find((column) => column.id === status)?.title ??
   status.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 const priorityLabel = (priority: string) =>
   priority.replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -70,6 +71,19 @@ export function Tasks({
       );
     });
   }, [tasks, selectedProjectId, search]);
+
+  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const prerequisiteOptions = editor
+    ? tasks.filter((task) => task.projectId === draft.projectId && task.id !== editingTask?.id)
+    : [];
+  const unavailableSelection =
+    draft.prerequisiteTaskId &&
+    !prerequisiteOptions.some((task) => task.id === draft.prerequisiteTaskId)
+      ? draft.prerequisiteTaskId
+      : null;
+  const selectedPrerequisite = draft.prerequisiteTaskId
+    ? taskById.get(draft.prerequisiteTaskId)
+    : undefined;
 
   const projectFor = (projectId: string) => projects.find((project) => project.id === projectId);
   // Remote agent IDs are target-qualified for UI identity, but the selected
@@ -136,7 +150,7 @@ export function Tasks({
             </div>
           </div>
         </div>
-        {error && (
+        {error && !editor && (
           <p className="task-board-error" role="alert">
             {error}
           </p>
@@ -180,23 +194,49 @@ export function Tasks({
                         {column.id !== 'parked' && <strong>{columnTasks.length}</strong>}
                       </header>
                       <div className="kanban-cards">
-                        {columnTasks.map((task) => (
-                          <button
-                            className="task-card"
-                            type="button"
-                            key={task.id}
-                            onClick={() => setEditor({ mode: 'edit', task })}
-                          >
-                            <span className={`task-priority ${task.priority}`}>
-                              {priorityLabel(task.priority)}
-                            </span>
-                            <strong>{task.title}</strong>
-                            <small>{projectFor(task.projectId)?.name ?? 'Unknown project'}</small>
-                            <small>
-                              Owner · {agentFor(task.assignedAgentId)?.name ?? 'Unassigned'}
-                            </small>
-                          </button>
-                        ))}
+                        {columnTasks.map((task) => {
+                          const prerequisite = task.prerequisiteTaskId
+                            ? taskById.get(task.prerequisiteTaskId)
+                            : undefined;
+                          return (
+                            <div className="task-card" key={task.id}>
+                              <button
+                                className="task-card-open"
+                                type="button"
+                                onClick={() => setEditor({ mode: 'edit', task })}
+                              >
+                                <span className={`task-priority ${task.priority}`}>
+                                  {priorityLabel(task.priority)}
+                                </span>
+                                <strong>{task.title}</strong>
+                                <small>
+                                  {projectFor(task.projectId)?.name ?? 'Unknown project'}
+                                </small>
+                                <small>
+                                  Owner · {agentFor(task.assignedAgentId)?.name ?? 'Unassigned'}
+                                </small>
+                              </button>
+                              {task.prerequisiteTaskId && prerequisite?.status !== 'done' && (
+                                <small className="task-card-wait">
+                                  Waiting on{' '}
+                                  {prerequisite ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditor({ mode: 'edit', task: prerequisite })
+                                      }
+                                      aria-label={`Waiting on: ${prerequisite.title}`}
+                                    >
+                                      {prerequisite.title}
+                                    </button>
+                                  ) : (
+                                    'unavailable task'
+                                  )}
+                                </small>
+                              )}
+                            </div>
+                          );
+                        })}
                         {columnTasks.length === 0 && <p className="kanban-empty">No tasks</p>}
                       </div>
                     </section>
@@ -279,6 +319,11 @@ export function Tasks({
                       value={draft.status}
                       onChange={(event) => changeDraft('status', event.target.value)}
                     >
+                      {!columns.some((column) => column.id === draft.status) && (
+                        <option hidden value={draft.status}>
+                          {statusLabel(draft.status)}
+                        </option>
+                      )}
                       {columns.map((column) => (
                         <option key={column.id} value={column.id}>
                           {column.title}
@@ -341,6 +386,33 @@ export function Tasks({
                     </select>
                   </label>
                 </div>
+                <label className="task-form-field">
+                  <span>Depends on</span>
+                  <select
+                    name="prerequisiteTaskId"
+                    value={draft.prerequisiteTaskId ?? ''}
+                    onChange={(event) => changeDraft('prerequisiteTaskId', event.target.value)}
+                  >
+                    <option value="">None</option>
+                    {unavailableSelection && (
+                      <option value={unavailableSelection} disabled>
+                        {selectedPrerequisite
+                          ? `${selectedPrerequisite.title} (different project)`
+                          : 'Current prerequisite (unavailable)'}
+                      </option>
+                    )}
+                    {prerequisiteOptions.map((task) => (
+                      <option key={task.id} value={task.id}>
+                        {task.title} ({statusLabel(task.status)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {error && (
+                  <p className="task-board-error" role="alert">
+                    {error}
+                  </p>
+                )}
                 {editingTask && (
                   <p>Execute uses the saved task. Save any changes before executing.</p>
                 )}
