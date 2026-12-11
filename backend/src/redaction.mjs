@@ -146,6 +146,14 @@ export function redactStructuredJsonText(value, options = {}) {
   try {
     return JSON.stringify(JSON.parse(source, (key, item) => {
       if (isSensitiveField(key)) return '[redacted]';
+      // Function arguments are often JSON encoded inside the outer JSON record.
+      if (key === 'arguments' && typeof item === 'string') {
+        try {
+          const normalized = JSON.stringify(JSON.parse(item));
+          const redacted = redactStructuredJsonText(normalized, options);
+          return redacted === normalized ? item : redacted;
+        } catch {}
+      }
       return typeof item === 'string' ? redactProtectedText(item, options.protectedValues || []) : item;
     }));
   }

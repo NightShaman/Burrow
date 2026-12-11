@@ -1,5 +1,6 @@
 import { historicalProviderTurnMessages, isCurrentTurnSupport } from './provider-turn-replay.mjs';
-import { contextUsageFromRequest } from './model-adapters/adapter-primitives.mjs';
+import { messagesToResponsesInput } from './model-adapters/openai-transport.mjs';
+import { contextUsageFromRequest, providerInputAccounting } from './model-adapters/adapter-primitives.mjs';
 
 // Retention and compression charge the same historical input that replay sends:
 // original user text and media references, without old support or image bytes.
@@ -10,6 +11,12 @@ export function providerTurnsFromTranscript(entries = []) {
     if (entry?.type !== 'provider_history' || !entry.runId) continue;
     try {
       const snapshot = JSON.parse(entry.content);
+      if (snapshot?.version === 1 && Array.isArray(snapshot.messages) && snapshot.messages.length > 0
+        && snapshot.messages.at(-1)?.role === 'assistant'
+        && snapshot.messages.every(item => ['assistant', 'tool'].includes(item?.role))
+        && snapshot.messages.some(item => Array.isArray(item.responsesOutputOrder))) {
+        if (!turns.has(`${entry.runId}:assistant`)) turns.set(`${entry.runId}:assistant`, snapshot);
+      }
       if (snapshot?.version === 1 && Array.isArray(snapshot.messages)
         && snapshot.messages.length > 0
         && snapshot.messages.at(-1)?.role === 'user'
@@ -30,6 +37,7 @@ export function providerTurnForEntry(entry, turns) {
   // still external speech even when a run ID collides with a local snapshot.
   if (entry?.role === 'agent' && ['outbound', 'inbound'].includes(entry?.metadata?.direction)) return null;
   if (entry?.metadata?.providerTurn) return entry.metadata.providerTurn; // Delivered steering owns its own snapshot.
+  if (entry?.runId && entry.role === 'assistant') return turns.get(`${entry.runId}:assistant`) || null;
   if (!entry?.runId || !['user', 'agent'].includes(entry.role)) return null;
   return turns.get(entry.runId) || null;
 }
@@ -37,7 +45,14 @@ export function providerTurnForEntry(entry, turns) {
 export function providerTurnChars(snapshot, options = {}) {
   let promptChars = 0;
   let imageCount = 0;
-  for (const entry of historicalProviderTurnMessages(snapshot, options)) {
+  const messages = historicalProviderTurnMessages(snapshot, options);
+  // Assistant snapshots contain parallel normalized and ordered representations.
+  // Charge the actual replay projection once, including calls and opaque state.
+  if (messages.some(message => message.role === 'assistant')) {
+    const accounting = providerInputAccounting([messagesToResponsesInput(messages, undefined, null, true)]);
+    return contextUsageFromRequest(accounting).estimatedTokens * 4;
+  }
+  for (const entry of messages) {
     if (typeof entry.content === 'string') promptChars += entry.content.length;
     else for (const part of Array.isArray(entry.content) ? entry.content : []) {
       promptChars += String(part?.text || '').length;

@@ -30,7 +30,7 @@ export async function modJobs(mods, modId, { limit = 50, cursor, jobId } = {}) {
   if (!mod) throw Object.assign(new Error('mod_not_found'), { statusCode: 404 });
   if (mod.status !== 'loaded') return { modId, diagnostics: 'unavailable', status: mod.status };
   if (!mod.diagnosticsSupported) return { modId, diagnostics: 'unsupported' };
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 256)) || (jobId !== undefined && !idPattern.test(jobId))) throw Object.assign(new Error('invalid_diagnostics_query'), { statusCode: 400 });
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 256)) || (jobId !== undefined && (typeof jobId !== 'string' || !token(jobId)))) throw Object.assign(new Error('invalid_diagnostics_query'), { statusCode: 400 });
   try {
     if (jobId !== undefined) {
       const raw = await mod.host.invoke('diagnostic-detail', jobId);

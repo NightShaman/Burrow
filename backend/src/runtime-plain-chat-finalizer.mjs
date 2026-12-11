@@ -315,6 +315,14 @@ export async function finalizePlainChatRuntimeResult({
   await appendChatToolLoopEntries({ stores, agentId, sessionRoot, dataRoot, sessionId, logger, loop: chatToolLoop });
   let assistantTurn = null;
   if (finalAnswerText !== null && model?.ok) {
+    const originalTranscript = model.api === 'openai-responses' && model.nativeTranscript;
+    const originalRound = Array.isArray(originalTranscript)
+      ? originalTranscript.slice(originalTranscript.findLastIndex(item => item.role === 'user') + 1) : [];
+    if (originalRound.at(-1)?.role === 'assistant' && originalRound.every(item => ['assistant', 'tool'].includes(item.role))) {
+      await appendRuntimeSessionEntry({ stores, agentId, sessionRoot, sessionId,
+        type: 'provider_history', content: JSON.stringify({ version: 1, messages: originalRound }),
+        runId: logger.runId, traceDir: logger.traceDir, visibility: 'debug', entersPrompt: false, maxContentChars: Infinity });
+    }
     assistantTurn = await appendRuntimeSessionTurn({
       stores, agentId, sessionRoot,
       sessionId,

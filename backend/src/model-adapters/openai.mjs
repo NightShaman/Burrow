@@ -126,7 +126,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
           messages: transcript,
           ...(config.supportsTemperature === false ? {} : { temperature }),
           ...(resolvedTools ? { tools: resolvedTools, tool_choice: toolChoice } : {}),
-          ...(maxTokens ? { max_tokens: maxTokens } : {}),
+          ...(maxTokens ? { [publicOpenAI ? 'max_completion_tokens' : 'max_tokens']: maxTokens } : {}),
           ...wireExtra,
           ...(streaming ? { stream: true } : {}),
         };
@@ -171,7 +171,8 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     const callbackIdentity = { requestId, modelCall, provider: 'openai-compatible', providerName: identity.accountName, connectionId: identity.accountId };
     const timing = providerTiming({ identity, traceLogger, requestId, provider: 'openai-compatible', api: mode, model, modelCall, contextBudgetTokens: config.contextTokens ?? config.contextWindow, clock });
     const protectedReasoning = (toolContinuation?.preparedMessages || toolContinuation?.baseMessages || messages || [])
-      .flatMap(message => isResponsesReasoning(message?.responsesReasoning) ? message.responsesReasoning.items.map(item => item.encrypted_content) : []);
+      .flatMap(message => isResponsesReasoning(message?.responsesReasoning) ? message.responsesReasoning.items.map(item => item.encrypted_content) : [])
+      .filter(value => typeof value === 'string' && value.length > 0);
     return settleProviderDiagnostics(traceLogger, async (recordResult) => {
       const headers = {
         'content-type': 'application/json',
@@ -265,7 +266,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       }) : null;
       // Keep each Responses output round together even without encrypted state;
       // separating prose from calls would lose their original item order.
-      const replayAssistant = opaqueAssistant || (ok && mode === 'openai-responses' && choice.toolCalls.length
+      const replayAssistant = opaqueAssistant || (ok && mode === 'openai-responses'
         ? { role: 'assistant', content: choice.text, tool_calls: choice.toolCalls.map(nativeToolCall) } : null);
       if (replayAssistant && mode === 'openai-responses' && choice.outputOrder?.length) {
         replayAssistant.responsesOutputOrder = choice.outputOrder.filter(item => item.kind !== 'reasoning' || reasoningEnabled);

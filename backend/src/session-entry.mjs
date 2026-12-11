@@ -1,7 +1,8 @@
 // Pure transcript projections; core persistence belongs to PostgresSessionStore.
 import { randomUUID } from 'node:crypto';
 import { isStructuredAssistantTurn } from './chat-result-metadata.mjs';
-import { boundedRedactedValue, redactAndTruncateText, truncateText } from './redaction.mjs';
+import { isResponsesReasoning } from './model-adapters/openai-reasoning.mjs';
+import { redactStructuredJsonText, boundedRedactedValue, redactAndTruncateText, truncateText } from './redaction.mjs';
 function safeId(value) {
   return String(value || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) || randomUUID();
 }
@@ -89,6 +90,23 @@ function isCompactionTailEntry(entry) {
   return String(entry?.type || '') === 'context_state' || isDisplayChatMessage(entry) || isExecutionDigestEntry(entry) || isCanonicalExecutionEntry(entry);
 }
 
+// Durable replay needs opaque continuation bytes; all inspectable fields still
+// cross the structured secret boundary. Diagnostic readers redact these bytes.
+function redactedProviderHistory(content) {
+  const redacted = redactStructuredJsonText(content);
+  try {
+    const original = JSON.parse(content);
+    const safe = JSON.parse(redacted);
+    for (const [index, message] of (original.messages || []).entries()) {
+      if (message.role !== 'assistant' || !isResponsesReasoning(message.responsesReasoning)) continue;
+      for (const [itemIndex, item] of message.responsesReasoning.items.entries()) {
+        if (Object.hasOwn(item, 'encrypted_content')) safe.messages[index].responsesReasoning.items[itemIndex].encrypted_content = item.encrypted_content;
+      }
+    }
+    return JSON.stringify(safe);
+  } catch { return redacted; }
+}
+
 export function buildSessionEntry({ sessionId, type = 'message', role = null, content, runId = null, traceDir = null, metadata = {}, visibility = null, entersPrompt = undefined, parentId = null, clock = nowIso, maxContentChars } = {}) {
   if (!sessionId) throw new Error('sessionId is required');
   if (type === 'message' && !role) throw new Error('role is required for message entries');
@@ -97,7 +115,8 @@ export function buildSessionEntry({ sessionId, type = 'message', role = null, co
   // existing bounded default for diagnostic receipts/events/tools; callers may
   // still opt into a narrower or wider diagnostic envelope explicitly.
   const resolvedMaxContentChars = maxContentChars ?? (type === 'message' ? Infinity : 20_000);
-  const contentEnvelope = type === 'message'
+  if (type === 'provider_history') content = redactedProviderHistory(content);
+  const contentEnvelope = ['message', 'provider_history'].includes(type)
     ? truncateText(content || '', { maxChars: resolvedMaxContentChars })
     : redactAndTruncateText(content || '', { maxChars: resolvedMaxContentChars });
   const resolvedVisibility = visibility || defaultVisibility({ type, role });

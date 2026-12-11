@@ -51,6 +51,7 @@ export function normalizeProviderMessage(message = {}) {
     : content(message.content);
   if (!normalizedContent && role !== 'assistant' && role !== 'tool') return null;
   const normalized = { role, content: normalizedContent };
+  if (role === 'assistant' && Object.hasOwn(message, 'phase')) normalized.phase = message.phase;
   if (message?.metadata?.providerMessageSource) {
     Object.defineProperty(normalized, 'metadata', {
       value: {

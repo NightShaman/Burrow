@@ -167,9 +167,9 @@ function normalizeResponseChoice(data = {}) {
     toolCalls: normalizeResponseToolCalls(data),
     outputOrder: (Array.isArray(data.output) ? data.output : []).flatMap(item => {
       if (item?.type === 'function_call' || item?.type === 'tool_call') return [{ kind: 'call', callId: item.call_id || item.id }];
-      if (item?.type === 'reasoning' && typeof item.id === 'string' && typeof item.encrypted_content === 'string') return [{ kind: 'reasoning', id: item.id }];
+      if (responseReasoningItem(item)) return [{ kind: 'reasoning', id: item.id }];
       const text = (Array.isArray(item?.content) ? item.content : []).filter(part => typeof part?.text === 'string').map(part => part.text).join('');
-      return text ? [{ kind: 'text', text }] : [];
+      return item?.type === 'message' ? [{ kind: 'text', text, ...(Object.hasOwn(item, 'phase') ? { phase: item.phase } : {}) }] : [];
     }),
   };
 }
@@ -190,11 +190,11 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
   const input = [];
   for (const message of messages) {
     const order = message?.role === 'assistant' && message.responsesOutputOrder;
-    if (Array.isArray(order) && message.tool_calls?.length) {
-      const calls = message.tool_calls;
+    if (Array.isArray(order)) {
+      const calls = message.tool_calls || [];
       let callIndex = 0;
       for (const part of order) {
-        if (part.kind === 'text' && part.text) input.push({ role: 'assistant', content: part.text });
+        if (part.kind === 'text') input.push({ role: 'assistant', content: part.text, ...(Object.hasOwn(part, 'phase') ? { phase: part.phase } : {}) });
         else if (part.kind === 'call') {
           const call = calls[callIndex++];
           if (!call) continue;
@@ -202,7 +202,8 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
           input.push({ type: 'function_call', call_id: String(call.id || call.call_id), name: String(fn.name || ''), arguments: typeof fn.arguments === 'string' ? fn.arguments : jsonText(fn.arguments ?? {}) });
         } else if (part.kind === 'reasoning' && (estimate || message.responsesOutputOwner === reasoningOwner)) {
           const state = message.responsesReasoning?.items?.find(item => item.id === part.id);
-          if (state) input.push(responseReasoningItem({ ...state, type: 'reasoning' }));
+          const reasoning = responseReasoningItem({ ...state, type: 'reasoning' });
+          if (reasoning) input.push(reasoning);
         }
       }
       for (; callIndex < calls.length; callIndex++) {
@@ -226,7 +227,7 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
       // without manufacturing an empty message for tool-only rounds. Reasoning
       // positions count calls, so this text must not advance that cursor.
       const content = messageContentToResponses(message.content);
-      if (content.length) input.push({ role: 'assistant', content });
+      if (content.length) input.push({ role: 'assistant', content, ...(Object.hasOwn(message, 'phase') ? { phase: message.phase } : {}) });
       for (const [index, call] of message.tool_calls.entries()) {
         const fn = call.function || call;
         input.push({
@@ -247,7 +248,7 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
       });
       continue;
     }
-    const item = { role: message.role || 'user', content: messageContentToResponses(message.content) };
+    const item = { role: message.role || 'user', content: messageContentToResponses(message.content), ...(message.role === 'assistant' && Object.hasOwn(message, 'phase') ? { phase: message.phase } : {}) };
     if (message?.metadata?.providerMessageSource) {
       Object.defineProperty(item, 'metadata', {
         value: { providerMessageSource: message.metadata.providerMessageSource },
@@ -408,10 +409,13 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
   const collectReasoning = (item, index) => {
     const reasoning = responseReasoningItem(item);
     if (!reasoning || !Number.isInteger(index) || index < 0) return;
-    // Item snapshots repeat across added/done/completed. A terminal that
-    // omits encrypted content must not erase the earlier complete item.
+    // Item snapshots repeat across added/done/completed. Keep updated fields
+    // even without ciphertext, but do not erase earlier continuation bytes
+    // when a later snapshot omits them or supplies null.
     const prior = responseReasoning.get(reasoning.id);
-    responseReasoning.set(reasoning.id, { index: prior?.index ?? index, item: reasoning });
+    const merged = { ...prior?.item, ...reasoning };
+    if (prior?.item.encrypted_content && reasoning.encrypted_content == null) merged.encrypted_content = prior.item.encrypted_content;
+    responseReasoning.set(reasoning.id, { index: prior?.index ?? index, item: merged });
   };
   let toolCallFailure = null;
   const recordToolCallFailure = (failure) => {
@@ -526,6 +530,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
         let callIndex = 0;
         for (const [index, item] of (Array.isArray(event.response.output) ? event.response.output : []).entries()) {
           collectReasoning(item, index);
+          if (item?.type === 'message') responseOutputItems.set(index, item);
           if (!['function_call', 'tool_call'].includes(item?.type)) continue;
           const call = finalData.output[callIndex++];
           const prior = responseToolCalls.find((item) => item?.call_id === call.call_id);

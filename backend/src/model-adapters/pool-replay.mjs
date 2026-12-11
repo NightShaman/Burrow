@@ -5,7 +5,7 @@ import { normalizeProviderMessages } from '../provider-messages.mjs';
 
 const fail = (reason) => { throw new Error(`provider_pool_replay_${reason}`); };
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const MESSAGE_KEYS = ['role', 'content', 'tool_calls', 'tool_call_id', 'continuationRecap', 'responsesOutputOrder', 'responsesOutputOwner'];
+const MESSAGE_KEYS = ['role', 'phase', 'content', 'tool_calls', 'tool_call_id', 'continuationRecap', 'responsesOutputOrder', 'responsesOutputOwner'];
 const validReplayFields = (message, family) => Object.keys(message).every(key => MESSAGE_KEYS.includes(key) ||
   (key === 'responsesReasoning' && family === 'openai' && message.role === 'assistant' && isResponsesReasoning(message.responsesReasoning)));
 
