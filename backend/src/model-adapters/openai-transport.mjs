@@ -265,6 +265,8 @@ function responseApiTool(tool = {}) {
     type: 'function',
     name: fn.name,
     description: fn.description || '',
+    // Preserve optional arguments; Responses otherwise normalizes tools into strict schemas.
+    strict: false,
     parameters: fn.parameters || { type: 'object', properties: {} },
   };
 }
