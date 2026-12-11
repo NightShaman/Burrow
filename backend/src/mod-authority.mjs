@@ -18,6 +18,21 @@ CREATE TABLE IF NOT EXISTS core_mod_denials (
 `;
 const invalid = () => Object.assign(new Error('mod_authority_input_invalid'), { statusCode: 400 });
 export function createModAuthority({ repositoryFactory }) {
+  const replacements = new Map();
+  function replacementState(id) {
+    if (!replacements.has(id)) replacements.set(id, { revision: 0, pending: 0 });
+    return replacements.get(id);
+  }
+  // Core-local fence, not an authorization decision. Capture BEFORE an async
+  // policy read, then check synchronously at use sites. All operator policy
+  // replacements use this service; direct database/other-process writes are
+  // outside this fence. Even a failed or overlapping replacement invalidates it.
+  function captureAuthorizationFence(id) {
+    const state = replacementState(id);
+    const revision = state.revision;
+    const idle = state.pending === 0;
+    return () => idle && state.pending === 0 && state.revision === revision;
+  }
   async function db(fn) { const repository = await repositoryFactory(); try { return await fn(repository); } finally { await repository.close(); } }
   const ready = db(repository => repository.ensureAuthoritySchema());
   void ready.catch(() => {});
@@ -47,11 +62,19 @@ export function createModAuthority({ repositoryFactory }) {
       if (!Array.isArray(list) || list.length > 256 || new Set(list).size !== list.length || list.some(item => typeof item !== 'string' || !item || item.length > 128 || Buffer.byteLength(item, 'utf8') > 256 || /[\x00-\x1f\x7f]/.test(item))) throw invalid();
     }
     if (value.grants.some(item => !SUPPORTED_SYSTEM_MOD_CAPABILITIES.includes(item))) throw invalid();
-    await ready;
-    await db(repository => repository.replaceModAuthority(id, value));
+    const state = replacementState(id);
+    state.revision++;
+    state.pending++;
+    try {
+      await ready;
+      await db(repository => repository.replaceModAuthority(id, value));
+    } finally {
+      state.pending--;
+      state.revision++;
+    }
     return read(id);
   }
-  return Object.freeze({ ready, read, allowed, assertAllowed, deny, replace });
+  return Object.freeze({ ready, read, allowed, assertAllowed, captureAuthorizationFence, deny, replace });
 }
 
 // Mounted before mod-owned routes. It follows Core's operator-action contract:

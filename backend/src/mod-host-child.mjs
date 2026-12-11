@@ -241,6 +241,9 @@ async function activate(message) {
   }
   if (message.coreApi === true) {
     context.coreApi = Object.freeze({ request: (input, options) => capabilityRequest('requestCoreApi', input, options) });
+    // Read-only single-card projection, admitted only inside a live
+    // shared-context resolution for the agent Core is building context for.
+    context.taskBoard = Object.freeze({ readPinTask: (input, options) => capabilityRequest('readPinTask', input, options) });
   }
   if (message.management === true) {
     context.modManagement = Object.freeze({
