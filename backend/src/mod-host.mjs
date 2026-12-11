@@ -659,6 +659,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       routes.scheduledCallbacks = message.scheduledCallbacks || [];
       routes.diagnosticsSupported = message.diagnostics === true;
       routes.secretReferenceSchemes = Array.isArray(message.secretReferenceSchemes) && message.secretReferenceSchemes.every(scheme => typeof scheme === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(scheme)) ? [...new Set(message.secretReferenceSchemes)] : [];
+      const pages = message.secretReferencePageSchemes ?? [];
+      if (!Array.isArray(pages) || pages.some(scheme => !routes.secretReferenceSchemes.includes(scheme))) {
+        rejectActivation(hostError('mod_activation_failed')); return;
+      }
+      routes.secretReferencePageSchemes = [...new Set(pages)];
       if (message.runCompletionHandler !== undefined && typeof message.runCompletionHandler !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }
       runCompletionHandler = message.runCompletionHandler === true;
       if (message.minionCompletionHandler !== undefined && typeof message.minionCompletionHandler !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }

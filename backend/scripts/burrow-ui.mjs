@@ -169,6 +169,7 @@ import { createModRoute, discoverMods } from '../src/mod-runtime.mjs';
 import { inspectManagedSkills } from '../src/managed-skills.mjs';
 import { createModManagement } from '../src/mod-management.mjs';
 import { createModDistribution, createModManagementRoute } from '../src/mod-distribution.mjs';
+import { createReferencePager } from '../src/secret-reference-pages.mjs';
 import { listSecretReferences, resolveSecretReference } from '../src/secret-references.mjs';
 import { MAX_OVERVIEW_CHILD_CONTEXTS, normalizeOverviewBody, overviewSessionIds } from '../src/agent-overview.mjs';
 
@@ -846,6 +847,8 @@ async function authorizeRequest(req, res, url) {
   const runtime = await runtimeConfig();
   const auth = runtime.ui || {};
   const mode = auth.authMode || 'none';
+  const picker = url.pathname === '/api/mod-management/secret-reference-pages';
+  if (picker && mode === 'none') req.referenceScope = [mode];
   if (mode === 'none') { req.burrowVerifiedAuth = Object.freeze({ enabled: false, authenticated: false }); return true; }
   if (mode === 'trusted-proxy') {
     const address = remoteAddress(req);
@@ -861,6 +864,7 @@ async function authorizeRequest(req, res, url) {
       sendJson(res, 401, { ok: false, error: 'unauthorized', auth: { required: true, mode, reason: 'missing_proxy_user' } });
       return false;
     }
+    if (picker) req.referenceScope = [mode, user];
     req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
     return true;
   }
@@ -873,6 +877,7 @@ async function authorizeRequest(req, res, url) {
     const session = verifyBasicSessionCookie(parseCookieHeader(req.headers.cookie || '')[BASIC_SESSION_COOKIE], auth);
     if (session) {
       setBasicSessionCookie(res, auth);
+      if (picker) req.referenceScope = [mode, auth.basic.username];
       req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
       return true;
     }
@@ -891,6 +896,7 @@ async function authorizeRequest(req, res, url) {
       return false;
     }
     setBasicSessionCookie(res, auth);
+    if (picker) req.referenceScope = [mode, auth.basic.username];
     loginObservation?.('success');
     req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
     return true;
@@ -915,6 +921,7 @@ async function authorizeRequest(req, res, url) {
       req.operationalFailureLogged = true;
       await logAuthFailure(serverLogger, { req, diagnostics });
     }
+    if (picker && session) req.referenceScope = [mode, auth.oidc.issuer, session.subject, session.authorizationRevision];
     if (session) { req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true }); return true; }
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       res.writeHead(302, { location: `/auth/oidc/login?returnTo=${encodeURIComponent(url.pathname + url.search)}` });
@@ -1793,6 +1800,7 @@ await coreModManagement.ready;
 const modAuthorityRoute = createModAuthorityRoute({ authority: modAuthority, getMods: () => modLifecycle.getMods(), readJsonBody, sendJson });
 const modManagementDistribution = {
   ...modDistribution,
+  referencePage: createReferencePager(() => modLifecycle.getMods()),
   listSecretReferences: scheme => listSecretReferences(modLifecycle.getMods(), { scheme }),
   async list() {
     const result = await modDistribution.list();
@@ -1934,7 +1942,7 @@ async function handleRequest(req, res) {
       } finally { await store.close?.(); }
     }
     if (await modAuthorityRoute({ req, res, url })) return;
-    if (await modManagementRoute({ req, res, url })) return;
+    if (await modManagementRoute({ req, res, url, internal })) return;
     if (await modRoute({ req, res, url })) return;
     if (await exportRoute({ req, res, url })) return;
     if (req.method === 'GET' && url.pathname === '/api/openapi.json') {

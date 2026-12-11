@@ -4505,6 +4505,111 @@
         }
       }
     },
+    "/api/mod-management/secret-reference-pages": {
+      "get": {
+        "tags": [
+          "Mods"
+        ],
+        "summary": "Page protected reference metadata for one scheme",
+        "operationId": "listSecretReferencePage",
+        "description": "Negotiate via management inventory secretReferencePages.version=1. No fallback on error. Up to 100 rows and 512 KiB including the JSON envelope. Restart after stale cursor.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scheme",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{128}$"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "200": {
+            "description": "Metadata only; null nextCursor on the final page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "references",
+                    "hasMore",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "references": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "reference",
+                          "label",
+                          "type"
+                        ],
+                        "properties": {
+                          "reference": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "username": {
+                            "type": "string"
+                          },
+                          "service": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mod-management/source-refresh": {
       "get": {
         "tags": [

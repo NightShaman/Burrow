@@ -315,6 +315,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         mod.agentDeletedSupported = activation.agentDeletedSupported === true;
         mod.sharedContextSupported = activation.sharedContextSupported;
         mod.diagnosticsSupported = activation.diagnosticsSupported;
+        mod.secretReferencePageSchemes = activation.secretReferencePageSchemes || [];
         mod.secretReferenceSchemes = activation.secretReferenceSchemes || [];
         if (!Array.isArray(activation.tools)) throw new Error(`mod_tool_description_invalid:${mod.id}`);
         const names = new Set();

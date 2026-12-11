@@ -1,3 +1,4 @@
+import { invokePage } from './secret-reference-pages.mjs';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Ajv from 'ajv';
@@ -179,9 +180,10 @@ function registrar(modId) {
       if (resolveProtectedReference) protectedResolvers.set(name, resolveProtectedReference);
       tools.push({ name, description, inputSchema: schema, availability });
     } }),
-    secretReferences: Object.freeze({ register({ scheme, list, resolve }) {
+    secretReferences: Object.freeze({ register({ scheme, list, resolve, listPage }) {
       if (!registrationOpen || typeof scheme !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(scheme) || secretReferenceProviders.has(scheme) || typeof list !== 'function' || typeof resolve !== 'function') throw new Error('mod_secret_reference_provider_invalid');
-      secretReferenceProviders.set(scheme, { list, resolve });
+      if (listPage !== undefined && typeof listPage !== 'function') throw new Error('mod_secret_reference_provider_invalid');
+      secretReferenceProviders.set(scheme, { list, resolve, listPage });
     } }),
     diagnostics: Object.freeze({ register(adapter) {
       if (diagnosticHandlers || !adapter || typeof adapter.listJobs !== "function" || typeof adapter.getJob !== "function") throw new Error("mod_diagnostics_invalid");
@@ -279,18 +281,22 @@ async function activate(message) {
   registration.closeRegistration();
   scheduledRegistrationOpen = false;
   cleanup = typeof result === 'function' ? result : result && typeof result.close === 'function' ? () => result.close() : null;
-  send({ type: 'activated', scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider) });
+  const secretReferencePageSchemes = [...secretReferenceProviders].filter(([, provider]) => provider.listPage).map(([scheme]) => scheme);
+  send({ type: 'activated', secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider) });
 }
 
 async function invoke(message) {
+  const pagePrefix = 'secret-reference-page:';
+  const pageScheme = message.routeId?.startsWith(pagePrefix) ? message.routeId.slice(pagePrefix.length) : null;
   const secretListScheme = message.routeId?.startsWith("secret-reference-list:") ? message.routeId.slice(22) : null;
   const secretResolveScheme = message.routeId?.startsWith("secret-reference-resolve:") ? message.routeId.slice(25) : null;
-  const handler = message.routeId?.startsWith('scheduled-callback:') ? scheduledCallbacks.get(message.routeId.slice(19))?.handler : message.routeId === 'agent-deleted' ? agentDeletedHandler : message.routeId === 'agent-run-completion' ? runCompletionHandler : message.routeId === 'minion-completion' ? minionCompletionHandler : message.routeId === 'agent-context' ? agentContextProvider : message.routeId === 'shared-context' ? sharedContextProvider : secretListScheme ? secretReferenceProviders.get(secretListScheme)?.list : secretResolveScheme ? secretReferenceProviders.get(secretResolveScheme)?.resolve : message.routeId?.startsWith("protected:") ? protectedResolvers.get(message.routeId.slice(10)) : message.routeId?.startsWith("tool:") ? toolHandlers.get(message.routeId.slice(5)) : message.routeId === "diagnostic-list" ? diagnosticHandlers?.listJobs : message.routeId === "diagnostic-detail" ? diagnosticHandlers?.getJob : handlers.get(message.routeId);
+  const handler = message.routeId?.startsWith('scheduled-callback:') ? scheduledCallbacks.get(message.routeId.slice(19))?.handler : message.routeId === 'agent-deleted' ? agentDeletedHandler : message.routeId === 'agent-run-completion' ? runCompletionHandler : message.routeId === 'minion-completion' ? minionCompletionHandler : message.routeId === 'agent-context' ? agentContextProvider : message.routeId === 'shared-context' ? sharedContextProvider : pageScheme ? secretReferenceProviders.get(pageScheme)?.listPage : secretListScheme ? secretReferenceProviders.get(secretListScheme)?.list : secretResolveScheme ? secretReferenceProviders.get(secretResolveScheme)?.resolve : message.routeId?.startsWith("protected:") ? protectedResolvers.get(message.routeId.slice(10)) : message.routeId?.startsWith("tool:") ? toolHandlers.get(message.routeId.slice(5)) : message.routeId === "diagnostic-list" ? diagnosticHandlers?.listJobs : message.routeId === "diagnostic-detail" ? diagnosticHandlers?.getJob : handlers.get(message.routeId);
   if (!handler) throw new Error('mod_route_handler_not_found');
   const controller = new AbortController();
   activeInvocations.set(message.requestId, controller);
   try {
     return await invocationScope.run(Object.freeze({ invocationId: message.requestId, signal: controller.signal }), async () => {
+      if (pageScheme) return invokePage(handler, message, pageScheme, controller.signal);
       if (message.routeId?.startsWith('protected:')) return handler(message.request.reference, Object.freeze(message.request.caller));
       if (message.routeId?.startsWith('tool:')) {
         const validate = toolValidators.get(message.routeId.slice(5));

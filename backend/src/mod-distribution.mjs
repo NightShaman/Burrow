@@ -832,8 +832,27 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
 }
 
 export function createModManagementRoute({ distribution, readJsonBody, sendJson } = {}) {
-  return async ({ req, res, url } = {}) => {
-    if (url.pathname === '/api/mod-management' && req.method === 'GET') { sendJson(res, 200, await distribution.list()); return true; }
+  return async ({ req, res, url, internal } = {}) => {
+    if (url.pathname === '/api/mod-management/secret-reference-pages' && req.method === 'GET') {
+      res.setHeader('cache-control', 'private, no-store');
+      const scope = internal ? ['internal', internal.ownerModId, internal.caller.agentId] : req.referenceScope;
+      if (!scope || req.burrowApiToken) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return true; }
+      let body;
+      try { body = await distribution.referencePage(url.searchParams, scope); }
+      catch (error) {
+        const status = [400, 409].includes(error?.statusCode) ? error.statusCode : 503;
+        const code = status === 400 ? 'query_invalid' : status === 503 ? 'provider_unavailable'
+          : error.message === 'secret_reference_provider_ambiguous' ? 'provider_ambiguous' : 'cursor_stale';
+        sendJson(res, status, { ok: false, error: `secret_reference_${code}` }); return true;
+      }
+      sendJson(res, 200, body); return true;
+    }
+    if (url.pathname === '/api/mod-management' && req.method === 'GET') {
+      const inventory = await distribution.list();
+      sendJson(res, 200, typeof distribution.referencePage === 'function'
+        ? { ...inventory, secretReferencePages: { version: 1, maxRows: 100, maxBytes: 524288 } } : inventory);
+      return true;
+    }
     if (url.pathname === '/api/mod-management/source-refresh' && req.method === 'GET') { sendJson(res, 200, await distribution.sourceRefreshConfig()); return true; }
     if (url.pathname === '/api/mod-management/source-refresh' && req.method === 'PUT') { const body = await readJsonBody(req); sendJson(res, 200, await distribution.saveSourceRefreshConfig(body)); return true; }
     if (url.pathname === '/api/mod-management/secret-references' && req.method === 'GET') { sendJson(res, 200, await distribution.listSecretReferences?.(url.searchParams.get('scheme') || null) || { references: [] }); return true; }

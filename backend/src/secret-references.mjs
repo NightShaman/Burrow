@@ -1,12 +1,12 @@
 const REFERENCE = /^\{\{([a-z][a-z0-9-]{0,31}):([^{}]{1,512})\}\}$/;
 const SAFE_TYPE = new Set(['credential', 'secret', 'token', 'password', 'private-key']);
 
-function providers(mods = [], scheme = null) {
+export function providers(mods = [], scheme = null) {
   return mods.filter(mod => mod?.status === 'loaded' && mod.host && Array.isArray(mod.secretReferenceSchemes)
     && mod.secretReferenceSchemes.some(value => !scheme || value === scheme));
 }
 
-function cleanEntry(entry, scheme) {
+export function cleanEntry(entry, scheme) {
   if (!entry || typeof entry !== 'object' || typeof entry.reference !== 'string' || entry.reference.length > 600) throw new Error('secret_reference_provider_result_invalid');
   const parsed = entry.reference.match(REFERENCE);
   if (!parsed || parsed[1] !== scheme || typeof entry.label !== 'string' || !entry.label.trim() || entry.label.length > 240) throw new Error('secret_reference_provider_result_invalid');
