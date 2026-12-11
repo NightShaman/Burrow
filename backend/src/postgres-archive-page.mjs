@@ -158,10 +158,19 @@ function snapshotPageSQL(kind) {
   const whereSource = live ? '' : 'AND e.source_id=$6';
   const candidatePosition = terminal ? 'true' : `(a.generation<$7::bigint OR
     (a.generation=$7::bigint AND (a.archive_id<$6 OR (a.archive_id=$6 AND n.ordinal<c.ordinal))))`;
+  // Resolve ordinary string identity before joining source metadata. Without this
+  // boundary, PostgreSQL can choose an archive ordering index that reads the
+  // entire session for every candidate, including out-of-window reset rows.
+  // Keep the existing join order available for fallback and anonymous probes.
   const archiveProbe = `FROM conversation_archive_entries n
     JOIN conversation_archives a ON a.agent_id=n.agent_id AND a.session_id=n.session_id AND a.archive_id=n.source_id`;
-  const priorArchive = identityBranches('c', 'n', 'false').slice(0, -1).map(match => `NOT EXISTS (SELECT 1 ${archiveProbe}
-    WHERE ${compactWindow} AND ${candidatePosition} AND ${match} OFFSET 0)`).join(' AND ');
+  const keyedArchiveProbe = match => `FROM (
+    SELECT n.* FROM conversation_archive_entries n
+    WHERE n.agent_id=$1 AND n.session_id=$2 AND ${match} OFFSET 0
+  ) n JOIN conversation_archives a
+    ON a.agent_id=n.agent_id AND a.session_id=n.session_id AND a.archive_id=n.source_id`;
+  const priorArchive = identityBranches('c', 'n', 'false').slice(0, -1).map((match, index) => `NOT EXISTS (SELECT 1 ${index === 0 ? keyedArchiveProbe(match) : archiveProbe}
+    WHERE ${compactWindow} AND ${candidatePosition}${index === 0 ? "" : ` AND ${match}`} OFFSET 0)`).join(' AND ');
   const priorTerminal = !terminal ? 'true' : identityBranches('c', 'n', 'false').slice(0, -1).map(match => {
     const from = live ? 'FROM conversation_entries n' : 'FROM conversation_archive_entries n';
     const position = live ? 'n.sequence<c.ordinal' : 'n.source_id=$3 AND n.ordinal<c.ordinal';
@@ -185,14 +194,14 @@ function snapshotPageSQL(kind) {
       ${projection('conversation_live_chat_grandfathered',liveFallback,'at')} AS archive_chat_at,2 AS rank,NULL::bigint AS generation
      FROM conversation_entries n WHERE $3::text IS NULL AND n.agent_id=$1 AND n.session_id=$2
        AND ${match} ORDER BY n.sequence LIMIT 1)`);
-  const winnerArchive = identityBranches('c','n',archiveAnonymous).map(match => `
+  const winnerArchive = identityBranches('c','n',archiveAnonymous).map((match, index) => `
     (SELECT 'archive'::text AS store,n.source_store,n.source_id,n.ordinal,
       ${projection('conversation_archive_chat_grandfathered',archiveFallback,'visible')} AS archive_chat_visible,
       ${projection('conversation_archive_chat_grandfathered',archiveFallback,'at')} AS archive_chat_at,
       CASE WHEN a.archive_id=$3 THEN 2 ELSE 1 END AS rank,a.generation
-     ${archiveProbe}
+     ${index === 0 ? keyedArchiveProbe(match) : archiveProbe}
      WHERE (${compactWindow} OR (a.agent_id=$1 AND a.session_id=$2 AND a.archive_id=$3 AND a.kind='reset'))
-       AND ${match}
+     ${index === 0 ? '' : `AND ${match}`}
      ORDER BY rank DESC,a.generation DESC,n.source_id DESC,n.ordinal LIMIT 1)`);
   // Keep candidate identity as one scalar per row: inlining this subquery
   // repeats the coercion in every prior/winner branch. Ordered OFFSET 0 is an
