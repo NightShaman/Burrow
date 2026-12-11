@@ -11,7 +11,8 @@ import { outcomeToolSchema } from './outcome-tools.mjs';
 import { PROJECT_TOOLS, projectToolSchemas } from './project-tools.mjs';
 
 import { agentRulesSchema, agentRulesTool, nativeRulesEdit } from './agent-rules-tool.mjs';
-export const ALLOWED_TOOLS = new Set([agentRulesTool, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'agent_update_tools_profile', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
+import { toolsProfileTools, toolsProfileSchemas, toolsProfileArgumentError } from './agent-profile-tool.mjs';
+export const ALLOWED_TOOLS = new Set([agentRulesTool, ...toolsProfileTools, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
 
 const TARGET_KIND_ALIASES = new Map([
   ['filesystem', 'filesystem'],
@@ -126,7 +127,7 @@ function normalizeAction(action, index, executionContext = null) {
     importance: Number.isFinite(Number(action?.importance)) ? Number(action.importance) : null,
     confidence: Number.isFinite(Number(action?.confidence)) ? Number(action.confidence) : null,
     content: action?.content === undefined || action?.content === null ? null : String(action.content),
-    profileToolsContent: typeof action?.content === 'string' ? action.content : null,
+    ...(toolsProfileTools.includes(tool) ? { profileToolsArguments: action.profileToolsArguments || action } : {}),
     patch: action?.patch ? String(action.patch) : null,
     profile: action?.profile || action?.workerProfile ? String(action.profile || action.workerProfile) : null,
     purpose: action?.purpose || action?.task ? String(action.purpose || action.task) : null,
@@ -233,7 +234,10 @@ function normalizeAction(action, index, executionContext = null) {
   if (tool === 'tasks_update' && !normalized.taskId) errors.push('taskId_required');
   if (tool === 'tasks_assign' && (!normalized.taskId || !normalized.assignedAgentId)) errors.push('taskId_and_assignedAgentId_required');
   if (tool === 'tasks_delete' && !normalized.taskId) errors.push('taskId_required');
-  if (tool === 'agent_update_tools_profile' && !normalized.profileToolsContent?.trim()) errors.push('content_required');
+  if (toolsProfileTools.includes(tool)) {
+    const error = toolsProfileArgumentError(tool, normalized.profileToolsArguments);
+    if (error) errors.push(error);
+  }
   if (['scheduled_jobs_read', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now'].includes(tool) && !normalized.jobId) errors.push('jobId_required');
   if (tool === 'scheduled_jobs_create') {
     if (!normalized.jobName?.trim()) errors.push('name_required');
@@ -466,14 +470,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     { type: 'function', function: { name: 'tasks_update', description: 'Update a board task’s title, description, status, priority, metadata, or assigned agent. This does not dispatch work.', parameters: { type: 'object', additionalProperties: false, properties: { taskId: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' }, status: { type: 'string', enum: ['backlog', 'todo', 'in_progress', 'review', 'done', 'cancelled', 'parked'] }, priority: { type: 'string', enum: ['critical', 'high', 'normal', 'low'] }, prerequisiteTaskId: { type: ['string', 'null'], description: 'Same-project prerequisite task ID. Omit to preserve on update; null clears it. Does not change status.' }, assignedAgentId: { type: 'string' }, metadata: { type: 'object', additionalProperties: true }, reason: { type: 'string' } }, required: ['taskId'] } } },
     { type: 'function', function: { name: 'tasks_assign', description: 'Reassign a board task to an existing agent. This changes assignment only; it does not dispatch work.', parameters: { type: 'object', additionalProperties: false, properties: { taskId: { type: 'string' }, assignedAgentId: { type: 'string' }, reason: { type: 'string' } }, required: ['taskId', 'assignedAgentId'] } } },
     { type: 'function', function: { name: 'tasks_delete', description: 'Permanently delete a board task. Use only when the task is genuinely obsolete or was created in error.', parameters: { type: 'object', additionalProperties: false, properties: { taskId: { type: 'string' }, reason: { type: 'string' } }, required: ['taskId'] } } },
-    {
-      type: 'function',
-      function: {
-        name: 'agent_update_tools_profile',
-        description: 'Replace your entire TOOLS.md only when you have a verified change to those notes. If there is nothing to change, do not call this tool; it is not an acknowledgment or a way to finish a turn. Use it only for concise, verified environment facts and concrete recovery recipes that will help future turns (for example, a known GitHub authentication command). Never put credentials, tokens, private data, guesses, or task transcripts here. This tool cannot edit SOUL, RULES, ORIENTATION, or another agent profile.',
-        parameters: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', minLength: 1, pattern: '\\S', description: 'Complete, nonblank Markdown content for your TOOLS.md document.' }, reason: { type: 'string' } }, required: ['content'] },
-      },
-    },
+    ...toolsProfileSchemas(),
     { type: 'function', function: { name: 'scheduled_jobs_list', description: 'List scheduled jobs owned by this active agent in this Burrow runtime. This never lists another agent’s or a mod’s jobs. Results are in stable ID order; follow nextCursor for further pages.', parameters: { type: 'object', additionalProperties: false, properties: { enabled: { type: 'boolean' }, cursor: { type: 'string', description: 'Returned nextCursor with the same filters.' }, limit: { type: 'number', minimum: 1, maximum: 100 }, reason: { type: 'string' } } } } },
     { type: 'function', function: { name: 'scheduled_jobs_read', description: 'Read one scheduled job owned by this active agent.', parameters: { type: 'object', additionalProperties: false, properties: { jobId: { type: 'string' }, reason: { type: 'string' } }, required: ['jobId'] } } },
     { type: 'function', function: { name: 'scheduled_jobs_create', description: 'Create a scheduled job for this active agent in the current Burrow runtime. jobKind defaults to prompt (requires prompt); task jobs use taskId and optional extraInstructions instead of duplicating the task in prompt. scheduleKind defaults to cron (requires cron); once jobs use runAt. The session defaults to the current chat, contextMode defaults to continue, and jobs default to disabled unless enabled is explicitly true.', parameters: { type: 'object', additionalProperties: false, properties: { name: { type: 'string' }, jobKind: { type: 'string', enum: ['prompt','task'] }, prompt: { type: ['string','null'], description: 'Prompt job text; not needed for task jobs.' }, taskId: { type: ['string','null'], description: 'Task-board task ID for task jobs.' }, extraInstructions: { type: 'string', description: 'Optional extra instructions for task jobs; defaults to empty.' }, scheduleKind: { type: 'string', enum: ['cron','once'] }, cron: { type: ['string','null'], description: 'Five-field cron expression for cron schedules; null for once schedules.' }, runAt: { type: ['string','null'], description: 'Once schedule time: ISO datetime with timezone or offsetless datetime-local interpreted in the operator timezone.' }, timezone: { type: 'string', description: 'Deprecated compatibility field; ignored. All schedules use the operator timezone.' }, sessionId: { type: 'string', description: 'Optional session; defaults to the current session.' }, groupChannelId: { type: ['string','null'], description: 'Optional persistent room containing this agent, for prompt jobs. Uses continuing shared room history; null selects individual chat.' }, enabled: { type: 'boolean' }, contextMode: { type: 'string', enum: ['continue','fresh'] }, modelConnectionId: { type: ['string','null'] }, model: { type: ['string','null'] }, reason: { type: 'string' } }, required: ['name'] } } },
@@ -572,7 +569,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     && (includeWorkingMemory || !['memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_read_handoff', 'session_write_handoff'].includes(tool.function?.name))
     && (includeWorkflowFollowThrough || !WORKFLOW_FOLLOW_THROUGH_TOOLS.includes(tool.function?.name))
     && (includeTaskBoard || ![...PROJECT_TOOLS, 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete'].includes(tool.function?.name))
-    && (includeAgentProfile || !['agent_update_tools_profile', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now'].includes(tool.function?.name))
+    && (includeAgentProfile || ![...toolsProfileTools, 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now'].includes(tool.function?.name))
     && (includeAgentChat || !['agents_list', 'agent_send_message', ...GROUP_CHAT_TOOLS].includes(tool.function?.name))
     && (includeMcpMenu || !['mcp_providers', 'mcp_capabilities', 'mcp_call'].includes(tool.function?.name)));
 }
@@ -627,7 +624,7 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   if (tool === 'tasks_update') return normalizeNative({ tool, reason: args.reason, taskId: args.taskId, title: args.title, description: args.description, status: args.status, priority: args.priority, metadata: args.metadata, prerequisiteTaskId: args.prerequisiteTaskId, assignedAgentId: args.assignedAgentId });
   if (tool === 'tasks_assign') return normalizeNative({ tool, reason: args.reason, taskId: args.taskId, assignedAgentId: args.assignedAgentId });
   if (tool === 'tasks_delete') return normalizeNative({ tool, reason: args.reason, taskId: args.taskId });
-  if (tool === 'agent_update_tools_profile') return normalizeNative({ tool, reason: args.reason, content: args.content });
+  if (toolsProfileTools.includes(tool)) return normalizeNative({ tool, profileToolsArguments: args });
   if (tool === 'scheduled_jobs_list') return normalizeNative({ tool, reason: args.reason, enabled: args.enabled, cursor: args.cursor, limit: args.limit });
   if (tool === 'scheduled_jobs_read' || tool === 'scheduled_jobs_delete' || tool === 'scheduled_jobs_run_now') return normalizeNative({ tool, reason: args.reason, jobId: args.jobId });
   if (tool === 'scheduled_job_runs') return normalizeNative({ tool, reason: args.reason, jobId: args.jobId, cursor: args.cursor, limit: args.limit });

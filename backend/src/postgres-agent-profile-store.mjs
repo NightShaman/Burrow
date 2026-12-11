@@ -29,6 +29,10 @@ const order = "CASE kind WHEN 'SOUL' THEN 0 WHEN 'RULES' THEN 1 WHEN 'ORIENTATIO
 const now = () => new Date().toISOString();
 const globalProfile = row => ({ useGlobalRules: Boolean(row?.use_global_rules), useGlobalOrientation: Boolean(row?.use_global_orientation) });
 function document(row) { return row && { kind: row.kind, markdown: row.markdown, format: 'markdown', createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at, updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at }; }
+function toolsDocument(row) {
+  if (!row?.kind) return { kind: 'TOOLS', markdown: '', updatedAt: null, rowVersion: null };
+  return { ...document(row), rowVersion: row.row_version };
+}
 export class PostgresAgentProfileStore {
   constructor({ pool, ownsPool = false, clock = now } = {}) {
     if (!pool?.query || !pool?.connect) throw new Error('agent_profile_postgres_pool_required');
@@ -139,21 +143,40 @@ export class PostgresAgentProfileStore {
     });
   }
   async replaceTools(agent, value) { return this.replaceSingle(agent, 'TOOLS', value); }
-  async replaceSingle(agent, documentKind, value) {
-    const id = agentId(agent), normalizedKind = kind(documentKind), content = markdown(value);
+  async readOwnTools(agent) {
+    const id = agentId(agent);
+    const row = (await this.pool.query(`SELECT p.kind,p.markdown,p.created_at,p.updated_at,p.xmin::text AS row_version
+      FROM agents a LEFT JOIN agent_profile_documents p ON p.agent_id=a.id AND p.kind='TOOLS' WHERE a.id=$1`, [id])).rows[0];
+    if (!row) throw new Error('agent_not_found');
+    return toolsDocument(row);
+  }
+  async changeOwnTools(agent, change) {
+    const id = agentId(agent);
     return withPostgresTransaction(this.pool, async (client) => {
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
-      // All profile writers serialize on the owning agent. Compare under the
-      // same lock as the write; identical TOOLS text must not advance xmin.
-      if (normalizedKind === 'TOOLS') {
-        const current = (await client.query('SELECT kind,markdown,created_at,updated_at FROM agent_profile_documents WHERE agent_id=$1 AND kind=$2', [id, normalizedKind])).rows[0];
-        if (current?.markdown === content) return { ...document(current), changed: false };
-      }
+      const row = (await client.query("SELECT kind,markdown,created_at,updated_at,xmin::text AS row_version FROM agent_profile_documents WHERE agent_id=$1 AND kind='TOOLS'", [id])).rows[0];
+      const current = toolsDocument(row);
+      const content = markdown(change(current));
+      if (row && content === current.markdown) return { ...current, changed: false };
+      const result = await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,'TOOLS',$2,$3,$3)
+        ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=EXCLUDED.updated_at
+        RETURNING kind,markdown,created_at,updated_at,xmin::text AS row_version`, [id, content, this.clock()]);
+      return { ...toolsDocument(result.rows[0]), changed: true };
+    });
+  }
+  async replaceSingle(agent, documentKind, value) {
+    const id = agentId(agent), normalizedKind = kind(documentKind), content = markdown(value);
+    if (normalizedKind === 'TOOLS') {
+      const { rowVersion: _rowVersion, ...result } = await this.changeOwnTools(id, () => content);
+      return result;
+    }
+    return withPostgresTransaction(this.pool, async (client) => {
+      const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
+      if (!found.rows[0]) throw new Error('agent_not_found');
       const stamp = this.clock();
       const result = await client.query(`INSERT INTO agent_profile_documents (agent_id,kind,markdown,created_at,updated_at) VALUES ($1,$2,$3,$4,$4) ON CONFLICT (agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=CASE WHEN agent_profile_documents.kind IN ('AGENT_RULES','RULES') AND agent_profile_documents.markdown=EXCLUDED.markdown THEN agent_profile_documents.updated_at ELSE EXCLUDED.updated_at END RETURNING kind,markdown,created_at,updated_at`, [id, normalizedKind, content, stamp]);
-      const saved = document(result.rows[0]);
-      return normalizedKind === 'TOOLS' ? { ...saved, changed: true } : saved;
+      return document(result.rows[0]);
     });
   }
 }

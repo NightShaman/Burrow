@@ -47,7 +47,8 @@ function projection(result = {}) {
   if (result.tool === 'files_search') return { ...base, path: result.dirPath || null, query: result.query || null, ...collectionReceipt('matches', result.matches), matches: Array.isArray(result.matches) ? result.matches.slice(0, 20).map(item => compactSearchMatch(item)) : [], matchesOmitted: Math.max(0, (result.matches?.length || 0) - 20), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
   if (result.tool === 'files_list') return { ...base, path: result.dirPath || null, ...collectionReceipt('entries', result.entries), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
   if (result.tool === 'files_find') return { ...base, path: result.dirPath || null, pattern: result.pattern || null, ...collectionReceipt('paths', result.paths), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
-  if (['agent_update_tools_profile', 'agent_edit_rules'].includes(result.tool)) return { ...base, status: result.status || null };
+  if (result.tool === 'agent_edit_rules') return { ...base, status: result.status || null };
+  if (['agent_read_tools_profile', 'agent_update_tools_profile', 'agent_replace_tools_profile'].includes(result.tool)) return { ...base, status: result.status || null, document: result.document || null };
   if (mutation(result)) return { ...base, filePath: result.filePath || null, touchedFiles: result.touchedFiles || result.changedFiles || [] };
   if (result.tool === 'spawn_subagent') return { ...base, id: result.id || null, status: result.status || null, childSessionId: result.childSessionId || null, blockers: result.blockers || [], warnings: result.warnings || [] };
   // Skill discovery is decision-critical evidence: include every compact card in
@@ -64,7 +65,7 @@ function jsonField(label, value) {
 }
 
 function rawFields(result = {}) {
-  if (result.tool === 'files_read' && result.ok && typeof result.content === 'string') return [{ label: 'files_read content', text: result.content }];
+  if (['files_read', 'agent_read_tools_profile'].includes(result.tool) && result.ok && typeof result.content === 'string') return [{ label: `${result.tool} content`, text: result.content }];
   if (result.tool === 'shell_exec' || result.tool === 'git_status' || result.tool === 'git_diff') return [...(result.stderr ? [{ label: `${result.tool} stderr`, text: result.stderr }] : []), ...(result.stdout ? [{ label: `${result.tool} stdout`, text: result.stdout }] : [])];
   // Match snippets + their offset metadata are an atomic bounded receipt above,
   // not optional prefix excerpts that can clip away the decisive match again.

@@ -15,7 +15,7 @@ import { GROUP_CHAT_TOOLS } from './group-chat-contract.mjs';
 import { executeGroupChatTool } from './group-chat-tools.mjs';
 import { sendAgentMessage } from './agent-chat-tool.mjs';
 import { agentRulesTool, executeRulesEdit } from './agent-rules-tool.mjs';
-import { updateOwnToolsProfile } from './agent-profile-tool.mjs';
+import { executeToolsProfile, toolsProfileTools } from './agent-profile-tool.mjs';
 import { createAgentScheduledJob, executeAgentScheduledJobTool } from './agent-scheduled-job-tool.mjs';
 import { executeContinuityHandoffWriteTool, executeRollingContinuitySearchTool, executeSessionHandoffReadTool, executeWorkingMemoryRecordTool, executeWorkingMemorySearchTool } from './memory-tool-executor.mjs';
 import { searchAgentSessionEvidence } from './session-search.mjs';
@@ -494,11 +494,14 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...result, activityId: started?.payload?.activityId });
       continue;
     }
-    if (action.tool === 'agent_update_tools_profile') {
-      const started = await traceLogger?.toolStart?.({ tool: 'agent_update_tools_profile', agentId });
-      const result = await updateOwnToolsProfile({ agentId, markdown: action.profileToolsContent, store: executionContext?.stores?.profiles });
+    if (toolsProfileTools.includes(action.tool)) {
+      const { tool } = action;
+      const started = await traceLogger?.toolStart?.({ tool, agentId, toolCallId: action.toolCallId });
+      const result = await executeToolsProfile({ tool, args: action.profileToolsArguments, agentId, store: executionContext?.stores?.profiles });
       toolResults.push(result);
-      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'agent_update_tools_profile', ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, agentId: agentId || null, status: result.status || null, document: result.document || null, error: result.error || null });
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool, toolCallId: action.toolCallId,
+        ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, agentId: agentId || null,
+        status: result.status || null, document: result.document || null, error: result.error || null });
       continue;
     }
 

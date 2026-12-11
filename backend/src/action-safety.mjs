@@ -1,3 +1,4 @@
+import { readToolsProfile, toolsProfileWrites } from './agent-profile-tool.mjs';
 import { agentRulesTool, canEditOwnRules, nativeRulesEdit } from './agent-rules-tool.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath, resolveRemotePath } from './remote-execution-path.mjs';
@@ -150,7 +151,7 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
     return { index: action.index, tool: action.tool, status: blockers.length ? 'blocked' : 'allowed', risk, blockers: [...new Set(blockers)], warnings };
   }
 
-  if (action.tool === 'verify_outcome' || action.tool === 'runtime_context_inspect' || action.tool === 'run_evidence_search' || action.tool === 'session_search' || action.tool === 'session_read_handoff' || action.tool === 'attachment_view' || action.tool === 'memory_working_search' || action.tool === 'memory_rolling_search' || ['projects_list', 'projects_read'].includes(action.tool) || action.tool === 'tasks_list' || action.tool === 'tasks_list_workflow_waits' || action.tool === 'workflow_wait_status' || ['agents_list', 'group_chats_list', 'group_chats_read'].includes(action.tool) || ['scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_job_runs'].includes(action.tool)) {
+  if (action.tool === readToolsProfile || action.tool === 'verify_outcome' || action.tool === 'runtime_context_inspect' || action.tool === 'run_evidence_search' || action.tool === 'session_search' || action.tool === 'session_read_handoff' || action.tool === 'attachment_view' || action.tool === 'memory_working_search' || action.tool === 'memory_rolling_search' || ['projects_list', 'projects_read'].includes(action.tool) || action.tool === 'tasks_list' || action.tool === 'tasks_list_workflow_waits' || action.tool === 'workflow_wait_status' || ['agents_list', 'group_chats_list', 'group_chats_read'].includes(action.tool) || ['scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_job_runs'].includes(action.tool)) {
     risk.push('read-only');
     return {
       index: action.index,
@@ -162,8 +163,8 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
     };
   }
 
-  if (action.tool === 'memory_working_write' || action.tool === 'session_write_handoff' || action.tool === 'tasks_wait_for_workflow' || action.tool === 'workflow_wait' || action.tool === 'mod_wait' || action.tool === 'workflow_wait_cancel' || ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) || action.tool === 'tasks_create' || action.tool === 'tasks_update' || action.tool === 'tasks_assign' || action.tool === 'tasks_delete' || ['agent_update_tools_profile', agentRulesTool].includes(action.tool) || ['scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_jobs_run_now'].includes(action.tool)) {
-    risk.push(['agent_update_tools_profile', agentRulesTool].includes(action.tool) ? 'agent-profile-write' : ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) ? 'task-board-write' : 'working-memory-write');
+  if (action.tool === 'memory_working_write' || action.tool === 'session_write_handoff' || action.tool === 'tasks_wait_for_workflow' || action.tool === 'workflow_wait' || action.tool === 'mod_wait' || action.tool === 'workflow_wait_cancel' || ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) || action.tool === 'tasks_create' || action.tool === 'tasks_update' || action.tool === 'tasks_assign' || action.tool === 'tasks_delete' || [...toolsProfileWrites, agentRulesTool].includes(action.tool) || ['scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_jobs_run_now'].includes(action.tool)) {
+    risk.push([...toolsProfileWrites, agentRulesTool].includes(action.tool) ? 'agent-profile-write' : ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) ? 'task-board-write' : 'working-memory-write');
     return {
       index: action.index,
       tool: action.tool,
