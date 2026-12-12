@@ -1734,7 +1734,13 @@ const runtimeDiagnostics = Object.freeze({
       return operation === 'trace' ? { ok: true, trace } : { ok: true, runId, authority: authorityExplanationFromTraceSummary(trace) };
     }
     if (operation === 'run-proofs') { const runtime = await agentRuntime(input.agentId); const query = new URLSearchParams({ agentId: runtime.agentId, limit: String(input.limit || 100) }); if (input.sessionId) query.set('sessionId', input.sessionId); if (input.cursor) query.set('cursor', input.cursor); return archiveReadProcess.request('/api/archive/runs?' + query); }
-    if (operation === 'run-proof') { const runtime = await agentRuntime(input.agentId); return archiveReadProcess.request('/api/archive/runs/' + encodeURIComponent(String(input.runId || '')) + '?agentId=' + encodeURIComponent(runtime.agentId)); }
+    if (operation === 'run-proof') {
+      const runtime = await agentRuntime(input.agentId);
+      const query = new URLSearchParams({ agentId: runtime.agentId });
+      if (input.sessionId) query.set('sessionId', input.sessionId);
+      if (input.cursor != null) query.set('cursor', input.cursor);
+      return archiveReadProcess.request('/api/archive/runs/' + encodeURIComponent(String(input.runId || '')) + '?' + query);
+    }
     if (operation === 'session-context' || operation === 'context-status') {
       const runtime = await agentRuntime(input.agentId); const config = await runtimeConfig(runtime.agentId); const sid = sessionId();
       const limits = activeConversationLimits({ modelConfig: config.modelConfig, contextConfig: config.contextConfig });

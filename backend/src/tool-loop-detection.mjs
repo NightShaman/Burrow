@@ -92,6 +92,7 @@ const TOOL_ARGUMENT_RECEIPT_NODES = 256;
 const TOOL_ARGUMENT_RECEIPT_STRING_CHARS = 1_024;
 
 function boundedToolArgumentValue(value, {
+  onOmission = null,
   maxChars = TOOL_ARGUMENT_RECEIPT_CHARS,
   maxDepth = TOOL_ARGUMENT_RECEIPT_DEPTH,
   maxItems = TOOL_ARGUMENT_RECEIPT_ITEMS,
@@ -101,29 +102,30 @@ function boundedToolArgumentValue(value, {
 } = {}) {
   const seen = new WeakSet();
   const state = { remaining: Math.max(128, Number(maxChars) || TOOL_ARGUMENT_RECEIPT_CHARS), nodes: 0 };
-  const truncated = () => '[tool arguments truncated]';
+  const mark = (marker) => { onOmission?.(); return marker; };
+  const truncated = () => mark('[tool arguments truncated]');
   const text = (input) => {
     const raw = String(input);
     const limit = Math.max(0, Math.min(maxStringChars, state.remaining));
     state.remaining -= Math.min(raw.length, limit);
-    return raw.length > limit ? `${raw.slice(0, limit)}… [${raw.length - limit} chars omitted]` : raw;
+    return raw.length > limit ? mark(`${raw.slice(0, limit)}… [${raw.length - limit} chars omitted]`) : raw;
   };
   const visit = (input, depth = 0) => {
     if (input === null || input === undefined || typeof input === 'boolean' || typeof input === 'number') return input;
     if (typeof input === 'string') return text(input);
     if (typeof input === 'bigint') return `${input}n`;
-    if (typeof input === 'symbol' || typeof input === 'function') return `[${typeof input} omitted]`;
+    if (typeof input === 'symbol' || typeof input === 'function') return mark(`[${typeof input} omitted]`);
     if (depth >= maxDepth || state.nodes >= maxNodes || state.remaining <= 0) return truncated();
-    if (seen.has(input)) return '[circular tool arguments omitted]';
+    if (seen.has(input)) return mark('[circular tool arguments omitted]');
     seen.add(input);
     state.nodes += 1;
     if (Array.isArray(input)) {
       const output = [];
       const count = Math.min(input.length, maxItems);
       for (let index = 0; index < count && state.remaining > 0; index += 1) {
-        try { output.push(visit(input[index], depth + 1)); } catch { output.push('[tool argument item unreadable]'); }
+        try { output.push(visit(input[index], depth + 1)); } catch { output.push(mark('[tool argument item unreadable]')); }
       }
-      if (input.length > count) output.push(`[${input.length - count} items omitted]`);
+      if (input.length > output.length) output.push(mark(`[${input.length - output.length} items omitted]`));
       return output;
     }
     const output = {};
@@ -141,11 +143,11 @@ function boundedToolArgumentValue(value, {
       for (const key of keys.sort()) {
         if (state.remaining <= 0) { omitted = true; break; }
         const safeKey = text(key);
-        try { output[safeKey] = visit(input[key], depth + 1); } catch { output[safeKey] = '[tool argument value unreadable]'; }
+        try { output[safeKey] = visit(input[key], depth + 1); } catch { output[safeKey] = mark('[tool argument value unreadable]'); }
       }
-      if (omitted) output.__truncated = '[tool argument keys omitted]';
+      if (omitted) output.__truncated = mark('[tool argument keys omitted]');
     } catch {
-      return '[tool argument object unreadable]';
+      return mark('[tool argument object unreadable]');
     }
     return output;
   };
@@ -440,12 +442,15 @@ function compactPromptEvidenceResult(result = {}) {
     forge_move_gallery_image: ['jobId', 'artifactId', 'folderId'],
     agent_send_message: ['reply'],
   };
+  const omissions = {};
   for (const key of payloadFields[result.tool] || []) {
-    if (result[key] !== undefined) compact[key] = boundedToolArgumentValue(result[key], { maxStringChars: CHAT_TOOL_SINGLE_EXCERPT_CHARS });
+    if (result[key] !== undefined) compact[key] = boundedToolArgumentValue(result[key], {
+      maxStringChars: CHAT_TOOL_SINGLE_EXCERPT_CHARS,
+      onOmission: () => { omissions[key] = { partial: true }; },
+    });
   }
   Object.assign(compact, scheduledResultReceipt(result));
   compact.incomplete = Boolean(result.incomplete);
-  const omissions = {};
   for (const key of ['content', 'stdout', 'stderr', 'summary', 'entries', 'paths', 'matches', 'results', 'tasks', 'warnings']) {
     if (result[key]?.length > compact[key]?.length) omissions[key] = { observed: result[key].length, retained: compact[key].length, omitted: result[key].length - compact[key].length };
   }

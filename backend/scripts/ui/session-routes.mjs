@@ -191,7 +191,12 @@ export function createSessionRoutes({
       if (!runId) { sendJson(res, 400, { ok: false, error: 'archive_run_target_required' }); return true; }
       const agentId = url.searchParams.get('agentId');
       const agentRuntime = agentId ? await resolveArchiveAgentRuntime(agentId, readOptions) : null;
-      const run = await archiveRunDetail({ ...readOptions, agentRuntime, runId, sessionId: url.searchParams.get('sessionId') });
+      const sessionId = url.searchParams.get('sessionId');
+      const cursor = url.searchParams.get('cursor');
+      if (cursor !== null && (!cursor || !agentId || !sessionId || ['cursor', 'agentId', 'sessionId'].some(key => url.searchParams.getAll(key).length !== 1))) {
+        throw new Error('archive_cursor_invalid');
+      }
+      const run = await archiveRunDetail({ ...readOptions, agentRuntime, runId, sessionId, ...(cursor ? { cursor } : {}) });
       sendJson(res, run ? 200 : 404, run ? { ok: true, run } : { ok: false, error: 'archive_run_not_found' });
       return true;
     }
@@ -265,6 +270,7 @@ export function createSessionRoutes({
         sendJson(res, 504, { ok: false, error: 'archive_query_timeout' }); return true;
       }
       if (['session_target_exists', 'fork_target_exists', 'rename_target_exists'].includes(error?.message)) { sendJson(res, 409, { ok: false, error: error.message }); return true; }
+      if (error?.message === 'archive_proof_response_too_large') { sendJson(res, 413, { ok:false, error:error.message }); return true; }
       if (error?.message === 'archive_group_history_unavailable') { sendJson(res, 409, { ok: false, error: error.message }); return true; }
       if (!['archive_group_channel_target_invalid', 'archive_workflow_event_target_invalid', 'archive_cursor_invalid', 'archive_date_invalid', 'archive_month_invalid', 'archive_kind_invalid', 'archive_timezone_invalid', 'archive_limit_invalid'].includes(error?.message)) throw error;
       sendJson(res, 400, { ok: false, error: error.message });

@@ -4284,6 +4284,9 @@
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "504": {
             "$ref": "#/components/responses/ErrorResponse"
           }
@@ -4307,13 +4310,28 @@
           },
           {
             "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Section nextCursor. Supply the exact returned agentId, sessionId and runId. Only merge that section. Discard the whole detail and restart without a cursor on stale revision.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/ArchiveRunResponse"
           },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "504": {
@@ -17708,6 +17726,71 @@
           },
           "toolHistory": {
             "$ref": "#/components/schemas/ArchiveToolHistory"
+          },
+          "childIndexState": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "building",
+              "partial"
+            ],
+            "description": "Building: repeat the authorized initial read to advance bounded indexing. Partial: unavailable records; dependent totals are not authoritative."
+          },
+          "childSourceComplete": {
+            "type": "boolean",
+            "description": "False if the child source is unavailable or contains unattributable records; dependent counts reflect available records only."
+          },
+          "objectiveTruncated": {
+            "type": "boolean",
+            "description": "The objective previews a longer request available on detail."
+          },
+          "pages": {
+            "type": "object",
+            "description": "Live per-section paging. Prepend older timeline/contextEvents; append other sections.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "returned": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unavailable": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Retained entries skipped as individually oversized on this page."
+                },
+                "omitted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hasMore": {
+                  "type": "boolean"
+                },
+                "nextCursor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "total",
+                "returned",
+                "omitted",
+                "offset",
+                "hasMore",
+                "nextCursor"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
@@ -26209,6 +26292,23 @@
           },
           "counts": {
             "$ref": "#/components/schemas/ArchiveRunCounts"
+          },
+          "childIndexState": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "building",
+              "partial"
+            ],
+            "description": "Building: repeat the authorized initial read to advance bounded indexing. Partial: unavailable records; dependent totals are not authoritative."
+          },
+          "childSourceComplete": {
+            "type": "boolean",
+            "description": "False if the child source is unavailable or contains unattributable records; dependent counts reflect available records only."
+          },
+          "objectiveTruncated": {
+            "type": "boolean",
+            "description": "The objective previews a longer request available on detail."
           }
         },
         "additionalProperties": false,

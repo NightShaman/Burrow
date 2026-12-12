@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { archiveReadCheckpoint } from './archive-read-scope.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -35,8 +36,10 @@ async function withRecordLock(key, fn) {
   }
 }
 
-async function atomicWriteJson(filePath, value) {
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+async function atomicWriteJson(filePath, value, staging = null) {
+  // A rename out of the root advances its directory revision in the same
+  // filesystem operation as publication. Progress is not a Proof input.
+  const tmp = staging ? path.join(staging, `.${randomUUID()}.tmp`) : `${filePath}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   await fs.rename(tmp, filePath);
 }
@@ -80,7 +83,7 @@ async function readJson(filePath, options = {}) {
 async function writeSubagentFile({ dataRoot, record }) {
   await fs.mkdir(subagentDir(dataRoot, record.id), { recursive: true });
   const redacted = redactValue(record);
-  await atomicWriteJson(subagentFile(dataRoot, record.id), redacted);
+  await atomicWriteJson(subagentFile(dataRoot, record.id), redacted, subagentRoot(dataRoot));
   return redacted;
 }
 

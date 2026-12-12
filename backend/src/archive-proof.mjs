@@ -6,7 +6,10 @@ import { archiveReadCheckpoint, archiveReadTasks } from './archive-read-scope.mj
 import { isInternalContextSession } from './model-context-boundary.mjs';
 import { evidenceTranscript } from './session-search.mjs';
 import { readRunEvidence } from './run-evidence.mjs';
-import { listSubagentRecords, subagentVisibilitySummary } from './subagent-store.mjs';
+import { createHash } from 'node:crypto';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
+import { proofIndex } from './archive-proof-index.mjs';
+import { subagentVisibilitySummary } from './subagent-store.mjs';
 import { summarizeProofTrace } from './trace-summary.mjs';
 import { redactAndTruncateText } from './redaction.mjs';
 
@@ -160,10 +163,10 @@ function evidenceItems(evidence = {}) {
   return ['observations', 'changes', 'validations', 'unresolved'].flatMap((key) => Array.isArray(evidence?.[key]) ? evidence[key] : []);
 }
 function failureEvidence(evidence = {}) {
-  return evidenceItems(evidence).filter((item) => !normalizeOutcomeCheck(item?.outcomeCheck) && (item?.status === 'failed' || /^shell_exec:\s*(?:command )?failed/iu.test(text(item?.text)))).slice(0, MAX_FAILURES);
+  return evidenceItems(evidence).filter((item) => !normalizeOutcomeCheck(item?.outcomeCheck) && (item?.status === 'failed' || /^shell_exec:\s*(?:command )?failed/iu.test(text(item?.text))));
 }
 function unresolvedEvidence(evidence = {}) {
-  return (Array.isArray(evidence?.unresolved) ? evidence.unresolved : []).filter((item) => item?.status === 'unresolved' && !genericCompletionText(item?.text) && !/^shell_exec:\s*(?:command )?failed/iu.test(text(item?.text))).slice(0, MAX_FAILURES);
+  return (Array.isArray(evidence?.unresolved) ? evidence.unresolved : []).filter((item) => item?.status === 'unresolved' && !genericCompletionText(item?.text) && !/^shell_exec:\s*(?:command )?failed/iu.test(text(item?.text)));
 }
 function nonFailure(items = []) { return (Array.isArray(items) ? items : []).filter((item) => item?.status !== 'failed'); }
 
@@ -226,7 +229,7 @@ function contextProof(receipt = null) {
   const source = receipt?.contextBuildReceipt;
   if (!source) return null;
   const compression = source.compression || null;
-  const contextEvents = (Array.isArray(source.contextEvents) ? source.contextEvents : []).slice(-8).map((event) => ({
+  const contextEvents = (Array.isArray(source.contextEvents) ? source.contextEvents : []).map((event) => ({
     phase: text(event?.phase) || 'unknown',
     estimatedTokens: Number.isFinite(Number(event?.estimatedTokens)) ? Number(event.estimatedTokens) : null,
     contextTokens: Number.isFinite(Number(event?.contextTokens)) ? Number(event.contextTokens) : null,
@@ -279,16 +282,117 @@ function childVerification(record = {}) {
 }
 
 
-function childProof(records = [], runId) {
-  return records.filter((record) => record.owner?.parentRunId === runId).map((record) => {
-    const visible = subagentVisibilitySummary(record);
-    const verification = childVerification(record);
-    return {
-      id: visible.id, harness: visible.harness, status: visible.status, phase: visible.phase, purpose: visible.purpose,
-      label: visible.label, createdAt: visible.createdAt, completedAt: visible.final ? visible.updatedAt : null,
-      model: visible.model || null, result: visible.result, verification, trace: visible.trace,
-    };
-  }).slice(0, 24);
+function proofChildren(dataRoot, agentId, options, { budget } = {}) {
+  return proofIndex(dataRoot, agentId, options, childVerification, budget);
+}
+
+function childView(record) {
+  const visible = subagentVisibilitySummary(record);
+  return { id:record.id, verification:childVerification(record),
+    harness:visible.harness, status:visible.status, phase:visible.phase, purpose:visible.purpose,
+    label:visible.label, createdAt:visible.createdAt, completedAt:visible.final ? visible.updatedAt : null,
+    model:visible.model || null, result:visible.result, trace:visible.trace };
+}
+
+// Give two chronologically sorted sequences random access to their stable
+// merge. Partition the prefix by rank instead of walking all prior pages.
+function mergeEvents(left, right) {
+  const compare = (a,b) => String(a.ts || '').localeCompare(String(b.ts || ''));
+  return { length:left.length + right.length, at(rank) {
+    let low = Math.max(0, rank - right.length), high = Math.min(rank, left.length);
+    while (low < high) {
+      const i = (low + high) >>> 1, j = rank - i;
+      if (compare(left.at(i), right.at(j-1)) <= 0) low = i+1;
+      else high = i;
+    }
+    const i = low, j = rank - i;
+    return i === left.length || (j < right.length && compare(left.at(i), right.at(j)) > 0) ? right.at(j) : left.at(i);
+  } };
+}
+
+function childEvent(child) {
+  return { kind:'subagent', status:child.verification?.status === 'failed' ? 'failed' : child.status === 'succeeded' ? 'ok' : ['failed','timed_out'].includes(child.status) ? 'failed' : 'warning',
+    ts:child.completedAt || child.createdAt || null, summary:childTimelineSummary(child), evidence:'subagent_record' };
+}
+
+const PAGE_SIZES = { subagents:24, failures:MAX_FAILURES, unresolved:MAX_FAILURES, verifications:24, contextEvents:8, timeline:MAX_TIMELINE };
+async function pageProof(run, cursor, options, index, checkTime) {
+  const group = index.get(run.sessionId,run.runId);
+  const checks = { length:group.checks.length, at:i => ({ ts:checkTime, check:group.checks[i] }) };
+  const events = { length:group.events.length, at:i => ({ ts:group.events[i].ts, child:group.events[i] }) };
+  const timeline = mergeEvents(mergeEvents(run.timeline,checks),events);
+  const pages = {};
+  const selected = cursor?.split('.')[1];
+  if (cursor != null && (!Object.hasOwn(PAGE_SIZES, selected) || index.state === 'building')) throw new Error('archive_cursor_invalid');
+  const cache = new Map();
+  let cacheBytes = 0;
+  async function child(item) {
+    if (cache.has(item)) return cache.get(item);
+    const view = childView(await index.read(item));
+    const bytes = Buffer.byteLength(JSON.stringify(view));
+    if (cacheBytes + bytes <= 512 * 1024) {
+      cacheBytes += bytes;
+      cache.set(item,view);
+    }
+    return view;
+  }
+  for (const [section,size] of Object.entries(PAGE_SIZES)) {
+    const target = section === 'contextEvents' ? run.context : Object.hasOwn(run.evidence, section) ? run.evidence : run;
+    if (!target) continue;
+    const rows = target[section];
+    const total = section === 'timeline' ? timeline.length : section === 'subagents' ? group.children.length
+      : section === 'verifications' ? rows.length + checks.length : rows.length;
+    const reverse = section === 'timeline' || section === 'contextEvents';
+    if (selected && selected !== section) {
+      target[section] = [];
+      pages[section] = { total, returned:0, omitted:total, unavailable:0, offset:0, hasMore:false, nextCursor:null };
+      continue;
+    }
+    const hash = createHash('sha256').update(JSON.stringify([run.agentId,run.sessionId,run.runId,section,index.revision,index.state,total,checkTime]));
+    for (let i=0; i<rows.length; i++) {
+      if (i && i%64 === 0) await yieldTurn();
+      archiveReadCheckpoint(options);
+      hash.update('\n').update(JSON.stringify(rows[i]));
+    }
+    const prefix = `p2.${section}.${hash.digest('base64url')}.`;
+    let offset = 0;
+    if (selected === section) {
+      offset = Number(cursor.slice(prefix.length));
+      if (!Number.isSafeInteger(offset) || offset <= 0 || offset >= total || cursor !== prefix + offset) throw new Error('archive_cursor_invalid');
+    }
+    const page = [];
+    let consumed = 0, unavailable = 0, bytes = 0;
+    while (consumed < size && offset + consumed < total) {
+      archiveReadCheckpoint(options);
+      const position = offset + consumed;
+      const i = reverse ? total - position - 1 : position;
+      let row;
+      if (section === 'subagents') row = await child(group.children[i]);
+      else if (section === 'verifications' && i >= rows.length) row = childVerificationEvidence([await child(group.checks[i-rows.length])])[0];
+      else if (section === 'timeline') {
+        row = timeline.at(i);
+        if (row.child) row = childEvent(await child(row.child));
+        else if (row.check) {
+          const item = childVerificationEvidence([await child(row.check)])[0];
+          row = { kind:'verification', status:item.status, ts:checkTime, summary:item.text, evidence:'subagent_record' };
+        }
+      } else row = rows[i];
+      const length = Buffer.byteLength(JSON.stringify(row,null,2));
+      if (length > 256*1024) unavailable++;
+      else if (bytes + length > 256*1024) break;
+      else { page.push(row); bytes += length; }
+      consumed++;
+    }
+    target[section] = reverse ? page.reverse() : page;
+    const end = offset + consumed;
+    const hasMore = end < total && index.state !== 'building';
+    pages[section] = { total, returned:page.length, omitted:total-page.length, unavailable, offset, hasMore, nextCursor:hasMore ? prefix+end : null };
+  }
+  if (selected && !pages[selected]) throw new Error('archive_cursor_invalid');
+  await index.validate();
+  const result = { ...run, pages };
+  if (Buffer.byteLength(JSON.stringify({ok:true,run:result},null,2)) > 4*1024*1024) throw new Error('archive_proof_response_too_large');
+  return result;
 }
 
 function childTimelineSummary(child) {
@@ -313,15 +417,13 @@ function childVerificationEvidence(subagents = []) {
     };
   });
 }
-function verificationEvidence(evidence = {}, subagents = []) {
+function verificationEvidence(evidence = {}) {
   const recorded = (Array.isArray(evidence?.validations) ? evidence.validations : []).filter(item => item?.status !== 'failed' || normalizeOutcomeCheck(item?.outcomeCheck));
-  return [...recorded.map((item) => ({ ...item, text: operatorEvidenceText(item, 'verification') })), ...childVerificationEvidence(subagents)];
-}
-function isLinkedChildObservation(item = {}, subagents = []) {
-  return text(item.tool) === 'spawn_subagent' && subagents.some((child) => child.id === text(item.subagentId));
+  return recorded.map((item) => ({ ...item, text: operatorEvidenceText(item, 'verification') }));
 }
 function observationEvidence(evidence = {}, subagents = []) {
-  return nonFailure(evidence?.observations).filter((item) => !isLinkedChildObservation(item, subagents));
+  const ids = subagents.ids;
+  return nonFailure(evidence?.observations).filter(item => !(text(item.tool) === 'spawn_subagent' && ids.has(text(item.subagentId))));
 }
 function contextEventSummary(event = {}) {
   const usage = Number.isFinite(Number(event.usageRatio)) ? `${Math.round(Number(event.usageRatio) * 100)}%` : 'unknown usage';
@@ -331,7 +433,7 @@ function contextEventSummary(event = {}) {
   const outcome = event.compression?.compressed ? 'compression applied' : event.compression?.attempted ? `compression not applied${event.compression?.reason ? ` (${event.compression.reason.replace(/[_-]+/gu, ' ')})` : ''}` : 'compression not evaluated';
   return [event.phase.replace(/[_-]+/gu, ' '), tokens, usage, threshold, outcome].filter(Boolean).join(' · ');
 }
-function timelineFor({ execution, receipt, answer, request, workflowEvent, taskWorkflowWait, activities, executionEntries, trace, evidence, context, subagents, lastActivityAt = null }) {
+function timelineFor({ execution, receipt, answer, request, workflowEvent, taskWorkflowWait, activities, executionEntries, trace, evidence, recorded, context, subagents, lastActivityAt = null }) {
   const timeline = [];
   if (taskWorkflowWait) timeline.push({kind:'observation',status:'observed',ts:taskWorkflowWait.resumedAt || request?.ts || null,evidence:'runtime_receipt',summary:`Task ${taskWorkflowWait.taskId} resumed workflow wait ${taskWorkflowWait.id} from its durable checkpoint: ${safeDetail(taskWorkflowWait.checkpoint)}. Triggering event: ${taskWorkflowWait.trigger.id}. Workflow conclusion is not publication verification.`});
   if (workflowEvent) timeline.push({ kind: 'observation', status: 'observed', ts: request?.ts || null,
@@ -350,7 +452,7 @@ function timelineFor({ execution, receipt, answer, request, workflowEvent, taskW
   }
   for (const item of observationEvidence(evidence, subagents)) timeline.push({ kind: 'observation', status: item.status, ts: evidence.createdAt || null, summary: operatorEvidenceText(item, 'observation'), evidence: 'run_evidence' });
   for (const item of nonFailure(evidence?.changes)) timeline.push({ kind: 'change', status: item.status, ts: evidence.createdAt || null, summary: operatorEvidenceText(item, 'change'), evidence: 'run_evidence' });
-  for (const item of verificationEvidence(evidence, subagents)) timeline.push({ kind: 'verification', status: item.status, ts: item.outcomeCheck?.checkedAt || evidence?.createdAt || null, summary: item.text, evidence: item.outcomeCheck ? 'outcome_check' : item.sourceRefs?.[0]?.startsWith('subagent:') ? 'subagent_record' : 'run_evidence' });
+  for (const item of recorded) timeline.push({ kind: 'verification', status: item.status, ts: item.outcomeCheck?.checkedAt || evidence?.createdAt || null, summary: item.text, evidence: item.outcomeCheck ? 'outcome_check' : item.sourceRefs?.[0]?.startsWith('subagent:') ? 'subagent_record' : 'run_evidence' });
   for (const item of failureEvidence(evidence)) timeline.push({ kind: 'failure', status: 'failed', ts: evidence.createdAt || null, summary: operatorFailureText(item), evidence: 'run_evidence' });
   for (const item of unresolvedEvidence(evidence)) timeline.push({ kind: 'unresolved', status: item.status, ts: evidence.createdAt || null, summary: operatorEvidenceText(item, 'unresolved'), evidence: 'run_evidence' });
   if (context) {
@@ -361,10 +463,9 @@ function timelineFor({ execution, receipt, answer, request, workflowEvent, taskW
     });
     timeline.push({ kind: 'context', status: context.compression?.compressed ? 'ok' : context.budget?.pressure === 'blocked' ? 'warning' : 'ok', ts: contextTs, summary: context.summary || contextSummary(context), evidence: 'runtime_receipt' });
   }
-  for (const child of subagents) timeline.push({ kind: 'subagent', status: child.verification?.status === 'failed' ? 'failed' : child.status === 'succeeded' ? 'ok' : child.status === 'failed' || child.status === 'timed_out' ? 'failed' : 'warning', ts: child.completedAt || child.createdAt || null, summary: childTimelineSummary(child), evidence: 'subagent_record' });
   const status = execution ? archiveRunStatus(execution, answer) : statusFor({ receipt, evidence, answer });
   if (receipt?.decision || ['unverified', 'incomplete'].includes(status)) timeline.push({ kind: 'terminal', status: ['unverified', 'incomplete'].includes(status) ? 'unknown' : status, ts: answer?.ts || evidence?.createdAt || lastActivityAt, summary: terminalSummary(receipt, status), evidence: receipt ? 'runtime_receipt' : 'archive_inference' });
-  return timeline.sort((left, right) => String(left.ts || '').localeCompare(String(right.ts || ''))).slice(-MAX_TIMELINE);
+  return timeline.sort((left, right) => String(left.ts || '').localeCompare(String(right.ts || '')));
 }
 
 export function workflowEventFor(entries) {
@@ -377,19 +478,30 @@ export function workflowEventFor(entries) {
 // Canonical tool results survive an interrupted terminal commit or metadata
 // eviction. Merge by physical call identity, never by an assistant's claim.
 function evidenceWithOutcomeChecks(evidence, entries, runId) {
-  const validations = [...(Array.isArray(evidence?.validations) ? evidence.validations : [])];
+  const recorded = Array.isArray(evidence?.validations) ? evidence.validations : [];
+  // Fail closed before copying a pathological legacy validation vector. Never
+  // count a truncated prefix as the run's entire set of checks.
+  const validations = [];
+  let remaining = 4 * 1024 * 1024;
+  function append(item) {
+    if (validations.length >= 4096 || (remaining -= Buffer.byteLength(JSON.stringify(item) ?? 'null')) < 0) {
+      throw new Error('archive_proof_response_too_large');
+    }
+    validations.push(item);
+  }
+  for (const item of recorded) append(item);
   const keys = new Set(validations.filter(item => normalizeOutcomeCheck(item?.outcomeCheck)).map(item => item.callId || JSON.stringify(item.outcomeCheck)));
   for (const entry of executionEntriesFor(entries).filter(item => item.type === 'tool_result' && item.metadata?.tool === 'verify_outcome')) {
     const result = resultForEntry(entry);
     const item = outcomeEvidenceForResult({ ...result, toolCallId: result.toolCallId || entry.metadata?.callId }, [`run:${runId}`]);
     if (!item) continue;
     const key = item.callId || JSON.stringify(item.outcomeCheck);
-    if (!keys.has(key)) { validations.push(item); keys.add(key); }
+    if (!keys.has(key)) { append(item); keys.add(key); }
   }
   return validations.length ? { ...(evidence || {}), validations } : evidence;
 }
 
-async function proofDetail({ conversationStore, agentId, agentName, sessionId, runId, entries, evidence, continuityHead = null, subagentRecords = [], traceRoot = null, signal, deadline }) {
+async function proofDetail({ conversationStore, agentId, agentName, sessionId, runId, entries, evidence, continuityHead = null, subagentRecords, cursor = null, traceRoot = null, signal, deadline }) {
   evidence = evidenceWithOutcomeChecks(evidence, entries, runId);
   const receipt = receiptFor(entries);
   const answer = answerFor(entries);
@@ -413,9 +525,10 @@ async function proofDetail({ conversationStore, agentId, agentName, sessionId, r
   delete toolHistory.traceOnly;
   const context = contextProof(receipt);
   if (context) context.summary = contextSummary(context);
-  const subagents = childProof(subagentRecords, runId);
+  const subagents = subagentRecords.get(sessionId, runId);
+  const recorded = verificationEvidence(evidence);
   const traceDir = receipt?.traceDir || answer?.traceDir || entries.find((entry) => entry.traceDir)?.traceDir || null;
-  return {
+  return pageProof({
     id: runId,
     runId,
     agentId,
@@ -425,6 +538,8 @@ async function proofDetail({ conversationStore, agentId, agentName, sessionId, r
     startedAt: bounds.startedAt || evidence?.createdAt || answer?.ts || null,
     completedAt: ['running','not_recorded'].includes(execution.status) ? null : entries.filter(entry => entry.type === 'receipt').at(-1)?.ts || answer?.ts || null,
     lastActivityAt: bounds.lastActivityAt,
+    childSourceComplete: subagentRecords.complete, childIndexState: subagentRecords.state,
+    objectiveTruncated: !evidence?.objective && (request?.content?.length || 0) > 900,
     objective: evidence?.objective || request?.content?.slice(0, 900) || null,
     request: request?.content || null,
     finalAnswer: answer?.content || null,
@@ -433,29 +548,29 @@ async function proofDetail({ conversationStore, agentId, agentName, sessionId, r
     counts: {
       observations: observationEvidence(evidence, subagents).length,
       changes: nonFailure(evidence?.changes).length,
-      verifications: verificationEvidence(evidence, subagents).length,
+      verifications: recorded.length + subagents.checks.length,
       failures: failureEvidence(evidence).length,
       unresolved: unresolvedEvidence(evidence).length,
       toolActivities: activities.reduce((total, item) => total + Number(item.toolActivity?.totalCalls || 0), 0),
-      subagents: subagents.length,
+      subagents: subagents.children.length,
     },
     evidence: {
       observations: observationEvidence(evidence, subagents).map((item) => ({ ...item, text: operatorEvidenceText(item, 'observation') })),
       changes: nonFailure(evidence?.changes).map((item) => ({ ...item, text: operatorEvidenceText(item, 'change') })),
-      verifications: verificationEvidence(evidence, subagents),
+      verifications: recorded,
       failures: failureEvidence(evidence).map((item) => ({ ...item, text: operatorFailureText(item) })),
       unresolved: unresolvedEvidence(evidence).map((item) => ({ ...item, text: operatorEvidenceText(item, 'unresolved') })),
     },
     context,
     ...(workflowEvent ? { workflowEvent } : {}),
     ...(taskWorkflowWait ? { taskWorkflowWait } : {}),
-    subagents,
-    timeline: timelineFor({ execution, receipt, answer, request, workflowEvent, taskWorkflowWait, activities, executionEntries, trace: trace?.exists ? trace : null, evidence, context, subagents, lastActivityAt: bounds.lastActivityAt }),
+    subagents: [],
+    timeline: timelineFor({ execution, receipt, answer, request, workflowEvent, taskWorkflowWait, activities, executionEntries, trace: trace?.exists ? trace : null, evidence, recorded, context, subagents, lastActivityAt: bounds.lastActivityAt }),
     references: {
       trace: traceDir ? { runId, url: `/api/traces/${encodeURIComponent(runId)}?sessionId=${encodeURIComponent(sessionId)}` } : null,
       sourceRefs: evidence?.sourceRefs || [],
     },
-  };
+  }, cursor, options, subagentRecords, evidence?.createdAt || null);
 }
 
 // List projection deliberately never builds detail or consults trace storage.
@@ -468,25 +583,26 @@ function proofSummary({ agentId, agentName, sessionId, runId, entries, evidence,
   const toolHistory = archiveToolHistory(correlateArchiveTools(executionEntriesFor(entries), null, { terminal: execution.status !== 'running' }));
   delete toolHistory.traceOnly;
   const bounds = runBounds(entries);
-  const children = subagentRecords.filter(record => record.owner?.parentRunId === runId).slice(0, 24);
-  const childIds = new Set(children.map(record => record.id));
+  const children = subagentRecords.get(sessionId, runId);
   return {
     id: runId, runId, agentId, agentName, sessionId,
     status: archiveRunStatus(execution, answer), execution, toolHistory,
     startedAt: bounds.startedAt || evidence?.createdAt || answer?.ts || null,
     completedAt: ['running','not_recorded'].includes(execution.status) ? null : entries.filter(entry => entry.type === 'receipt').at(-1)?.ts || answer?.ts || null,
     lastActivityAt: bounds.lastActivityAt,
+    childSourceComplete: subagentRecords.complete, childIndexState: subagentRecords.state,
+    objectiveTruncated: !evidence?.objective && (request?.content?.length || 0) > 900,
     objective: evidence?.objective || request?.content?.slice(0, 900) || null,
     decision: receipt?.decision || null,
     route: receipt?.route || null,
     counts: {
-      observations: nonFailure(evidence?.observations).filter(item => !(text(item.tool) === 'spawn_subagent' && childIds.has(text(item.subagentId)))).length,
+      observations: observationEvidence(evidence, children).length,
       changes: nonFailure(evidence?.changes).length,
-      verifications: verificationEvidence(evidence).length + children.filter(record => childVerification(record)).length,
+      verifications: verificationEvidence(evidence).length + children.checks.length,
       failures: failureEvidence(evidence).length,
       unresolved: unresolvedEvidence(evidence).length,
       toolActivities: entries.reduce((total, entry) => total + (entry.visibility === 'activity' ? Number(entry.metadata?.toolActivity?.totalCalls || 0) : 0), 0),
-      subagents: children.length,
+      subagents: children.children.length,
     },
   };
 }
@@ -516,7 +632,7 @@ export async function listArchiveRuns({ rootDir, conversationStore, dataRoot = n
   archiveReadCheckpoint(options);
   const results = [];
   const details = new Map();
-  const subagentRecords = dataRoot ? await listSubagentRecords({ dataRoot, includeFinal: true, limit: 500, ...options }) : [];
+  const subagentRecords = await proofChildren(dataRoot, agentId, options, { sessionId, summaryOnly });
   for (const session of await recordsFor(conversationStore, agentId, sessionId, options)) {
     const id = session.id;
     const [entries, evidence] = await archiveReadTasks([
@@ -551,7 +667,7 @@ export async function listArchiveRunSummariesPage({ rootDir, conversationStore, 
   if (typeof conversationStore?.listArchiveRunDirectory !== 'function' || typeof conversationStore?.readArchiveRunSource !== 'function') return null;
   const directory = await conversationStore.listArchiveRunDirectory({ agentId, agentName, sessionId, query, limit, boundary, ...options });
   archiveReadCheckpoint(options);
-  const subagentRecords = dataRoot ? await listSubagentRecords({ dataRoot, includeFinal: true, limit: 500, ...options }) : [];
+  const subagentRecords = await proofChildren(dataRoot, agentId, options, { rows: directory.rows, summaryOnly: true });
   archiveReadCheckpoint(options);
   const runs = directory.rows.map(row => ({
     ...proofSummary({ agentId, agentName, sessionId: row.sessionId, runId: row.runId, entries: row.entries || [], evidence: row.evidence, continuityHead: row.continuityHead, subagentRecords }),
@@ -575,41 +691,47 @@ export async function listArchiveRunSummariesForScopes({ scopes = [], sessionId 
     sessionId, query, limit, boundary, ...options });
   archiveReadCheckpoint(options);
   const selectedAgents = [...new Set(directory.rows.map(row => row.agentId))];
-  const children = new Map(await archiveReadTasks(selectedAgents.map(agentId => async readOptions => {
+  const children = new Map();
+  const budget = { left:64 };
+  for (const agentId of selectedAgents) {
     const { dataRoot } = byAgent.get(agentId);
-    return [agentId, dataRoot ? await listSubagentRecords({ dataRoot, includeFinal: true, limit: 500, ...readOptions }) : []];
-  }), options));
+    children.set(agentId, await proofChildren(dataRoot, agentId, options, { budget }));
+  }
   const runs = directory.rows.map(row => {
     const scope = byAgent.get(row.agentId);
     return {
       ...proofSummary({ agentId: row.agentId, agentName: scope.agentName, sessionId: row.sessionId,
         runId: row.runId, entries: row.entries || [], evidence: row.evidence,
-        continuityHead: row.continuityHead, subagentRecords: children.get(row.agentId) || [] }),
+        continuityHead: row.continuityHead, subagentRecords: children.get(row.agentId) }),
       _sortTimestamp: row.sortTimestamp,
     };
   });
   return { runs, hasMore: directory.hasMore };
 }
 
-export async function readArchiveRun({ rootDir, conversationStore, dataRoot = null, traceRoot = null, resolveTraceRoot = null, agentId, agentName = null, sessionId = null, runId, signal, deadline } = {}) {
+export async function readArchiveRun({ rootDir, conversationStore, dataRoot = null, traceRoot = null, resolveTraceRoot = null, agentId, agentName = null, sessionId = null, runId, cursor = null, signal, deadline } = {}) {
   if (!rootDir || !agentId || !runId) throw new Error('archive_run_target_required');
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
-  const subagentRecords = dataRoot ? await listSubagentRecords({ dataRoot, includeFinal: true, limit: 500, ...options }) : [];
+  const detail = async (id, entries, evidence, continuityHead) => {
+    const subagentRecords = await proofChildren(dataRoot, agentId, options, { sessionId: id, runId });
+    return proofDetail({ conversationStore, agentId, agentName, sessionId: id, runId, entries, evidence, continuityHead,
+      subagentRecords, cursor, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, sessionId: id }), ...options });
+  };
   if (typeof conversationStore?.readArchiveRunSource === 'function') {
     const source = await conversationStore.readArchiveRunSource({ agentId, sessionId, runId, ...options });
     archiveReadCheckpoint(options);
     if (!source) return null;
-    return proofDetail({ conversationStore, agentId, agentName, sessionId: source.sessionId, runId, entries: source.entries, evidence: source.evidence, continuityHead: source.continuityHead, subagentRecords, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, sessionId: source.sessionId }), ...options });
+    return detail(source.sessionId, source.entries, source.evidence, source.continuityHead);
   }
   for (const session of await recordsFor(conversationStore, agentId, sessionId, options)) {
     const [entries, evidence] = await archiveReadTasks([
       readOptions => evidenceTranscript({ conversationStore, agentId, sessionId: session.id, includeResetHistory: true, ...readOptions }),
-      readOptions => readRunEvidence({ conversationStore, agentId, rootDir, sessionId: session.id, limit: MAX_RUNS, ...readOptions }),
+      readOptions => readRunEvidence({ conversationStore, agentId, rootDir, sessionId: session.id, limit: null, ...readOptions }),
     ], options);
     const item = evidence.find((candidate) => candidate.runId === runId) || null;
     const runEntries = entries.filter((entry) => entry.runId === runId);
-    if (item || runEntries.length) return proofDetail({ conversationStore, agentId, agentName, sessionId: session.id, runId, entries: runEntries, evidence: item, subagentRecords, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, sessionId: session.id }), ...options });
+    if (item || runEntries.length) return detail(session.id, runEntries, item);
   }
   return null;
 }
