@@ -618,7 +618,26 @@ export type ArchiveOutcomeCheck = {
   intentSource: { kind: 'caller_supplied'; sourceRefs: string[] };
 };
 export type ArchiveVerification = ArchiveEvidenceItem & { outcomeCheck?: ArchiveOutcomeCheck };
+export type ArchiveProofSection =
+  | 'subagents'
+  | 'failures'
+  | 'unresolved'
+  | 'verifications'
+  | 'contextEvents'
+  | 'timeline';
+export type ArchiveProofPage = {
+  total: number;
+  returned: number;
+  omitted: number;
+  unavailable?: number;
+  offset: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+};
 export type ArchiveRunDetail = {
+  pages?: Partial<Record<ArchiveProofSection, ArchiveProofPage>>;
+  childIndexState?: 'building' | 'partial' | 'ready';
+  childSourceComplete?: boolean;
   id: string;
   runId: string;
   agentId: string;
@@ -721,6 +740,8 @@ export type ArchiveRunSummary = Pick<
   | 'status'
   | 'execution'
   | 'toolHistory'
+  | 'childSourceComplete'
+  | 'childIndexState'
   | 'startedAt'
   | 'completedAt'
   | 'lastActivityAt'

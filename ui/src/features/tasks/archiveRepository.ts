@@ -232,9 +232,16 @@ export function createArchiveRepository(request: typeof api = api) {
       );
       return { items: response.runs, nextCursor: response.nextCursor, hasMore: response.hasMore };
     },
-    async loadRun(runId: string, agentId: string, signal?: AbortSignal, sessionId?: string) {
+    async loadRun(
+      runId: string,
+      agentId: string,
+      signal?: AbortSignal,
+      sessionId?: string,
+      cursor?: string,
+    ) {
       const query = new URLSearchParams({ agentId });
       if (sessionId) query.set('sessionId', sessionId);
+      if (cursor) query.set('cursor', cursor);
       return (
         await request<ArchiveRunResponse>(
           `/api/archive/runs/${encodeURIComponent(runId)}?${query}`,

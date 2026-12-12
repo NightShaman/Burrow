@@ -589,3 +589,23 @@
     gap: 12px;
   }
 }
+
+.proof-section .proof-page-button {
+  margin-block: 8px;
+  max-width: 100%;
+  white-space: normal;
+}
+.proof-section button[aria-disabled='true'] {
+  opacity: 0.65;
+  cursor: wait;
+}
+.proof-refresh-note {
+  margin-bottom: 8px;
+}
+.proof-section .archive-copy-button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+.proof-section .proof-context-events-heading {
+  margin-top: 14px;
+}

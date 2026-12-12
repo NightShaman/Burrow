@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { markdownPlugins, MarkdownImage, MarkdownTable } from '../../app/markdownTables';
 import { ProofOutcomeCheck, outcomeMarkdown, publicReleaseCheck } from './ProofOutcomeCheck';
 import type {
+  ArchiveProofSection,
   ArchiveRunDetail,
   ArchiveRunSummary,
   ArchiveVerification,
@@ -76,12 +77,25 @@ function toolHistoryText(run: ArchiveRunSummary) {
 }
 function verificationHint(run: ArchiveRunSummary) {
   const count = run.counts.verifications;
+  if (run.childSourceComplete === false)
+    return count ? `${count} verification records found` : 'Verification coverage incomplete';
   return count
     ? `${count} verification ${count === 1 ? 'record' : 'records'}`
     : 'No verification recorded';
 }
 function verificationInfo(run: ArchiveRunDetail) {
   const items = run.evidence.verifications;
+  const page = run.pages?.verifications;
+  if (run.childSourceComplete === false || (page && page.total > items.length)) {
+    return {
+      label: verificationHint(run),
+      status: 'not_recorded',
+      detail:
+        run.childSourceComplete === false
+          ? 'Some records have not been indexed or could not be read.'
+          : 'Not all verification records are shown below.',
+    };
+  }
   const checks = items.map(publicReleaseCheck).filter((check) => !!check);
   const other = items.filter((item) => !publicReleaseCheck(item));
   const failures = other.filter((item) => item.status === 'failed').length;
@@ -211,7 +225,11 @@ function workflowLabel(event: WorkflowCompletionEvent) {
     .join(' · ');
 }
 function missingOutcome(run: ArchiveRunDetail) {
-  return run.workflowEvent && !run.evidence.verifications.some((item) => item.outcomeCheck)
+  return run.workflowEvent &&
+    run.childSourceComplete !== false &&
+    (!run.pages?.verifications ||
+      run.pages.verifications.total === run.evidence.verifications.length) &&
+    !run.evidence.verifications.some((item) => item.outcomeCheck)
     ? 'No outcome check recorded.'
     : undefined;
 }
@@ -250,6 +268,15 @@ function proofMarkdown(run: ArchiveRunDetail) {
     '',
     run.request ? `## Request\n\n${run.request}` : '',
     run.finalAnswer ? `## Agent response\n\n${run.finalAnswer}` : '',
+    run.childSourceComplete === false
+      ? '_Minion coverage incomplete. Dependent counts reflect available records only._'
+      : '',
+    ...Object.entries(run.pages ?? {})
+      .filter(([, page]) => page.hasMore || page.unavailable)
+      .map(
+        ([section, page]) =>
+          `- ${section}: ${page.returned} loaded of ${page.total}${page.unavailable ? `; ${page.unavailable} unavailable` : ''}`,
+      ),
     '## Counts',
     `- Observations: ${run.counts.observations}`,
     `- Changes: ${run.counts.changes}`,
@@ -260,7 +287,14 @@ function proofMarkdown(run: ArchiveRunDetail) {
     '',
     evidence('Actions / changes', run.evidence.changes),
     '',
-    evidence('Verification', run.evidence.verifications, missingOutcome(run)),
+    evidence(
+      'Verification',
+      run.evidence.verifications,
+      !run.evidence.verifications.length &&
+        (run.childSourceComplete === false || run.pages?.verifications?.total)
+        ? 'No verification records loaded.'
+        : missingOutcome(run),
+    ),
     '',
     evidence(
       'Recorded issues',
@@ -283,16 +317,18 @@ function EvidenceList({
   title,
   items,
   note,
+  page,
 }: {
   title: string;
   items: ArchiveVerification[];
   note?: string;
+  page?: SectionControls;
 }) {
   return (
     <section className="proof-section">
       <h3>
         {title}
-        <span>{items.length}</span>
+        <span>{page?.count ?? items.length}</span>
       </h3>
       {items.length ? (
         <ul>
@@ -315,9 +351,15 @@ function EvidenceList({
           })}
         </ul>
       ) : null}
-      {note || !items.length ? (
-        <p className="proof-muted">{note ?? `No ${title.toLowerCase()} recorded.`}</p>
+      {note || (!items.length && !page?.coverage) ? (
+        <p className="proof-muted">
+          {note ??
+            (title === 'Recorded issues'
+              ? 'No issues recorded.'
+              : `No ${title.toLowerCase()} recorded.`)}
+        </p>
       ) : null}
+      {page?.controls}
     </section>
   );
 }
@@ -402,12 +444,87 @@ function TriggeringEventButton({
     </button>
   );
 }
+type SectionControls = { count: string; coverage: boolean; controls: React.ReactNode };
+const sectionLabels: Record<ArchiveProofSection, string> = {
+  subagents: 'minions',
+  failures: 'failures',
+  unresolved: 'recorded issues',
+  verifications: 'verification records',
+  contextEvents: 'context events',
+  timeline: 'timeline events',
+};
+const newestFirst = (section: ArchiveProofSection) =>
+  section === 'timeline' || section === 'contextEvents';
+const childDependent = (section: ArchiveProofSection) =>
+  section === 'subagents' || section === 'verifications' || section === 'timeline';
+
+function mergeProofPage(
+  current: ArchiveRunDetail,
+  incoming: ArchiveRunDetail,
+  section: ArchiveProofSection,
+) {
+  const previous = current.pages?.[section];
+  const next = incoming.pages?.[section];
+  if (
+    !previous ||
+    !next ||
+    next.offset !== previous.offset + previous.returned + (previous.unavailable ?? 0) ||
+    next.total !== previous.total ||
+    (next.hasMore && (!next.nextCursor || next.nextCursor === previous.nextCursor))
+  ) {
+    throw new Error('This evidence page did not match the loaded proof.');
+  }
+  const pages = {
+    ...current.pages,
+    [section]: {
+      ...next,
+      offset: 0,
+      returned: previous.returned + next.returned,
+      omitted: next.total - previous.returned - next.returned,
+      unavailable: (previous.unavailable ?? 0) + (next.unavailable ?? 0),
+    },
+  };
+  const run = { ...current, pages };
+  switch (section) {
+    case 'timeline':
+      return { ...run, timeline: [...incoming.timeline, ...current.timeline] };
+    case 'contextEvents':
+      if (!current.context || !incoming.context) throw new Error('The context page is missing.');
+      return {
+        ...run,
+        context: {
+          ...current.context,
+          contextEvents: [
+            ...(incoming.context.contextEvents ?? []),
+            ...(current.context.contextEvents ?? []),
+          ],
+        },
+      };
+    case 'subagents':
+      return { ...run, subagents: [...current.subagents, ...incoming.subagents] };
+    default:
+      return {
+        ...run,
+        evidence: {
+          ...current.evidence,
+          [section]: [...current.evidence[section], ...incoming.evidence[section]],
+        },
+      };
+  }
+}
+
 function ProofDetail({
   onOpenEvent,
   run,
   repository = archiveRepository,
+  pending,
+  pageError,
+  onLoad,
 }: {
   run: ArchiveRunDetail;
+  pending: ArchiveProofSection | 'index' | null;
+  pageError: { section: ArchiveProofSection | 'index'; message: string } | null;
+  onLoad: (section: ArchiveProofSection | 'index') => void;
   onOpenEvent?: (event: EventKey) => void;
   repository?: ArchiveRepository;
 }) {
@@ -418,6 +535,50 @@ function ProofDetail({
     setCopyState(didCopy ? 'copied' : 'failed');
     window.setTimeout(() => setCopyState('idle'), 1500);
   };
+  const sectionControls = (section: ArchiveProofSection): SectionControls | undefined => {
+    const page = run.pages?.[section];
+    if (!page) return undefined;
+    const incomplete = childDependent(section) && run.childSourceComplete === false;
+    const label = sectionLabels[section];
+    const error = pageError?.section === section ? pageError.message : '';
+    return {
+      count: incomplete
+        ? `${page.returned} loaded`
+        : page.returned === page.total
+          ? String(page.total)
+          : `${page.returned} / ${page.total}`,
+      coverage: incomplete || page.total > 0,
+      controls: (
+        <>
+          {Boolean(page.unavailable) && (
+            <p className="proof-muted" role="status">
+              {page.unavailable} unavailable · exceeded the preview size limit
+            </p>
+          )}
+          {error && (
+            <p className="proof-muted" role="alert">
+              {error}
+            </p>
+          )}
+          {page.hasMore && page.nextCursor && run.childIndexState !== 'building' && (
+            <button
+              type="button"
+              className="archive-copy-button proof-page-button"
+              aria-disabled={Boolean(pending)}
+              onClick={() => onLoad(section)}
+            >
+              {pending === section
+                ? `Loading ${label}…`
+                : `${error ? 'Retry loading' : newestFirst(section) ? 'Load earlier' : 'Load more'} ${label}`}
+            </button>
+          )}
+        </>
+      ),
+    };
+  };
+  const timelinePage = sectionControls('timeline');
+  const contextPage = sectionControls('contextEvents');
+  const minionPage = sectionControls('subagents');
   return (
     <div className="archive-proof-detail">
       <header className="proof-detail-header">
@@ -456,6 +617,34 @@ function ProofDetail({
           </button>
         </div>
       </header>
+      {run.childIndexState === 'building' ? (
+        <section className="proof-section">
+          <h3>Minion index incomplete</h3>
+          <p className="proof-muted" role="status">
+            Minion records are still being indexed. Dependent counts reflect records found so far.
+          </p>
+          {pageError?.section === 'index' && (
+            <p className="proof-muted" role="alert">
+              {pageError.message}
+            </p>
+          )}
+          <button
+            type="button"
+            className="archive-copy-button"
+            aria-disabled={Boolean(pending)}
+            onClick={() => onLoad('index')}
+          >
+            {pending === 'index' ? 'Indexing minion records…' : 'Continue indexing'}
+          </button>
+        </section>
+      ) : run.childSourceComplete === false || run.childIndexState === 'partial' ? (
+        <section className="proof-section">
+          <h3>Some minion records are unavailable</h3>
+          <p className="proof-muted">
+            Minion, verification, observation, and timeline counts reflect available records only.
+          </p>
+        </section>
+      ) : null}
       <RunSummary run={run} />
       {run.request ? (
         <section className="proof-final">
@@ -488,7 +677,10 @@ function ProofDetail({
           .filter(([, count]) => count > 0)
           .map(([label, count]) => (
             <div key={label}>
-              <strong>{count}</strong>
+              <strong>
+                {count}
+                {run.childSourceComplete === false && label !== 'Changes' ? ' found' : ''}
+              </strong>
               <span>{label}</span>
             </div>
           ))}
@@ -498,10 +690,16 @@ function ProofDetail({
         <EvidenceList
           title="Verification"
           items={run.evidence.verifications}
-          note={missingOutcome(run)}
+          note={
+            !run.evidence.verifications.length && run.childSourceComplete === false
+              ? 'No verification records loaded from the available evidence.'
+              : missingOutcome(run)
+          }
+          page={sectionControls('verifications')}
         />
         <EvidenceList
           title="Recorded issues"
+          page={sectionControls('unresolved')}
           items={run.evidence.unresolved}
           note={
             run.evidence.unresolved.length
@@ -510,6 +708,13 @@ function ProofDetail({
           }
         />
       </div>
+      {run.evidence.failures.length || run.pages?.failures?.total ? (
+        <EvidenceList
+          title="Failures"
+          items={run.evidence.failures}
+          page={sectionControls('failures')}
+        />
+      ) : null}
       <FullToolEvidence repository={repository} key={occurrenceKey(run)} run={run} />
       <ProviderRequestHistory
         key={`provider-requests:${occurrenceKey(run)}`}
@@ -518,12 +723,13 @@ function ProofDetail({
       />
       <section className="proof-section">
         <h3>
-          Timeline<span>{run.timeline.length}</span>
+          Timeline<span>{timelinePage?.count ?? run.timeline.length}</span>
         </h3>
+        {timelinePage?.controls}
         {run.timeline.length ? (
           <ol className="proof-timeline">
             {run.timeline.map((event, index) => (
-              <li key={`${event.kind}-${event.ts}-${index}`}>
+              <li key={`${event.kind}-${event.ts}-${index - run.timeline.length}`}>
                 <span
                   className={`proof-timeline-dot proof-status-${event.status}`}
                   aria-hidden="true"
@@ -536,9 +742,9 @@ function ProofDetail({
               </li>
             ))}
           </ol>
-        ) : (
+        ) : !timelinePage?.coverage ? (
           <p className="proof-muted">No timeline evidence recorded.</p>
-        )}
+        ) : null}
       </section>
       {run.context ? (
         <section className="proof-section">
@@ -576,12 +782,41 @@ function ProofDetail({
           <p className="proof-muted">
             {compression?.detail || 'No compression decision was recorded for this older run.'}
           </p>
+          {contextPage?.coverage || run.context.contextEvents?.length ? (
+            <>
+              <h3 className="proof-context-events-heading">
+                Context events{' '}
+                <span>{contextPage?.count ?? run.context.contextEvents?.length}</span>
+              </h3>
+              {contextPage?.controls}
+              <ul>
+                {run.context.contextEvents?.map((event, index, all) => (
+                  <li key={index - all.length}>
+                    <strong>{String(event.phase ?? 'Context check')}</strong>
+                    <span>
+                      {[
+                        typeof event.estimatedTokens === 'number'
+                          ? `${event.estimatedTokens} tokens`
+                          : '',
+                        event.windowPressure,
+                        typeof event.compressionState === 'string'
+                          ? event.compressionState.replaceAll('_', ' ')
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </section>
       ) : null}
-      {run.subagents.length ? (
+      {run.subagents.length || minionPage?.coverage ? (
         <section className="proof-section">
           <h3>
-            Linked minions<span>{run.subagents.length}</span>
+            Linked minions<span>{minionPage?.count ?? run.subagents.length}</span>
           </h3>
           <div className="proof-subagents">
             {run.subagents.map((child) => {
@@ -622,7 +857,10 @@ function ProofDetail({
                     </div>
                   ) : null}
                   <small>
-                    {outcome.reason ? <span>{outcome.reason}</span> : null}
+                    {outcome.reason &&
+                    (verification || outcome.reason !== child.result?.summary) ? (
+                      <span>{outcome.reason} · </span>
+                    ) : null}
                     {child.result
                       ? `${child.result.evidence || 0} findings · ${child.result.changedFiles || 0} changes`
                       : 'No minion result recorded'}{' '}
@@ -632,6 +870,7 @@ function ProofDetail({
               );
             })}
           </div>
+          {minionPage?.controls}
         </section>
       ) : null}
     </div>
@@ -809,7 +1048,7 @@ function ProofShelf({
                       0 && (
                       <span>
                         {run.counts.observations + run.counts.changes + run.counts.verifications}{' '}
-                        evidence
+                        evidence{run.childSourceComplete === false ? ' found' : ''}
                       </span>
                     )}
                   </div>
@@ -863,36 +1102,113 @@ function ProofReader({
   const [run, setRun] = useState<ArchiveRunDetail | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [pending, setPending] = useState<ArchiveProofSection | 'index' | null>(null);
+  const [pageError, setPageError] = useState<{
+    section: ArchiveProofSection | 'index';
+    message: string;
+  } | null>(null);
+  const [restarted, setRestarted] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const reader = useRef<HTMLDivElement>(null);
+  const read = async (signal: AbortSignal, cursor?: string) => {
+    const detail = await (cursor
+      ? repository.loadRun(target.runId, target.agentId, signal, target.sessionId, cursor)
+      : repository.loadRun(target.runId, target.agentId, signal, target.sessionId));
+    if (!detail || occurrenceKey(detail) !== occurrenceKey(target))
+      throw new Error('Run details did not match the selected session.');
+    if (target.eventId && detail.workflowEvent?.id !== target.eventId)
+      throw new Error('This run does not match the triggering event.');
+    return detail;
+  };
+  function describe(cause: unknown) {
+    return cause instanceof Error && 'status' in cause && cause.status === 404
+      ? 'This run is no longer in the archive.'
+      : cause instanceof Error
+        ? cause.message
+        : 'Could not read the run evidence.';
+  }
   useEffect(() => {
     const abort = new AbortController();
     setRun(null);
     setError('');
-    repository
-      .loadRun(target.runId, target.agentId, abort.signal, target.sessionId)
+    void read(abort.signal)
       .then((detail) => {
-        if (abort.signal.aborted) return;
-        if (!detail || occurrenceKey(detail) !== occurrenceKey(target))
-          throw new Error('Run details did not match the selected session.');
-        if (target.eventId && detail.workflowEvent?.id !== target.eventId)
-          throw new Error('This run does not match the triggering event.');
-        setRun(detail);
+        if (!abort.signal.aborted) setRun(detail);
       })
       .catch((cause: unknown) => {
-        if (!abort.signal.aborted)
-          setError(
-            cause instanceof Error && 'status' in cause && cause.status === 404
-              ? 'This run is no longer in the archive.'
-              : cause instanceof Error
-                ? cause.message
-                : 'Could not read the run evidence.',
-          );
+        if (!abort.signal.aborted) setError(describe(cause));
       });
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      request.current?.abort();
+      request.current = null;
+    };
   }, [repository, target, retry]);
+  const load = async (section: ArchiveProofSection | 'index') => {
+    if (!run || request.current) return;
+    const page = section === 'index' ? null : run.pages?.[section];
+    const cursor = page?.nextCursor;
+    if (
+      section === 'index'
+        ? run.childIndexState !== 'building'
+        : !page?.hasMore || !cursor || run.childIndexState === 'building'
+    )
+      return;
+    const abort = new AbortController();
+    request.current = abort;
+    setPending(section);
+    setPageError(null);
+    setRestarted(false);
+    try {
+      const incoming = await read(abort.signal, cursor ?? undefined);
+      if (!abort.signal.aborted)
+        setRun(section === 'index' ? incoming : mergeProofPage(run, incoming, section));
+    } catch (cause) {
+      if (abort.signal.aborted) return;
+      if (
+        cursor &&
+        cause instanceof Error &&
+        'status' in cause &&
+        cause.status === 400 &&
+        (('code' in cause && cause.code === 'archive_cursor_invalid') ||
+          cause.message === 'archive_cursor_invalid')
+      ) {
+        setRun(null);
+        setRestarted(true);
+        reader.current?.scrollTo?.({ top: 0 });
+        try {
+          const fresh = await read(abort.signal);
+          if (!abort.signal.aborted) setRun(fresh);
+        } catch (restartError) {
+          if (!abort.signal.aborted) setError(describe(restartError));
+        }
+      } else {
+        setPageError({ section, message: describe(cause) });
+      }
+    } finally {
+      if (request.current === abort) {
+        request.current = null;
+        setPending(null);
+      }
+    }
+  };
   return (
-    <div className="archive-content-body archive-reader-body">
+    <div className="archive-content-body archive-reader-body" ref={reader}>
+      {restarted && (
+        <p className="proof-refresh-note proof-muted" role="status">
+          Run evidence changed.{' '}
+          {run ? 'Showing the first pages.' : 'Restarting from the first pages.'}
+        </p>
+      )}
       {run ? (
-        <ProofDetail run={run} repository={repository} onOpenEvent={onOpenEvent} />
+        <ProofDetail
+          run={run}
+          repository={repository}
+          onOpenEvent={onOpenEvent}
+          pending={pending}
+          pageError={pageError}
+          onLoad={load}
+        />
       ) : error ? (
         <section className="archive-empty-state archive-error" role="alert">
           <div className="archive-empty-mark">!</div>

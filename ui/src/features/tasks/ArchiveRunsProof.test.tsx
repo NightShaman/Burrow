@@ -643,3 +643,129 @@ it('headlines failed plain verification evidence without calling other records v
   );
   expect(label.classList.contains('proof-status-failed')).toBe(true);
 });
+
+it('uses explicit cursorless index continuation and replaces the preview', async () => {
+  const first = { ...run(), childIndexState: 'building' as const, childSourceComplete: false };
+  const partial = { ...first, childIndexState: 'partial' as const };
+  const extra = (summary: string) => ({
+    kind: 'test',
+    status: 'observed',
+    summary,
+    evidence: 'fixture',
+  });
+  first.timeline = [extra('Temporary index preview')];
+  partial.timeline = [extra('Available record')];
+  const repository = {
+    ...archiveRepository,
+    listRuns: vi.fn().mockResolvedValue(runsPage([first])),
+    loadRun: vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(partial),
+  };
+  render(
+    <ArchiveRunsProof selectedAgent="" search="" repository={repository} initialProof={first} />,
+  );
+  const next = await screen.findByRole('button', { name: 'Continue indexing' });
+  expect(screen.queryByText('No verification recorded', { exact: true })).toBeNull();
+  expect(repository.loadRun).toHaveBeenCalledTimes(1);
+  fireEvent.click(next);
+  await screen.findByText('Some minion records are unavailable');
+  expect(screen.queryByText('Temporary index preview')).toBeNull();
+  expect(screen.getByText('Available record')).toBeTruthy();
+  expect(repository.loadRun).toHaveBeenLastCalledWith(
+    'shared',
+    'smatchet',
+    expect.any(AbortSignal),
+    'default',
+  );
+  expect(screen.queryByRole('button', { name: 'Continue indexing' })).toBeNull();
+});
+
+it('advances past an unavailable-only page, prepends timeline, retries the exact cursor and resets all pages on a 400', async () => {
+  const event = (summary: string) => ({
+    kind: 'test',
+    status: 'observed',
+    summary,
+    evidence: 'fixture',
+  });
+  const issue = (text: string) => ({ text, status: 'unresolved' as const, sourceRefs: [] });
+  const page = (
+    total: number,
+    returned: number,
+    offset: number,
+    nextCursor: string | null,
+    unavailable = 0,
+  ) => ({
+    total,
+    returned,
+    omitted: total - returned,
+    offset,
+    hasMore: !!nextCursor,
+    nextCursor,
+    unavailable,
+  });
+  const first = {
+    ...run(),
+    timeline: [event('Newer event')],
+    pages: { timeline: page(2, 1, 0, 't1'), unresolved: page(3, 0, 0, 'u1', 1) },
+  };
+  const fresh = { ...run(), timeline: [event('Fresh evidence')] };
+  const loadRun = vi.fn(
+    async (
+      _run: string,
+      _agent: string,
+      _signal: AbortSignal,
+      _session: string,
+      cursor?: string,
+    ) => {
+      if (!cursor) return loadRun.mock.calls.length === 1 ? first : fresh;
+      if (cursor === 't1')
+        return {
+          ...run(),
+          timeline: [event('Earlier event')],
+          pages: { timeline: page(2, 1, 1, null) },
+        };
+      if (cursor === 'u1') {
+        if (loadRun.mock.calls.filter((call) => call[4] === 'u1').length === 1)
+          throw new Error('Temporary error');
+        return {
+          ...run(),
+          evidence: { ...run().evidence, unresolved: [issue('Loaded issue')] },
+          pages: { unresolved: page(3, 1, 1, 'u2') },
+        };
+      }
+      throw Object.assign(new Error('Stale page'), { status: 400, code: 'archive_cursor_invalid' });
+    },
+  );
+  const repository = {
+    ...archiveRepository,
+    listRuns: vi.fn().mockResolvedValue(runsPage([first])),
+    loadRun,
+  };
+  render(
+    <ArchiveRunsProof selectedAgent="" search="" repository={repository} initialProof={first} />,
+  );
+  expect(await screen.findByText(/1 unavailable/)).toBeTruthy();
+  expect(screen.queryByText('No issues recorded.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Load earlier timeline events' }));
+  await screen.findByText('Earlier event');
+  expect([...document.querySelectorAll('.proof-timeline p')].map((e) => e.textContent)).toEqual([
+    'Earlier event',
+    'Newer event',
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'Load more recorded issues' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry loading recorded issues' }));
+  await screen.findByText('Loaded issue');
+  expect(screen.getByText('Earlier event')).toBeTruthy();
+  expect(screen.getByText(/1 unavailable/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Load more recorded issues' }));
+  await screen.findByText('Fresh evidence');
+  expect(screen.queryByText('Loaded issue')).toBeNull();
+  expect(screen.queryByText('Earlier event')).toBeNull();
+  expect(loadRun.mock.calls.map((call) => call[4])).toEqual([
+    undefined,
+    't1',
+    'u1',
+    'u1',
+    'u2',
+    undefined,
+  ]);
+});
