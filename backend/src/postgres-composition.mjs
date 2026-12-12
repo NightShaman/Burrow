@@ -1,3 +1,4 @@
+import { PostgresOperatorDecisionStore } from './postgres-operator-decision-store.mjs';
 import { PostgresModConversationStore } from './postgres-mod-conversation-store.mjs';
 import { PostgresGroupChannelStore } from './postgres-group-channel-store.mjs';
 import { configureGroupChannelStore } from './group-channel-store.mjs';
@@ -133,6 +134,7 @@ export async function createPostgresApplication({
     };
     stores.brainEmbeddings = new PostgresBrainEmbeddings({ pool: sharedPool, models: stores.models, provider: new BrainEmbeddingProvider({models:stores.models,workload:'brain-embedding'}), logger });
     stores.completionEvents.workflowFollowThroughWake = () => stores.workflowFollowThrough.publish();
+    stores.operatorDecisions = new PostgresOperatorDecisionStore({ ...common, workflowFollowThrough: stores.workflowFollowThrough });
     stores.followThrough.workflowFollowThrough = stores.workflowFollowThrough;
     stores.brains.embeddings = stores.brainEmbeddings;
     stores.conversationEmbeddings = new PostgresConversationEmbeddings({ pool: sharedPool, models: stores.models, settings: stores.brainEmbeddings, provider: new BrainEmbeddingProvider({models:stores.models,workload:'conversation-embedding'}), logger });

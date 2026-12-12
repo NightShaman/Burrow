@@ -74,6 +74,8 @@ it.each(['calendar', 'first-list', 'detail', 'loadEarlier'] as const)(
       if (path === '/api/settings/browser-tab') return { suffix: '' };
       if (path === '/api/metrics/provider-pools') return { pools: [] };
       if (path === '/api/health') return { version: 'test' };
+      if (path === '/api/operator-decisions?status=pending')
+        return { ok: true, pendingCount: 0, decisions: [], nextCursor: null };
       if (path === '/api/setup/status') return { wizardStep: 'ready', configured: true };
       if (path === '/api/agents')
         return { agents: [{ id: 'hatchet', name: 'Hatchet', enabled: true }] };

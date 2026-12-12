@@ -33,7 +33,7 @@ export async function loadRuntimeMcpCapabilities({ agentId, stores, agentRuntime
   return { mcpTools, mcpConnections };
 }
 
-export function createRuntimeExecutionContext({ stores = null, runtimeState, resolvedSessionId, conversationId, continuityScope, agentRuntime, resolveAgentRuntime, runAgentReply, agentMessageReplyTo = null, groupChannelContext = null, resolvedWorkingRoot, resolvedTarget, dataRoot, executionBoundaries, mcpTools, mcpConnections, parentRunId = null, traceContext = null, telemetry = null, abortSignal = null, skillOverrides = {}, minionDepth = null, minionProfiles = [], sharedContextContinuation = null, callingThreadEvidenceOrigin = null, followThroughOrigin = null, workflowFollowThrough = null, followThroughProgress = null } = {}) {
+export function createRuntimeExecutionContext({ stores = null, runtimeState, resolvedSessionId, conversationId, continuityScope, agentRuntime, resolveAgentRuntime, runAgentReply, agentMessageReplyTo = null, groupChannelContext = null, resolvedWorkingRoot, resolvedTarget, dataRoot, executionBoundaries, mcpTools, mcpConnections, parentRunId = null, traceContext = null, telemetry = null, abortSignal = null, skillOverrides = {}, minionDepth = null, minionProfiles = [], sharedContextContinuation = null, callingThreadEvidenceOrigin = null, decisionSource = null, followThroughOrigin = null, workflowFollowThrough = null, followThroughProgress = null } = {}) {
   const includeAgentChat = Boolean(agentRuntime && typeof resolveAgentRuntime === 'function');
   const includeTaskBoard = Boolean(runtimeState.agentId);
   const context = createExecutionContext({
@@ -60,7 +60,7 @@ export function createRuntimeExecutionContext({ stores = null, runtimeState, res
     executionBoundaries,
     // The enabled profile catalog travels in the live spawn tool schema, so the
     // model can actually see which reusable minions it may select.
-    toolSchemas: nativeToolSchemas({ includeWorkingMemory: Boolean(runtimeState.agentId), includeBrainMemory: Boolean(runtimeState.agentId), includeAgentProfile: Boolean(runtimeState.agentId), includeAgentChat, includeTaskBoard, includeWorkflowFollowThrough: Boolean(stores?.workflowFollowThrough && (followThroughOrigin || workflowFollowThrough)), includeMcpMenu: mcpConnections.size > 0, minionProfiles }),
+    toolSchemas: nativeToolSchemas({ includeWorkingMemory: Boolean(runtimeState.agentId), includeBrainMemory: Boolean(runtimeState.agentId), includeAgentProfile: Boolean(runtimeState.agentId), includeAgentChat, includeTaskBoard, includeDecisionRegister: !workflowFollowThrough, includeOperatorDecisions: Boolean(stores?.operatorDecisions && decisionSource), includeWorkflowFollowThrough: Boolean(stores?.workflowFollowThrough && (followThroughOrigin || workflowFollowThrough)), includeMcpMenu: mcpConnections.size > 0, minionProfiles }),
     mcpTools,
     mcpConnections,
     protectedValues: new Map(),
@@ -90,6 +90,7 @@ export function createRuntimeExecutionContext({ stores = null, runtimeState, res
       conversationStore: stores?.conversations, resolveAgentRuntime, signal: abortSignal }), enumerable: false },
     followThroughProgress: { value: followThroughProgress, enumerable: false },
     workflowFollowThrough: { value: workflowFollowThrough, enumerable: false },
+    decisionSource: { value: decisionSource && Object.freeze({...decisionSource}), enumerable:false },
     followThroughOrigin: { value: followThroughOrigin && Object.freeze({ ...followThroughOrigin }), enumerable: false },
   }));
 }

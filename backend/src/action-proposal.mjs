@@ -12,7 +12,8 @@ import { PROJECT_TOOLS, projectToolSchemas } from './project-tools.mjs';
 
 import { agentRulesSchema, agentRulesTool, nativeRulesEdit } from './agent-rules-tool.mjs';
 import { toolsProfileTools, toolsProfileSchemas, toolsProfileArgumentError } from './agent-profile-tool.mjs';
-export const ALLOWED_TOOLS = new Set([agentRulesTool, ...toolsProfileTools, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
+import { operatorDecisionSchemas, OPERATOR_DECISION_TOOLS } from './operator-decision-tools.mjs';
+export const ALLOWED_TOOLS = new Set([...OPERATOR_DECISION_TOOLS, agentRulesTool, ...toolsProfileTools, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
 
 const TARGET_KIND_ALIASES = new Map([
   ['filesystem', 'filesystem'],
@@ -78,6 +79,7 @@ function normalizeAction(action, index, executionContext = null) {
     toolCallId: action?.toolCallId ? String(action.toolCallId) : null,
     reason: action?.reason ? String(action.reason) : null,
     ...(tool === 'runtime_context_inspect' ? { contextSection: action.section } : {}),
+    ...(OPERATOR_DECISION_TOOLS.includes(tool) ? { decisionArguments: action.decisionArguments ?? action } : {}),
     ...(['tasks_wait_for_workflow', 'tasks_list_workflow_waits', ...WORKFLOW_FOLLOW_THROUGH_TOOLS].includes(tool) ? { workflowWaitArguments: action.workflowWaitArguments ?? Object.fromEntries(Object.entries(action).filter(([key]) => !['tool', 'toolCallId', 'index'].includes(key))) } : {}),
     ...(PROJECT_TOOLS.includes(tool) ? { projectArguments: action.projectArguments ?? Object.fromEntries(Object.entries(action).filter(([key]) => !['tool', 'toolCallId', 'index'].includes(key))) } : {}),
     ...(GROUP_CHAT_TOOLS.includes(tool) ? { groupArguments: action.groupArguments ?? Object.fromEntries(Object.entries(action).filter(([key]) => !['tool', 'toolCallId', 'index'].includes(key))) } : {}),
@@ -320,7 +322,7 @@ export function parseActionProposal(text, executionContext = null) {
 }
 
 // First-class spawn_subagent is the sole child-work surface.
-export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = true, includeMutations = true, includeWorkingMemory = false, includeBrainMemory = false, includeAgentProfile = false, includeAgentChat = false, includeTaskBoard = false, includeWorkflowFollowThrough = false, includeDelegateWork = false, includeMcpMenu = false } = {}) {
+export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = true, includeMutations = true, includeWorkingMemory = false, includeBrainMemory = false, includeAgentProfile = false, includeAgentChat = false, includeTaskBoard = false, includeOperatorDecisions = false, includeDecisionRegister = false, includeWorkflowFollowThrough = false, includeDelegateWork = false, includeMcpMenu = false } = {}) {
   const tools = [
     { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment lists assigned execution target IDs in environment.executionTargets[].id and returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments pages reopenable attachments in this session without loading bytes; follow nextCursor as cursor until hasMore is false. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
     outcomeToolSchema,
@@ -465,6 +467,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     ...(includeAgentProfile && includeMutations ? [agentRulesSchema] : []),
     ...projectToolSchemas,
     ...taskWorkflowWaitToolSchemas,
+    ...(includeOperatorDecisions ? operatorDecisionSchemas : []),
     ...workflowFollowThroughToolSchemas,
     { type: 'function', function: { name: 'tasks_list', description: 'List PostgreSQL task-board tasks with optional project, status, priority, or assignee filters. projectId accepts an existing project ID or exact project name. This is read-only.', parameters: { type: 'object', additionalProperties: false, properties: { projectId: { type: 'string' }, status: { type: 'string', enum: ['backlog', 'todo', 'in_progress', 'review', 'done', 'cancelled', 'parked'] }, priority: { type: 'string', enum: ['critical', 'high', 'normal', 'low'] }, assignedAgentId: { type: 'string' }, reason: { type: 'string' } } } } },
     { type: 'function', function: { name: 'tasks_create', description: 'Create a task on the PostgreSQL board. projectId accepts an existing project ID or exact project name. assignedAgentId is optional and defaults to this active agent; use an existing agent ID to assign another agent. This does not dispatch work.', parameters: { type: 'object', additionalProperties: false, properties: { projectId: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' }, status: { type: 'string', enum: ['backlog', 'todo', 'in_progress', 'review', 'done', 'cancelled', 'parked'] }, priority: { type: 'string', enum: ['critical', 'high', 'normal', 'low'] }, prerequisiteTaskId: { type: ['string', 'null'], description: 'Same-project prerequisite task ID. Omit to preserve on update; null clears it. Does not change status.' }, assignedAgentId: { type: 'string' }, metadata: { type: 'object', additionalProperties: true }, reason: { type: 'string' } }, required: ['projectId', 'title'] } } },
@@ -568,6 +571,8 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     && (includeMutations || !['files_write', 'files_edit', 'files_patch'].includes(tool.function?.name))
     && (includeBrainMemory || !tool.function?.name?.startsWith('brain_'))
     && (includeWorkingMemory || !['memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_read_handoff', 'session_write_handoff'].includes(tool.function?.name))
+    && (includeOperatorDecisions || !tool.function?.name?.startsWith('operator_decision_'))
+    && (includeDecisionRegister || tool.function?.name !== 'operator_decision_register')
     && (includeWorkflowFollowThrough || !WORKFLOW_FOLLOW_THROUGH_TOOLS.includes(tool.function?.name))
     && (includeTaskBoard || ![...PROJECT_TOOLS, 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete'].includes(tool.function?.name))
     && (includeAgentProfile || ![...toolsProfileTools, 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now'].includes(tool.function?.name))
@@ -618,6 +623,7 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   if (tool === 'memory_working_write') return normalizeNative({ tool, reason: args.reason, project: args.project, kind: args.kind, state: args.state, title: args.title, content: args.content, sourceRefs: args.sourceRefs });
   if (tool === 'session_read_handoff') return normalizeNative({ tool, reason: args.reason });
   if (tool === 'session_write_handoff') return normalizeNative({ tool, reason: args.reason, title: args.title, content: args.content, sourceRefs: args.sourceRefs });
+  if (OPERATOR_DECISION_TOOLS.includes(tool)) return normalizeNative({ tool, decisionArguments:args, reason:args.reason });
   if (['tasks_wait_for_workflow','tasks_list_workflow_waits',...WORKFLOW_FOLLOW_THROUGH_TOOLS].includes(tool)) return normalizeNative({ tool, workflowWaitArguments: args, reason: args.reason });
   if (PROJECT_TOOLS.includes(tool)) return normalizeNative({ tool, projectArguments: args, reason: args.reason });
   if (tool === 'tasks_list') return normalizeNative({ tool, reason: args.reason, project: args.projectId, status: args.status, priority: args.priority, assignedAgentId: args.assignedAgentId });

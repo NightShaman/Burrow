@@ -130,6 +130,7 @@ export function createBoardTaskExecutor({
       resolveAgentRuntime,
       telemetry: otelRuntime,
       completionEvent: options.completionEvent || null,
+      decisionTask: {id:task.id,projectId:project.id,projectName:project.name},
       taskWorkflowWait: task.workflowWait || null,
       turnSource: options.workflowWaitId ? 'workflow-event' : options.scheduled ? 'scheduled' : 'operator',
       recoveryPolicy: options.scheduled ? 'scheduled-task' : null,

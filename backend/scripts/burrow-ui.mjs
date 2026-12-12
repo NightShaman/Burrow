@@ -142,6 +142,7 @@ import { logAuthFailure, startAuthLoginTelemetry, observeAuthEnvironmentOverride
 import { latestProviderRequest, providerRequestHistory } from '../src/provider-request-inspection.mjs';
 import { contextReport } from '../src/context-report.mjs';
 
+import { createOperatorDecisionDispatch } from '../src/operator-decision-dispatch.mjs';
 import { createAgentRunCompletionDispatch } from '../src/agent-run-completion-dispatch.mjs';
 import { activeChatRunKey, activeChatRunSummary } from '../src/active-chat-runs.mjs';
 
@@ -150,6 +151,7 @@ import { clearOidcCookies, completeOidcCallback, oidcCookieClearHeader, oidcLogi
 import { buildExport, decodeExport, exportCatalog, normalizeImportRequest } from '../src/export-service.mjs';
 import { createExportRoutes } from './ui/export-routes.mjs';
 import { createTaskBoardRoutes } from './ui/task-board-routes.mjs';
+import { createOperatorDecisionRoutes } from './ui/operator-decision-routes.mjs';
 import { createWorkbenchRoutes } from './ui/workbench-routes.mjs';
 import { configureForgeStoreFactory } from '../src/forge-agent-tools.mjs';
 import { createPostgresApplication } from '../src/postgres-composition.mjs';
@@ -865,6 +867,7 @@ async function authorizeRequest(req, res, url) {
       sendJson(res, 401, { ok: false, error: 'unauthorized', auth: { required: true, mode, reason: 'missing_proxy_user' } });
       return false;
     }
+    req.burrowOperatorId = user;
     if (picker) req.referenceScope = [mode, user];
     req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
     return true;
@@ -878,6 +881,7 @@ async function authorizeRequest(req, res, url) {
     const session = verifyBasicSessionCookie(parseCookieHeader(req.headers.cookie || '')[BASIC_SESSION_COOKIE], auth);
     if (session) {
       setBasicSessionCookie(res, auth);
+      req.burrowOperatorId = auth.basic.username;
       if (picker) req.referenceScope = [mode, auth.basic.username];
       req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
       return true;
@@ -897,6 +901,7 @@ async function authorizeRequest(req, res, url) {
       return false;
     }
     setBasicSessionCookie(res, auth);
+    req.burrowOperatorId = auth.basic.username;
     if (picker) req.referenceScope = [mode, auth.basic.username];
     loginObservation?.('success');
     req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
@@ -923,7 +928,7 @@ async function authorizeRequest(req, res, url) {
       await logAuthFailure(serverLogger, { req, diagnostics });
     }
     if (picker && session) req.referenceScope = [mode, auth.oidc.issuer, session.subject, session.authorizationRevision];
-    if (session) { req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true }); return true; }
+    if (session) { req.burrowOperatorId = session.subject; req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true }); return true; }
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       res.writeHead(302, { location: `/auth/oidc/login?returnTo=${encodeURIComponent(url.pathname + url.search)}` });
       res.end();
@@ -1664,6 +1669,14 @@ const archiveReadProcess = createArchiveReadProcess({ poolConfig: runtimePostgre
   onResult: (res, status, error) => observeHttpResult(res, status, error ? { ok: false, error } : { ok: true }),
 });
 const conversationSettingsRoute = createConversationSettingsRoutes({ stores: postgresApplication.stores, runtimeDataRoot, readJsonBody, sendJson });
+// Capture the authenticated identity at the same boundary as the auth check.
+const decisionStreams = new Set();
+const operatorDecisionRoute = createOperatorDecisionRoutes({
+  // Resolved per request: the store is Core-owned and may be composed after
+  // this router is built, and an absent store answers 503 rather than failing startup.
+  decisions: () => postgresApplication.stores.operatorDecisions,
+  readJsonBody, sendJson, operatorIdentity: req => req.burrowOperatorId, decisionStreams,
+});
 const sessionRoute = createSessionRoutes({ resolveArchiveAgentRuntime: archiveAgentContext.resolveAgentRuntime, rootDir: projectRoot, readJsonBody, sendJson, resolveAgentRuntime, runtimeAgentWorkspaceRoot, runtimeDataRoot, runtimeSessionRoot, runtimeConfig, activeConversationLimits, inspectSessionContext, inspectSessionContextStatus, activeChatRuns, searchSessionEvidence, searchBurrowSessionEvidence, agentsStore, agentRuntimeContext, archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail, listSessions, sessionDetail, sessionWriteHandoff, sessionContinuityScope, setSessionContinuityScope, clearSessionContinuityScope, sessionReadHandoff, sessionWriteHandoffCandidate, archiveSummaryForReset, archiveSummaryForSession, supersedeSessionRuns, beginSessionAdmissionsReset, finishSessionAdmissionsReset, latestAuthorityExplanationForSession, listAuthorityExplanationsForSession, conversationStore: postgresApplication.stores.conversations });
 const brainRoute = createBrainRoutes({ store: postgresApplication.stores.brains, metadata: metadataStore(), embeddings: postgresApplication.stores.brainEmbeddings, readJsonBody, sendJson });
 const generalSettingsRoute = createGeneralSettingsRoutes({ readJsonBody, sendJson, chatIdentities, saveChatIdentity, curatorSettings, saveCuratorSettings, tiddleSettings: async (agentId) => tiddleStatus({ agentId, stores: postgresApplication.stores, }), tiddleCards: async (query) => listTiddleCards({ ...query, stores: postgresApplication.stores, }), tiddleHistory: async (query) => tiddleHistory({ ...query, stores: postgresApplication.stores, }), uiAuthSettings, saveUiAuthSettings, uiPreferences: () => uiPreferences({ metadata: metadataStore() }), saveUiPreferences: body => saveUiPreferences(body, { metadata: metadataStore() }), browserTabSettings: () => browserTabSettings({ metadata: metadataStore() }), saveBrowserTabSettings: body => saveBrowserTabSettings(body, { metadata: metadataStore() }), otelSettings: () => otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }), saveOtelSettings: async body => { let result = await saveOtelSettings(body, { store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); if (result.ok) { try { const config = await readOtelRuntimeConfig({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore() }); await withProviderErrorScope(otelDiagnosticSecrets(config), async () => { await otelRuntime.apply(config); await applyOtelConfigurationToNodeGoblins(); }); } catch (error) { serverLogger.event('otel_configuration_apply_failed', { error }); return { ok: false, status: 500, error: 'opentelemetry_configuration_apply_failed', message: classifyModelFailure(error).message }; } result = await otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); } return result; }, executionBoundarySettings, saveExecutionBoundarySettings, retentionPolicySettings, saveRetentionPolicySettings, retentionCleanup });
@@ -1798,6 +1811,7 @@ await migrateLegacyExecutionProviderApproval({
   agents: await agentsStore().list({ includeDisabled: true }),
 });
 await modLifecycle.initialize();
+const decisionDispatch = createOperatorDecisionDispatch({ decisions: postgresApplication.stores.operatorDecisions, getMods: () => modLifecycle.getMods() });
 completionDispatch = createAgentRunCompletionDispatch({ feed: postgresApplication.stores.agentRuns,
   activeRuns: activeChatRuns, getHosts: () => modLifecycle.getMods().filter(mod => mod.status === 'loaded').map(mod => mod.host) });
 await managedSkillSynchronizer.tick();
@@ -2017,6 +2031,7 @@ async function handleRequest(req, res) {
     if (await agentRoute({ req, res, url })) return;
     if (await archiveReadProcess.route({ req, res, url })) return;
     if (await conversationSettingsRoute({ req, res, url, internal })) return;
+    if (await operatorDecisionRoute({ req, res, url, internal })) return;
     if (await sessionRoute({ req, res, url })) return;
     if (await brainRoute({ req, res, url })) return;
     if (await generalSettingsRoute({ req, res, url })) return;
@@ -2065,6 +2080,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
   drainMs: SHUTDOWN_DRAIN_MS,
   stopAdmission: () => {
     shuttingDown = true;
+    for (const close of decisionStreams) close();
     installReportingAbort.abort();
     httpClosePromise = Promise.all([new Promise(resolve => server.close(() => resolve())), mcpAppListener?.close()]);
     server.closeIdleConnections?.();
@@ -2079,7 +2095,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
     }
   },
   drainAdmission: () => httpClosePromise,
-  closers: () => [() => archiveReadProcess.close(), () => modLifecycle.close(), () => otelRuntime.shutdown(), () => postgresApplication.close()],
+  closers: () => [() => archiveReadProcess.close(), () => decisionDispatch.close(), () => modLifecycle.close(), () => otelRuntime.shutdown(), () => postgresApplication.close()],
   onTimeout: () => server.closeAllConnections?.(),
 });
 let shutdownPromise = null;

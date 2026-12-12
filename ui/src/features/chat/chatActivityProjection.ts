@@ -457,13 +457,19 @@ export function projectChatActivity(
       !row.id ||
       row.agentId !== agentId ||
       row.sessionId !== sessionId ||
-      (row.kind !== 'mod' && row.kind !== 'github') ||
+      (row.kind !== 'mod' && row.kind !== 'github' && row.kind !== 'decision') ||
       (row.status !== 'waiting' && row.status !== 'running')
     )
       return [];
     const waiting = row.status === 'waiting';
     const subject =
-      row.kind === 'github' ? 'GitHub' : row.modId === 'burrow-auditor' ? 'Auditor' : 'mod result';
+      row.kind === 'decision'
+        ? 'operator decision'
+        : row.kind === 'github'
+          ? 'GitHub'
+          : row.modId === 'burrow-auditor'
+            ? 'Auditor'
+            : 'mod result';
     const recovery = waiting && row.kind === 'github' ? row.recovery : null;
     const hasRecoveryIssue = Boolean(recovery?.diagnostic || recovery?.unresolvedSince);
     const { tools, minions, workLabel } = backgroundWork(row);
@@ -474,7 +480,7 @@ export function projectChatActivity(
         waiting,
         sourceLabel: waiting
           ? undefined
-          : `${subject === 'mod result' ? 'Mod' : subject} follow-up`,
+          : `${subject === 'mod result' ? 'Mod' : row.kind === 'decision' ? 'Decision' : subject} follow-up`,
         minions,
         stageId: row.stageId,
         cancelTarget: waiting && row.cancelRunId ? { runId: row.cancelRunId, agentId } : undefined,

@@ -1,5 +1,6 @@
 import { redactText } from './redaction.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
+import { executeOperatorDecisionTool, OPERATOR_DECISION_TOOLS } from './operator-decision-tools.mjs';
 import { executeWorkflowFollowThroughTool, WORKFLOW_FOLLOW_THROUGH_TOOLS } from './workflow-follow-through-tools.mjs';
 import { executeTaskWorkflowWaitTool } from './task-workflow-wait-tools.mjs';
 import { createCompletionEventSettings } from './completion-event-settings.mjs';
@@ -429,6 +430,14 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       continue;
     }
 
+    if (OPERATOR_DECISION_TOOLS.includes(action.tool)) {
+      const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null });
+      const result = await executeOperatorDecisionTool({tool:action.tool,args:action.decisionArguments,agentId,context:executionContext});
+      toolResults.push(result);
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({tool:action.tool,toolCallId:action.toolCallId || null,
+        activityId:started?.payload?.activityId,ok:result.ok,decisionId:result.decision?.id,error:result.error || null});
+      continue;
+    }
     if (WORKFLOW_FOLLOW_THROUGH_TOOLS.includes(action.tool)) {
       const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null });
       const settings = executionContext?.stores?.completionEventSettings;

@@ -50,6 +50,7 @@ import { useChatRun } from './features/chat/useChatRun';
 import { useChatComposers } from './features/chat/useChatComposers';
 import { ChatComposerDialogs } from './features/chat/ChatComposerDialogs';
 import { AppStatusBar, DocumentTabs } from './app/AppChrome';
+import { OperatorDecisions } from './features/decisions/OperatorDecisions';
 
 import { useWorkspaceFiles } from './features/workspace/useWorkspaceFiles';
 import { useChatSession } from './features/chat/useChatSession';
@@ -961,6 +962,7 @@ function AppContent() {
               settings
             </button>
           </nav>
+          {!firstRun && <OperatorDecisions agents={agents} />}
         </header>
         {settingsNavigationVisible && (
           <div className="settings-navigation-card" ref={setSettingsNavigationTarget} />

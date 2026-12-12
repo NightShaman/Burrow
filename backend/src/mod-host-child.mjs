@@ -29,6 +29,7 @@ let sharedContextProvider = null;
 let runCompletionHandler = null;
 let minionCompletionHandler = null;
 let agentDeletedHandler = null;
+let operatorDecisionHandler = null;
 const pendingStore = new Map();
 const pendingCapabilities = new Map();
 const invocationScope = new AsyncLocalStorage();
@@ -158,6 +159,9 @@ function registrar(modId) {
   return {
     routes, tools, closeRegistration() { registrationOpen = false; },
     onDeleted(handler) { if (!registrationOpen || agentDeletedHandler || typeof handler !== 'function') throw new Error('mod_agent_deleted_handler_invalid'); agentDeletedHandler = handler; },
+    // Advisory nudge only. Registration is activation-only so Core learns at
+    // activation whether this owner can be nudged at all.
+    onOperatorDecisionChanged(handler) { if (!registrationOpen || operatorDecisionHandler || typeof handler !== 'function') throw new Error('mod_operator_decision_handler_invalid'); operatorDecisionHandler = handler; },
     agentContext: Object.freeze({ register(provider) {
       if (!registrationOpen || agentContextProvider || typeof provider !== 'function') throw new Error('mod_agent_context_registration_invalid');
       agentContextProvider = provider;
@@ -228,7 +232,16 @@ async function activate(message) {
     followThrough: Object.freeze({ register: input => capabilityRequest('registerFollowThrough', input), complete: input => capabilityRequest('completeFollowThrough', input) }),
     forge: Object.freeze({ references: Object.freeze({ get: key => capabilityRequest('getForgeReferenceImage', { key }), put: (key, body) => capabilityRequest('putForgeReferenceImage', { key, body }), remove: key => capabilityRequest('removeForgeReferenceImage', { key }) }), images: Object.freeze({ status: () => capabilityRequest("getForgeImageStatus", {}), create: (input) => capabilityRequest("createForgeImage", input) }), jobs: Object.freeze({ read: (jobId) => capabilityRequest("readForgeImageJob", { jobId }), publish: (jobId) => capabilityRequest("publishForgeImageJob", { jobId }) }) }),
     agents: Object.freeze({ onDeleted: registration.onDeleted, runs: Object.freeze({ list: (input = {}) => capabilityRequest("listAgentRunCompletions", input), activity: (input = {}) => capabilityRequest("readAgentRunActivity", input), onCompleted(handler) { if (runCompletionHandler || typeof handler !== "function") throw new Error("mod_agent_run_handler_invalid"); runCompletionHandler = handler; } }), owned: Object.freeze({ referenceImages: Object.freeze({ get: agentId => capabilityRequest('getOwnedAgentReferenceImage', {agentId}), put: (agentId, body) => capabilityRequest('putOwnedAgentReferenceImage', {agentId, body}), remove: agentId => capabilityRequest('removeOwnedAgentReferenceImage', {agentId}) }), list: () => capabilityRequest('listOwnedAgents', {}), create: input => capabilityRequest('createOwnedAgent', input), read: agentId => capabilityRequest('readOwnedAgent', { agentId }), update: (agentId, patch) => capabilityRequest('updateOwnedAgent', { agentId, patch }), remove: agentId => capabilityRequest('removeOwnedAgent', { agentId }) }), context: registration.agentContext, sessions: Object.freeze({ create: input => capabilityRequest("createExternalSession", input), model: input => capabilityRequest("readExternalSessionModel", input), setModel: input => capabilityRequest("setExternalSessionModel", input) }), list: (input = {}) => capabilityRequest("listAgents", input), turns: Object.freeze({ submit: (input) => capabilityRequest("submitExternalTurn", input), read: (turnId) => capabilityRequest("readExternalTurn", { turnId }), readAttachment: (turnId, attachmentId) => capabilityRequest("readExternalTurnAttachment", { turnId, attachmentId }), cancel: (turnId) => capabilityRequest("cancelExternalTurn", { turnId }) }) }),
-    operator: Object.freeze({ timezone: () => capabilityRequest("getOperatorTimezone", {}), displayIdentity: () => capabilityRequest("getOperatorIdentity", {}) }),
+    operator: Object.freeze({ timezone: () => capabilityRequest("getOperatorTimezone", {}), displayIdentity: () => capabilityRequest("getOperatorIdentity", {}),
+      // Owner-bound: Core supplies the installed mod identity for every call.
+      // There is deliberately no answer path; only the operator answers.
+      decisions: Object.freeze({
+        request: input => capabilityRequest('requestOperatorDecision', input),
+        read: id => capabilityRequest('readOperatorDecision', { id }),
+        list: (input = {}) => capabilityRequest('listOperatorDecisions', input),
+        events: (input = {}) => capabilityRequest('listOperatorDecisionEvents', input),
+        onChanged: registration.onOperatorDecisionChanged,
+      }) }),
     scheduler: Object.freeze({ register(input, handler) {
       if (!scheduledRegistrationOpen || !input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['id','name','cron','enabled'].includes(key)) || typeof input.id !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(input.id) || scheduledCallbacks.has(input.id) || (input.enabled !== undefined && typeof input.enabled !== 'boolean') || typeof handler !== 'function') throw new Error('mod_scheduler_registration_invalid');
       scheduledCallbacks.set(input.id, { input: { ...input }, handler });
@@ -291,7 +304,7 @@ async function activate(message) {
   scheduledRegistrationOpen = false;
   cleanup = typeof result === 'function' ? result : result && typeof result.close === 'function' ? () => result.close() : null;
   const secretReferencePageSchemes = [...secretReferenceProviders].filter(([, provider]) => provider.listPage).map(([scheme]) => scheme);
-  send({ type: 'activated', secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider) });
+  send({ type: 'activated', secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), operatorDecisionHandler: Boolean(operatorDecisionHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider) });
 }
 
 async function invoke(message) {
@@ -299,7 +312,7 @@ async function invoke(message) {
   const pageScheme = message.routeId?.startsWith(pagePrefix) ? message.routeId.slice(pagePrefix.length) : null;
   const secretListScheme = message.routeId?.startsWith("secret-reference-list:") ? message.routeId.slice(22) : null;
   const secretResolveScheme = message.routeId?.startsWith("secret-reference-resolve:") ? message.routeId.slice(25) : null;
-  const handler = message.routeId?.startsWith('scheduled-callback:') ? scheduledCallbacks.get(message.routeId.slice(19))?.handler : message.routeId === 'agent-deleted' ? agentDeletedHandler : message.routeId === 'agent-run-completion' ? runCompletionHandler : message.routeId === 'minion-completion' ? minionCompletionHandler : message.routeId === 'agent-context' ? agentContextProvider : message.routeId === 'shared-context' ? sharedContextProvider : pageScheme ? secretReferenceProviders.get(pageScheme)?.listPage : secretListScheme ? secretReferenceProviders.get(secretListScheme)?.list : secretResolveScheme ? secretReferenceProviders.get(secretResolveScheme)?.resolve : message.routeId?.startsWith("protected:") ? protectedResolvers.get(message.routeId.slice(10)) : message.routeId?.startsWith("tool:") ? toolHandlers.get(message.routeId.slice(5)) : message.routeId === "diagnostic-list" ? diagnosticHandlers?.listJobs : message.routeId === "diagnostic-detail" ? diagnosticHandlers?.getJob : handlers.get(message.routeId);
+  const handler = message.routeId?.startsWith('scheduled-callback:') ? scheduledCallbacks.get(message.routeId.slice(19))?.handler : message.routeId === 'agent-deleted' ? agentDeletedHandler : message.routeId === 'agent-run-completion' ? runCompletionHandler : message.routeId === 'minion-completion' ? minionCompletionHandler : message.routeId === 'operator-decision-changed' ? operatorDecisionHandler : message.routeId === 'agent-context' ? agentContextProvider : message.routeId === 'shared-context' ? sharedContextProvider : pageScheme ? secretReferenceProviders.get(pageScheme)?.listPage : secretListScheme ? secretReferenceProviders.get(secretListScheme)?.list : secretResolveScheme ? secretReferenceProviders.get(secretResolveScheme)?.resolve : message.routeId?.startsWith("protected:") ? protectedResolvers.get(message.routeId.slice(10)) : message.routeId?.startsWith("tool:") ? toolHandlers.get(message.routeId.slice(5)) : message.routeId === "diagnostic-list" ? diagnosticHandlers?.listJobs : message.routeId === "diagnostic-detail" ? diagnosticHandlers?.getJob : handlers.get(message.routeId);
   if (!handler) throw new Error('mod_route_handler_not_found');
   const controller = new AbortController();
   activeInvocations.set(message.requestId, controller);

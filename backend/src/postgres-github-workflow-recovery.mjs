@@ -9,7 +9,7 @@ export class PostgresGitHubWorkflowRecovery {
     this.pool = pool;
     this.fetchAttempt = fetchAttempt;
     this.githubWaitTable = taskWait ? 'task_workflow_waits' : 'workflow_follow_through_waits';
-    this.githubWaitFilter = taskWait ? '' : 'AND mod_return_id IS NULL';
+    this.githubWaitFilter = taskWait ? '' : 'AND mod_return_id IS NULL AND decision_id IS NULL';
   }
   async signedCompletion(db, target) {
     const { rows } = await db.query(`SELECT completion FROM github_completion_inbox WHERE repository=$1 AND run_id=$2 AND run_attempt=$3`, [target.repository, target.runId, target.runAttempt]);
@@ -64,7 +64,7 @@ export class PostgresGitHubWorkflowRecovery {
           error='github_recovery_unresolved', result=jsonb_build_object('ok',false,'answerText',
             'Background workflow wait failed: exact GitHub API access has remained unresolved for 24 hours (' || COALESCE(github_poll_diagnostic,'unknown') || '). The requested outcome has not been verified.'),
           execution_run_id=COALESCE(execution_run_id,'workflow-follow-through-' || id::text)
-          WHERE status='waiting' AND mod_return_id IS NULL AND github_unresolved_since<=clock_timestamp()-interval '24 hours' RETURNING id`);
+          WHERE status='waiting' AND mod_return_id IS NULL AND decision_id IS NULL AND github_unresolved_since<=clock_timestamp()-interval '24 hours' RETURNING id`);
     if (expired.rowCount) this.publish();
     // Claim a bounded number of exact targets durably. A lease recovers after
     // process loss and prevents multiple producers from reading the same target
@@ -121,7 +121,7 @@ export class PostgresGitHubWorkflowRecovery {
       if (matched.length) this.publish();
     }
     const next = (await this.pool.query(`SELECT GREATEST(0,EXTRACT(epoch FROM min(LEAST(GREATEST(github_poll_due_at,COALESCE(github_poll_lease_until,github_poll_due_at)),github_unresolved_since+interval '24 hours'))-now())*1000)::numeric AS ms
-      FROM ${this.githubWaitTable} WHERE status='waiting' ${this.githubWaitFilter}`)).rows[0]?.ms;
+      FROM ${this.githubWaitTable} WHERE status='waiting' ${this.githubWaitFilter} HAVING count(*) > 0`)).rows[0]?.ms;
     return { checked: claimed.length, nextDelayMs: next == null ? null : Math.max(1000, Number(next)) };
   }
 }

@@ -267,6 +267,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   let runCompletionHandler = false;
   let minionCompletionHandler = false;
   let agentDeletedHandler = false;
+  let operatorDecisionHandler = false;
   let stopped = false;
   let closing = false;
   let admissionsPaused = false;
@@ -324,7 +325,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       child.send({ type: "capability-result", requestId, error: regularWrite ? 'mod_tool_caller_required' : message.method === 'requestCoreApi' ? 'core_api_caller_required' : message.method.startsWith('management') ? 'mod_management_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_diagnostic_caller_required' }, () => {}); return;
     }
     if (!parentRequired && parentInvocationId && !invocation) { child.send({ type: "capability-result", requestId, error: "mod_capability_cancelled" }, () => {}); return; }
-    if (!capabilities || !["listBoardProjects", "listBoardTasks", "readBoardTask", "updateBoardTask", "listGroupRooms", "readGroupRoom", "sendGroupMessage", "requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
+    if (!capabilities || !["listBoardProjects", "listBoardTasks", "readBoardTask", "updateBoardTask", "listGroupRooms", "readGroupRoom", "sendGroupMessage", "requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "requestOperatorDecision", "readOperatorDecision", "listOperatorDecisions", "listOperatorDecisionEvents", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
       child.send({ type: "capability-result", requestId, error: "mod_capability_unavailable" }, () => {}); return;
     }
     // Capability methods validate their own inputs; transport does not impose a
@@ -668,6 +669,8 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       minionCompletionHandler = message.minionCompletionHandler === true;
       if (message.agentDeletedHandler !== undefined && typeof message.agentDeletedHandler !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }
       agentDeletedHandler = message.agentDeletedHandler === true;
+      if (message.operatorDecisionHandler !== undefined && typeof message.operatorDecisionHandler !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }
+      operatorDecisionHandler = message.operatorDecisionHandler === true;
       if (typeof message.agentContext !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }
       routes.agentContextSupported = message.agentContext;
       routes.agentDeletedSupported = agentDeletedHandler;
@@ -701,7 +704,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       error.statusCode = Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
       entry.reject(error);
     } else {
-      try { entry.resolve((entry.routeId === 'agent-run-completion' || entry.routeId === 'agent-deleted' || entry.routeId === 'minion-completion')
+      try { entry.resolve((entry.routeId === 'agent-run-completion' || entry.routeId === 'agent-deleted' || entry.routeId === 'minion-completion' || entry.routeId === 'operator-decision-changed')
         ? (message.result == null ? null : validateJsonBody(message.result))
         : (entry.routeId === 'agent-context' || entry.routeId === 'shared-context') ? message.result
           : entry.routeId?.startsWith('diagnostic-') || entry.routeId?.startsWith('secret-reference-') || entry.routeId?.startsWith('tool:')
@@ -1103,5 +1106,5 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     return closePromise;
   }
 
-  return { child, activated, commitActivation, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
+  return { child, activated, commitActivation, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, get hasOperatorDecisionHandler() { return operatorDecisionHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
 }

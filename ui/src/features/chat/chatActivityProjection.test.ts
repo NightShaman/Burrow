@@ -690,6 +690,7 @@ it('shows scoped live and settled Minions, prefers meaningful work, and keeps so
 it.each([
   { kind: 'mod', modId: 'burrow-auditor', headline: 'Waiting for Auditor' },
   { kind: 'github', headline: 'Waiting for GitHub' },
+  { kind: 'decision', headline: 'Waiting for operator decision' },
 ] as const)(
   'keeps settled Minions under $headline without refreshing an idle transcript',
   ({ headline, ...source }) => {

@@ -542,4 +542,26 @@ CREATE INDEX task_board_prerequisite_idx ON task_board_tasks(project_id,prerequi
 ALTER TABLE mod_minion_jobs ADD COLUMN claim_token UUID;
 ` },
   { version: 137, name: 'conversation-planner-statistics', sql: POSTGRES_CONVERSATION_STATISTICS_SQL },
+  { version: 138, name: 'operator-decisions', sql: `
+CREATE SEQUENCE operator_decision_seq;
+CREATE TABLE operator_decisions (
+ id UUID PRIMARY KEY, owner_key TEXT NOT NULL, request_key TEXT NOT NULL,
+ origin JSONB NOT NULL, request JSONB NOT NULL, answer JSONB,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), requested_seq BIGINT NOT NULL, answered_seq BIGINT,
+ CHECK ((answer IS NULL) = (answered_seq IS NULL)), UNIQUE(owner_key,request_key)
+);
+CREATE INDEX operator_decisions_pending ON operator_decisions(requested_seq) WHERE answer IS NULL;
+CREATE INDEX operator_decisions_history ON operator_decisions(answered_seq) WHERE answer IS NOT NULL;
+CREATE INDEX operator_decisions_requests ON operator_decisions(owner_key,requested_seq);
+CREATE INDEX operator_decisions_answers ON operator_decisions(owner_key,answered_seq) WHERE answered_seq IS NOT NULL;
+ALTER TABLE workflow_follow_through_waits ADD COLUMN decision_id UUID UNIQUE REFERENCES operator_decisions(id);
+ALTER TABLE workflow_follow_through_waits DROP CONSTRAINT workflow_follow_through_trigger_shape;
+ALTER TABLE workflow_follow_through_waits ADD CONSTRAINT workflow_follow_through_trigger_shape CHECK (
+ (num_nonnulls(mod_return_id,decision_id)=0 AND num_nonnulls(repository,workflow,run_id,run_attempt,head_sha)=5)
+ OR (num_nonnulls(mod_return_id,decision_id)=1 AND num_nonnulls(repository,workflow,run_id,run_attempt,head_sha)=0)
+);
+DROP INDEX workflow_follow_through_github_poll_idx;
+CREATE INDEX workflow_follow_through_github_poll_idx ON workflow_follow_through_waits(github_poll_due_at,id)
+ WHERE status='waiting' AND mod_return_id IS NULL AND decision_id IS NULL;
+` },
 ]);

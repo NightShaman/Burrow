@@ -462,7 +462,7 @@ export type ActiveBackgroundFollowThrough = {
   stageId?: string;
   cancelRunId?: string | null;
   recovery?: WorkflowWaitRecovery | null;
-  kind: 'mod' | 'github';
+  kind: 'mod' | 'github' | 'decision';
   modId?: string;
   status: 'waiting' | 'running';
   progress?: ActiveChatRun['progress'];

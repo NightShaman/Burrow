@@ -1,4 +1,5 @@
 import { createModBoardAndGroups } from './mod-board-groups.mjs';
+import { createModOperatorDecisions } from './mod-operator-decisions.mjs';
 import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
@@ -321,6 +322,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     requestCoreApi,
     readPinTask,
     ...createModBoardAndGroups({ stores: injected, ownerModId, groupChannelRoot, groupChat }),
+    ...createModOperatorDecisions({ stores: injected, ownerModId }),
     managementInventory: (input, options) => manage('inventory', input, options),
     managementSubmit: (input, options) => manage('submit', input, options),
     managementOperation: (input, options) => manage('operation', input, options),

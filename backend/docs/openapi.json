@@ -64,6 +64,10 @@
     {
       "name": "MCP Apps",
       "description": "Chat-hosted MCP App resources and bound RPC."
+    },
+    {
+      "name": "Operator decisions",
+      "description": "Core Operator Decisions: questions raised to the Boss and the Boss's own answers. Operator-only; internal Core API callers, agents, installed mods and scoped API tokens are refused."
     }
   ],
   "paths": {
@@ -12155,6 +12159,107 @@
           }
         }
       }
+    },
+    "/api/operator-decisions": {
+      "get": {
+        "tags": [
+          "Operator decisions"
+        ],
+        "operationId": "listOperatorDecisions",
+        "summary": "List operator decisions",
+        "description": "Operator-only. Requires a real authorized UI session; internal Core API callers, agents, installed mods and scoped API tokens are refused with 403 boss_authorization_required. An installation with auth mode none stays usable, and browser origin checking is enforced for this surface even when BURROW_UI_ORIGIN_CHECK is disabled. `pendingCount` always counts pending decisions, independent of the requested status page.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperatorDecisionStatus"
+          },
+          {
+            "$ref": "#/components/parameters/OperatorDecisionCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OperatorDecisionListResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/operator-decisions/events": {
+      "get": {
+        "tags": [
+          "Operator decisions"
+        ],
+        "operationId": "streamOperatorDecisionEvents",
+        "summary": "Subscribe to operator decision change notifications",
+        "description": "Operator-only SSE invalidation stream with the same authorization as the list route. Standard `message` frames carry no decision data (`data: {}`) and are emitted on connect and on every store change; comment heartbeats keep the connection open. Treat each message as an invalidation and refetch the list route.",
+        "responses": {
+          "200": {
+            "description": "Change notification stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/operator-decisions/{id}/answer": {
+      "post": {
+        "tags": [
+          "Operator decisions"
+        ],
+        "operationId": "answerOperatorDecision",
+        "summary": "Answer one operator decision",
+        "description": "Operator-only. Send exactly one of `optionIndex` (zero-based index into the decision's options) or `text`. The recorded `answeredBy` is derived from the verified session (`default` on a no-auth installation) and can never be supplied in the body. A decision that is already answered returns 409.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/OperatorDecisionAnswer"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OperatorDecisionResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12373,6 +12478,31 @@
         "schema": {
           "type": "string",
           "format": "uuid"
+        }
+      },
+      "OperatorDecisionStatus": {
+        "name": "status",
+        "in": "query",
+        "required": false,
+        "description": "Which decisions to page. Defaults to pending.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "answered"
+          ],
+          "default": "pending"
+        }
+      },
+      "OperatorDecisionCursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "Opaque nextCursor from the previous page. Keep status unchanged while paging; an empty value is rejected.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
         }
       }
     },
@@ -12819,6 +12949,16 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/AnthropicResetActivationRequest"
+            }
+          }
+        }
+      },
+      "OperatorDecisionAnswer": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OperatorDecisionAnswerInput"
             }
           }
         }
@@ -13644,6 +13784,26 @@
                   "const": "reporting_unavailable"
                 }
               }
+            }
+          }
+        }
+      },
+      "OperatorDecisionListResponse": {
+        "description": "One page of operator decisions plus the installation-wide pending count.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OperatorDecisionListResponse"
+            }
+          }
+        }
+      },
+      "OperatorDecisionResponse": {
+        "description": "The decision as recorded after the operator answered it.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OperatorDecisionResponse"
             }
           }
         }
@@ -29272,6 +29432,245 @@
                 }
               }
             }
+          }
+        }
+      },
+      "OperatorDecisionAnswerRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "optionIndex",
+          "answeredAt",
+          "answeredBy"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The recorded answer text. A chosen option is also rendered as text."
+          },
+          "optionIndex": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Zero-based index into the decision's options, or null for a free-text answer."
+          },
+          "answeredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "answeredBy": {
+            "type": "string",
+            "description": "Operator identity derived from the verified session; `default` on a no-auth installation. Never supplied by the client."
+          }
+        }
+      },
+      "OperatorDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "agentId",
+          "modId",
+          "sessionId",
+          "runId",
+          "projectId",
+          "projectName",
+          "taskId",
+          "workRef",
+          "question",
+          "context",
+          "options",
+          "recommendation",
+          "createdAt",
+          "answer"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "answered"
+            ]
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque reference to the work the question came from."
+          },
+          "question": {
+            "type": "string"
+          },
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Offered answers. An empty array means free text only."
+          },
+          "recommendation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OperatorDecisionAnswerRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while pending."
+          }
+        }
+      },
+      "OperatorDecisionOptionAnswer": {
+        "type": "object",
+        "required": [
+          "optionIndex"
+        ],
+        "properties": {
+          "optionIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based index into the decision's options."
+          }
+        }
+      },
+      "OperatorDecisionTextAnswer": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Free-text answer; must not be blank."
+          }
+        }
+      },
+      "OperatorDecisionAnswerInput": {
+        "description": "Exactly one of optionIndex or text. Sending both is rejected, and any other field (including answeredBy) is ignored.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OperatorDecisionOptionAnswer"
+          },
+          {
+            "$ref": "#/components/schemas/OperatorDecisionTextAnswer"
+          }
+        ]
+      },
+      "OperatorDecisionListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "pendingCount",
+          "decisions",
+          "nextCursor"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "pendingCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pending decisions overall, not the size of this page."
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperatorDecision"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass back as cursor for the next page; null on the last page."
+          }
+        }
+      },
+      "OperatorDecisionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "decision"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "decision": {
+            "$ref": "#/components/schemas/OperatorDecision"
           }
         }
       }

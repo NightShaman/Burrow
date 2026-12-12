@@ -66,6 +66,7 @@ const collection = {
     { key: 'channelId', value: 'group-channel-id' },
     { key: 'groupRunId', value: 'group-run-id' },
     { key: 'workItemId', value: 'work-item-id' },
+    { key: 'operatorDecisionId', value: 'operator-decision-id' },
     { key: 'traceRunId', value: 'trace-run-id' },
     { key: 'providerRequestId', value: 'provider-request-id' },
   ],
@@ -294,6 +295,13 @@ const collection = {
       req('Delete task', 'DELETE', '/api/task-board/tasks/{{taskId}}'),
       req('Execute task', 'POST', '/api/task-board/tasks/{{taskId}}/execute', { body: {} }),
     ]),
+    folder('Operator Decisions', [
+      req('List pending decisions', 'GET', '/api/operator-decisions', { query: [['status', 'pending', 'pending or answered'], ['cursor', '', 'nextCursor from the previous page']], description: 'Operator-only. pendingCount counts all pending decisions, not this page.' }),
+      req('List answered decisions', 'GET', '/api/operator-decisions', { query: [['status', 'answered']] }),
+      req('Decision change events', 'GET', '/api/operator-decisions/events', { description: 'SSE invalidation stream. Standard message frames carry no decision data; refetch the list on each one.' }),
+      req('Answer with a listed option', 'POST', '/api/operator-decisions/{{operatorDecisionId}}/answer', { body: { optionIndex: 0 }, description: 'Zero-based index into the decision options. Already-answered decisions return 409.' }),
+      req('Answer with free text', 'POST', '/api/operator-decisions/{{operatorDecisionId}}/answer', { body: { text: 'Proceed with the second option, but keep the current budget.' }, description: 'Send exactly one of optionIndex or text. answeredBy comes from the verified session and cannot be set here.' }),
+    ], 'Core Operator Decisions. These routes require a real authorized UI session; internal Core API callers, agents, mods and scoped API tokens are refused.'),
     folder('Legacy Work Items / Workbench', [
       req('List work items', 'GET', '/api/tasks', { query: [['agentId', '{{agentId}}']] }),
       req('Create work item', 'POST', '/api/tasks', { body: { agentId: '{{agentId}}', title: 'Work item', description: 'Do work', workspaceRoot: '/path/to/workspace' } }),

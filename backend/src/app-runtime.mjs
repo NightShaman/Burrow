@@ -238,6 +238,7 @@ async function runAskChatUnserialized({
   replyToEntryId = null,
   onChatReplyValidated = null,
   completionEvent = null,
+  decisionTask = null,
   taskWorkflowWait = null,
   followThrough = null, // Internal return; never derived from request fields.
   workflowFollowThrough = null, // Trusted isolated continuation, never request data.
@@ -599,6 +600,9 @@ async function runAskChatUnserialized({
     sessionId: historySessionId, route: sharedRoute, resolveAgentRuntime, signal: normalizedArgs.abort_signal, ownerContext,
   });
   const executionContext = createRuntimeExecutionContext({
+    decisionSource: !modAgent && minionDepth.depth === 0 ? {resetGeneration:Number(priorSession.metadata?.resetGeneration || 0),
+      taskId:decisionTask?.id, projectId:decisionTask?.projectId ?? ambientWorkingContext?.activeProject?.id,
+      projectName:decisionTask?.projectName ?? ambientWorkingContext?.activeProject?.name} : null,
     callingThreadEvidenceOrigin: groupChannelContext && !contextBoundary && !modAgent && !workflowFollowThrough && !recoveryTurn && !completionEvent
       ? { resetGeneration: Number(priorSession.metadata?.resetGeneration || 0) } : null,
     workflowFollowThrough, followThroughProgress, followThroughOrigin: !groupChannelContext && !contextBoundary && !modAgent &&
