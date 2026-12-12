@@ -1479,6 +1479,14 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/PathChannelId"
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "string"
+            },
+            "description": "History pagination cursor."
           }
         ]
       },
@@ -11867,6 +11875,222 @@
           }
         }
       }
+    },
+    "/api/conversation-settings": {
+      "get": {
+        "tags": [
+          "Group channels"
+        ],
+        "operationId": "getConversationSettings",
+        "summary": "Get conversation settings",
+        "description": "Boss UI authorization required. Supply channelId alone, or agentId and sessionId together. Room settings are scoped to the room incarnation; only targeted model overrides require an available native participant. Partial patches preserve other settings; null model values clear overrides. Explicit runtime model selections take precedence.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "channelId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agentId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sessionId",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Group channels"
+        ],
+        "operationId": "patchConversationSettings",
+        "summary": "Patch conversation settings",
+        "description": "Boss UI authorization required. Supply channelId alone, or agentId and sessionId together. Room settings are scoped to the room incarnation; only targeted model overrides require an available native participant. Partial patches preserve other settings; null model values clear overrides. Explicit runtime model selections take precedence.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "channelId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agentId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sessionId",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationSettingsPatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/group-channels/{channelId}/participants": {
+      "post": {
+        "tags": [
+          "Group channels"
+        ],
+        "operationId": "addGroupChannelParticipants",
+        "summary": "Add validated room participants",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathChannelId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "participantAgentIds"
+                ],
+                "properties": {
+                  "participantAgentIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "channel": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/group-channels/{channelId}/events": {
+      "get": {
+        "tags": [
+          "Group channels"
+        ],
+        "operationId": "streamGroupChannelEvents",
+        "summary": "Subscribe to room change notifications",
+        "description": "SSE change events contain only channelId. Emitted immediately and every second; hydrate transcript and run state with the room GET endpoint.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathChannelId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Change notification stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12347,9 +12571,6 @@
           "application/json": {
             "schema": {
               "type": "object",
-              "required": [
-                "message"
-              ],
               "properties": {
                 "message": {
                   "type": "string"
@@ -12359,9 +12580,45 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "replyToEntryId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Active entry in this room to reply to."
+                },
+                "attachments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
                 }
               },
-              "additionalProperties": false
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "attachments"
+                  ],
+                  "properties": {
+                    "attachments": {
+                      "type": "array",
+                      "minItems": 1
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -24026,6 +24283,10 @@
               },
               "hc.groupChatTabs": {
                 "type": "string"
+              },
+              "hc.chatSettingsSide": {
+                "type": "string",
+                "description": "Opaque versioned string selecting the chat settings side; preserved verbatim."
               }
             }
           }
@@ -24143,6 +24404,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "hc.chatSettingsSide": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Opaque versioned string selecting the chat settings side; preserved verbatim."
               }
             }
           },
@@ -28691,6 +28959,98 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128
+          }
+        }
+      },
+      "ConversationModelOverride": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "modelConnectionId",
+          "model"
+        ],
+        "properties": {
+          "modelConnectionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effort": {
+            "type": "string"
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "thinkingMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "default",
+              "disabled",
+              "adaptive",
+              "enabled",
+              "between_tools"
+            ],
+            "description": "Null preserves legacy effort-based Anthropic behavior. Explicit modes are validated for the selected provider/model."
+          }
+        }
+      },
+      "ConversationSettingsPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ConversationModelOverride"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ConversationSettings": {
+        "type": "object",
+        "required": [
+          "ok",
+          "projectId",
+          "models"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConversationModelOverride"
+            }
           }
         }
       }

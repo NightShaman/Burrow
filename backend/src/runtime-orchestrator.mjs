@@ -583,7 +583,7 @@ export async function runPlainModelTurn({
       // All calls in this batch have completed (including provider-native parallel
       // calls). Refresh the sender's volatile guidance before either native
       // or compatibility continuation is budgeted/serialized.
-      const groupMessages = await executionContext?.groupChatContinuation?.refresh();
+      const groupMessages = await executionContext?.groupChatContinuation?.refresh({ modelConfig, contextConfig: { contextThreshold } });
       if (groupMessages) {
         modelInput = { ...modelInput, prompt: null, messages: replaceGroupChannelMessages(modelInput.messages || [], groupMessages) };
         if (nativeTranscript) nativeTranscript = replaceGroupChannelMessages(nativeTranscript, groupMessages);

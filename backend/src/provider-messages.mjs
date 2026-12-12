@@ -1,3 +1,4 @@
+import { conversationSpeaker } from './conversation-speaker.mjs';
 // Canonical request-local message normalization. Persisted transcript records and
 // prompt sections never go straight to a provider adapter without crossing this
 // boundary. Keep dialogue roles meaningful; provenance belongs in receipts, not
@@ -338,17 +339,25 @@ export function conversationProviderMessages({ priorSummary = '', recentMessages
           // historical text is never reclassified by inspecting its contents.
           const isOperatorTask = entry?.metadata?.providerMessageSource === 'current-task'
             && entry.role === 'user'
-            && (entry.metadata?.providerSpeaker === 'operator' || (!entry.metadata?.providerSpeaker && message.role === 'user'));
+            && (entry.metadata?.providerSpeaker === 'operator' || (!entry.metadata?.providerSpeaker && message.role === 'user' && !['Scheduler', 'Runtime'].includes(conversationSpeaker(message))));
+          const legacySpeaker = !entry.metadata?.providerSpeaker && ['Scheduler', 'Runtime'].includes(conversationSpeaker(message)) ? conversationSpeaker(message) : null;
           const labeled = isOperatorTask ? {
             ...entry,
             content: Array.isArray(entry.content)
               ? (entry.metadata?.providerSpeaker === 'operator' ? entry.content : [{ type: 'text', text: '[Operator message]:' }, ...entry.content])
               : (entry.metadata?.providerSpeaker === 'operator' ? entry.content : `[Operator message]:\n${String(entry.content || '')}`),
-          } : entry;
-          return { ...labeled, metadata: { providerMessageSource: 'historical-user-turn' } };
+          } : legacySpeaker ? { ...entry, content: Array.isArray(entry.content) ? [{ type: 'text', text: `[${legacySpeaker} message]:` }, ...entry.content] : `[${legacySpeaker} message]:\n${entry.content}` } : entry;
+          return { ...labeled, metadata: { ...entry.metadata, providerMessageSource: 'historical-user-turn' } };
         });
       }
-      return [historicalProviderMessage(message)];
+      const projected = historicalProviderMessage(message);
+      if (message.role === 'user' && (message.metadata?.providerMessageSource === 'group-channel-provider' || ['Scheduler', 'Runtime'].includes(conversationSpeaker(message)))) {
+        const speaker = message.metadata?.providerSpeaker === 'operator' ? 'Operator' : conversationSpeaker(message);
+        const prefix = `[${speaker} message]:`;
+        projected.content = Array.isArray(projected.content) ? [{ type: 'text', text: prefix }, ...projected.content]
+          : `${prefix}\n${projected.content}`;
+      }
+      return [projected];
     }),
     { role: 'user', content: `# current-message\n\n${text(task)}` },
   ]);

@@ -6,6 +6,7 @@ import { readAttachment } from './readAttachment';
 import { useAppMutations } from './useAppMutations';
 import { useChatComposer } from '../features/chat/useChatComposer';
 import { ChatComposer } from '../features/chat/ChatComposer';
+import { groupDrafts } from '../features/groups/groupDrafts';
 import { GroupChannelsPage } from '../features/groups/GroupChannelsPage';
 
 vi.mock('./api', async (original) => ({
@@ -87,6 +88,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   cleanup();
+  groupDrafts.clear();
   vi.restoreAllMocks();
 });
 

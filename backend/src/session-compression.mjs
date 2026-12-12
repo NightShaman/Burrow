@@ -1,3 +1,4 @@
+import { conversationSpeaker } from './conversation-speaker.mjs';
 import { historicalProviderMessage } from './provider-turn-replay.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import './session-entry.mjs';
@@ -30,7 +31,7 @@ function compressionEntryText(entry) {
     return `${entry.type === 'tool_call' ? 'tool call' : 'tool result'}: ${String(entry.content || '').trim()}`;
   }
   const speaker = entry.metadata?.speakerId ? ` [Fictional speaker ${JSON.stringify(entry.metadata.speakerId)}]` : '';
-  return `${entry.role}${speaker}: ${String(entry.content || '').trim()}`;
+  return `${conversationSpeaker(entry)}${speaker}: ${String(entry.content || '').trim()}`;
 }
 
 function nowIso() {
@@ -42,6 +43,29 @@ export function compressionSummariesFromTranscript(transcript = []) {
     .map((entry) => entry?.metadata?.compressionSummary || null)
     .filter((summary) => summary && summary.kind === 'context-compression-summary' && typeof summary.text === 'string')
     .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+// Older recaps used provider roles as authors ("agent"/"user"), losing peer
+// and scheduler provenance. Reproject from targeted originals before reuse;
+// never bless the old prose merely because it is persisted. The recap stays
+// bounded and lossy, and the durable record is replaced on the next compaction.
+export async function projectSummaryAuthorship(transcript, { conversation, sessionId, maxChars = 6000, signal } = {}) {
+  const projected = [];
+  for (const entry of transcript) {
+    const summary = entry.metadata?.compressionSummary;
+    if (!summary || summary.authorshipVersion === 1 || !summary.sourceEntryIds?.length) {
+      projected.push(entry); continue;
+    }
+    signal?.throwIfAborted();
+    const entryIds = summary.sourceEntryIds.slice(-256);
+    const originals = await conversation.originalEntries(sessionId || entry.sessionId, { entryIds, signal });
+    signal?.throwIfAborted();
+    const text = originals.length ? structuredCompressionSummary(originals, { maxChars })
+      : 'Older recap withheld: authoritative originals are unavailable to restore speaker attribution.';
+    projected.push({ ...entry, content: text, metadata: { ...entry.metadata,
+      compressionSummary: { ...summary, text, textChars: text.length, authorshipVersion: 1 } } });
+  }
+  return projected;
 }
 
 export function buildCompressionSummaryRecord({ sessionId = 'default', transcript = [], plan, text = null, maxChars = 6000, clock = nowIso } = {}) {
@@ -58,6 +82,7 @@ export function buildCompressionSummaryRecord({ sessionId = 'default', transcrip
   return {
     kind: 'context-compression-summary',
     version: 2,
+    authorshipVersion: 1,
     sessionId: String(sessionId || 'default'),
     createdAt: clock(),
     source: 'bounded-conversation-recap',

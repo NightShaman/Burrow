@@ -109,6 +109,12 @@ export function usePersistedAgentSelection() {
 
 export function usePersistedLayout() {
   migrateRightPanelDefaults();
+  const [chatSettingsSide, setChatSettingsSide] = useStoredState<'left' | 'right'>(
+    'hc.chatSettingsSide',
+    'right',
+    (value): value is 'left' | 'right' => value === 'left' || value === 'right',
+    (raw) => (raw === 'left' || raw === 'right' ? raw : undefined),
+  );
   const [leftCollapsed, setLeftCollapsed] = useStoredState(
     'hc.leftCollapsed',
     false,
@@ -192,6 +198,8 @@ export function usePersistedLayout() {
     setLeftSinglePanel,
     rightSinglePanel,
     setRightSinglePanel,
+    chatSettingsSide,
+    setChatSettingsSide,
     leftCollapsed,
     setLeftCollapsed,
     rightCollapsed,

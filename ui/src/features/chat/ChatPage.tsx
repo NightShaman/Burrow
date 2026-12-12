@@ -67,6 +67,10 @@ export function Chat({
   sessionId,
   composerResetGeneration = 0,
   selectionBlocked = false,
+  onChatSettings,
+  chatSettingsOpen,
+  activeProjectId,
+  onProjectChange,
 }: {
   selected: Agent | Subagent;
   parent: Agent;
@@ -106,6 +110,10 @@ export function Chat({
   sessionId?: string;
   composerResetGeneration?: number;
   selectionBlocked?: boolean;
+  onChatSettings?: () => void;
+  chatSettingsOpen?: boolean;
+  activeProjectId?: string | null;
+  onProjectChange?: (id: string | null) => Promise<void>;
 }) {
   const nativeMinionName =
     'stream' in selected && selected.harness ? nativeMinionLabels[selected.harness] : undefined;
@@ -439,6 +447,10 @@ export function Chat({
         </p>
       )}
       <ChatComposer
+        onChatSettings={onChatSettings}
+        chatSettingsOpen={chatSettingsOpen}
+        activeProjectId={activeProjectId}
+        onProjectChange={onProjectChange}
         inputRef={composerInput}
         reply={reply}
         replyBlockedReason={replyBlockedReason}

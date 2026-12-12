@@ -194,7 +194,12 @@ vi.mock('./features/chat/useChatComposers', () => ({
 vi.mock('./features/chat/ChatComposerDialogs', () => ({ ChatComposerDialogs: () => null }));
 vi.mock('./features/chat/ChatPage', async (original) => ({
   ...(await original<typeof import('./features/chat/ChatPage')>()),
-  Chat: () => <h1>Chat destination</h1>,
+  Chat: ({ onChatSettings }: { onChatSettings: () => void }) => (
+    <>
+      <h1>Chat destination</h1>
+      <button onClick={onChatSettings}>Chat Settings</button>
+    </>
+  ),
   Editor: () => null,
 }));
 vi.mock('./app/AppChrome', () => ({ AppStatusBar: () => null, DocumentTabs: () => null }));
@@ -228,6 +233,7 @@ describe('App Edit Agent shortcut', () => {
 
   it('opens the selected non-first regular agent in the real Settings profile without mutation', async () => {
     mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
     expect(await screen.findByDisplayValue('Target')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Agent details' }).getAttribute('aria-current')).toBe(
@@ -241,6 +247,7 @@ describe('App Edit Agent shortcut', () => {
       vi.mocked(api).mock.calls.filter(([, init]) => init?.method && init.method !== 'GET'),
     ).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
     expect(await screen.findByDisplayValue('Target')).toBeTruthy();
   });
@@ -248,6 +255,7 @@ describe('App Edit Agent shortcut', () => {
   it('retains the creature owner shortcut and does not substitute regular agent editing', async () => {
     mocks.resident = true;
     mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
     expect(await screen.findByRole('button', { name: 'Edit in Menagerie' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Edit Agent' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Edit in Menagerie' }));
@@ -259,6 +267,7 @@ describe('App Edit Agent shortcut', () => {
     mocks.resident = true;
     mocks.hasOwner = false;
     const view = mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
     expect(screen.queryByRole('button', { name: 'Edit Agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit in Menagerie' })).toBeNull();
     view.unmount();

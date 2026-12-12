@@ -2,12 +2,14 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { GroupChannelsPage } from './GroupChannelsPage';
+import { groupDrafts } from './groupDrafts';
 vi.mock('../../app/api', async (original) => ({
   ...(await original<typeof import('../../app/api')>()),
   api: vi.fn(),
 }));
 afterEach(() => {
   cleanup();
+  groupDrafts.clear();
   vi.useRealTimers();
 });
 it('discovers external messages from an idle group on recurring refresh', async () => {

@@ -26,6 +26,7 @@ export function ChatModelSelector({
   onNewNamedSession,
   onCreateGroup,
   ownerEditor,
+  section = 'all',
   locked = false,
   isResettingSession = false,
   savingSelection = false,
@@ -40,6 +41,7 @@ export function ChatModelSelector({
   onNewSession: () => void;
   onNewNamedSession: () => void;
   onCreateGroup: () => void;
+  section?: 'all' | 'agent' | 'room';
   ownerEditor?: { label: string; onOpen: () => void };
   locked?: boolean;
   isResettingSession?: boolean;
@@ -49,6 +51,9 @@ export function ChatModelSelector({
   const providers = selectableChatProviders(savedProviders);
   const provider = chatProvider(selected, providers);
   const models = provider?.models ?? [];
+  const showTemperature =
+    provider?.connectionModels?.find(({ id }) => id === selected.model)?.supportsTemperature !==
+    false;
   const model = selected.model;
   const native = isNativeThinkingProvider(provider);
   const identity = JSON.stringify([selected.id, provider?.id, model]);
@@ -183,6 +188,7 @@ export function ChatModelSelector({
     new Map(),
   );
   useEffect(() => {
+    if (section === 'agent') return;
     const controller = new AbortController();
     void loadSwitchboardSessionLabels(
       visibleSessions.map((session) => session.id),
@@ -193,7 +199,7 @@ export function ChatModelSelector({
         if (!controller.signal.aborted) setSwitchboardLabels(new Map());
       });
     return () => controller.abort();
-  }, [visibleSessionKey]);
+  }, [visibleSessionKey, section]);
   const effortControl = (
     <label htmlFor="chat-effort">
       Effort{' '}
@@ -254,142 +260,152 @@ export function ChatModelSelector({
     <div
       className={`workspace-toolbar${native || ownerEditor ? ' native-model-toolbar' : ''}${ownerEditor ? ' owner-editor-toolbar' : ''}`}
     >
-      <label htmlFor="chat-provider">
-        Provider{' '}
-        <select
-          id="chat-provider"
-          name="provider"
-          value={provider?.id ?? ''}
-          onChange={(e) => chooseProvider(e.target.value)}
-          disabled={locked || savingNative || !providers.length}
-          data-saving-disabled={(savingOnly && !!providers.length) || undefined}
-        >
-          {!provider && (
-            <option value="">
-              {selected.modelConnectionId
-                ? `Unavailable · ${selected.modelConnectionId}`
-                : 'Select provider'}
-            </option>
-          )}
-          {providers.map((item) => (
-            <option value={item.id} key={item.id}>
-              {providerOptionLabel(providers, item)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label htmlFor="chat-model">
-        Model{' '}
-        <select
-          id="chat-model"
-          name="model"
-          value={model}
-          onChange={(e) => chooseModel(e.target.value)}
-          disabled={locked || savingNative || !models.length}
-          data-saving-disabled={(savingOnly && !!models.length) || undefined}
-        >
-          {!models.includes(model) && (
-            <option value={model}>{model ? `Unavailable · ${model}` : 'Select model'}</option>
-          )}
-          {models.map((item) => (
-            <option key={item} value={item}>
-              {provider?.modelLabels?.[item] ?? item}
-            </option>
-          ))}
-        </select>
-      </label>
-      {!native && (
+      {section !== 'room' && (
         <>
-          {effortControl}
-          {temperatureControl}
-        </>
-      )}
-      {native && (
-        <div className="model-tuning-controls">
-          <label htmlFor="chat-thinking">
-            Thinking{' '}
+          <label htmlFor="chat-provider">
+            Provider{' '}
             <select
-              id="chat-thinking"
-              name="thinkingMode"
-              value={thinkingMode ?? ''}
-              aria-invalid={thinking.modeInvalid || undefined}
-              disabled={locked || savingNative || !provider}
-              data-saving-disabled={(savingOnly && !!provider) || undefined}
-              onChange={(event) => void saveNative(event.target.value, effort)}
+              id="chat-provider"
+              name="provider"
+              value={provider?.id ?? ''}
+              onChange={(e) => chooseProvider(e.target.value)}
+              disabled={locked || savingNative || !providers.length}
+              data-saving-disabled={(savingOnly && !!providers.length) || undefined}
             >
-              {thinkingMode == null && <option value="">{thinking.legacyLabel}</option>}
-              {thinkingMode != null && !thinking.modes.includes(thinkingMode) && (
-                <option value={thinkingMode}>
-                  Unavailable · {thinkingModeLabel(thinkingMode)}
+              {!provider && (
+                <option value="">
+                  {selected.modelConnectionId
+                    ? `Unavailable · ${selected.modelConnectionId}`
+                    : 'Select provider'}
                 </option>
               )}
-              {thinking.modes.map((value) => (
-                <option key={value} value={value}>
-                  {thinkingModeLabel(value)}
+              {providers.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {providerOptionLabel(providers, item)}
                 </option>
               ))}
             </select>
           </label>
-          {effortControl}
-          {temperatureControl}
+          <label htmlFor="chat-model">
+            Model{' '}
+            <select
+              id="chat-model"
+              name="model"
+              value={model}
+              onChange={(e) => chooseModel(e.target.value)}
+              disabled={locked || savingNative || !models.length}
+              data-saving-disabled={(savingOnly && !!models.length) || undefined}
+            >
+              {!models.includes(model) && (
+                <option value={model}>{model ? `Unavailable · ${model}` : 'Select model'}</option>
+              )}
+              {models.map((item) => (
+                <option key={item} value={item}>
+                  {provider?.modelLabels?.[item] ?? item}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!native && (
+            <>
+              {effortControl}
+              {showTemperature && temperatureControl}
+            </>
+          )}
+          {native && (
+            <div className="model-tuning-controls">
+              <label htmlFor="chat-thinking">
+                Thinking{' '}
+                <select
+                  id="chat-thinking"
+                  name="thinkingMode"
+                  value={thinkingMode ?? ''}
+                  aria-invalid={thinking.modeInvalid || undefined}
+                  disabled={locked || savingNative || !provider}
+                  data-saving-disabled={(savingOnly && !!provider) || undefined}
+                  onChange={(event) => void saveNative(event.target.value, effort)}
+                >
+                  {thinkingMode == null && <option value="">{thinking.legacyLabel}</option>}
+                  {thinkingMode != null && !thinking.modes.includes(thinkingMode) && (
+                    <option value={thinkingMode}>
+                      Unavailable · {thinkingModeLabel(thinkingMode)}
+                    </option>
+                  )}
+                  {thinking.modes.map((value) => (
+                    <option key={value} value={value}>
+                      {thinkingModeLabel(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {effortControl}
+              {showTemperature && temperatureControl}
+            </div>
+          )}
+        </>
+      )}
+      {section !== 'agent' && (
+        <div className="session-controls">
+          {section === 'all' && (
+            <button className="new-session group-chat-trigger" onClick={onCreateGroup}>
+              Group Chat
+            </button>
+          )}
+          <button className="new-session" onClick={onNewNamedSession}>
+            New session
+          </button>
+          <button
+            className="new-session"
+            onClick={onNewSession}
+            disabled={locked || isResettingSession}
+          >
+            {isResettingSession ? 'Resetting…' : 'Reset Session'}
+          </button>
+          <label className="a2a-default-control" htmlFor="chat-a2a-in-default">
+            <span>A2A in default</span>
+            <input
+              id="chat-a2a-in-default"
+              className="a2a-default-switch"
+              type="checkbox"
+              role="switch"
+              checked={a2aInDefault}
+              onChange={(event) =>
+                updateAgent({ contextConfig: { a2aInDefault: event.target.checked } })
+              }
+            />
+          </label>
+          <label className="session-selector-control" htmlFor="chat-session">
+            <span className="sr-only">Session</span>
+            <select
+              id="chat-session"
+              name="session"
+              value={sessionId}
+              onChange={(e) => onSessionChange(e.target.value)}
+              disabled={!visibleSessions.length}
+            >
+              {visibleSessions.map((session) => {
+                const label = switchboardLabels.get(session.id);
+                return (
+                  <option key={session.id} value={session.id} title={label?.title}>
+                    {session.label ?? label?.label ?? (session.id === 'a2a' ? 'A2A' : session.id)}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
         </div>
       )}
-      <div className="session-controls">
-        <button className="new-session group-chat-trigger" onClick={onCreateGroup}>
-          Group Chat
-        </button>
-        <button className="new-session" onClick={onNewNamedSession}>
-          New session
-        </button>
-        <button
-          className="new-session"
-          onClick={onNewSession}
-          disabled={locked || isResettingSession}
-        >
-          {isResettingSession ? 'Resetting…' : 'Reset Session'}
-        </button>
-        <label className="a2a-default-control" htmlFor="chat-a2a-in-default">
-          <span>A2A in default</span>
-          <input
-            id="chat-a2a-in-default"
-            className="a2a-default-switch"
-            type="checkbox"
-            role="switch"
-            checked={a2aInDefault}
-            onChange={(event) =>
-              updateAgent({ contextConfig: { a2aInDefault: event.target.checked } })
-            }
-          />
-        </label>
-        <label className="session-selector-control" htmlFor="chat-session">
-          <span className="sr-only">Session</span>
-          <select
-            id="chat-session"
-            name="session"
-            value={sessionId}
-            onChange={(e) => onSessionChange(e.target.value)}
-            disabled={!visibleSessions.length}
-          >
-            {visibleSessions.map((session) => {
-              const label = switchboardLabels.get(session.id);
-              return (
-                <option key={session.id} value={session.id} title={label?.title}>
-                  {session.label ?? label?.label ?? (session.id === 'a2a' ? 'A2A' : session.id)}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-      </div>
-      {ownerEditor && (
+      {section !== 'room' && ownerEditor && (
         <button className="new-session" type="button" onClick={ownerEditor.onOpen}>
           {ownerEditor.label}
         </button>
       )}
-      <span className="sr-only" role="status" aria-live="polite">
-        {savingNative ? 'Saving model selection…' : ''}
-      </span>
-      {retryNative && (
+      {section !== 'room' && (
+        <span className="sr-only" role="status" aria-live="polite">
+          {savingNative ? 'Saving model selection…' : ''}
+        </span>
+      )}
+      {section !== 'room' && retryNative && (
         <button
           className="new-session"
           disabled={locked}

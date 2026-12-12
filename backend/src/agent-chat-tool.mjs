@@ -6,7 +6,7 @@ import { assertModAgentAvailable } from './mod-agent-runtime.mjs';
 import { chatTerminalStatus } from './chat-result-metadata.mjs';
 import { classifyModelFailure, sanitizeProviderMessage } from './model-failure.mjs';
 import { projectModelFailure, projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
-import { assertTrustedGroupChannelContext, assertGroupChannelMembers, refreshGroupChannelContext, appendGroupChannelA2A } from './group-channel-a2a.mjs';
+import { createGroupChannelContext, assertTrustedGroupChannelContext, assertGroupChannelMembers, refreshGroupChannelContext, appendGroupChannelA2A } from './group-channel-a2a.mjs';
 
 const ID = /^[a-zA-Z0-9._-]{1,96}$/;
 const MODES = new Set(['deliver', 'request_reply', 'request_reply_complete']);
@@ -310,7 +310,12 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
           await assertOwner();
           await assertFreshA2AParticipant(senderRuntime, resolveRecipientRuntime);
           const currentRecipientRuntime = await assertFreshA2AParticipant(recipientRuntime, resolveRecipientRuntime);
-          const currentRoom = room ? await refreshGroupChannelContext(room, { conversationStore, sender, recipient }) : null;
+          const freshRoom = room ? await refreshGroupChannelContext(room, { conversationStore, sender, recipient }) : null;
+          const currentRoom = freshRoom ? createGroupChannelContext({ ...freshRoom,
+            triggerEntryId: delivery.receipt.roomEntryId,
+            peerMessage: { senderAgentId: sender, senderAgentName: senderRuntime.agent?.name || sender,
+              sourceSessionId: sourceSessionId || 'default', messageMode: resolvedMode, roomEntryId: delivery.receipt.roomEntryId },
+          }) : null;
           let response;
           try {
             response = await runRecipientReply({ recipientRuntime: currentRecipientRuntime, recipientSessionId: session, content: body, senderAgentId: sender, sourceSessionId: room ? sourceSessionId || 'default' : source, sourceRunId: runId, messageMode: resolvedMode, inboundEntryId: delivery.recipientEntry.id, contextBoundary, parentTraceContext, parentSignal: abortSignal,

@@ -3,13 +3,13 @@ import {
   modContributionsChangedEvent,
   type ModContribution,
 } from './app/apiTargets';
-import { chatAgents, capabilityAgents } from './app/agentCatalog';
+import { chatAgents, capabilityAgents, isAgentEnabled } from './app/agentCatalog';
 import { UnsavedChangesProvider, useUnsavedNavigation } from './app/UnsavedChanges';
 import { useBrowserTabTitle } from './app/browserTab';
 import { useAppMutations } from './app/useAppMutations';
 import { useModelSelectionWriter } from './app/useModelSelectionWriter';
 import { useConfirm } from './app/ConfirmDialog';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Agent, Page, PanelId, SettingsTab } from './app/types';
 import { api, type RuntimeHealth, type SetupStatus } from './app/api';
@@ -40,6 +40,11 @@ import { AccountStatus } from './features/panels/AccountStatus';
 import { Chat } from './features/chat/ChatPage';
 import type { BackgroundMinion } from './features/chat/chatActivityProjection';
 import { ChatModelSelector } from './features/chat/ChatModelSelector';
+import { ChatSettingsRail, type ChatSettingsTab } from './features/chat/ChatSettingsRail';
+import {
+  conversationAgent,
+  useConversationSettings,
+} from './features/chat/useConversationSettings';
 import { Editor } from './features/chat/WorkspaceEditor';
 import { useChatRun } from './features/chat/useChatRun';
 import { useChatComposers } from './features/chat/useChatComposers';
@@ -157,6 +162,8 @@ function AppContent() {
   } = useRuntimeSelection();
   const { tabs, setTabs, activeTabId, setActiveTabId } = useAppTabs();
   const {
+    chatSettingsSide,
+    setChatSettingsSide,
     leftCollapsed,
     setLeftCollapsed,
     rightCollapsed,
@@ -360,20 +367,119 @@ function AppContent() {
     selectChildSession(agentId, childSessionId, sessionId);
     setActiveTabId('chat');
   };
-  const [pendingModelOwners, setPendingModelOwners] = useState<Set<string>>(new Set());
+  const roomId = activeTab.kind === 'group' ? activeTab.channelId : undefined;
+  const resourceAgentId = selected.resourceId ?? selectedAgentId;
+  const nativePrivate = Boolean(loadedSelected && !loadedSelected.modAgent);
+  const inChat = page === 'chat' && !activeMod && activeTab.kind !== 'file';
+  const settings = useConversationSettings(
+    !inChat
+      ? null
+      : roomId
+        ? { channelId: roomId }
+        : nativePrivate && resourceAgentId && sessionId
+          ? { agentId: resourceAgentId, sessionId }
+          : null,
+  );
+  const privateModel = !roomId ? settings.data?.models?.[resourceAgentId] : undefined;
+  const effectivePrivate = conversationAgent(selected, privateModel, savedProviders);
+  const [railTab, setRailTab] = useState<ChatSettingsTab>('agent');
+  const [openedSettings, setOpenedSettings] = useState(false);
+  const [roomMembers, setRoomMembers] = useState<{ roomId: string; ids: string[] }>();
+  const [roomSelection, setRoomSelection] = useState<{ roomId: string; agentId: string }>();
+  const reportRoomMembers = useCallback(
+    (ids: string[]) => {
+      if (!roomId) return;
+      setRoomMembers((previous) =>
+        previous && previous.roomId === roomId && previous.ids.join('\n') === ids.join('\n')
+          ? previous
+          : { roomId, ids },
+      );
+    },
+    [roomId],
+  );
+  const roomParticipants =
+    roomMembers?.roomId === roomId
+      ? (roomMembers?.ids ?? []).filter((id) =>
+          agents.some(
+            (agent) =>
+              (agent.resourceId ?? agent.id) === id && !agent.modAgent && isAgentEnabled(agent),
+          ),
+        )
+      : [];
+  const roomAgentId =
+    roomSelection &&
+    roomSelection.roomId === roomId &&
+    roomParticipants.includes(roomSelection.agentId)
+      ? roomSelection.agentId
+      : roomParticipants[0];
+  const settingsAgentId = roomId ? roomAgentId : resourceAgentId;
+  const baseSettingsAgent = roomId
+    ? agents.find(({ id, resourceId }) => (resourceId ?? id) === settingsAgentId)
+    : loadedSelected;
+  const modelOverride = settingsAgentId ? settings.data?.models?.[settingsAgentId] : undefined;
+  const settingsAgent =
+    baseSettingsAgent && conversationAgent(baseSettingsAgent, modelOverride, savedProviders);
+  const settingsOpen = inChat && openedSettings;
+  const settingsOpener = useRef<HTMLElement | null>(null);
+  const closeChatSettings = () => {
+    setOpenedSettings(false);
+    settingsOpener.current?.focus({ preventScroll: true });
+  };
+  const openChatSettings = (participant?: string) => {
+    if (!inChat) return;
+    if (settingsOpen && !participant) return closeChatSettings();
+    if (!settingsOpen)
+      settingsOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (participant && roomId) {
+      setRoomSelection({ roomId, agentId: participant });
+      setRailTab('agent');
+    }
+    setOpenedSettings(true);
+  };
+  useEffect(() => {
+    if (!inChat) setOpenedSettings(false);
+  }, [inChat]);
+  const writeProject = async (projectId: string | null) => {
+    await settings.write({ projectId });
+  };
+  const writeScopedModel = async (patch: Partial<Agent>) => {
+    if (!settingsAgentId || !settingsAgent || !settings.data) return false;
+    const next = { ...settingsAgent, ...patch };
+    if (!next.modelConnectionId || !next.model) return false;
+    const modelChanged = Boolean(patch.modelConnectionId || patch.model);
+    const supportsTemperature =
+      savedProviders
+        .find(({ id }) => id === next.modelConnectionId)
+        ?.connectionModels?.find(({ id }) => id === next.model)?.supportsTemperature !== false;
+    const temperature =
+      supportsTemperature && !modelChanged
+        ? (patch.temperature ?? modelOverride?.temperature)
+        : undefined;
+    try {
+      await settings.write({
+        models: {
+          [settingsAgentId]: {
+            modelConnectionId: next.modelConnectionId,
+            model: next.model,
+            effort: next.effort,
+            ...(next.thinkingMode !== undefined ? { thinkingMode: next.thinkingMode } : {}),
+            ...(temperature !== undefined ? { temperature } : {}),
+          },
+        },
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const [modelSelectionBlocked, setModelSelectionBlocked] = useState(false);
   const writeModelSelection = useModelSelectionWriter(
     savedProviders,
     (id, patch) =>
       setAgents((all) => all.map((agent) => (agent.id === id ? { ...agent, ...patch } : agent))),
     reportError,
-    (id, pending) =>
-      setPendingModelOwners((current) => {
-        const next = new Set(current);
-        if (pending) next.add(id);
-        else next.delete(id);
-        return next;
-      }),
   );
   const { updateAgent, attachImage } = useAppMutations({
     selected,
@@ -413,6 +519,7 @@ function AppContent() {
       if (!(await resetSession()) || !isAttachmentScopeCurrent()) return;
       setDraft('');
       clearAttachment();
+      settings.refresh();
       setActiveTabId('chat');
       await refreshSessions();
     } catch (error) {
@@ -443,7 +550,8 @@ function AppContent() {
     liveStage,
   } = useChatRun({
     selectedAgentId,
-    selected,
+    selected: effectivePrivate,
+    resolveModelInCore: nativePrivate,
     savedProviders,
     session: {
       attached,
@@ -521,8 +629,8 @@ function AppContent() {
   );
   const settingsNavigationVisible = page === 'settings' && !activeMod;
   const style = {
-    '--left': leftCollapsed ? '38px' : '320px',
-    '--right': rightCollapsed ? '38px' : '320px',
+    '--left': leftCollapsed && !(settingsOpen && chatSettingsSide === 'left') ? '38px' : '320px',
+    '--right': rightCollapsed && !(settingsOpen && chatSettingsSide === 'right') ? '38px' : '320px',
     '--left-split': `${leftSplit}%`,
     '--right-split': `${rightSplit}%`,
   } as React.CSSProperties;
@@ -643,6 +751,132 @@ function AppContent() {
       refreshConversation(agent.id, targetSessionId),
     ]).catch((error: Error) => reportError(`Could not refresh scheduled chat: ${error.message}`));
   };
+  const chatSettingsRail = inChat && (
+    <ChatSettingsRail
+      side={chatSettingsSide}
+      open={settingsOpen}
+      tab={railTab}
+      onTab={setRailTab}
+      onClose={closeChatSettings}
+      error={settings.error}
+      onRetry={!settings.data ? settings.refresh : undefined}
+      agent={
+        <>
+          {roomId && roomParticipants.length > 0 && (
+            <label className="chat-settings-field">
+              Participant
+              <select
+                className="chat-compact-select"
+                value={roomAgentId ?? ''}
+                onChange={(event) => setRoomSelection({ roomId, agentId: event.target.value })}
+              >
+                {roomParticipants.map((id) => (
+                  <option key={id} value={id}>
+                    {agents.find((agent) => (agent.resourceId ?? agent.id) === id)?.name ?? id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {settingsAgent ? (
+            <>
+              <ChatModelSelector
+                key={JSON.stringify([roomId, sessionId, settingsAgentId])}
+                section="agent"
+                selected={settingsAgent}
+                savedProviders={savedProviders}
+                updateAgent={roomId || nativePrivate ? writeScopedModel : updateAgent}
+                locked={
+                  ((roomId || nativePrivate) && !settings.data) ||
+                  (!roomId && Boolean(displayedRun))
+                }
+                savingSelection={Boolean(settings.pending)}
+                onSelectionBlockedChange={roomId ? undefined : setModelSelectionBlocked}
+                ownerEditor={
+                  roomId
+                    ? undefined
+                    : (() => {
+                        if (!selected.modAgent) {
+                          return loadedSelected
+                            ? {
+                                label: 'Edit Agent',
+                                onOpen: () =>
+                                  navigate(() => {
+                                    setActiveModId(null);
+                                    setSettingsTab('agents');
+                                    setPage('settings');
+                                  }),
+                              }
+                            : undefined;
+                        }
+                        const owner = ownerContributions.find(
+                          (item) => item.modId === selected.modAgent?.ownerModId,
+                        );
+                        const setting = owner?.settings?.[0];
+                        return owner?.settingsUrl && setting
+                          ? {
+                              label: `Edit in ${owner.name}`,
+                              onOpen: () =>
+                                navigate(() => {
+                                  setActiveModId(null);
+                                  setSettingsTab(`mod-settings:${owner.modId}:${setting.id}`);
+                                  setPage('settings');
+                                }),
+                            }
+                          : undefined;
+                      })()
+                }
+                sessions={[]}
+                sessionId=""
+                onSessionChange={() => {}}
+                onNewSession={() => {}}
+                onNewNamedSession={() => {}}
+                onCreateGroup={() => {}}
+              />
+              {settings.data && (
+                <div className="chat-model-inheritance">
+                  <span>{modelOverride ? 'Conversation override' : 'Using agent defaults'}</span>
+                  {modelOverride && settingsAgentId && (
+                    <button
+                      type="button"
+                      disabled={Boolean(settings.pending) || (!roomId && Boolean(displayedRun))}
+                      onClick={() =>
+                        void settings.write({ models: { [settingsAgentId]: null } }).catch(() => {})
+                      }
+                    >
+                      Use agent defaults
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <p>{roomId ? 'No participant selected.' : 'No agent selected.'}</p>
+          )}
+        </>
+      }
+      room={
+        roomId ? (
+          <p className="chat-settings-room-name">{activeTab.label}</p>
+        ) : (
+          <ChatModelSelector
+            section="room"
+            selected={selected}
+            savedProviders={savedProviders}
+            updateAgent={updateAgent}
+            sessions={sessions}
+            sessionId={sessionId}
+            onSessionChange={selectSession}
+            onNewSession={startNewSession}
+            onNewNamedSession={composers.session.open}
+            onCreateGroup={composers.group.open}
+            locked={Boolean(displayedRun)}
+            isResettingSession={isResettingSession}
+          />
+        )
+      }
+    />
+  );
   return (
     <main
       className={`cockpit ${page === 'tasks' || page === 'archive' || page === 'brains' ? 'tasks-mode' : page === 'forge' ? 'forge-mode' : page === 'settings' ? `settings-mode${settingsNavigationVisible ? ' settings-top-navigation' : ''}` : activeMod ? 'mod-mode' : ''}`}
@@ -688,21 +922,24 @@ function AppContent() {
         )}
       </div>
       {page === 'chat' && !activeMod && (
-        <WorkspaceRail
-          panels={ownerPanels}
-          collapsed={leftCollapsed}
-          topPanel={leftTopPanel}
-          bottomPanel={leftBottomPanel}
-          layout={leftRailLayout}
-          singlePanel={leftSinglePanel}
-          renderPanel={renderRailPanel}
-          onExpand={() => setLeftCollapsed(false)}
-          onCollapse={() => setLeftCollapsed(true)}
-          split={leftSplit}
-          onSplitChange={setLeftSplit}
-          onResizeSplit={(event) => resizeVertical('left', event)}
-        />
+        <div className="chat-rail-slot" hidden={settingsOpen && chatSettingsSide === 'left'}>
+          <WorkspaceRail
+            panels={ownerPanels}
+            collapsed={leftCollapsed}
+            topPanel={leftTopPanel}
+            bottomPanel={leftBottomPanel}
+            layout={leftRailLayout}
+            singlePanel={leftSinglePanel}
+            renderPanel={renderRailPanel}
+            onExpand={() => setLeftCollapsed(false)}
+            onCollapse={() => setLeftCollapsed(true)}
+            split={leftSplit}
+            onSplitChange={setLeftSplit}
+            onResizeSplit={(event) => resizeVertical('left', event)}
+          />
+        </div>
       )}
+      {chatSettingsSide === 'left' && chatSettingsRail}
       <section
         className={`workspace ${page === 'tasks' || page === 'archive' || page === 'brains' ? 'tasks-workspace' : page === 'forge' ? 'forge-workspace' : page === 'settings' ? 'settings-workspace' : activeMod ? 'mod-workspace' : ''}`}
       >
@@ -791,6 +1028,8 @@ function AppContent() {
               setLeftRailLayout={setLeftRailLayout}
               rightRailLayout={rightRailLayout}
               setRightRailLayout={setRightRailLayout}
+              chatSettingsSide={chatSettingsSide}
+              setChatSettingsSide={setChatSettingsSide}
               theme={theme}
               setTheme={setTheme}
               agentRailPreferences={agentRailPreferences}
@@ -805,51 +1044,15 @@ function AppContent() {
                 onSelect={setActiveTabId}
                 onClose={closeTab}
               />
-              <ChatModelSelector
-                ownerEditor={(() => {
-                  if (!selected.modAgent) {
-                    return loadedSelected
-                      ? {
-                          label: 'Edit Agent',
-                          onOpen: () =>
-                            navigate(() => {
-                              setActiveModId(null);
-                              setSettingsTab('agents');
-                              setPage('settings');
-                            }),
-                        }
-                      : undefined;
-                  }
-                  const owner = ownerContributions.find(
-                    (item) => item.modId === selected.modAgent?.ownerModId,
-                  );
-                  const setting = owner?.settings?.[0];
-                  return owner?.settingsUrl && setting
-                    ? {
-                        label: `Edit in ${owner.name}`,
-                        onOpen: () =>
-                          navigate(() => {
-                            setActiveModId(null);
-                            setSettingsTab(`mod-settings:${owner.modId}:${setting.id}`);
-                            setPage('settings');
-                          }),
-                      }
-                    : undefined;
-                })()}
-                savingSelection={pendingModelOwners.has(selected.id)}
-                onSelectionBlockedChange={setModelSelectionBlocked}
-                selected={selected}
-                savedProviders={savedProviders}
-                updateAgent={updateAgent}
-                sessions={sessions}
-                sessionId={sessionId}
-                onSessionChange={selectSession}
-                onNewSession={startNewSession}
-                isResettingSession={isResettingSession}
-                onNewNamedSession={composers.session.open}
-                onCreateGroup={composers.group.open}
-                locked={Boolean(displayedRun)}
-              />
+              <div className="workspace-toolbar conversation-header">
+                <button
+                  type="button"
+                  className="new-session group-chat-trigger"
+                  onClick={composers.group.open}
+                >
+                  Group Chat
+                </button>
+              </div>
               {activeTab.kind === 'file' ? (
                 <Editor tab={activeTab} setTabs={setTabs} onSave={saveFile} />
               ) : activeTab.kind === 'group' && activeTab.channelId ? (
@@ -858,10 +1061,21 @@ function AppContent() {
                   channelId={activeTab.channelId}
                   agents={agents}
                   operator={operatorProfile}
+                  projectId={settings.data?.projectId}
+                  onProjectChange={writeProject}
+                  onChatSettings={() => openChatSettings()}
+                  chatSettingsOpen={settingsOpen}
+                  selectionBlocked={Boolean(settings.pending)}
+                  onParticipantSettings={openChatSettings}
+                  onParticipantsChange={reportRoomMembers}
                 />
               ) : (
                 <Chat
-                  selectionBlocked={modelSelectionBlocked || pendingModelOwners.has(selected.id)}
+                  selectionBlocked={modelSelectionBlocked || Boolean(settings.pending)}
+                  onChatSettings={() => openChatSettings()}
+                  chatSettingsOpen={settingsOpen}
+                  activeProjectId={settings.data?.projectId}
+                  onProjectChange={nativePrivate ? writeProject : undefined}
                   composerResetGeneration={composerResetGeneration}
                   key={`${selectedAgentId}:${sessionId}`}
                   selected={
@@ -928,21 +1142,24 @@ function AppContent() {
         </Suspense>
       </section>
       {page === 'chat' && !activeMod && (
-        <RightRail
-          panels={ownerPanels}
-          collapsed={rightCollapsed}
-          topPanel={rightTopPanel}
-          bottomPanel={rightBottomPanel}
-          layout={rightRailLayout}
-          singlePanel={rightSinglePanel}
-          renderPanel={renderRailPanel}
-          onExpand={() => setRightCollapsed(false)}
-          onCollapse={() => setRightCollapsed(true)}
-          split={rightSplit}
-          onSplitChange={setRightSplit}
-          onResizeSplit={(event) => resizeVertical('right', event)}
-        />
+        <div className="chat-rail-slot" hidden={settingsOpen && chatSettingsSide === 'right'}>
+          <RightRail
+            panels={ownerPanels}
+            collapsed={rightCollapsed}
+            topPanel={rightTopPanel}
+            bottomPanel={rightBottomPanel}
+            layout={rightRailLayout}
+            singlePanel={rightSinglePanel}
+            renderPanel={renderRailPanel}
+            onExpand={() => setRightCollapsed(false)}
+            onCollapse={() => setRightCollapsed(true)}
+            split={rightSplit}
+            onSplitChange={setRightSplit}
+            onResizeSplit={(event) => resizeVertical('right', event)}
+          />
+        </div>
       )}
+      {chatSettingsSide === 'right' && chatSettingsRail}
       <ChatComposerDialogs
         agents={availableAgents}
         session={composers.session}

@@ -1,3 +1,5 @@
+import { conversationRuntimeProject } from './conversation-settings.mjs';
+import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { turnWorkspaceFacts } from './turn-workspace-facts.mjs';
 import { applyWorkingContextEvents, verifiedEventsFromTurnInput, workingContextFromSession } from './working-context.mjs';
@@ -9,16 +11,19 @@ export function agentExecutionWorkspaceRoot(agentRuntime) {
   return agentRuntime?.executionEnvironment?.workspaceRoot || agentRuntime?.agentWorkspaceRoot || null;
 }
 
-export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessionId, runtimeState, normalizedArgs, workspaceRoot, resolvedTarget, agentRuntime = null, message, explicitWorkspaceFiles = [], interruptedRun = null, stores = null } = {}) {
+export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessionId, settingsSessionId = resolvedSessionId, runtimeState, normalizedArgs, workspaceRoot, resolvedTarget, agentRuntime = null, message, explicitWorkspaceFiles = [], interruptedRun = null, stores = null, groupChannelContext = null } = {}) {
   if (!stores?.conversations || !stores?.continuity || !stores?.workingMemory || !stores?.tasks) throw new Error('runtime_stores_required');
   const agentId = runtimeState?.agentId;
   if (typeof agentId !== 'string' || !agentId.trim()) throw new Error('agent_id_required');
+  if (groupChannelContext) assertTrustedGroupChannelContext(groupChannelContext);
   const authority = conversationAuthority({ store: stores.conversations, agentId });
   // Planning consumes no transcript prose. It receives only durable session
   // identity/metadata, while pending actions are resolved from their explicit
   // work-item and turn contracts rather than an arbitrary transcript tail.
   const turnStartedAt = new Date().toISOString();
-  const lastOperatorMessageAt = await stores.conversations.lastOperatorMessageAt({ agentId, signal: normalizedArgs.abort_signal });
+  const lastOperatorMessageAt = groupChannelContext
+    ? groupChannelContext.turns?.findLast(entry => entry.role === 'user' && entry.metadata?.sender !== 'scheduler' && entry.id !== groupChannelContext.triggerEntryId)?.ts || null
+    : await stores.conversations.lastOperatorMessageAt({ agentId, signal: normalizedArgs.abort_signal });
   // Capture once before admission append. The same immutable snapshot is passed
   // into context preparation; compression paths deliberately re-read later.
   const sessionSnapshot = await authority.sessionSnapshot(resolvedSessionId, { signal: normalizedArgs.abort_signal });
@@ -46,7 +51,7 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
       deicticFiles: { files: [], summary: null, applied: false, ambiguous: false, question: null },
       workspaceFiles: [], initialWorkingContext, ambientWorkingContext: null, dreamPreload: null };
   }
-  const continuityHandoffs = isFreshConversation && !metadata?.contextIsolation
+  const continuityHandoffs = isFreshConversation && !groupChannelContext && !metadata?.contextIsolation
     ? await stores.continuity.list({ agentId: agentId, limit: 1 })
     : [];
   // Execution assignments select the host's working directory, not the
@@ -82,8 +87,9 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
     ? await validateReadEvidence(metadata?.readEvidence)
     : [];
   const compatibilityScope = normalizeContinuityScope(normalizedArgs.continuity_scope ?? normalizedArgs.continuityScope ?? normalizedArgs.working_project ?? normalizedArgs.workingProject);
-  const continuityScope = normalizeContinuityScope(priorWorkingContext.continuityScope) || compatibilityScope || `conversation:${conversationId || resolvedSessionId}`;
-  const generatedContinuityScope = !normalizeContinuityScope(priorWorkingContext.continuityScope) && !compatibilityScope;
+  const continuityScope = groupChannelContext ? `conversation:${conversationId || resolvedSessionId}`
+    : normalizeContinuityScope(priorWorkingContext.continuityScope) || compatibilityScope || `conversation:${conversationId || resolvedSessionId}`;
+  const generatedContinuityScope = Boolean(groupChannelContext) || !normalizeContinuityScope(priorWorkingContext.continuityScope) && !compatibilityScope;
   const verifiedSubjectScope = null;
   const initialWorkingContext = applyWorkingContextEvents({ ...activeWorkingContext, readEvidence: validReadEvidence, continuityScope }, await verifiedEventsFromTurnInput({
     message,
@@ -99,7 +105,7 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   });
   let activeProject = null;
   try {
-    activeProject = await stores.tasks.getConversationProject({ agentId: runtimeState.agentId, sessionId: resolvedSessionId });
+    activeProject = await conversationRuntimeProject({ stores, agentId: runtimeState.agentId, sessionId: settingsSessionId, groupChannelContext });
   } catch { activeProject = null; }
   const ambientWorkingContext = { ...initialWorkingContext, ...(interruptedRun ? { interruptedRun } : {}), ...(activeProject ? { activeProject } : {}), continuity: workingContinuity, continuityScopeSource: generatedContinuityScope ? 'runtime_generated' : 'session_persisted' };
   // Legacy Dream preloads remain persisted for compatibility but are no longer

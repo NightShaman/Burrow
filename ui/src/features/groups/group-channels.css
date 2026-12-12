@@ -280,3 +280,21 @@
     padding: 10px 14px;
   }
 }
+
+.group-heading {
+  display: flex;
+  align-items: center;
+  padding: 12px 24px 0;
+}
+.group-heading h1 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-strong);
+}
+.group-jump {
+  align-self: center;
+}
+.group-members select {
+  max-width: 200px;
+  min-width: 0;
+}

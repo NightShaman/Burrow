@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, fetchApi } from '../../app/api';
 import { GroupChannelsPage } from './GroupChannelsPage';
+import { groupDrafts } from './groupDrafts';
 
 vi.mock('../../app/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../app/api')>()),
@@ -13,6 +14,7 @@ vi.mock('../../app/api', async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  groupDrafts.clear();
   vi.clearAllMocks();
 });
 
@@ -244,9 +246,11 @@ it('reload renders persisted original and generated files with their storage own
         name: 'Download',
       }),
     );
-    await waitFor(() => expect(vi.mocked(fetchApi).mock.calls.length).toBe((reload + 1) * 2));
-    expect(vi.mocked(fetchApi).mock.calls[reload * 2][0]).toContain('/storage-owner/');
-    expect(vi.mocked(fetchApi).mock.calls[reload * 2 + 1][0]).toContain('/participant/');
+    const downloads = () =>
+      vi.mocked(fetchApi).mock.calls.filter(([path]) => !path.endsWith('/events'));
+    await waitFor(() => expect(downloads().length).toBe((reload + 1) * 2));
+    expect(downloads()[reload * 2][0]).toContain('/storage-owner/');
+    expect(downloads()[reload * 2 + 1][0]).toContain('/participant/');
     view.unmount();
   }
 });
@@ -408,7 +412,7 @@ it.each(['resolve', 'reject'] as const)(
       }
       return {
         channel: {
-          id: 'room-1',
+          id: path.includes('room-2') ? 'room-2' : 'room-1',
           turns: [{ id: 'fresh', role: 'user', content: 'Fresh transcript' }],
         },
       };

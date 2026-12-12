@@ -3,6 +3,7 @@ export const uiPreferenceKeys = [
   'hc.theme',
   'hc.forgeEffects',
   'hc.selectedAgentId',
+  'hc.chatSettingsSide',
   'hc.leftCollapsed',
   'hc.rightCollapsed',
   'hc.leftSplit',

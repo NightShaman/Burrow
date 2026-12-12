@@ -1,3 +1,5 @@
+import { conversationRuntimeArgs } from './conversation-settings.mjs';
+import { groupConversationAuthority } from './group-conversation-context.mjs';
 import { restoreSubagentExecutionDestination } from './subagent-session.mjs';
 import { createWorkflowFollowThroughProgress } from './workflow-follow-through-progress.mjs';
 import { runCodexSessionFollowup } from './codex-session-followup.mjs';
@@ -20,7 +22,7 @@ import { addressedParticipantsForSharedContext, sharedContextContinuation } from
 import { isOperatorRuntimeTurn } from './runtime-provenance.mjs';
 import { prepareContextForTurn } from './context-builder.mjs';
 import { createTraceLogger } from './trace-logger.mjs';
-import { resolveRuntimeTracePath } from './config.mjs';
+import { resolveRuntimeTracePath, resolveRuntimeStateConfig } from './config.mjs';
 import { prepareRuntimeSupportContext } from './runtime-support-context.mjs';
 import './workbench-workflow.mjs';
 import { buildContinuationPlan, explicitContinueRequested } from './work-item-service.mjs';
@@ -135,7 +137,7 @@ export async function runAskChat(options = {}) {
     : options.completionEvent ? 'workflow-event' : options.chatInput ? 'queue_next'
       : options.runSource || options.turnSource || options.command || 'chat';
   const origin = source === 'a2a' || (source === 'group-chat' && options.groupChannelContext?.peerMessage) ? 'agent' : source === 'mod/external' ? 'mod'
-    : isOperatorRuntimeTurn({ source, incomingAgentMessage: options.incomingAgentMessage, externalTurnMetadata: options.externalTurnMetadata, completionEvent: options.completionEvent }) ? 'operator' : 'background';
+    : isOperatorRuntimeTurn({ source, incomingAgentMessage: options.incomingAgentMessage, externalTurnMetadata: options.externalTurnMetadata, completionEvent: options.completionEvent, groupChannelContext: options.groupChannelContext }) ? 'operator' : 'background';
   let result, failure, admitted = false;
   try {
     // Internal regression seam: stale-commit tests exercise the cross-process
@@ -275,7 +277,10 @@ async function runAskChatUnserialized({
   const { normalizedArgs, attachments } = normalizeRuntimeTurnInput({ args, workspaceRoot, target, action, noCallModel, callModel, agentRuntime });
   if (!message && !attachments.length) throw new Error('message is required');
   normalizedArgs.abort_signal?.throwIfAborted();
-  const runtimeConfig = await loadRuntimeConfig({ rootDir, args: normalizedArgs, stores });
+  const scopedModelArgs = await conversationRuntimeArgs({ stores, args: normalizedArgs,
+    agentId: agentRuntime?.agentId || resolveRuntimeStateConfig({ rootDir, args: normalizedArgs }).agentId,
+    sessionId: sessionId || normalizedArgs.session_id || normalizedArgs.run_id || 'default', groupChannelContext });
+  const runtimeConfig = await loadRuntimeConfig({ rootDir, args: scopedModelArgs, stores });
   const { defaults, modelConfig, executionBoundaries, runtimeState: loadedRuntimeState, skillsConfig } = runtimeConfig
   const agentContextConfig = agentRuntime?.contextConfig || agentRuntime?.agent?.contextConfig || {};
   const runtimeState = agentRuntime ? {
@@ -403,7 +408,7 @@ async function runAskChatUnserialized({
     : completionEvent ? 'workflow-event' : chatInput ? 'queue_next'
       : runSource || turnSource || command || 'chat';
   const recoveryTurn = turnSourceName === 'recovery';
-  const operatorTurn = isOperatorRuntimeTurn({ source: turnSourceName, incomingAgentMessage, externalTurnMetadata, completionEvent });
+  const operatorTurn = isOperatorRuntimeTurn({ source: turnSourceName, incomingAgentMessage, externalTurnMetadata, completionEvent, groupChannelContext });
   const continuityAuthority = postgresContinuity({ store: stores.conversations, agentId: runtimeState.agentId });
   const continuity = await continuityAuthority.claim({
     rootDir: sessionRoot,
@@ -444,6 +449,8 @@ async function runAskChatUnserialized({
     }
   }
   const sessionContext = await prepareRuntimeSessionContext({
+    settingsSessionId: historySessionId,
+    groupChannelContext,
     sessionRoot,
     resolvedSessionId,
     runtimeState,
@@ -578,6 +585,8 @@ async function runAskChatUnserialized({
     sessionId: historySessionId, route: sharedRoute, resolveAgentRuntime, signal: normalizedArgs.abort_signal, ownerContext,
   });
   const executionContext = createRuntimeExecutionContext({
+    callingThreadEvidenceOrigin: groupChannelContext && !contextBoundary && !modAgent && !workflowFollowThrough && !recoveryTurn && !completionEvent
+      ? { resetGeneration: Number(priorSession.metadata?.resetGeneration || 0) } : null,
     workflowFollowThrough, followThroughProgress, followThroughOrigin: !groupChannelContext && !contextBoundary && !modAgent &&
     ['operator-chat', 'chat', 'queue_next'].includes(turnSourceName) &&
     operatorTurn ?
@@ -657,7 +666,9 @@ async function runAskChatUnserialized({
   const supportContext = await prepareRuntimeSupportContext({ stores, rootDir, sessionRoot, dataRoot, runtimeState, agentRuntime, resolvedSessionId, message, priorSession, continuityScope, explicitContinuityRequested, route, runtimeConfig, logger });
   const { sessionRecall, runEvidence, contextSupport } = supportContext;
   const albdruckRecall = null; // Saved knowledge requires an explicit agent tool call.
+  const groupConversation = groupChannelContext ? groupConversationAuthority({ context: groupChannelContext, store: stores.conversations, agentId: runtimeState.agentId, sessionId: resolvedSessionId }) : null;
   const preparedContext = await prepareContextForTurn({
+    conversation: groupConversation,
     rootDir: sessionRoot,
     dataRoot: sessionRoot,
     agentRuntime,
@@ -671,8 +682,8 @@ async function runAskChatUnserialized({
     cacheRoot: runtimeState.cacheRoot,
     stores,
     agentId: runtimeState.agentId,
-    transcript: sessionSnapshot?.entries || [],
-    transcriptSnapshotSupplied: true,
+    transcript: groupConversation ? null : sessionSnapshot?.entries || [],
+    transcriptSnapshotSupplied: !groupConversation,
     signal: normalizedArgs.abort_signal,
   });
   const { compressionResult, preCompressionInspection } = preparedContext;
@@ -718,6 +729,7 @@ async function runAskChatUnserialized({
           fromAgentName: groupPeerMessage.senderAgentName, kind: 'group-chat' } : {}),
         ...(groupChannelContext ? { groupChannelId: groupChannelContext.channelId, groupEntryId: groupChannelContext.triggerEntryId } : {}),
         ...(chatReply ? { replyTo: chatReply.reference } : {}),
+        providerSpeaker: groupPeerMessage || incomingAgentMessage ? 'peer' : turnSourceName === 'scheduled' ? 'scheduler' : operatorTurn ? 'operator' : 'runtime',
         ...(turnSource ? { source: turnSource } : {}),
         ...(completionEvent ? { completionEvent } : {}),
         ...(taskWorkflowWait ? { taskWorkflowWait } : {}),
@@ -737,7 +749,7 @@ async function runAskChatUnserialized({
   const modelTask = message;
   let promptContext;
   try {
-    promptContext = await prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
+    promptContext = await prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
   } catch (error) {
     // Context preparation can reject before returning its final inspection.
     // Route that exact budget failure through the same durable blocked owner,

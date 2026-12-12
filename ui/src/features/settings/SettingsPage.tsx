@@ -83,6 +83,8 @@ export function Settings({
   setLeftRailLayout,
   rightRailLayout,
   setRightRailLayout,
+  chatSettingsSide = 'right',
+  setChatSettingsSide,
   theme,
   setTheme,
   agentRailPreferences,
@@ -118,6 +120,8 @@ export function Settings({
   setLeftRailLayout: (layout: (typeof railLayouts)[number]) => void;
   rightRailLayout: (typeof railLayouts)[number];
   setRightRailLayout: (layout: (typeof railLayouts)[number]) => void;
+  chatSettingsSide?: 'left' | 'right';
+  setChatSettingsSide?: (side: 'left' | 'right') => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
   agentRailPreferences: AgentRailPreferences;
@@ -676,6 +680,20 @@ export function Settings({
             )}
             {tab === 'general' && generalSection === 'rail-panels' && (
               <SettingSection title="Rail Panels">
+                {setChatSettingsSide && (
+                  <label className="field">
+                    Chat Settings rail
+                    <select
+                      value={chatSettingsSide}
+                      onChange={(event) =>
+                        setChatSettingsSide(event.target.value === 'left' ? 'left' : 'right')
+                      }
+                    >
+                      <option value="left">Left</option>
+                      <option value="right">Right</option>
+                    </select>
+                  </label>
+                )}
                 <div className="field-pair compact-fields">
                   <RailPanelSettings
                     availablePanels={availablePanels}

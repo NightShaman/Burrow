@@ -80,6 +80,7 @@ type ChatRunSession = {
 type UseChatRunOptions = {
   selectedAgentId: string;
   selected: Agent | undefined;
+  resolveModelInCore?: boolean;
   savedProviders: SavedProvider[];
   session: ChatRunSession;
   setAgentActivity: (agentId: string, status: string) => void;
@@ -121,6 +122,7 @@ export function useChatRun({
   selectedAgentId,
   selected,
   savedProviders,
+  resolveModelInCore = false,
   session,
   setAgentActivity,
   onRunStopped,
@@ -206,7 +208,7 @@ export function useChatRun({
       ...(attachments.length ? { attachments } : {}),
       // With no effective selection, let Core handle commands or return the
       // same no-model failure as headless chat; don't send synthetic tuning.
-      ...(validSelection
+      ...(!resolveModelInCore && validSelection
         ? {
             model,
             modelConnectionId: provider.id,

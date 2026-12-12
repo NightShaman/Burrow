@@ -241,6 +241,8 @@ beforeEach(() => {
       };
     }
     if (url.pathname === '/api/chat/inputs') return { generation: 1, inputs: [] };
+    if (url.pathname === '/api/conversation-settings')
+      return { ok: true, models: {}, projectId: null };
     if (url.pathname === '/api/task-board/conversation-project') return { ok: true, project: null };
     if (url.pathname === '/api/task-board/projects') return { projects: [] };
     unexpectedPaths.push(path);
@@ -262,6 +264,8 @@ async function renderApp() {
       </ConfirmProvider>,
     );
   });
+  await click('Chat Settings');
+  fireEvent.click(screen.getByRole('tab', { name: 'Room' }));
   expectTranscript('hatchet', 'default');
 }
 async function click(name: string) {

@@ -72,13 +72,17 @@ vi.mock('./features/chat/useChatSession', () => ({
     draft: 'Keep my draft',
   }),
 }));
-vi.mock('./features/chat/ChatPage', () => ({ Chat: () => null }));
+vi.mock('./features/chat/ChatPage', () => ({
+  Chat: ({ onChatSettings }: { onChatSettings: () => void }) => (
+    <button onClick={onChatSettings}>Chat Settings</button>
+  ),
+}));
 vi.mock('./features/chat/ChatModelSelector', async (original) => {
   const actual = await original<typeof import('./features/chat/ChatModelSelector')>();
   return {
     ...actual,
     ChatModelSelector: (props: Parameters<typeof actual.ChatModelSelector>[0]) => {
-      mocks.onReset = props.onNewSession;
+      if (props.section === 'room') mocks.onReset = props.onNewSession;
       return <actual.ChatModelSelector {...props} />;
     },
   };
@@ -104,11 +108,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function renderApp() {
-  return render(
+  const view = render(
     <ConfirmProvider>
       <App />
     </ConfirmProvider>,
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Room' }));
+  return view;
 }
 
 function resetButton(label = 'Reset Session') {

@@ -1659,3 +1659,106 @@
   padding: 2px 8px;
   font-size: 12px;
 }
+
+.chat-rail-slot {
+  display: contents;
+}
+.chat-rail-slot[hidden],
+.chat-settings-rail[hidden] {
+  display: none;
+}
+.chat-settings-rail .rail-head button {
+  font-size: 1.25rem;
+}
+.chat-settings-content {
+  overflow: auto;
+  padding: 10px;
+  min-height: 0;
+}
+.chat-settings-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.chat-settings-tabs button {
+  padding: 7px 12px;
+  color: var(--muted);
+}
+.chat-settings-tabs button[aria-selected='true'] {
+  color: var(--text-strong);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.chat-settings-rail .workspace-toolbar,
+.chat-settings-rail .model-tuning-controls,
+.chat-settings-rail .session-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  justify-items: stretch;
+  gap: 10px;
+}
+.chat-settings-rail .workspace-toolbar {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  overflow: visible;
+}
+.chat-settings-rail .session-controls {
+  margin: 0;
+}
+.chat-settings-rail .workspace-toolbar label,
+.chat-settings-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: 100%;
+}
+.chat-settings-rail .workspace-toolbar .a2a-default-control {
+  display: flex;
+  justify-content: space-between;
+}
+.chat-settings-rail .workspace-toolbar select,
+.chat-settings-rail .workspace-toolbar .temperature-control input,
+.chat-settings-field select {
+  width: 100%;
+  min-width: 0;
+}
+.chat-settings-field {
+  margin-bottom: 10px;
+}
+.chat-model-inheritance {
+  margin-top: 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.chat-model-inheritance button,
+.chat-settings-error button {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.conversation-header.workspace-toolbar {
+  min-height: 0;
+  align-items: center;
+  justify-content: flex-end;
+}
+.chat-settings-trigger[aria-expanded='true'] {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.chat-compact-select,
+.chat-settings-field select {
+  min-height: 29px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-input);
+  color: var(--text);
+  padding: 0 8px;
+}

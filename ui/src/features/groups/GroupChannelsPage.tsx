@@ -1,10 +1,12 @@
 import { isAgentEnabled } from '../../app/agentCatalog';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { api, jsonMutation } from '../../app/api';
 import type { Agent } from '../../app/types';
 import type {
   ChatAttachment,
+  ChatReplyReference,
+  ActiveSubagent,
   GeneratedArtifact,
   SessionAttachment,
   RunProgress,
@@ -12,7 +14,12 @@ import type {
   ToolActivity,
 } from '../../app/api';
 import { ChatComposer } from '../chat/ChatComposer';
-import { ChatMessage } from '../chat/ChatMessage';
+import { ChatMessage, formatTime } from '../chat/ChatMessage';
+import { useTranscriptScroll } from '../chat/useTranscriptScroll';
+import { chatTerminalMetadata } from '../chat/chatTerminal';
+import { projectBackgroundMinions } from '../chat/chatActivityProjection';
+import { watchGroupChannel } from './groupChannelEvents';
+import { groupDrafts } from './groupDrafts';
 import { usePolling } from '../../app/usePolling';
 import { useComposerHistory } from '../chat/useComposerHistory';
 import { admitAttachments, useAttachmentAdmission } from '../chat/useAttachmentAdmission';
@@ -25,8 +32,19 @@ type GroupTurn = {
   authorId?: string;
   role?: string;
   metadata?: Record<string, unknown>;
+  runId?: string;
+  type?: string;
+  replyEligible: boolean;
 };
-type GroupRun = { runId: string; agentId: string; status?: string; sessionId?: string };
+type GroupRun = {
+  runId: string;
+  agentId: string;
+  status?: string;
+  sessionId?: string;
+  answerText: string;
+  activity?: ToolActivity;
+  metadata: Record<string, unknown>;
+};
 type GroupChannel = {
   id: string;
   name: string;
@@ -34,12 +52,47 @@ type GroupChannel = {
   participantAgentIds: string[];
   turns: GroupTurn[];
   runs: GroupRun[];
+  olderCursor?: string | null;
 };
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const text = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
+
+function activityMetadata(value: unknown): Record<string, unknown> {
+  if (!Array.isArray(value))
+    return value && typeof value === 'object' ? { toolActivity: value } : {};
+  const toolRows: ToolActivity[] = value.filter(
+    (row): row is ToolActivity =>
+      typeof record(row).runId === 'string' && Array.isArray(record(row).items),
+  );
+  const last = toolRows.at(-1);
+  const merged = last && {
+    ...last,
+    items: toolRows.flatMap((row) => row.items ?? []),
+    totalCalls: toolRows.reduce((count, row) => count + (row.items?.length ?? 0), 0),
+  };
+  // Private activity rows carry display metadata; their raw content stays private.
+  return value.reduce<Record<string, unknown>>(
+    (result, row) => {
+      const metadata = record(record(row).metadata);
+      for (const key of [
+        'toolActivity',
+        'progress',
+        'workflowFollowThrough',
+        'chatResultVersion',
+        'terminalStatus',
+        'modelFailure',
+        'modelRecovery',
+        'decision',
+      ])
+        if (metadata[key] !== undefined) result[key] = metadata[key];
+      return result;
+    },
+    merged ? { toolActivity: merged } : {},
+  );
+}
 
 function normalizeTurn(value: unknown, index: number): GroupTurn {
   const item = record(value);
@@ -62,7 +115,10 @@ function normalizeTurn(value: unknown, index: number): GroupTurn {
       text(item.authorName) ||
       text(item.agentName) ||
       (text(item.role, 'Operator').toLowerCase() === 'user' ? 'You' : authorId || 'Agent'),
-    metadata,
+    metadata: { ...activityMetadata(metadata.activity ?? item.activity), ...metadata },
+    runId: text(item.runId) || text(record(metadata.toolActivity).runId),
+    replyEligible: Boolean(text(item.id)),
+    type: text(item.type),
   };
 }
 
@@ -74,8 +130,16 @@ function normalizeChannel(value: unknown): GroupChannel {
       return {
         runId: text(current.runId) || text(current.id),
         agentId: text(current.agentId),
-        status: text(current.status),
+        status:
+          current.cancelled === true ? 'cancelled' : text(current.status) || text(current.phase),
         sessionId: text(current.sessionId),
+        answerText: text(current.answerText),
+        activity: activityMetadata(current.activity).toolActivity as ToolActivity | undefined,
+        metadata: {
+          ...activityMetadata(current.activity),
+          ...record(current.metadata),
+          ...current,
+        },
       };
     })
     .filter((run) => run.runId && run.agentId);
@@ -88,15 +152,13 @@ function normalizeChannel(value: unknown): GroupChannel {
     ),
     turns: array(item.turns ?? item.messages ?? item.transcript).map(normalizeTurn),
     runs,
+    olderCursor: typeof item.olderCursor === 'string' ? item.olderCursor : null,
   };
 }
 
 function timeLabel(value?: string) {
   if (!value) return 'Time unavailable';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? 'Time unavailable'
-    : new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
+  return Number.isNaN(new Date(value).getTime()) ? 'Time unavailable' : formatTime(value);
 }
 
 function avatarImage(value?: string) {
@@ -123,25 +185,60 @@ export function GroupChannelsPage({
   channelId,
   agents,
   operator,
+  onChatSettings,
+  chatSettingsOpen,
+  projectId,
+  onProjectChange,
+  selectionBlocked,
+  onParticipantSettings,
+  onParticipantsChange,
 }: {
   channelId: string;
   agents: Agent[];
   operator?: OperatorProfile;
+  projectId?: string | null;
+  onProjectChange?: (id: string | null) => Promise<void>;
+  onChatSettings?: () => void;
+  chatSettingsOpen?: boolean;
+  selectionBlocked?: boolean;
+  onParticipantSettings?: (id: string) => void;
+  onParticipantsChange?: (ids: string[]) => void;
 }) {
   const [channel, setChannel] = useState<GroupChannel | null>(null);
   const [identityAvatars, setIdentityAvatars] = useState<Record<string, string>>({});
   const [operatorIdentity, setOperatorIdentity] = useState<OperatorProfile | undefined>(operator);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() => groupDrafts.get(channelId)?.message ?? '');
+  const [reply, setReply] = useState<ChatReplyReference | undefined>(
+    () => groupDrafts.get(channelId)?.reply,
+  );
+  const draftState = useRef({ channelId, message, attached: [] as ChatAttachment[], reply });
+  const history = useRef<GroupTurn[]>([]);
+  const hasPaged = useRef(false);
+  const [olderError, setOlderError] = useState('');
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const olderPending = useRef(false);
+  const [memberError, setMemberError] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [addId, setAddId] = useState('');
+  const [streamConnected, setStreamConnected] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStart, setMentionStart] = useState(-1);
   const [mentionIndex, setMentionIndex] = useState(0);
-  const [attached, setAttached] = useState<ChatAttachment[]>([]);
+  const [attached, setAttached] = useState<ChatAttachment[]>(
+    () => groupDrafts.get(channelId)?.attached ?? [],
+  );
   const attachedRef = useRef(attached);
+  if (draftState.current.channelId === channelId) {
+    draftState.current = { channelId, message, attached, reply };
+    groupDrafts.set(channelId, { message, attached, reply });
+  }
   const admit = useAttachmentAdmission();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [attachmentError, setAttachmentError] = useState('');
   const [refreshError, setRefreshError] = useState('');
+  const [syncError, setSyncError] = useState('');
   const scope = useRef({ channelId });
   if (scope.current.channelId !== channelId) scope.current = { channelId };
   const requestNumber = useRef(0);
@@ -157,7 +254,7 @@ export function GroupChannelsPage({
       const owner = scope.current;
       const request = ++requestNumber.current;
       if (!channelId) return;
-      let response: { channel?: unknown; turns?: unknown; runs?: unknown };
+      let response: { channel?: unknown; turns?: unknown; runs?: unknown; olderCursor?: unknown };
       try {
         response = await api(`/api/group-channels/${encodeURIComponent(channelId)}`, { signal });
       } catch (reason) {
@@ -167,33 +264,62 @@ export function GroupChannelsPage({
       }
       if (!mounted.current || scope.current !== owner || request !== requestNumber.current) return;
       const channelValue = record(response.channel ?? response);
-      setError('');
+      const next = normalizeChannel({
+        ...channelValue,
+        turns: channelValue.turns ?? response.turns,
+        runs: channelValue.runs ?? response.runs,
+        olderCursor: channelValue.olderCursor ?? response.olderCursor,
+      });
+      if (next.id && next.id !== channelId) throw new Error('Group response scope mismatch');
       setRefreshError('');
-      setChannel(
-        normalizeChannel({
-          ...channelValue,
-          turns: channelValue.turns ?? response.turns,
-          runs: channelValue.runs ?? response.runs,
-        }),
-      );
+      setSyncError('');
+      setChannel((current) => ({
+        ...next,
+        turns: [
+          ...new Map(
+            [...(current?.turns ?? []), ...history.current, ...next.turns].map((turn) => [
+              turn.id,
+              turn,
+            ]),
+          ).values(),
+        ],
+        olderCursor: hasPaged.current ? current?.olderCursor : next.olderCursor,
+      }));
     },
     [channelId],
   );
   useEffect(() => {
-    setMessage('');
-    attachedRef.current = [];
-    setAttached([]);
+    const saved = groupDrafts.get(channelId) ?? { message: '', attached: [] };
+    draftState.current = { channelId, ...saved, reply: saved.reply };
+    setMessage(saved.message);
+    attachedRef.current = saved.attached;
+    setAttached(saved.attached);
+    setReply(saved.reply);
+    history.current = [];
+    hasPaged.current = false;
+    olderPending.current = false;
+    setLoadingOlder(false);
+    setOlderError('');
+    setMemberError('');
+    setCancelError('');
+    setAdding(false);
+    setAddId('');
+    setMentionQuery(null);
+    setMentionStart(-1);
     setAttachmentError('');
     setSending(false);
     setError('');
     setRefreshError('');
+    setSyncError('');
     setChannel(null);
   }, [load]);
   useEffect(() => {
+    let cancelled = false;
     api<{ operator?: unknown; agents?: Array<{ id?: string; avatar?: string }> }>(
       '/api/settings/identities',
     )
       .then((response) => {
+        if (cancelled) return;
         const persistedOperator = record(response.operator);
         if (persistedOperator.id || persistedOperator.name || persistedOperator.avatar) {
           setOperatorIdentity({
@@ -211,6 +337,9 @@ export function GroupChannelsPage({
         );
       })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [operator]);
   usePolling(
     async (isCancelled, signal) => {
@@ -218,14 +347,66 @@ export function GroupChannelsPage({
       try {
         await load(signal);
       } catch (reason) {
-        if (!isCancelled() && scope.current === owner && !refreshError)
-          setError(`Could not refresh group chat: ${(reason as Error).message}`);
+        if (!isCancelled() && scope.current === owner)
+          setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
       }
     },
-    2_000,
+    streamConnected ? 30_000 : 2_000,
     Boolean(channelId),
     channelId,
   );
+  useEffect(() => {
+    const owner = scope.current;
+    const controller = new AbortController();
+    let retry: number | undefined;
+    let hydrating = false;
+    let dirty = false;
+    const hydrate = async () => {
+      dirty = true;
+      if (hydrating) return;
+      hydrating = true;
+      try {
+        while (dirty && !controller.signal.aborted && scope.current === owner) {
+          dirty = false;
+          try {
+            await load(controller.signal);
+          } catch (reason) {
+            if (!controller.signal.aborted && scope.current === owner)
+              setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
+          }
+        }
+      } finally {
+        hydrating = false;
+      }
+    };
+    const connect = async () => {
+      try {
+        await watchGroupChannel(
+          channelId,
+          controller.signal,
+          () => void hydrate(),
+          () => {
+            if (scope.current === owner && !controller.signal.aborted) {
+              setStreamConnected(true);
+              void hydrate();
+            }
+          },
+        );
+      } catch {
+        /* Polling remains active when auth, limits or transport reject SSE. */
+      }
+      if (controller.signal.aborted || scope.current !== owner) return;
+      setStreamConnected(false);
+      retry = window.setTimeout(() => void connect(), 5_000);
+    };
+    setStreamConnected(false);
+    if (channelId) void connect();
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+    };
+  }, [channelId, load]);
+
   const agentById = useMemo(
     () => new Map(agents.map((agent) => [agent.resourceId ?? agent.id, agent])),
     [agents],
@@ -297,10 +478,11 @@ export function GroupChannelsPage({
     // Keep the original composer value intact: the backend owns mention parsing
     // and delivery routing. Only use trim() to decide whether the composer is empty.
     const content = message;
-    if ((!content.trim() && !attached.length) || sending) return;
+    if ((!content.trim() && !attached.length) || sending || selectionBlocked) return;
     const owner = scope.current;
     const submittedMessage = message;
     const submittedAttachments = attached;
+    const submittedReply = reply;
     const recipients = groupMentionIds(
       content,
       channel?.participantAgentIds.flatMap((id) => {
@@ -320,6 +502,7 @@ export function GroupChannelsPage({
         `/api/group-channels/${encodeURIComponent(channelId)}/messages`,
         jsonMutation('POST', {
           message: content,
+          ...(submittedReply ? { replyToEntryId: submittedReply.entryId } : {}),
           ...(recipients.length ? { agentIds: recipients } : {}),
           ...(submittedAttachments.length ? { attachments: submittedAttachments } : {}),
         }),
@@ -327,6 +510,7 @@ export function GroupChannelsPage({
       if (!mounted.current || scope.current !== owner) return;
       if (!response.ok) throw new Error(text(record(response).error, 'Message was not accepted'));
       setMessage((current) => (current === submittedMessage ? '' : current));
+      setReply((current) => (current === submittedReply ? undefined : current));
       // Do not discard files merely because a legacy backend accepted the text.
       const persistedAttachments = array(
         record(record(response.operatorTurn).metadata).attachments,
@@ -339,9 +523,12 @@ export function GroupChannelsPage({
               text(record(item).name) === submittedAttachments[index].name &&
               Boolean(text(record(item).artifactPath)),
           ));
-      if (attachmentsAccepted && attachedRef.current === submittedAttachments) {
-        attachedRef.current = [];
-        setAttached([]);
+      if (attachmentsAccepted) {
+        const remaining = attachedRef.current.filter(
+          (attachment) => !submittedAttachments.includes(attachment),
+        );
+        attachedRef.current = remaining;
+        setAttached(remaining);
       }
       await refreshSentMessage();
       if (!mounted.current || scope.current !== owner) return;
@@ -371,44 +558,162 @@ export function GroupChannelsPage({
     );
   }
 
-  const messagesRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
-  const updateScrollIntent = () => {
-    const container = messagesRef.current;
-    if (!container) return;
-    stickToBottomRef.current =
-      container.scrollHeight - container.scrollTop - container.clientHeight < 48;
-  };
-  useLayoutEffect(() => {
-    const container = messagesRef.current;
-    if (container && stickToBottomRef.current) container.scrollTop = container.scrollHeight;
-  }, [channel?.turns.length, channel?.runs.length, error]);
+  async function fetchOlder() {
+    if (!channel?.olderCursor || olderPending.current) return;
+    const owner = scope.current;
+    const cursor = channel.olderCursor;
+    olderPending.current = true;
+    setLoadingOlder(true);
+    setOlderError('');
+    try {
+      const response = await api<{ channel?: unknown; turns?: unknown; olderCursor?: unknown }>(
+        `/api/group-channels/${encodeURIComponent(channelId)}?before=${encodeURIComponent(cursor)}`,
+      );
+      if (!mounted.current || scope.current !== owner) return;
+      const value = record(response.channel ?? response);
+      if (text(value.id) && text(value.id) !== channelId)
+        throw new Error('Group response scope mismatch');
+      const turns = array(response.turns ?? value.turns).map(normalizeTurn);
+      hasPaged.current = true;
+      history.current = [
+        ...new Map([...turns, ...history.current].map((turn) => [turn.id, turn])).values(),
+      ];
+      const nextCursor = response.olderCursor ?? value.olderCursor;
+      setChannel(
+        (current) =>
+          current && {
+            ...current,
+            turns: [
+              ...new Map(
+                [...history.current, ...current.turns].map((turn) => [turn.id, turn]),
+              ).values(),
+            ],
+            olderCursor:
+              typeof nextCursor === 'string' && nextCursor !== cursor ? nextCursor : null,
+          },
+      );
+    } catch (reason) {
+      if (mounted.current && scope.current === owner)
+        setOlderError(`Could not load older messages: ${(reason as Error).message}`);
+    } finally {
+      if (mounted.current && scope.current === owner) {
+        olderPending.current = false;
+        setLoadingOlder(false);
+      }
+    }
+  }
+  const { messagesRef, showJumpToLatest, updateScrollIntent, loadOlder, jumpToLatest } =
+    useTranscriptScroll({
+      isLoading: !channel,
+      isNewSession: false,
+      messageCount: channel?.turns.length ?? 0,
+      isSending: sending,
+      liveProgress: [],
+      liveAnswer: channel?.runs.map((run) => run.answerText).join('') ?? '',
+      chatInputs: [],
+      error,
+      onLoadOlder: fetchOlder,
+    });
 
   async function cancel(run: GroupRun) {
+    const owner = scope.current;
+    setCancelError('');
     try {
       await api(
         `/api/group-channels/${encodeURIComponent(channelId)}/runs/${encodeURIComponent(run.runId)}/cancel`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        },
+        jsonMutation('POST', {}),
       );
+      if (mounted.current && scope.current === owner) await load();
+    } catch (reason) {
+      if (mounted.current && scope.current === owner)
+        setCancelError(`Could not cancel run: ${(reason as Error).message}`);
+    }
+  }
+  async function addParticipant() {
+    if (!addId || adding) return;
+    const owner = scope.current;
+    setAdding(true);
+    setMemberError('');
+    try {
+      const response = await api<{ ok: boolean; channel: unknown }>(
+        `/api/group-channels/${encodeURIComponent(channelId)}/participants`,
+        jsonMutation('POST', { participantAgentIds: [addId] }),
+      );
+      if (!mounted.current || scope.current !== owner) return;
+      const updated = normalizeChannel(response.channel);
+      if (!response.ok || updated.id !== channelId)
+        throw new Error('Participant update was not accepted');
+      setChannel(
+        (current) => current && { ...current, participantAgentIds: updated.participantAgentIds },
+      );
+      setAddId('');
+
       await load();
     } catch (reason) {
-      setError(`Could not cancel run: ${(reason as Error).message}`);
+      if (mounted.current && scope.current === owner)
+        setMemberError(`Could not add participant: ${(reason as Error).message}`);
+    } finally {
+      if (mounted.current && scope.current === owner) setAdding(false);
     }
+  }
+  useEffect(() => {
+    if (channel) onParticipantsChange?.(channel.participantAgentIds);
+  }, [channel?.participantAgentIds, onParticipantsChange]);
+  const turnsById = useMemo(
+    () => new Map(channel?.turns.map((turn) => [turn.id, turn])),
+    [channel?.turns],
+  );
+  const runsById = useMemo(
+    () => new Map(channel?.runs.map((run) => [run.runId, run])),
+    [channel?.runs],
+  );
+  const turnRunIndex = useMemo(() => {
+    const messages = new Set<string>();
+    const activities = new Map<string, GroupTurn>();
+    for (const turn of channel?.turns ?? []) {
+      if (!turn.runId) continue;
+      if (turn.type === 'activity') activities.set(turn.runId, turn);
+      else messages.add(turn.runId);
+    }
+    return { messages, activities };
+  }, [channel?.turns]);
+  const activeRuns =
+    channel?.runs.filter(
+      (run) =>
+        !['completed', 'complete', 'failed', 'cancelled', 'superseded'].includes(run.status || ''),
+    ) ?? [];
+  function replyReference(turn: GroupTurn): ChatReplyReference {
+    return { entryId: turn.id, authorLabel: turn.authorName, excerpt: turn.content.slice(0, 280) };
   }
   if (!channel)
     return (
       <div className="group-page">
-        <div className="group-empty">{error || 'Loading group chat…'}</div>
+        <div className="group-empty">
+          {syncError || refreshError || error || 'Loading group chat…'}
+        </div>
       </div>
     );
   return (
     <div className="group-page">
       <main className="group-transcript">
-        {error && <p className="group-error">{error}</p>}
+        <header className="group-heading">
+          <h1>{channel.name}</h1>
+        </header>
+        {[olderError, memberError, cancelError].filter(Boolean).map((message) => (
+          <p className="group-error" role="alert" key={message}>
+            {message}
+          </p>
+        ))}
+        {error && (
+          <p className="group-error" role="alert">
+            {error}
+          </p>
+        )}
+        {syncError && (
+          <p className="group-error" role="alert">
+            {syncError}
+          </p>
+        )}
         {attachmentError && (
           <p className="group-error" role="alert">
             {attachmentError}
@@ -426,52 +731,126 @@ export function GroupChannelsPage({
           className="group-messages"
           ref={messagesRef}
           onScroll={updateScrollIntent}
-          aria-busy={Boolean(channel.runs.length)}
+          aria-busy={Boolean(activeRuns.length)}
         >
-          {channel.turns.map((turn) => {
-            const agent = turn.authorId ? agentById.get(turn.authorId) : undefined;
-            const isOperator =
-              !turn.authorId &&
-              ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase());
-            const avatar = isOperator
-              ? operatorIdentity?.avatar || operator?.avatar || 'You'
-              : identityAvatars[turn.authorId || ''] ||
-                agent?.avatar ||
-                turn.authorName.slice(0, 1).toUpperCase();
-            const activity = turn.metadata?.toolActivity as ToolActivity | undefined;
-            const progress = turn.metadata?.progress as RunProgress | undefined;
-            return (
+          {channel.olderCursor && (
+            <button type="button" disabled={loadingOlder} onClick={() => void loadOlder()}>
+              {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+            </button>
+          )}
+          {channel.turns
+            .filter((turn) => turn.type !== 'activity' && turn.metadata?.visibility !== 'debug')
+            .map((turn) => {
+              const agent = turn.authorId ? agentById.get(turn.authorId) : undefined;
+              const isOperator =
+                !turn.authorId &&
+                ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase());
+              const avatar = isOperator
+                ? operatorIdentity?.avatar || operator?.avatar || 'You'
+                : identityAvatars[turn.authorId || ''] ||
+                  agent?.avatar ||
+                  turn.authorName.slice(0, 1).toUpperCase();
+              const activityRow = turn.runId ? turnRunIndex.activities.get(turn.runId) : undefined;
+              const matchingRun = !isOperator && turn.runId ? runsById.get(turn.runId) : undefined;
+              const displayMetadata = {
+                ...matchingRun?.metadata,
+                ...activityRow?.metadata,
+                ...turn.metadata,
+              };
+              const activity = (displayMetadata.toolActivity ?? matchingRun?.activity) as
+                | ToolActivity
+                | undefined;
+              const replyId = text(turn.metadata?.replyToEntryId);
+              const target = turnsById.get(replyId);
+              const sentReply = record(turn.metadata?.replyTo);
+              const progress = displayMetadata.progress as RunProgress | undefined;
+              return (
+                <ChatMessage
+                  key={turn.id}
+                  side={isOperator ? 'operator' : 'agent'}
+                  name={
+                    isOperator
+                      ? operatorIdentity?.name || operator?.name || turn.authorName
+                      : turn.authorName
+                  }
+                  avatar={avatar}
+                  time={timeLabel(turn.createdAt)}
+                  text={turn.content}
+                  replyTarget={turn.replyEligible ? replyReference(turn) : undefined}
+                  onReply={setReply}
+                  replyTo={
+                    replyId
+                      ? target
+                        ? replyReference(target)
+                        : { entryId: replyId, excerpt: 'Original message unavailable' }
+                      : sentReply.entryId
+                        ? (sentReply as ChatReplyReference)
+                        : undefined
+                  }
+                  terminal={chatTerminalMetadata({ chatResultVersion: 2, ...displayMetadata })}
+                  followThroughMinions={projectBackgroundMinions(
+                    record(displayMetadata.workflowFollowThrough).subagents as
+                      | ActiveSubagent[]
+                      | undefined,
+                    turn.authorId || '',
+                  )}
+                  actions={
+                    text(displayMetadata.decision) ? (
+                      <span>Decision: {text(displayMetadata.decision)}</span>
+                    ) : undefined
+                  }
+                  activity={activity}
+                  progress={progress}
+                  activityLive={Boolean(activity && !turn.content)}
+                  attachments={
+                    Array.isArray(turn.metadata?.attachments)
+                      ? (turn.metadata.attachments as SessionAttachment[])
+                      : []
+                  }
+                  outputArtifacts={
+                    Array.isArray(turn.metadata?.outputArtifacts)
+                      ? (turn.metadata.outputArtifacts as GeneratedArtifact[])
+                      : []
+                  }
+                  attachmentAgentId={
+                    text(turn.metadata?.attachmentAgentId) || turn.authorId || undefined
+                  }
+                />
+              );
+            })}
+          {channel.runs
+            .filter((run) => !turnRunIndex.messages.has(run.runId))
+            .map((run) => (
               <ChatMessage
-                key={turn.id}
-                side={isOperator ? 'operator' : 'agent'}
-                name={
-                  isOperator
-                    ? operatorIdentity?.name || operator?.name || turn.authorName
-                    : turn.authorName
-                }
-                avatar={avatar}
-                time={timeLabel(turn.createdAt)}
-                text={turn.content}
-                activity={activity}
-                progress={progress}
-                activityLive={Boolean(activity && !turn.content)}
-                attachments={
-                  Array.isArray(turn.metadata?.attachments)
-                    ? (turn.metadata.attachments as SessionAttachment[])
-                    : []
-                }
-                outputArtifacts={
-                  Array.isArray(turn.metadata?.outputArtifacts)
-                    ? (turn.metadata.outputArtifacts as GeneratedArtifact[])
-                    : []
-                }
-                attachmentAgentId={
-                  text(turn.metadata?.attachmentAgentId) || turn.authorId || undefined
+                key={run.runId}
+                side="agent"
+                name={agentById.get(run.agentId)?.name || run.agentId}
+                avatar={identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A'}
+                time="Now"
+                text={run.answerText}
+                activity={run.activity}
+                activityLive={activeRuns.includes(run)}
+                progress={run.metadata.progress as RunProgress | undefined}
+                terminal={chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata })}
+                followThroughMinions={projectBackgroundMinions(
+                  record(run.metadata.workflowFollowThrough).subagents as
+                    | ActiveSubagent[]
+                    | undefined,
+                  run.agentId,
+                )}
+                actions={
+                  text(run.metadata.decision) ? (
+                    <span>Decision: {text(run.metadata.decision)}</span>
+                  ) : undefined
                 }
               />
-            );
-          })}
+            ))}
         </div>
+        {showJumpToLatest && (
+          <button type="button" className="group-jump" onClick={jumpToLatest}>
+            Jump to latest
+          </button>
+        )}
         <div className="group-members" aria-label="Group members">
           {channel.participantAgentIds
             .filter((id) => {
@@ -480,7 +859,7 @@ export function GroupChannelsPage({
             })
             .map((id) => {
               const agent = agentById.get(id);
-              const run = channel.runs.find((item) => item.agentId === id);
+              const run = activeRuns.find((item) => item.agentId === id);
               const image = avatarImage(identityAvatars[id] || agent?.avatar);
               return (
                 <div
@@ -503,10 +882,43 @@ export function GroupChannelsPage({
                       </button>
                     )}
                   </span>
-                  <span>{agent?.name || id}</span>
+                  {onParticipantSettings ? (
+                    <button
+                      type="button"
+                      onClick={() => onParticipantSettings(id)}
+                      aria-label={`Settings for ${agent?.name || id}`}
+                    >
+                      {agent?.name || id}
+                    </button>
+                  ) : (
+                    <span>{agent?.name || id}</span>
+                  )}
                 </div>
               );
             })}
+          <select
+            className="chat-compact-select"
+            aria-label="Add participant"
+            value={addId}
+            disabled={adding}
+            onChange={(event) => setAddId(event.target.value)}
+          >
+            <option value="">Add participant…</option>
+            {agents
+              .filter(
+                (agent) =>
+                  isAgentEnabled(agent) &&
+                  !channel.participantAgentIds.includes(agent.resourceId ?? agent.id),
+              )
+              .map((agent) => (
+                <option key={agent.id} value={agent.resourceId ?? agent.id}>
+                  {agent.name}
+                </option>
+              ))}
+          </select>
+          <button type="button" disabled={!addId || adding} onClick={() => void addParticipant()}>
+            Add
+          </button>
         </div>
         <div className="group-composer">
           {mentionCandidates.length > 0 && (
@@ -530,6 +942,16 @@ export function GroupChannelsPage({
             </div>
           )}
           <ChatComposer
+            onChatSettings={onChatSettings}
+            chatSettingsOpen={chatSettingsOpen}
+            activeProjectId={projectId}
+            onProjectChange={onProjectChange}
+            sendDisabled={selectionBlocked}
+            key={channelId}
+            commandsEnabled={false}
+            projectContextEnabled={Boolean(onProjectChange)}
+            reply={reply}
+            onDismissReply={() => setReply(undefined)}
             draft={message}
             setDraft={composerHistory.setDraft}
             onKeyDown={handleComposerKeyDown}

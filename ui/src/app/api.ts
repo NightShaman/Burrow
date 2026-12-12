@@ -138,6 +138,7 @@ export type RuntimeModel = {
   };
   outputTokens?: number;
   reasoningEfforts?: string[];
+  supportsTemperature?: boolean;
   defaultReasoningEffort?: string;
   thinkingModes?: string[];
   thinkingEfforts?: Record<string, string[]>;

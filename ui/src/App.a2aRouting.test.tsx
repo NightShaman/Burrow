@@ -81,7 +81,11 @@ vi.mock('./features/chat/useChatSession', () => ({
     draft: '',
   }),
 }));
-vi.mock('./features/chat/ChatPage', () => ({ Chat: () => null }));
+vi.mock('./features/chat/ChatPage', () => ({
+  Chat: ({ onChatSettings }: { onChatSettings: () => void }) => (
+    <button onClick={onChatSettings}>Chat Settings</button>
+  ),
+}));
 vi.mock('./features/chat/ChatModelSelector', async (original) => {
   const actual = await original<typeof import('./features/chat/ChatModelSelector')>();
   return {
@@ -89,7 +93,11 @@ vi.mock('./features/chat/ChatModelSelector', async (original) => {
     ChatModelSelector: (props: Parameters<typeof actual.ChatModelSelector>[0]) => (
       <>
         <actual.ChatModelSelector {...props} />
-        <output data-testid="context-config">{JSON.stringify(props.selected.contextConfig)}</output>
+        {props.section === 'room' && (
+          <output data-testid="context-config">
+            {JSON.stringify(props.selected.contextConfig)}
+          </output>
+        )}
       </>
     ),
   };
@@ -108,6 +116,8 @@ function renderApp() {
       <App />
     </ConfirmProvider>,
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Room' }));
   return screen.getByRole('switch', { name: 'A2A in default' });
 }
 function patches() {

@@ -1,5 +1,6 @@
+import { groupConversationAuthority } from './group-conversation-context.mjs';
 import { appendRuntimeProviderTurn } from './runtime-session-writer.mjs';
-import { buildContextForTurn } from './context-builder.mjs';
+import { buildContextForTurn, prepareContextForTurn } from './context-builder.mjs';
 import { plainChatKernel } from './plain-chat-kernel.mjs';
 import os from 'node:os';
 import { isIP } from 'node:net';
@@ -51,7 +52,7 @@ export async function runtimeHostContext(executionContext = {}) {
   return context;
 }
 
-export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
+export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
   signal?.throwIfAborted();
   const groupSupport = groupChannelContext?.channelId && Array.isArray(groupChannelContext.turns) ? { groupChannel: groupChannelContext } : {};
   const hostContext = modAgentContext ? null : runtimeHostReference(executionContext);
@@ -66,6 +67,7 @@ export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolv
     sharedModContext,
     incomingAgentMessage: incomingAgentMessage || groupChannelContext?.peerMessage || null,
     operatorTurn,
+    currentSpeaker,
     chatReply,
     recoveryManifest,
     kernel: plainChatKernel({ agentName: agentRuntime?.agent?.name || agentRuntime?.agentId || runtimeState.agentId }),
@@ -82,9 +84,16 @@ export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolv
     limits: { rawRecentChars: preparedContext.turnContext?.limits?.rawRecentChars, recentDialogueChars: preparedContext.turnContext?.limits?.rawRecentChars, priorSummaryChars: preparedContext.turnContext?.limits?.priorSummaryChars },
     modelConfig,
     tools: executionContext.toolSchemas,
-    promptPressure: { signal, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, support: { selectedSkills: route.promptPlan.promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
+    promptPressure: { signal, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: route.promptPlan.promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
   });
   signal?.throwIfAborted();
+  executionContext?.groupChatContinuation?.configure(async (fresh) => {
+    const conversation = groupConversationAuthority({ context: fresh, store: stores.conversations, agentId: runtimeState.agentId, sessionId: resolvedSessionId });
+    const prepared = await prepareContextForTurn({ rootDir: sessionRoot, dataRoot: sessionRoot, sessionId: resolvedSessionId,
+      conversation, stores, agentId: runtimeState.agentId, contextConfig: runtimeConfig.contextConfig, modelConfig,
+      signal, agentRuntime, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot });
+    return prepared.conversationContext;
+  });
   const turnContext = contextBuild.turnContext;
   const conversationContext = contextBuild.conversationContext;
   const prompt = contextBuild.prompt;

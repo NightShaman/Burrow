@@ -1,3 +1,4 @@
+import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 // Shared interpretation of ingress labels. Unknown/background labels remain
 // non-operator; explicit peer and scheduled ingress always take precedence.
 const OPERATOR_SOURCES = new Set(['operator-chat', 'queue_next', 'chat', 'operator', 'task-board']);
@@ -9,6 +10,10 @@ export function isOperatorRuntimeSource(source) {
   return OPERATOR_SOURCES.has(source);
 }
 
-export function isOperatorRuntimeTurn({ source = null, incomingAgentMessage = null, externalTurnMetadata = null, completionEvent = null } = {}) {
-  return !incomingAgentMessage && !externalTurnMetadata && !completionEvent && isOperatorRuntimeSource(source);
+export function isOperatorRuntimeTurn({ source = null, incomingAgentMessage = null, externalTurnMetadata = null, completionEvent = null, groupChannelContext = null } = {}) {
+  if (groupChannelContext) assertTrustedGroupChannelContext(groupChannelContext);
+  if (groupChannelContext && ['group-channel', 'group-chat'].includes(source)) {
+    return !incomingAgentMessage && !groupChannelContext.peerMessage && !groupChannelContext.scheduledJobId && !externalTurnMetadata && !completionEvent;
+  }
+  return !incomingAgentMessage && !groupChannelContext?.peerMessage && !groupChannelContext?.scheduledJobId && !externalTurnMetadata && !completionEvent && isOperatorRuntimeSource(source);
 }

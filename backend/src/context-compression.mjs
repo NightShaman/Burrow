@@ -1,3 +1,4 @@
+import { conversationSpeaker } from './conversation-speaker.mjs';
 import { historicalProviderMessage } from './provider-turn-replay.mjs';
 import { providerTurnsFromTranscript, providerTurnForEntry, providerTurnChars } from './conversation-message-budget.mjs';
 
@@ -24,7 +25,7 @@ function compressionEntryText(entry) {
     return `${entry.type === 'tool_call' ? 'tool call' : 'tool result'}: ${String(entry.content || '').trim()}`;
   }
   const speaker = entry.metadata?.speakerId ? ` [Fictional speaker ${JSON.stringify(entry.metadata.speakerId)}]` : '';
-  return `${entry.role}${speaker}: ${String(entry.content || '').trim()}`;
+  return `${conversationSpeaker(entry)}${speaker}: ${String(entry.content || '').trim()}`;
 }
 
 function messageText(message) {

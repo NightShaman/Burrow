@@ -50,6 +50,10 @@ type ChatComposerProps = {
   /** Operational integrations are opt-out for shared fictional chat surfaces. */
   commandsEnabled?: boolean;
   projectContextEnabled?: boolean;
+  activeProjectId?: string | null;
+  onProjectChange?: (projectId: string | null) => Promise<void>;
+  onChatSettings?: () => void;
+  chatSettingsOpen?: boolean;
   inputRef?: RefObject<ComposerInputHandle | null>;
   reply?: ChatReplyReference;
   replyBlockedReason?: string;
@@ -86,6 +90,10 @@ type ChatComposerProps = {
 export function ChatComposer({
   commandsEnabled = true,
   projectContextEnabled = true,
+  activeProjectId,
+  onProjectChange,
+  onChatSettings,
+  chatSettingsOpen,
   inputRef,
   reply,
   replyBlockedReason,
@@ -126,7 +134,7 @@ export function ChatComposer({
     !composing &&
     !sendDisabled &&
     !(attachmentDisabledReason && attached.length);
-  const [projectContext, setProjectContext] = useState<ProjectOption | null>(null);
+  const [legacyProject, setLegacyProject] = useState<ProjectOption | null>(null);
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState('');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -160,13 +168,16 @@ export function ChatComposer({
   const projectQuery = projectContextEnabled ? projectContextQuery(draft) : null;
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   useEffect(() => {
-    if (!projectContextEnabled || !selectedAgentId || !sessionId) return;
+    if (!projectContextEnabled || onProjectChange || !selectedAgentId || !sessionId) return;
     void api<{ ok: boolean; project?: ProjectOption | null }>(
       `/api/task-board/conversation-project?agentId=${encodeURIComponent(resourceAgentId)}&sessionId=${encodeURIComponent(sessionId)}`,
     )
-      .then((result) => setProjectContext(result.project ?? null))
-      .catch(() => setProjectContext(null));
-  }, [projectContextEnabled, resourceAgentId, selectedAgentId, sessionId]);
+      .then((result) => setLegacyProject(result.project ?? null))
+      .catch(() => setLegacyProject(null));
+  }, [onProjectChange, projectContextEnabled, resourceAgentId, selectedAgentId, sessionId]);
+  const projectContext = onProjectChange
+    ? projects.find(({ id }) => id === activeProjectId)
+    : legacyProject;
   useEffect(() => {
     if (projectQuery === null) return;
     void api<{ projects: ProjectOption[] }>('/api/task-board/projects')
@@ -226,19 +237,22 @@ export function ChatComposer({
     onSend();
   };
   const chooseProject = async (project: ProjectOption | null) => {
-    if (!selectedAgentId || !sessionId || projectBusy) return;
+    if ((!onProjectChange && (!selectedAgentId || !sessionId)) || projectBusy) return;
     setProjectBusy(true);
     setProjectError('');
     try {
-      const path = `/api/task-board/conversation-project?agentId=${encodeURIComponent(resourceAgentId)}&sessionId=${encodeURIComponent(sessionId)}`;
-      if (project)
-        await api(path, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ agentId: resourceAgentId, sessionId, projectId: project.id }),
-        });
-      else await api(path, { method: 'DELETE' });
-      setProjectContext(project);
+      if (onProjectChange) await onProjectChange(project?.id ?? null);
+      else {
+        const path = `/api/task-board/conversation-project?agentId=${encodeURIComponent(resourceAgentId)}&sessionId=${encodeURIComponent(sessionId)}`;
+        if (project)
+          await api(path, {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agentId: resourceAgentId, sessionId, projectId: project.id }),
+          });
+        else await api(path, { method: 'DELETE' });
+        setLegacyProject(project);
+      }
       setDraft('');
     } catch (error) {
       setProjectError(error instanceof Error ? error.message : 'Could not update project context.');
@@ -447,6 +461,22 @@ export function ChatComposer({
             </div>
           )}
           <div className="compose-actions">
+            {onChatSettings && (
+              <button
+                type="button"
+                className="emoji-trigger chat-settings-trigger"
+                aria-label="Chat Settings"
+                title="Chat Settings"
+                aria-expanded={chatSettingsOpen ?? false}
+                aria-controls="conversation-settings-rail"
+                onClick={onChatSettings}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M10 3h4l.6 2.5 2 .9L19 5.1l2 3.4-1.8 1.8v2.4l1.8 1.8-2 3.4-2.4-.8-2 .9-.6 2.5h-4l-.6-2.5-2-.9-2.4.8-2-3.4 1.8-1.8v-2.4L3 8.5l2-3.4 2.4 1.3 2-.9z" />
+                </svg>
+              </button>
+            )}
             <button
               className="copy-conversation"
               onClick={() => void copyConversation()}

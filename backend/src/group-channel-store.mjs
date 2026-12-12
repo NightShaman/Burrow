@@ -8,6 +8,24 @@ const safe = (value, field) => {
   if (!ID.test(id) || id === '.' || id === '..') throw new Error(`${field}_invalid`);
   return id;
 };
+// Process-local display invalidations; payloads never contain room/runtime data.
+const channelObservers = new Map();
+export function subscribeGroupChannelChanges({ rootDir, channelId }, listener) {
+  const key = admissionKey(path.resolve(rootDir), channelId);
+  const listeners = channelObservers.get(key) || new Set();
+  listeners.add(listener);
+  channelObservers.set(key, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) channelObservers.delete(key);
+  };
+}
+export function notifyGroupChannelChange({ rootDir, channelId }) {
+  const listeners = channelObservers.get(admissionKey(path.resolve(rootDir), channelId));
+  for (const listener of listeners || []) {
+    try { listener(); } catch { /* Display observers must not fail mutations. */ }
+  }
+}
 const metadataStores = new Map();
 export async function configureGroupChannelStore({ rootDir, store, importLegacy = true }) {
   if (!rootDir || !store) throw new Error('group_channel_store_required');
@@ -50,17 +68,22 @@ export async function deleteGroupChannel({ rootDir, conversationStore, channelId
     }
     // Delete only the display transcript identity, never participant/individual
     // sessions. On database failure leave metadata in place so deletion is retryable.
-    return metadataStore(rootDir).delete(id);
+    const deleted = await metadataStore(rootDir).delete(id);
+    if (deleted) notifyGroupChannelChange({ rootDir, channelId: id });
+    return deleted;
   });
 }
 
 export async function updateGroupChannelTimestamp(rootDir, channelId, ts) {
   await metadataStore(rootDir).touch(safe(channelId, 'group_channel_id'), ts);
+  notifyGroupChannelChange({ rootDir, channelId });
 }
 
 export async function addGroupChannelParticipants({ rootDir, channelId, participantAgentIds } = {}) {
   const participants = participantAgentIds.map(id => safe(id, 'group_participant_agent_id'));
-  return metadataStore(rootDir).addParticipants(safe(channelId, 'group_channel_id'), participants);
+  const channel = await metadataStore(rootDir).addParticipants(safe(channelId, 'group_channel_id'), participants);
+  if (channel) notifyGroupChannelChange({ rootDir, channelId });
+  return channel;
 }
 
 export async function createGroupChannel({ rootDir, id = null, name = '', participantAgentIds = [] } = {}) {
@@ -96,23 +119,33 @@ async function appendTurnUnlocked({ rootDir, conversationStore = null, channelId
   if (!channel) throw new Error('group_channel_not_found');
   if (!conversationStore) throw new Error('conversation_store_required');
   const entry = await conversationAuthority({ store: conversationStore, agentId: 'group-channel' }).append({ sessionId: channelId, type: 'message', role, content, runId, metadata: { kind: 'group-channel', channelId, ...metadata }, visibility: 'chat', entersPrompt: false }, { idempotencyKey });
+  // Transactional callers notify only after their transaction commits.
   if (!updateChannelMetadata) return { ...entry, persistence: { message: 'pending_transaction', metadata: 'deferred' } };
   try {
     await updateGroupChannelTimestamp(rootDir, channelId, entry.ts);
     return { ...entry, persistence: { message: 'persisted', metadata: 'updated' } };
   } catch (error) {
+    notifyGroupChannelChange({ rootDir, channelId });
     // Never report a committed message as an append failure (callers may retry it).
     return { ...entry, persistence: { message: 'persisted', metadata: 'failed', error: String(error?.message || error) } };
   }
 }
 
-export async function readGroupChannelTurns({ rootDir, conversationStore = null, channelId, limit = 200, before = null } = {}) {
+export async function readGroupChannelTurns({ rootDir, conversationStore = null, channelId, limit = 200, before = null, includeDisplayActivity = false } = {}) {
   const channel = await readGroupChannel({ rootDir, id: channelId });
   if (!channel) return null;
   if (!conversationStore) throw new Error('conversation_store_required');
+  // Activity is for operator hydration. Shared tool reads and model context
+  // receive transcript content without display-only progress/minion outcomes.
+  const project = turns => includeDisplayActivity ? turns : turns.map(turn => {
+    const metadata = { ...turn.metadata };
+    delete metadata.activity;
+    delete metadata.progress;
+    return { ...turn, metadata };
+  });
   if (typeof conversationStore.readMessageTail === 'function') {
     const page = await conversationStore.readMessageTail({ agentId: 'group-channel', sessionId: channelId, limit, before });
-    return { channel, turns: page.entries, olderCursor: page.olderCursor };
+    return { channel, turns: project(page.entries), olderCursor: page.olderCursor };
   }
   // Compatibility for injected stores: page the authority rather than silently returning an old prefix.
   const authority = conversationAuthority({ store: conversationStore, agentId: 'group-channel' });
@@ -121,5 +154,5 @@ export async function readGroupChannelTurns({ rootDir, conversationStore = null,
     .filter(entry => entry.type === 'message' && (before == null || BigInt(entry.sequence) < BigInt(before)));
   const size = Math.max(1, Math.min(1000, Math.floor(Number(limit) || 200)));
   const turns = entries.slice(-size);
-  return { channel, turns, olderCursor: entries.length > size ? String(turns[0].sequence) : null };
+  return { channel, turns: project(turns), olderCursor: entries.length > size ? String(turns[0].sequence) : null };
 }

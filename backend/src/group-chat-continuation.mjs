@@ -1,3 +1,5 @@
+import { prepareContextForTurn } from './context-builder.mjs';
+import { groupConversationAuthority } from './group-conversation-context.mjs';
 import { refreshGroupChannelContext, assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { groupChannelMessages } from './prompt-assembler.mjs';
 
@@ -15,7 +17,14 @@ export function groupChatContinuation({ context, agentId, conversationStore, res
     signal?.throwIfAborted();
     return fresh;
   }
-  return { assertCurrent: current, async refresh() {
-    return groupChannelMessages(await current());
+  let buildConversation = null;
+  return { configure(build) { buildConversation = build; }, assertCurrent: current, async refresh({ modelConfig = null, contextConfig = {} } = {}) {
+    const fresh = await current();
+    const conversation = buildConversation ? await buildConversation(fresh) : (await prepareContextForTurn({
+      rootDir: fresh.rootDir, dataRoot: fresh.rootDir, sessionId: `group-${fresh.channelId}`, agentId,
+      stores: { conversations: conversationStore }, modelConfig, contextConfig, signal,
+      conversation: groupConversationAuthority({ context: fresh, store: conversationStore, agentId, sessionId: `group-${fresh.channelId}` }),
+    })).conversationContext;
+    return groupChannelMessages(fresh, conversation);
   } };
 }

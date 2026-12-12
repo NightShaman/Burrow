@@ -1,6 +1,6 @@
 const METADATA_KEY = 'ui_preferences';
 export const UI_PREFERENCE_KEYS = Object.freeze([
-  'hc.theme', 'hc.selectedAgentId', 'hc.leftCollapsed', 'hc.rightCollapsed',
+  'hc.theme', 'hc.selectedAgentId', 'hc.leftCollapsed', 'hc.chatSettingsSide', 'hc.rightCollapsed',
   'hc.leftSplit', 'hc.rightSplit', 'hc.leftTopPanel', 'hc.leftBottomPanel',
   'hc.rightTopPanel', 'hc.rightBottomPanel', 'hc.leftRailLayout', 'hc.rightRailLayout',
   'hc.leftSinglePanel', 'hc.rightSinglePanel', 'hc.rightPanelDefaultsVersion',

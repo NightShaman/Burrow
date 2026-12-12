@@ -17,7 +17,7 @@ export async function refreshGroupChannelContext(context, { conversationStore, s
   assertMembers(room?.channel, sender, recipient);
   if (context.channelCreatedAt && context.channelCreatedAt !== room.channel.createdAt) throw new Error('group_channel_replaced');
   return createGroupChannelContext({ ...context, channelName: room.channel.name,
-    participantAgentIds: room.channel.participantAgentIds, turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false) });
+    participantAgentIds: room.channel.participantAgentIds, turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true && turn.metadata?.terminalStatus !== 'failed') });
 }
 function assertMembers(channel, sender, recipient) {
   if (!channel) throw new Error('group_channel_not_found');

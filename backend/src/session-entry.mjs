@@ -1,3 +1,4 @@
+import { attributedConversationText } from './conversation-speaker.mjs';
 // Pure transcript projections; core persistence belongs to PostgresSessionStore.
 import { randomUUID } from 'node:crypto';
 import { isStructuredAssistantTurn } from './chat-result-metadata.mjs';
@@ -24,7 +25,7 @@ function retainedChatMetadata(metadata = {}) {
   // Successor transcripts preserve conversational provenance, not bulky
   // finalizer/debug receipts from the archived generation.
   const projected = {};
-  for (const key of ['source', 'completionEvent', 'taskWorkflowWait', 'attachments', 'decision', 'canonicalExecution', 'executionDigest', 'toolResultCount', 'iteration', 'tool', 'callId', 'ok', 'toolCalls', 'normalizedResult', 'subjectScope', 'fromAgentId', 'fromAgentName', 'toAgentId', 'direction', 'messageMode', 'sourceSessionId', 'targetSessionId', 'contextState', 'chatInput', 'lane', 'chatResultVersion', 'terminalStatus', 'modelFailure', 'modelRecovery', 'replyTo']) {
+  for (const key of ['source', 'providerSpeaker', 'sender', 'groupChannelId', 'groupEntryId', 'kind', 'completionEvent', 'taskWorkflowWait', 'attachments', 'decision', 'canonicalExecution', 'executionDigest', 'toolResultCount', 'iteration', 'tool', 'callId', 'ok', 'toolCalls', 'normalizedResult', 'subjectScope', 'fromAgentId', 'fromAgentName', 'toAgentId', 'direction', 'messageMode', 'sourceSessionId', 'targetSessionId', 'contextState', 'chatInput', 'lane', 'chatResultVersion', 'terminalStatus', 'modelFailure', 'modelRecovery', 'replyTo']) {
     if (metadata?.[key] !== undefined) projected[key] = metadata[key];
   }
   return redactedMetadata(projected);
@@ -138,11 +139,7 @@ export function projectPendingActions(entries = []) {
 }
 
 export function summarizeSessionTurns(turns = [], { maxChars = 4000 } = {}) {
-  const rendered = (turns || []).map((turn) => turn.role === 'agent' && turn.metadata?.direction === 'outbound'
-    ? `assistant: ${turn.content}`
-    : turn.role === 'agent'
-    ? `[Agent message from ${turn.metadata?.fromAgentName || turn.metadata?.fromAgentId || 'another agent'}]: ${turn.content}`
-    : `${turn.role}: ${turn.content}`).join('\n\n').trim();
+  const rendered = (turns || []).map(attributedConversationText).join('\n\n').trim();
   if (!rendered || !Number.isFinite(maxChars) || rendered.length <= maxChars) return rendered;
   const markerFor = (omitted) => `\n\n[truncated ${omitted} chars from earlier session turns]`;
   let retainedChars = Math.max(0, maxChars - markerFor(0).length);
