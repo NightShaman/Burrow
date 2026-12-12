@@ -300,9 +300,63 @@
 }
 
 /* Inline room management in Chat Settings. */
+.chat-settings-content:has(> #chat-settings-group:not([hidden])) {
+  display: grid;
+  grid-template: max-content minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+@media (min-width: 601px) {
+  .chat-settings-content:has(> #chat-settings-group:not([hidden])) {
+    container: group-chat-settings / size;
+  }
+}
+@media (max-width: 600px) {
+  .chat-settings-rail:has(#chat-settings-group:not([hidden])) {
+    max-height: 100svh;
+  }
+}
 .group-chat-panel {
   display: grid;
+  height: var(--group-panel-height, 100%);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 12px;
+}
+.group-chat-panel .group-room-picker,
+.group-chat-panel form:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.group-chat-panel .group-room-picker ul {
+  min-height: var(--group-room-list-min, 4rem);
+  overflow: var(--group-list-overflow, auto);
+}
+.group-chat-panel .group-room-picker:has(ul) {
+  min-height: var(--group-room-picker-min, 7.5rem);
+}
+
+/* When there isn't room for the controls and a useful slice of both lists,
+   let the rail scroll as one surface instead of nesting list scrollers. */
+@container group-chat-settings (height < 35rem) or ((width < 17rem) and (height < 38rem)) {
+  .group-chat-panel {
+    --group-panel-height: auto;
+    --group-room-list-min: auto;
+    --group-room-picker-min: auto;
+    --group-participants-min: auto;
+    --group-form-min: auto;
+    --group-list-overflow: visible;
+  }
+}
+@media (max-width: 600px) and (height < 35rem) {
+  .group-chat-panel {
+    --group-panel-height: auto;
+    --group-room-list-min: auto;
+    --group-room-picker-min: auto;
+    --group-participants-min: auto;
+    --group-form-min: auto;
+    --group-list-overflow: visible;
+  }
 }
 .group-chat-panel > * {
   min-width: 0;
@@ -324,6 +378,9 @@
   display: none;
 }
 .group-chat-panel .group-participants {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: var(--group-participants-min, 6rem);
   padding: 6px;
 }
 .group-chat-panel .group-participant-name {
@@ -332,12 +389,13 @@
 }
 .group-chat-panel .group-participant-grid {
   grid-template-columns: minmax(0, 1fr);
-  max-height: 13rem;
-  overflow-y: auto;
+  align-content: start;
+  grid-auto-rows: max-content;
+  overflow: var(--group-list-overflow, auto);
   padding: 3px;
 }
 .group-chat-panel form:not([hidden]) {
-  display: grid;
+  min-height: var(--group-form-min, 16rem);
   gap: 6px;
   padding-top: 12px;
   border-top: 1px solid var(--line);

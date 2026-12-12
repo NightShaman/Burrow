@@ -388,6 +388,76 @@ try {
     await wait("document.activeElement.textContent.trim() === 'New room'");
     console.log(`${width}×${height} ${side} rail long room and participant names verified`);
   }
+  for (const [width, height, side, active] of [
+    [1860, 1360, 'right', true],
+    [850, 760, 'right', false],
+  ]) {
+    await c('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await c('Page.navigate', { url: `${base}?empty&groupLayout&side=${side}` });
+    await wait(`!!document.querySelector('${gear}')`);
+    if (active) {
+      await evaluate(
+        "[...document.querySelectorAll('.document-tab-select')].find(e => e.textContent.includes('Release planning')).click()",
+      );
+      await wait("!!document.querySelector('.group-page .chat-settings-trigger')");
+    }
+    await click(gear);
+    await click('#chat-settings-tab-group');
+    await wait("document.querySelectorAll('.group-room-picker li').length === 7");
+    if (active)
+      await wait("!!document.querySelector('.group-participant-slot .group-add-participant')");
+    await click('.group-panel-heading button');
+    await wait("document.querySelectorAll('.group-participant input').length === 8");
+    const result = await evaluate(`(() => {
+      const content = document.querySelector('.chat-settings-content');
+      const lists = [...content.querySelectorAll('.group-room-picker ul, .group-participant-grid')];
+      const footer = content.querySelector('#create-group-room footer');
+      const scrolls = element => element.scrollHeight > element.clientHeight + 1;
+      return {
+        railScrolls: scrolls(content),
+        listsScroll: lists.some(scrolls),
+        footerFits: footer.getBoundingClientRect().bottom <= content.getBoundingClientRect().bottom + 1,
+      };
+    })()`);
+    assert(
+      !result.listsScroll &&
+        (active ? !result.railScrolls && result.footerFits : result.railScrolls),
+      `${width}×${height} group layout: ${JSON.stringify(result)}`,
+    );
+    await screenshot(`group-scroll-${width}`);
+    await evaluate("document.querySelector('.group-participant:last-child input').focus()");
+    await c('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Tab',
+      code: 'Tab',
+      windowsVirtualKeyCode: 9,
+    });
+    await c('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Tab',
+      code: 'Tab',
+      windowsVirtualKeyCode: 9,
+    });
+    await wait("document.activeElement.textContent.trim() === 'Cancel'");
+    assert(
+      await evaluate(`(() => {
+      const cancel = document.activeElement.getBoundingClientRect();
+      const content = document.querySelector('.chat-settings-content').getBoundingClientRect();
+      return cancel.top >= content.top && cancel.bottom <= content.bottom && cancel.bottom <= innerHeight;
+    })()`),
+      'Tabbing to Cancel did not scroll it into view',
+    );
+    await click('#create-group-room button.secondary');
+    await wait("document.activeElement.textContent.trim() === 'New room'");
+    console.log(
+      `${width}×${height} Group Chat: content fits when possible, keyboard can reach Cancel`,
+    );
+  }
   const persistentSwitch = '#chat-persistent-mode';
   const duration = '.chat-settings-rail .persistent-hours-input input';
   const extension = '.persistent-run-activity .persistent-hours-input input';

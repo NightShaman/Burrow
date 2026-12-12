@@ -38,6 +38,15 @@ const members: Record<string, string[]> = {
   'room-a': ['smatchet', 'hatchet'],
   'room-b': ['hatchet'],
 };
+if (config.has('groupLayout')) {
+  for (let i = 3; i <= 7; i++) {
+    roomNames[`fixture-room-${i}`] = `Planning room ${i}`;
+    members[`fixture-room-${i}`] = ['smatchet', 'hatchet'];
+  }
+  for (let i = 4; i <= 8; i++) {
+    agents.push({ id: `fixture-agent-${i}`, name: `Participant ${i}`, avatar: 'P', enabled: true });
+  }
+}
 const connections = [
   {
     id: 'primary',
