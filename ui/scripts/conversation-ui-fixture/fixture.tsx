@@ -16,14 +16,22 @@ store('groupChatTabs', [
   { id: 'room-a', kind: 'group', channelId: 'room-a', label: 'Release planning' },
   { id: 'room-b', kind: 'group', channelId: 'room-b', label: 'Design studio' },
 ]);
+const longNames = config.has('longNames');
 const agents = [
   { id: 'smatchet', name: 'Smatchet', avatar: 'S', enabled: true },
   { id: 'hatchet', name: 'Hatchet', avatar: 'H', enabled: true },
-  { id: 'quill', name: 'Quill', avatar: 'Q', enabled: true },
+  {
+    id: 'quill',
+    name: longNames ? 'Quill of the International Release and Design Council' : 'Quill',
+    avatar: 'Q',
+    enabled: true,
+  },
 ];
 const roomNames: Record<string, string> = {
   'room-a': 'Release planning',
-  'room-b': 'Design studio',
+  'room-b': longNames
+    ? 'Design studio — international release readiness and accessibility review'
+    : 'Design studio',
 };
 const members: Record<string, string[]> = {
   'room-a': ['smatchet', 'hatchet'],

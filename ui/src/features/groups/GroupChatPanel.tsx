@@ -158,7 +158,7 @@ export function GroupChatPanel({
                         agent.name.slice(0, 1).toUpperCase() || '?'
                       )}
                     </span>
-                    <span>{agent.name}</span>
+                    <span className="group-participant-name">{agent.name}</span>
                   </label>
                 ))}
               </div>

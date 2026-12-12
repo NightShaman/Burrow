@@ -117,7 +117,7 @@ function renderApp() {
     </ConfirmProvider>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
-  fireEvent.click(screen.getByRole('tab', { name: 'Room' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
   return screen.getByRole('switch', { name: 'A2A in default' });
 }
 function patches() {

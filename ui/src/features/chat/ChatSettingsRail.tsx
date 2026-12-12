@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { rovingKeys } from '../../app/keyboardWidgets';
 
 export type ChatSettingsSide = 'left' | 'right';
-const tabs = { agent: 'Agent', room: 'Room', group: 'Group Chat' } as const;
+const tabs = { agent: 'Agent', room: 'Sessions', group: 'Group Chat' } as const;
 export type ChatSettingsTab = keyof typeof tabs;
 
 export function ChatSettingsRail({

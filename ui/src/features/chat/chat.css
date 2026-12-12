@@ -1670,25 +1670,46 @@
 .chat-settings-rail .rail-head button {
   font-size: 1.25rem;
 }
+.chat-settings-rail {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
 .chat-settings-content {
   overflow: auto;
   padding: 10px;
+  min-width: 0;
   min-height: 0;
+  overflow-wrap: anywhere;
 }
 .chat-settings-tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
-  border-bottom: 1px solid var(--line);
   margin-bottom: 12px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
 }
 .chat-settings-tabs button {
-  white-space: nowrap;
-  padding: 7px 12px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 5px;
   color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: normal;
+  white-space: normal;
+}
+.chat-settings-tabs button:hover {
+  color: var(--text-strong);
 }
 .chat-settings-tabs button[aria-selected='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-subtle);
   color: var(--text-strong);
-  box-shadow: inset 0 -2px var(--accent);
+  font-weight: 700;
 }
 .chat-settings-rail .workspace-toolbar,
 .chat-settings-rail .model-tuning-controls,
@@ -1706,8 +1727,12 @@
   border: 0;
   overflow: visible;
 }
-.chat-settings-rail .session-controls {
+.chat-settings-rail .workspace-toolbar .session-controls {
   margin: 0;
+  min-width: 0;
+}
+.chat-settings-rail .new-session {
+  white-space: normal;
 }
 .chat-settings-rail .workspace-toolbar label,
 .chat-settings-field {
@@ -1727,7 +1752,12 @@
   min-width: 0;
 }
 .chat-settings-field {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
 }
 .chat-model-inheritance {
   margin-top: 12px;

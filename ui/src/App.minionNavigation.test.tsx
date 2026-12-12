@@ -265,7 +265,7 @@ async function renderApp() {
     );
   });
   await click('Chat Settings');
-  fireEvent.click(screen.getByRole('tab', { name: 'Room' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
   expectTranscript('hatchet', 'default');
 }
 async function click(name: string) {

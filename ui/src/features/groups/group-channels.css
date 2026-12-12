@@ -304,8 +304,31 @@
   display: grid;
   gap: 12px;
 }
+.group-chat-panel > * {
+  min-width: 0;
+}
+.group-chat-panel .group-panel-heading {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.group-chat-panel .group-room-actions > button:first-child {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.group-chat-panel .group-room-actions strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .group-participant-slot:empty {
   display: none;
+}
+.group-chat-panel .group-participants {
+  padding: 6px;
+}
+.group-chat-panel .group-participant-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .group-chat-panel .group-participant-grid {
   grid-template-columns: minmax(0, 1fr);
@@ -335,6 +358,18 @@
 .group-add-participant select {
   min-width: 0;
 }
+.group-chat-panel .group-add-participant select {
+  width: 100%;
+}
+.group-chat-panel .group-add-participant button {
+  min-height: 29px;
+}
+.group-add-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.group-add-label,
 .group-add-participant .group-error {
   grid-column: 1 / -1;
 }

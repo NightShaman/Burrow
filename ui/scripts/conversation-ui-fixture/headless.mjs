@@ -133,6 +133,39 @@ try {
   const gear = '.chat-settings-trigger';
   const rail = '#conversation-settings-rail';
   const close = `${rail} [aria-label="Close Chat Settings"]`;
+  const railLayout = (expectedTab) =>
+    evaluate(`(() => {
+      const content = document.querySelector('.chat-settings-content');
+      const tabs = [...content.querySelectorAll('[role=tab]')];
+      const active = tabs.filter(tab => tab.ariaSelected === 'true');
+      const widths = tabs.map(tab => tab.getBoundingClientRect().width);
+      const style = tab => getComputedStyle(tab).backgroundColor;
+      return {
+        labels: tabs.map(tab => tab.textContent.trim()).join('|'),
+        equal: Math.max(...widths) - Math.min(...widths) < 1,
+        sessionsOnOneLine: (() => {
+          const range = document.createRange();
+          range.selectNodeContents(tabs[1]);
+          return range.getClientRects().length === 1;
+        })(),
+        highlighted: active.length === 1 && active[0].textContent.trim() === ${JSON.stringify(expectedTab)} && tabs.filter(tab => tab !== active[0]).every(tab => style(tab) !== style(active[0])),
+        overflow: [...content.querySelectorAll('ul, .group-participant-grid, [role=tab], select')]
+          .filter(el => el.getClientRects().length)
+          .concat(content)
+          .some(el => el.scrollWidth > el.clientWidth + 1),
+      };
+    })()`);
+  const assertRailLayout = async (expectedTab) => {
+    const result = await railLayout(expectedTab);
+    assert(
+      result.labels === 'Agent|Sessions|Group Chat' &&
+        result.equal &&
+        result.sessionsOnOneLine &&
+        result.highlighted &&
+        !result.overflow,
+      `Rail layout on ${expectedTab}: ${JSON.stringify(result)}`,
+    );
+  };
   const layout = () =>
     evaluate(`(() => {
     const chat = document.querySelector('.chat-messages');
@@ -167,6 +200,7 @@ try {
     await wait(
       `document.querySelector('${rail}:not([hidden])') && !document.querySelector('#chat-model').disabled`,
     );
+    await assertRailLayout('Agent');
     const open = await layout();
     assert(
       open.rails.length === 2 &&
@@ -188,6 +222,7 @@ try {
       await evaluate("!document.querySelector('.group-chat-trigger')"),
       'legacy header trigger remains',
     );
+    await assertRailLayout('Sessions');
     await evaluate("document.querySelector('#chat-settings-tab-room').focus()");
     await c('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' });
     await wait(
@@ -199,6 +234,7 @@ try {
       ),
       'group directory obstructs private chat',
     );
+    await assertRailLayout('Group Chat');
     if (side === 'right' && collapsed) {
       await screenshot('private-right-group');
       await click('.group-panel-heading button');
@@ -211,7 +247,13 @@ try {
       await wait(
         "document.querySelector('.group-heading h1')?.textContent==='New release sync' && document.querySelector('[aria-current=true] strong')?.textContent==='New release sync'",
       );
-      await fill('[aria-label="Add participant"]', 'quill');
+      assert(
+        await evaluate(
+          "document.querySelector('.group-add-participant label').control === document.querySelector('.group-add-participant select')",
+        ),
+        'add participant selector is missing its visible label',
+      );
+      await fill('.group-add-participant select', 'quill');
       await click('.group-add-participant button');
       await wait(
         `!!document.querySelector('.group-members [aria-label="Settings for Quill"]') && document.querySelector('[aria-current=true] small')?.textContent==='3 members'`,
@@ -310,6 +352,41 @@ try {
         `scroll drift: ${before.scroll} -> ${after.scroll}`,
       );
     console.log(`${width}×${height} ${side} ${collapsed ? 'collapsed' : 'expanded'} verified`);
+  }
+  for (const [width, height, side] of [
+    [850, 760, 'left'],
+    [390, 844, 'right'],
+  ]) {
+    await c('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await c('Page.navigate', { url: `${base}?empty&longNames&side=${side}` });
+    await wait(`!!document.querySelector('${gear}')`);
+    await click(gear);
+    await wait(`!document.querySelector('${rail}').hidden`);
+    await assertRailLayout('Agent');
+    await click('#chat-settings-tab-room');
+    await assertRailLayout('Sessions');
+    await click('#chat-settings-tab-group');
+    await wait("document.querySelectorAll('.group-room-actions').length === 2");
+    await assertRailLayout('Group Chat');
+    await click('.group-panel-heading button');
+    await wait("document.activeElement.id === 'new-group-name'");
+    await assertRailLayout('Group Chat');
+    assert(
+      await evaluate(`(() => {
+        const name = [...document.querySelectorAll('.group-participant-name')].at(-1);
+        return name.offsetHeight > parseFloat(getComputedStyle(name).lineHeight) && name.scrollWidth <= name.clientWidth + 1;
+      })()`),
+      'Long participant name is not readable at narrow width',
+    );
+    await screenshot(`narrow-create-${width}`);
+    await click('#create-group-room button.secondary');
+    await wait("document.activeElement.textContent.trim() === 'New room'");
+    console.log(`${width}×${height} ${side} rail long room and participant names verified`);
   }
   assert(!exceptions.length, 'Uncaught browser exception');
   assert(

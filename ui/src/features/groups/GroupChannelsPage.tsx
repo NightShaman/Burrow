@@ -1,5 +1,5 @@
 import { isAgentEnabled } from '../../app/agentCatalog';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { api, jsonMutation } from '../../app/api';
@@ -695,6 +695,7 @@ export function GroupChannelsPage({
   function replyReference(turn: GroupTurn): ChatReplyReference {
     return { entryId: turn.id, authorLabel: turn.authorName, excerpt: turn.content.slice(0, 280) };
   }
+  const addParticipantInputId = useId();
   if (!channel)
     return (
       <div className="group-page">
@@ -709,14 +710,22 @@ export function GroupChannelsPage({
   );
   const participantControls = (
     <div className="group-add-participant">
+      {participantControlsHost && (
+        <label className="group-add-label" htmlFor={addParticipantInputId}>
+          Add participant
+        </label>
+      )}
       <select
+        id={participantControlsHost ? addParticipantInputId : undefined}
         className="chat-compact-select"
-        aria-label="Add participant"
+        aria-label={participantControlsHost ? undefined : 'Add participant'}
         value={addId}
         disabled={adding || !eligibleParticipants.length}
         onChange={(event) => setAddId(event.target.value)}
       >
-        <option value="">Add participant…</option>
+        <option value="">
+          {participantControlsHost ? 'Choose a participant…' : 'Add participant…'}
+        </option>
         {eligibleParticipants.map((agent) => (
           <option key={agent.id} value={agent.resourceId ?? agent.id}>
             {agent.name}
