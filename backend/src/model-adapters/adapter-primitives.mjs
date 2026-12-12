@@ -246,6 +246,7 @@ function nativeToolReceipt(result = {}) {
   // Explicit recall is evidence, not a three-field status stub. Preserve the
   // selected results through the native protocol so preparation can apply the
   // real provider budget with coverage metadata if it must compact them.
+  if (result?.tool === 'session_search' && result.ok === false && result.origin === 'tool') receipt.origin = 'tool';
   if (result?.tool === 'session_search' && Array.isArray(result.results)) {
     receipt.scope = typeof result.scope === 'string' ? result.scope : null;
     receipt.searchedSessionCount = Number.isFinite(result.searchedSessionCount) ? result.searchedSessionCount : null;

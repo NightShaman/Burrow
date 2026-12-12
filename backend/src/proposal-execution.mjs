@@ -340,7 +340,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     }
 
     if (action.tool === 'session_search') {
-      const started = await traceLogger?.toolStart?.({ tool: 'session_search', query: action.query, scope: action.sessionScope });
+      const started = await traceLogger?.toolStart?.({ tool: 'session_search', toolCallId: action.toolCallId || null, query: action.query, scope: action.sessionScope });
       let result;
       try { result = await searchAgentSessionEvidence({
         conversationStore: conversationStore || executionContext?.conversationStore || executionContext?.stores?.conversations,
@@ -357,12 +357,22 @@ export async function executeReviewedProposalActions({ conversationStore = null,
         sourceSessionId: action.sourceSessionId, neighborCount: action.neighborCount,
         signal: abortSignal, deadline: executionContext?.deadline,
       }); } catch(error) {
-        if(error.code !== 'session_recall_not_ready') throw error;
-        result={ok:false,tool:'session_search',error:error.code,readiness:error.readiness,retryable:true,results:[],count:0};
+        abortSignal?.throwIfAborted();
+        const preparing = error?.code === 'session_recall_not_ready';
+        const timeout = error?.code === 'archive_query_timeout';
+        // A failed read is not a negative search result or a provider failure.
+        // Never put raw database exceptions into the model continuation.
+        result = { ok: false, tool: 'session_search', origin: 'tool',
+          error: preparing || timeout ? error.code : 'session_search_failed',
+          retryable: preparing || timeout, query: action.query, scope: action.sessionScope,
+          ...(preparing ? { readiness: error.readiness, results: [], count: 0 } : {}),
+          ...(timeout ? { summary: 'Search timed out. Narrow the query or date range before retrying.' } : {}),
+        };
       }
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({
-        tool: 'session_search',
+        tool: 'session_search', toolCallId: action.toolCallId || null,
+        ...(!result.ok ? { error: result.error, origin: result.origin, retryable: result.retryable } : {}),
         ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}),
         ok: result.ok,
         query: result.query,

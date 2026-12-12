@@ -6,7 +6,7 @@ import { normalizePostgresPool, withPostgresTransaction } from './postgres-found
 export const ARCHIVE_READ_TIMEOUT_MS = 15_000;
 export const ARCHIVE_LOCK_TIMEOUT_MS = 1_000;
 const gates = new WeakMap();
-export const archiveReadTimeout = cause => Object.assign(new Error('archive_query_timeout', { cause }), { status: 504 });
+export const archiveReadTimeout = cause => Object.assign(new Error('archive_query_timeout', { cause }), { code: 'archive_query_timeout', status: 504 });
 
 export function archiveReadBudget({ signal, deadline, timeoutMs = ARCHIVE_READ_TIMEOUT_MS } = {}) {
   signal?.throwIfAborted();

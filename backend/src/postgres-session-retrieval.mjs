@@ -511,18 +511,28 @@ export function recallCandidateQuery({agentId,query='',sourceId=null,sourceSessi
   const exact=String(query||'').toLowerCase().trim();
   const terms=[...new Set(exact.match(/[a-z0-9][a-z0-9._-]*/gu)?.filter(t=>t.length>=3)||[])];
   const values=[agentId,sourceSessionId,sourceId?utf16Key(String(sourceId)):null,validTime(since),validTime(until),utf16Key(exact),terms.map(utf16Key),currentSessionId,Math.min(200,Math.max(1,Number(limit)||12)),role==='any'?null:role,includeSummaries,includeResetHistory,legacyClockTokens,Boolean(since||until)];
-  // Exact phrase OR term coverage, not ASCII token extraction alone: a mixed
-  // Unicode/ASCII phrase must never be pruned by its incidental ASCII fragment.
-  const filters=[];
-  if(!sourceId&&terms.length&&exact.length>=3){
-    values.push(gramsFor(exact)); filters.push(`r.grams @> $${values.length}::text[]`);
-    for(const term of terms){values.push(gramsFor(term));filters.push(`r.grams @> $${values.length}::text[]`);}
+  // Every exact phrase contains all its extracted terms. A single term can
+  // use the grams index. For multiple terms the old OR fetched large toasted
+  // arrays even for one incidental hit. Test the compact hex key directly,
+  // stopping after two distinct terms (the score function's minimum).
+  // Unaligned hits can only add candidates: scoring still verifies alignment,
+  // boundaries and rank. Exact ID expansion must bypass lexical pruning.
+  let filter='';
+  if(!sourceId && terms.length===1){
+    values.push(gramsFor(terms[0]));
+    filter=`AND r.grams @> $${values.length}::text[]`;
+  } else if(!sourceId && terms.length>1){
+    filter=`AND (SELECT count(*) FROM (
+      SELECT 1 FROM unnest($7::text[]) term
+      WHERE strpos(r.haystack COLLATE "C",term)>0 LIMIT 2
+    ) hits)=2`;
   }
   const sql=`WITH ranked AS MATERIALIZED (
  SELECT r.agent_id,r.session_id,r.source_store,r.source_id,r.ordinal,r.entry_key,r.archive_kind,r.generation,r.created_at,
  COALESCE(${reset('r')},false) AS reset_archive,r.ts_key,
  scored.score,scored.exact_match AS lexical_exact FROM conversation_recall_rows r JOIN conversation_sessions s USING(agent_id,session_id)
- CROSS JOIN LATERAL burrow_recall_score(r.haystack,CASE WHEN s.metadata->>'sessionKind'='subagent' OR s.metadata->>'parentChild'='true' THEN 0 ELSE r.rank_weight END,$6,$7) scored
+ CROSS JOIN LATERAL burrow_recall_score(r.haystack,CASE WHEN s.metadata->>'sessionKind'='subagent' OR s.metadata->>'parentChild'='true' THEN 0 ELSE r.rank_weight END,
+   CASE WHEN strpos(r.haystack COLLATE "C",$6)>0 THEN $6 ELSE '' END,$7) scored
  WHERE r.agent_id=$1 AND ($2::text IS NULL OR r.session_id=$2)
  AND ($3::text IS NULL OR r.logical_key=$3)
  AND ${visibleSession} AND r.eligible AND ($11 OR NOT r.summary)
@@ -531,7 +541,7 @@ export function recallCandidateQuery({agentId,query='',sourceId=null,sourceSessi
   OR (r.entry_at IS NOT NULL AND ($4::timestamptz IS NULL OR r.entry_at >= $4::timestamptz) AND ($5::timestamptz IS NULL OR r.entry_at <= $5::timestamptz))
   OR (r.entry_at IS NULL AND r.ts_fallback=ANY($13::text[])))
  AND ($12 OR NOT COALESCE(${reset('r')},false))
- ${filters.length?`AND (${filters.join(' OR ')})`:''}
+ ${filter}
  AND ($3 IS NOT NULL OR scored.matches) AND NOT scored.denial
  AND ${canonical()}
  ), selected AS MATERIALIZED (
@@ -542,7 +552,7 @@ export function recallCandidateQuery({agentId,query='',sourceId=null,sourceSessi
  AND ${visibleSession} AND r.eligible AND ($11 OR NOT r.summary) AND r.entry_at IS NULL AND r.ts_fallback IS NOT NULL
  AND ($10::text IS NULL OR CASE WHEN $10='summary' THEN r.summary ELSE r.role=burrow_history_text($10) END)
  AND ($12 OR NOT COALESCE(${reset('r')},false))
- ${filters.length?`AND (${filters.join(' OR ')})`:''}
+ ${filter}
  AND r.ts_fallback COLLATE \"C\" > $${values.length+1} COLLATE \"C\"
  AND $14::boolean AND ($4::timestamptz IS NULL OR $4 IS NOT NULL) AND ($5::timestamptz IS NULL OR $5 IS NOT NULL)
  AND ($6::text IS NOT NULL) AND ($7::text[] IS NOT NULL) AND ($8::text IS NOT NULL) AND ($9::int IS NOT NULL) AND ($13::text[] IS NULL OR $13 IS NOT NULL)
