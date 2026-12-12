@@ -73,6 +73,11 @@ export function writeSessionListCache(
 export type ChatSessionRepository = {
   listSessions: (agentId: string) => Promise<SessionSummary[]>;
   loadSession: (agentId: string, sessionId: string) => Promise<ChatSession>;
+  loadSessionIfCurrent: (
+    agentId: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ) => Promise<ChatSession | null>;
   loadOlder: (agentId: string, sessionId: string) => Promise<ChatSession>;
   resetSession: (agentId: string, sessionId: string) => Promise<void>;
 };
@@ -98,10 +103,16 @@ export function createChatSessionRepository(): ChatSessionRepository {
   const olderRequests = new Map<string, object>();
   const resets = new Map<string, Promise<void>>();
   const key = (agentId: string, sessionId: string) => JSON.stringify([agentId, sessionId]);
-  const read = async (agentId: string, sessionId: string, before?: string | null) => {
-    const response = await api<{ session: ChatSession }>(
-      `/api/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}${before ? `&before=${encodeURIComponent(before)}` : ''}`,
-    );
+  const read = async (
+    agentId: string,
+    sessionId: string,
+    before?: string | null,
+    signal?: AbortSignal,
+  ) => {
+    const path = `/api/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
+    const response = signal
+      ? await api<{ session: ChatSession }>(path, { signal })
+      : await api<{ session: ChatSession }>(path);
     return response.session;
   };
   const sameGeneration = (a: ChatSession, b: ChatSession) =>
@@ -129,6 +140,65 @@ export function createChatSessionRepository(): ChatSessionRepository {
         : {}),
     };
   };
+  // Recovery must not acknowledge a superseded read using a cached fallback.
+  function loadNewest(agentId: string, sessionId: string): Promise<ChatSession>;
+  function loadNewest(
+    agentId: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<ChatSession | null>;
+  async function loadNewest(
+    agentId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ChatSession | null> {
+    syncCacheGeneration();
+    const cacheGenerationAtStart = cacheGeneration;
+    const cacheKey = key(agentId, sessionId);
+    if (resets.has(cacheKey)) await resets.get(cacheKey);
+    const epoch = epochs.get(cacheKey) ?? 0;
+    const revision = (revisions.get(cacheKey) ?? 0) + 1;
+    revisions.set(cacheKey, revision);
+    let page: ChatSession;
+    try {
+      page = await read(agentId, sessionId, undefined, signal);
+    } catch (error) {
+      if (epoch !== (epochs.get(cacheKey) ?? 0))
+        return signal ? null : loadNewest(agentId, sessionId);
+      throw error;
+    }
+    syncCacheGeneration();
+    if (epoch !== (epochs.get(cacheKey) ?? 0))
+      return signal ? null : loadNewest(agentId, sessionId);
+    if (
+      signal?.aborted ||
+      cacheGenerationAtStart !== cacheGeneration ||
+      revision !== revisions.get(cacheKey)
+    )
+      return signal ? null : (loaded.get(cacheKey) ?? page);
+    const previous = loaded.get(key(agentId, sessionId));
+    if (
+      previous &&
+      (previous.metadata?.resetGeneration ?? 0) > (page.metadata?.resetGeneration ?? 0)
+    )
+      return previous;
+    // Preserve only explicitly paginated older rows, not every missing row
+    // previously returned by a newest-page read. Adopt the fresh cursor.
+    if (previous && !sameGeneration(previous, page)) olderPrefixIds.delete(cacheKey);
+    const prefix = olderPrefixIds.get(cacheKey);
+    const session =
+      previous && sameGeneration(previous, page) && prefix?.size
+        ? merge(
+            {
+              ...previous,
+              turns: previous.turns?.filter((turn) => turn.id && prefix.has(turn.id)),
+            },
+            page,
+          )
+        : page;
+    loaded.set(cacheKey, session);
+    return session;
+  }
   const repository: ChatSessionRepository = {
     async listSessions(agentId) {
       const response = await api<{ sessions: SessionSummary[] }>(
@@ -137,48 +207,8 @@ export function createChatSessionRepository(): ChatSessionRepository {
       writeSessionListCache(agentId, response.sessions);
       return response.sessions;
     },
-    async loadSession(agentId, sessionId) {
-      syncCacheGeneration();
-      const cacheGenerationAtStart = cacheGeneration;
-      const cacheKey = key(agentId, sessionId);
-      if (resets.has(cacheKey)) await resets.get(cacheKey);
-      const epoch = epochs.get(cacheKey) ?? 0;
-      const revision = (revisions.get(cacheKey) ?? 0) + 1;
-      revisions.set(cacheKey, revision);
-      let page: ChatSession;
-      try {
-        page = await read(agentId, sessionId);
-      } catch (error) {
-        if (epoch !== (epochs.get(cacheKey) ?? 0)) return this.loadSession(agentId, sessionId);
-        throw error;
-      }
-      syncCacheGeneration();
-      if (epoch !== (epochs.get(cacheKey) ?? 0)) return this.loadSession(agentId, sessionId);
-      if (cacheGenerationAtStart !== cacheGeneration || revision !== revisions.get(cacheKey))
-        return loaded.get(cacheKey) ?? page;
-      const previous = loaded.get(key(agentId, sessionId));
-      if (
-        previous &&
-        (previous.metadata?.resetGeneration ?? 0) > (page.metadata?.resetGeneration ?? 0)
-      )
-        return previous;
-      // Preserve only explicitly paginated older rows, not every missing row
-      // previously returned by a newest-page read. Adopt the fresh cursor.
-      if (previous && !sameGeneration(previous, page)) olderPrefixIds.delete(cacheKey);
-      const prefix = olderPrefixIds.get(cacheKey);
-      const session =
-        previous && sameGeneration(previous, page) && prefix?.size
-          ? merge(
-              {
-                ...previous,
-                turns: previous.turns?.filter((turn) => turn.id && prefix.has(turn.id)),
-              },
-              page,
-            )
-          : page;
-      loaded.set(cacheKey, session);
-      return session;
-    },
+    loadSession: loadNewest,
+    loadSessionIfCurrent: loadNewest,
     async loadOlder(agentId, sessionId) {
       syncCacheGeneration();
       const cacheGenerationAtStart = cacheGeneration;

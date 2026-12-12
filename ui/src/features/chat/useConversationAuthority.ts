@@ -66,6 +66,22 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
     },
     [loadSession],
   );
+  const recoveryReads = useRef(new Map<string, AbortSignal>());
+  const loadRecoverySession = useCallback(
+    async (agentId: string, id: string, signal: AbortSignal) => {
+      const key = JSON.stringify([conversationCacheGeneration, agentId, id]);
+      // A pending navigation or warm read already owns this slot. Recovery must
+      // retry, not acknowledge their potentially pre-completion snapshot.
+      if (navigationReads.current.has(key)) return null;
+      recoveryReads.current.set(key, signal);
+      try {
+        return await sessionRepository.loadSessionIfCurrent(agentId, id, signal);
+      } finally {
+        if (recoveryReads.current.get(key) === signal) recoveryReads.current.delete(key);
+      }
+    },
+    [sessionRepository],
+  );
   const pendingTurnsRef = useRef(new Map<string, SessionTurn[]>());
   const conversationCacheRef = useRef<ConversationCache>({});
   // Local turns bridge persistence lag only until the server acknowledges each
@@ -202,6 +218,8 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
     sessionRepository,
     loadSession,
     navigationReads,
+    loadRecoverySession,
+    recoveryReads,
     loadNavigationSession,
     pendingTurnsRef,
     conversationCacheRef,

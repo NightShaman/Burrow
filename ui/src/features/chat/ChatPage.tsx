@@ -21,7 +21,12 @@ import { ChatComposer, isComposerSlashCommand } from './ChatComposer';
 import type { ComposerInputHandle } from './ComposerInput';
 import { useLiveSteering } from './useLiveSteering';
 import { useChatInputs } from './useChatInputs';
-import { pendingChatInput, reconcileChatInputs, type BusyIntent } from './chatInputs';
+import {
+  pendingChatInput,
+  reconcileChatInputs,
+  type BusyIntent,
+  type ChatInput,
+} from './chatInputs';
 import { reconcileSteeringTurns } from './chatTurnReconciliation';
 export { ChatMessage } from './ChatTranscript';
 export { ChatComposer } from './ChatComposer';
@@ -66,6 +71,7 @@ export function Chat({
   resourceAgentId,
   sessionId,
   composerResetGeneration = 0,
+  onChatInputs,
   selectionBlocked = false,
   onChatSettings,
   chatSettingsOpen,
@@ -109,6 +115,7 @@ export function Chat({
   resourceAgentId?: string;
   sessionId?: string;
   composerResetGeneration?: number;
+  onChatInputs?: (inputs: ChatInput[]) => void;
   selectionBlocked?: boolean;
   onChatSettings?: () => void;
   chatSettingsOpen?: boolean;
@@ -223,6 +230,7 @@ export function Chat({
     sessionId ?? '',
     composerResetGeneration,
   );
+  useEffect(() => onChatInputs?.(inputs.inputs), [inputs.inputs, onChatInputs]);
   const transcriptTurns = useMemo(
     () => reconcileChatInputs(reconcileSteeringTurns(turns, steering.inputs), inputs.inputs),
     [turns, steering.inputs, inputs.inputs],

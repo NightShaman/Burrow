@@ -21,6 +21,7 @@ export function useConversationRevalidation({
     staleSnapshots,
     conversationCacheRef,
     loadNavigationSession,
+    recoveryReads,
     reconcileSnapshot,
     rememberLiveSnapshot,
     commitSnapshot,
@@ -66,6 +67,10 @@ export function useConversationRevalidation({
                 const version = liveSnapshots.current.get(key);
                 if (version === undefined || (summary.updatedAt && summary.updatedAt === version))
                   continue;
+                // The selected activity lane is already reading this transcript.
+                // Do not supersede it with a duplicate warm snapshot.
+                if (recoveryReads.current.has(JSON.stringify([generation, agentId, summary.id])))
+                  continue;
                 const cached = conversationCacheRef.current[key];
                 // Mark known-stale memory before awaiting the fresh page. Selecting
                 // it in this interval must not display the obsolete snapshot.
@@ -104,5 +109,11 @@ export function useConversationRevalidation({
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [loadNavigationSession, reconcileSnapshot, showOlderState, rememberLiveSnapshot]);
+  }, [
+    loadNavigationSession,
+    recoveryReads,
+    reconcileSnapshot,
+    showOlderState,
+    rememberLiveSnapshot,
+  ]);
 }

@@ -248,6 +248,7 @@ function AppContent() {
     backgroundActivities,
     cancelRuntimeRun,
     retireRuntimeRun,
+    observeChatInputs,
   } = useChatSession(selectedAgentId);
   const [isResettingSession, setIsResettingSession] = useState(false);
   const resettingSessionRef = useRef(false);
@@ -1089,6 +1090,7 @@ function AppContent() {
                   activeProjectId={settings.data?.projectId}
                   onProjectChange={nativePrivate ? writeProject : undefined}
                   composerResetGeneration={composerResetGeneration}
+                  onChatInputs={observeChatInputs}
                   key={`${selectedAgentId}:${sessionId}`}
                   selected={
                     selected.subagents.find(
