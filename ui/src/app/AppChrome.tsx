@@ -22,7 +22,7 @@ export function DocumentTabs({ tabs, activeTabId, onSelect, onClose }: DocumentT
         const closeable = tab.kind === 'file' || tab.kind === 'group';
         return (
           <div
-            className={`document-tab${active ? ' active' : ''}${closeable ? ' closeable' : ''}`}
+            className={`document-tab${active ? ' active' : ''}${closeable ? ' closeable' : ''}${tab.kind === 'group' ? ' document-tab-group' : ''}`}
             key={tab.id}
           >
             <button

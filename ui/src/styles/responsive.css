@@ -194,6 +194,19 @@
     flex-wrap: wrap;
     min-width: 0;
   }
+  .document-tab-group {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .document-tab-group .document-tab-select {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .document-tabs .document-tab-group .document-tab-close {
+    flex-shrink: 0;
+  }
   .status-bar {
     flex-wrap: wrap;
     flex: none;

@@ -44,7 +44,8 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
       loopWarningThreshold: runtimeConfig.chatToolLoopConfig.loopWarningThreshold,
       loopBlockThreshold: runtimeConfig.chatToolLoopConfig.loopBlockThreshold,
       executionPolicy,
-      executionContext: persistentTurn ? {...executionContext,abortSignal:persistentTurn.signal} : executionContext,
+      // Context already carries the turn signal; spreading drops private service bindings.
+      executionContext,
       abortSignal: persistentTurn?.signal || normalizedArgs.abort_signal || normalizedArgs.abortSignal || null,
       liveSteering: normalizedArgs.live_steering || null,
       onTextDelta,

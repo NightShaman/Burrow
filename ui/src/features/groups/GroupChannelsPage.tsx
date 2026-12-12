@@ -697,6 +697,7 @@ export function GroupChannelsPage({
     return { entryId: turn.id, authorLabel: turn.authorName, excerpt: turn.content.slice(0, 280) };
   }
   const addParticipantInputId = useId();
+  const roomHeadingId = useId();
   if (!channel)
     return (
       <div className="group-page">
@@ -753,10 +754,10 @@ export function GroupChannelsPage({
     <div className="group-page">
       {/* Membership and its refresh stay scoped to the mounted room. */}
       {participantControlsHost && createPortal(participantControls, participantControlsHost)}
-      <main className="group-transcript">
-        <header className="group-heading">
-          <h1>{channel.name}</h1>
-        </header>
+      <section className="group-transcript" aria-labelledby={roomHeadingId}>
+        <h1 id={roomHeadingId} className="sr-only">
+          {channel.name}
+        </h1>
         {[olderError, cancelError].filter(Boolean).map((message) => (
           <p className="group-error" role="alert" key={message}>
             {message}
@@ -1032,7 +1033,7 @@ export function GroupChannelsPage({
             placeholder="Message the group…"
           />
         </div>
-      </main>
+      </section>
     </div>
   );
 }

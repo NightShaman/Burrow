@@ -12,13 +12,9 @@ store('rightCollapsed', config.get('right') === 'collapsed');
 store('rightRailLayout', 'single');
 store('rightSinglePanel', 'system');
 store('selectedAgentId', 'smatchet');
-store('groupChatTabs', [
-  { id: 'room-a', kind: 'group', channelId: 'room-a', label: 'Release planning' },
-  { id: 'room-b', kind: 'group', channelId: 'room-b', label: 'Design studio' },
-]);
 const persistentFixture = config.has('persistent');
 const longNames = config.has('longNames');
-const agents = [
+const agents: import('../../src/app/api').RuntimeAgent[] = [
   { id: 'smatchet', name: 'Smatchet', avatar: 'S', enabled: true },
   { id: 'hatchet', name: 'Hatchet', avatar: 'H', enabled: true },
   {
@@ -34,10 +30,41 @@ const roomNames: Record<string, string> = {
     ? 'Design studio — international release readiness and accessibility review'
     : 'Design studio',
 };
+store('groupChatTabs', [
+  { id: 'room-a', kind: 'group', channelId: 'room-a', label: 'Release planning' },
+  { id: 'room-b', kind: 'group', channelId: 'room-b', label: roomNames['room-b'] },
+]);
 const members: Record<string, string[]> = {
   'room-a': ['smatchet', 'hatchet'],
   'room-b': ['hatchet'],
 };
+if (config.has('residents')) {
+  const resident: (typeof agents)[number] = {
+    id: 'kerning',
+    name: 'Kerning',
+    avatar: 'K',
+    enabled: true,
+    modAgent: {
+      ownerModId: 'burrow-menagerie',
+      capabilities: { a2a: true },
+      visibility: { agents: false },
+    },
+  };
+  agents.push(resident);
+  members['room-a'].push('kerning');
+  members['room-b'].push('kerning');
+  Object.assign(window, {
+    setFixtureResidentA2A: (enabled: boolean) => {
+      resident.modAgent!.capabilities = enabled ? { a2a: true } : {};
+    },
+    removeFixtureResident: () => {
+      members['room-a'] = members['room-a'].filter((id) => id !== 'kerning');
+    },
+    restoreFixtureResident: () => {
+      members['room-a'].push('kerning');
+    },
+  });
+}
 if (config.has('groupLayout')) {
   for (let i = 3; i <= 7; i++) {
     roomNames[`fixture-room-${i}`] = `Planning room ${i}`;
@@ -130,12 +157,14 @@ window.fetch = async (input, init) => {
         agent,
         identity: agent,
         sessionId: body?.sessions?.[agent.id] ?? 'default',
-        selection: {
-          connectionId: 'primary',
-          model: 'gpt-5.2',
-          reasoningEffort: 'medium',
-          temperature: 0.2,
-        },
+        selection: agent.modAgent
+          ? null
+          : {
+              connectionId: 'primary',
+              model: 'gpt-5.2',
+              reasoningEffort: 'medium',
+              temperature: 0.2,
+            },
         status: { agents: [] },
         contexts: {},
       })),
@@ -224,6 +253,8 @@ window.fetch = async (input, init) => {
       delete members[id];
       return json({ ok: true, id });
     }
+    if (operation === 'events' && config.has('residents'))
+      return json({ error: 'fixture_uses_polling' }, { status: 503 });
     if (operation === 'events')
       return new Response(new ReadableStream(), {
         headers: { 'content-type': 'text/event-stream' },

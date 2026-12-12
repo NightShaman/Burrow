@@ -26,14 +26,14 @@ export async function conversationSettingsScope({ channelId, agentId, sessionId,
     return { channelId: channel.id, createdAt: channel.createdAt, participants: channel.participantAgentIds };
   }
   if (!identity(agentId) || !identity(sessionId)) fail('conversation_target_required');
-  await nativeAgent(stores, agentId);
+  await settingsAgent(stores, agentId);
   // A group participant session is never an alternate private settings address.
   if (await isRoomSession({ stores, agentId, sessionId, rootDir })) fail('conversation_channel_required');
   return { agentId, sessionId, participants: [agentId] };
 }
-async function nativeAgent(stores, id) {
+async function settingsAgent(stores, id, channelId) {
   const agent = await stores.agents.get(id);
-  if (!agent || agent.enabled === false || agent.modAgent) fail('conversation_agent_unavailable', 404);
+  if (!agent || agent.enabled === false || (agent.modAgent && (!channelId || agent.modAgent.capabilities?.a2a !== true))) fail('conversation_agent_unavailable', 404);
   return agent;
 }
 async function validateOverride(stores, agentId, value) {
@@ -81,7 +81,8 @@ export async function patchConversationSettings({ stores, scope, patch }) {
     if (!object(patch.models)) fail('conversation_models_invalid');
     for (const [id, value] of Object.entries(patch.models)) {
       if (!scope.participants.includes(id)) fail('conversation_participant_required', 403);
-      await nativeAgent(stores, id);
+      const target = await settingsAgent(stores, id, scope.channelId);
+      if (target.modAgent && value?.persistent?.enabled === true) fail('conversation_persistent_unsupported');
       changes[id] = value === null ? null : await validateOverride(stores, id, value);
     }
   }
@@ -125,7 +126,7 @@ export async function conversationRuntimeArgs({ stores, args, agentId, sessionId
   if (!override) return args;
   // Explicit job model pairs and their sampling settings retain full precedence.
   if (['model_connection_id', 'modelConnectionId', 'model', 'model_id', 'modelId'].some(k => args[k] != null && args[k] !== '')) return args;
-  await nativeAgent(stores, agentId);
+  await settingsAgent(stores, agentId, scope.channelId);
   const validated = await validateOverride(stores, agentId, override);
   return { ...args, ...(validated.persistent ? { conversationPersistent: validated.persistent } : {}), model_connection_id: override.modelConnectionId, model: override.model,
     ...(!['model_reasoning_effort', 'reasoning_effort', 'reasoningEffort'].some(k => args[k] !== undefined) && override.effort !== undefined ? { model_reasoning_effort: override.effort } : {}),

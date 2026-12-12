@@ -80,8 +80,8 @@ try {
   const assert = (pass, message) => {
     if (!pass) throw new Error(message);
   };
-  const wait = async (predicate) => {
-    for (let i = 0; i < 100; i++) {
+  const wait = async (predicate, attempts = 100) => {
+    for (let i = 0; i < attempts; i++) {
       if (await evaluate(predicate)) return;
       await sleep();
     }
@@ -125,7 +125,7 @@ try {
       `Array.from(document.querySelectorAll('.document-tab-select')).find(button => button.textContent.includes('Release planning')).click()`,
     );
     await wait(
-      "!!document.querySelector('.group-page .composer-wrap') && document.querySelector('.group-heading h1')?.textContent === 'Release planning'",
+      "!!document.querySelector('.group-page .composer-wrap') && document.querySelector('.group-transcript h1')?.textContent === 'Release planning'",
     );
     await assertComposerAtBottom(`Empty Group (${width}×${height})`);
     await screenshot(`empty-group-${width}`);
@@ -245,7 +245,7 @@ try {
       await click('.group-participant:nth-child(2) input');
       await click('#create-group-room [type=submit]');
       await wait(
-        "document.querySelector('.group-heading h1')?.textContent==='New release sync' && document.querySelector('[aria-current=true] strong')?.textContent==='New release sync'",
+        "document.querySelector('.group-transcript h1')?.textContent==='New release sync' && document.querySelector('[aria-current=true] strong')?.textContent==='New release sync'",
       );
       assert(
         await evaluate(
@@ -285,7 +285,7 @@ try {
     if (side === 'left' && collapsed) {
       await click('.group-room-actions button:first-child');
       await wait(
-        "document.querySelector('.group-heading h1')?.textContent==='Release planning' && document.querySelector('[aria-current=true] strong')?.textContent==='Release planning'",
+        "document.querySelector('.group-transcript h1')?.textContent==='Release planning' && document.querySelector('[aria-current=true] strong')?.textContent==='Release planning'",
       );
       await assertComposerAtBottom(`Populated Group with settings open (${width}×${height})`);
       await screenshot('group-left-directory');
@@ -294,7 +294,7 @@ try {
     if (side === 'right' && collapsed) await screenshot('private-right-room');
     if (side === 'left' && collapsed) {
       await wait(
-        "document.querySelector('.group-heading')?.textContent.includes('Release planning')",
+        "document.querySelector('.group-transcript h1')?.textContent.includes('Release planning')",
       );
       await click('[aria-label="Settings for Hatchet"]');
       await wait(
@@ -326,7 +326,7 @@ try {
         "[...document.querySelectorAll('.document-tab-select')].find(e=>e.textContent==='Design studio').click()",
       );
       await wait(
-        "document.querySelector('.group-heading')?.textContent.includes('Design studio') && document.querySelector('textarea')?.value==='' && document.querySelector('#chat-model').value==='gpt-5.2'",
+        "document.querySelector('.group-transcript h1')?.textContent.includes('Design studio') && document.querySelector('textarea')?.value==='' && document.querySelector('#chat-model').value==='gpt-5.2'",
       );
       await evaluate(
         "[...document.querySelectorAll('.document-tab-select')].find(e=>e.textContent==='Release planning').click()",
@@ -589,6 +589,146 @@ try {
   await screenshot('persistent-live-narrow');
   console.log(
     'Persistent Mode: keyboard entry, step buttons, bounds, private settings and named run, participant isolation, explicit extension and narrow live layout verified',
+  );
+  await c('Emulation.setDeviceMetricsOverride', {
+    width: 1440,
+    height: 960,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await c('Page.navigate', {
+    url: `${base}?residents&persistent&longNames&right=collapsed&left=collapsed`,
+  });
+  const planningTab = '.document-tab-select[role=tab]';
+  const openRoom = (prefix) =>
+    evaluate(
+      `[...document.querySelectorAll('${planningTab}')].find(tab => tab.textContent.startsWith(${JSON.stringify(prefix)})).click()`,
+    );
+  await wait(`!!document.querySelector('.document-tab-group ${planningTab}')`);
+  await openRoom('Release planning');
+  const residentSettings = '[aria-label="Settings for Kerning"]';
+  await wait(`!!document.querySelector('${residentSettings}')`);
+  await click(residentSettings);
+  await wait(
+    `document.querySelector('${participant}')?.value === 'kerning' && document.querySelector('#chat-provider')?.disabled === false`,
+  );
+  assert(
+    await evaluate("document.querySelector('#chat-provider').value === ''"),
+    'Resident without a default should start without a provider',
+  );
+  await fill('#chat-provider', 'primary');
+  await wait(
+    "document.querySelector('#chat-model')?.value === 'gpt-5.2' && !document.querySelector('#chat-model').disabled",
+  );
+  assert(
+    await evaluate(
+      `!document.querySelector('${persistentSwitch}') && !document.querySelector('${duration}')`,
+    ),
+    'Resident was offered Persistent Mode on a capable model',
+  );
+  await fill('#chat-effort', 'high');
+  await wait(
+    "document.querySelector('#chat-effort')?.value === 'high' && !document.querySelector('#chat-effort').disabled && conversationFixtureEvidence.some(r => r.method === 'PATCH' && r.body.models?.kerning?.effort === 'high')",
+  );
+  await click(extend);
+  await wait(
+    `document.querySelector('[role="timer"]')?.textContent.startsWith('4h') && conversationFixtureEvidence.some(r => r.path === '/api/chat/group-persistent/extend' && r.body.agentId === 'hatchet' && r.body.sessionId === 'group-room-a' && r.body.hours === 1)`,
+  );
+  await screenshot('resident-settings-native-extend');
+  await fill('#chat-model', 'gpt-5.2-mini');
+  await wait(
+    "document.querySelector('#chat-model')?.value === 'gpt-5.2-mini' && !document.querySelector('#chat-model').disabled",
+  );
+  await fill(participant, 'hatchet');
+  await wait(`document.querySelector('${persistentSwitch}')?.disabled === false`);
+  await fill(participant, 'kerning');
+  await wait("document.querySelector('#chat-model')?.value === 'gpt-5.2-mini'");
+  await evaluate('setFixtureResidentA2A(false)');
+  // The registry refreshes every 15 seconds. Keep the rail and room mounted.
+  const participantUnavailable = `document.querySelector('${participant}')?.value === '' && !document.querySelector('#chat-model')`;
+  await wait(participantUnavailable, 240);
+  assert(
+    await evaluate(`(() => {
+      const picker = document.querySelector('${participant}');
+      return !picker.querySelector('[value="kerning"]') && !!picker.querySelector('[value="hatchet"]') &&
+        !!document.querySelector('${residentSettings}') &&
+        document.body.textContent.includes('Participant settings are unavailable.') &&
+        !document.querySelector('#chat-provider, .chat-model-inheritance') &&
+        conversationFixtureEvidence.filter(r => r.method === 'PATCH').length === 3;
+    })()`),
+    'Loss of A2A must keep the resident in the room without selecting another participant or writing settings',
+  );
+  await screenshot('resident-a2a-unavailable');
+  await evaluate('setFixtureResidentA2A(true)');
+  await wait("document.querySelector('#chat-model')?.value === 'gpt-5.2-mini'", 240);
+  console.log('Resident A2A loss and recovery: no fallback, no write, saved model restored');
+  await evaluate('removeFixtureResident()');
+  await wait(
+    `document.querySelector('${participant}')?.value === '' && !document.querySelector('#chat-model')`,
+  );
+  await evaluate('restoreFixtureResident()');
+  await openRoom('Design studio');
+  await wait(`!!document.querySelector('${residentSettings}')`);
+  await click(residentSettings);
+  await wait(
+    `document.querySelector('${participant}')?.value === 'kerning' && document.querySelector('#chat-provider')?.value === ''`,
+  );
+  await c('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await click(close);
+  await wait(`document.querySelector('${rail}').hidden`);
+  const roomLabel = await evaluate(`(() => {
+    const tab = document.querySelector('.document-tab-select[aria-selected=true]');
+    const heading = document.querySelector('.group-transcript h1');
+    const bounds = tab.getBoundingClientRect();
+    return tab.textContent === heading.textContent && heading.classList.contains('sr-only') &&
+      !document.querySelector('.group-heading') && bounds.left >= 0 && bounds.right <= innerWidth &&
+      tab.scrollWidth <= tab.clientWidth + 1 ? tab.textContent : '';
+  })()`);
+  assert(
+    roomLabel?.startsWith('Design studio —'),
+    'Active long room title is not readable at narrow width',
+  );
+  const { nodes } = await c('Accessibility.getFullAXTree');
+  assert(
+    nodes.some(
+      ({ role, name, ignored }) => !ignored && role.value === 'region' && name?.value === roomLabel,
+    ),
+    'Room transcript region has no accessible name',
+  );
+  assert(
+    nodes.some(
+      ({ role, name, ignored }) =>
+        !ignored && role.value === 'heading' && name?.value === roomLabel,
+    ),
+    'Room heading missing from the accessibility tree',
+  );
+  await screenshot('room-title-narrow');
+  await openRoom('Release planning');
+  await wait(`!!document.querySelector('${residentSettings}')`);
+  await click(residentSettings);
+  await wait("document.querySelector('#chat-model')?.value === 'gpt-5.2-mini'");
+  await click('.chat-model-inheritance button');
+  await wait("document.querySelector('#chat-provider')?.value === ''");
+  assert(
+    await evaluate(`(() => {
+    const writes = conversationFixtureEvidence.filter(request => request.method !== 'GET' && request.method !== 'POST');
+    return writes.length === 4 && writes.every(({ method, path, body }) =>
+      method === 'PATCH' && path === '/api/conversation-settings?channelId=room-a' && Object.keys(body.models).join() === 'kerning' &&
+      (body.models.kerning === null || !('persistent' in body.models.kerning))) &&
+      writes[0].body.models.kerning.modelConnectionId === 'primary' &&
+      writes[1].body.models.kerning.effort === 'high' &&
+      writes[2].body.models.kerning.model === 'gpt-5.2-mini' && writes[3].body.models.kerning === null &&
+      !conversationFixtureEvidence.some(({ method, path }) => method !== 'GET' && path.includes('/model-selection'));
+  })()`),
+    'Resident save or reset escaped exact room/member scope',
+  );
+  console.log(
+    'Resident model/effort save and reset, native-only Persistent Mode and independent Extend, unavailable-member guard, room isolation, and accessible narrow room verified',
   );
   assert(!exceptions.length, 'Uncaught browser exception');
   assert(

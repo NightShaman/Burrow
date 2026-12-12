@@ -11890,7 +11890,7 @@
         ],
         "operationId": "getConversationSettings",
         "summary": "Get conversation settings",
-        "description": "Boss UI authorization required. Supply channelId alone, or agentId and sessionId together. Room settings are scoped to the room incarnation; only targeted model overrides require an available native participant. Partial patches preserve other settings; null model values clear overrides. Explicit runtime model selections take precedence.",
+        "description": "Boss UI authorization required. Supply channelId alone, or agentId and sessionId together. Room settings are scoped to the room incarnation; targeted room model overrides require an enabled native or A2A-enabled Mod member. Private settings and Persistent Mode require a native agent. Partial patches preserve other settings; null model values clear overrides. Explicit runtime model selections take precedence.",
         "parameters": [
           {
             "in": "query",
@@ -11945,7 +11945,7 @@
         ],
         "operationId": "patchConversationSettings",
         "summary": "Patch conversation settings",
-        "description": "Boss UI authorization required. Supply channelId alone, or agentId and sessionId together. Room settings are scoped to the room incarnation; only targeted model overrides require an available native participant. Partial patches preserve other settings; null model values clear overrides. Explicit runtime model selections take precedence.",
+        "description": "Boss UI authorization required. Supply channelId alone, or agentId and sessionId together. Room settings are scoped to the room incarnation; targeted room model overrides require an enabled native or A2A-enabled Mod member. Private settings and Persistent Mode require a native agent. Partial patches preserve other settings; null model values clear overrides. Explicit runtime model selections take precedence.",
         "parameters": [
           {
             "in": "query",

@@ -405,16 +405,18 @@ function AppContent() {
       ? (roomMembers?.ids ?? []).filter((id) =>
           agents.some(
             (agent) =>
-              (agent.resourceId ?? agent.id) === id && !agent.modAgent && isAgentEnabled(agent),
+              (agent.resourceId ?? agent.id) === id &&
+              isAgentEnabled(agent) &&
+              (!agent.modAgent || agent.modAgent.capabilities?.a2a === true),
           ),
         )
       : [];
-  const roomAgentId =
-    roomSelection &&
-    roomSelection.roomId === roomId &&
-    roomParticipants.includes(roomSelection.agentId)
-      ? roomSelection.agentId
-      : roomParticipants[0];
+  const requestedRoomAgentId =
+    roomSelection && roomSelection.roomId === roomId ? roomSelection.agentId : undefined;
+  // An explicit selection must never silently route a write to another member.
+  const roomAgentId = requestedRoomAgentId
+    ? roomParticipants.find((id) => id === requestedRoomAgentId)
+    : roomParticipants[0];
   const settingsAgentId = roomId ? roomAgentId : resourceAgentId;
   const baseSettingsAgent = roomId
     ? agents.find(({ id, resourceId }) => (resourceId ?? id) === settingsAgentId)
@@ -422,7 +424,10 @@ function AppContent() {
   const modelOverride = settingsAgentId ? settings.data?.models?.[settingsAgentId] : undefined;
   const settingsAgent =
     baseSettingsAgent && conversationAgent(baseSettingsAgent, modelOverride, savedProviders);
-  const allowPersistent = Boolean(roomId || (nativePrivate && !isChildSession));
+  const allowPrivatePersistent = nativePrivate && !isChildSession;
+  const allowSettingsPersistent = roomId
+    ? Boolean(baseSettingsAgent && !baseSettingsAgent.modAgent)
+    : allowPrivatePersistent;
   const settingsOpen = inChat && openedSettings;
   const [participantControlsHost, setParticipantControlsHost] = useState<HTMLDivElement | null>(
     null,
@@ -460,7 +465,7 @@ function AppContent() {
       ?.connectionModels?.find(({ id }) => id === next.model);
     const supportsTemperature = catalogModel?.supportsTemperature !== false;
     const persistent =
-      allowPersistent && !modelChanged && catalogModel?.persistentSupported === true
+      allowSettingsPersistent && !modelChanged && catalogModel?.persistentSupported === true
         ? next.persistent
         : undefined;
     const temperature =
@@ -784,6 +789,11 @@ function AppContent() {
                 value={roomAgentId ?? ''}
                 onChange={(event) => setRoomSelection({ roomId, agentId: event.target.value })}
               >
+                {!roomAgentId && (
+                  <option value="" disabled>
+                    Choose a participant…
+                  </option>
+                )}
                 {roomParticipants.map((id) => (
                   <option key={id} value={id}>
                     {agents.find((agent) => (agent.resourceId ?? agent.id) === id)?.name ?? id}
@@ -797,7 +807,7 @@ function AppContent() {
               <ChatModelSelector
                 key={JSON.stringify([roomId, sessionId, settingsAgentId])}
                 section="agent"
-                allowPersistent={allowPersistent}
+                allowPersistent={allowSettingsPersistent}
                 selected={settingsAgent}
                 savedProviders={savedProviders}
                 updateAgent={roomId || nativePrivate ? writeScopedModel : updateAgent}
@@ -865,7 +875,13 @@ function AppContent() {
               )}
             </>
           ) : (
-            <p>{roomId ? 'No participant selected.' : 'No agent selected.'}</p>
+            <p>
+              {roomId && requestedRoomAgentId
+                ? 'Participant settings are unavailable.'
+                : roomId
+                  ? 'No participant selected.'
+                  : 'No agent selected.'}
+            </p>
           )}
         </>
       }
@@ -1132,7 +1148,7 @@ function AppContent() {
                   )}
                   activeRunId={displayedRun?.runId ?? ''}
                   persistentActivity={
-                    allowPersistent && runtimeRun?.runId === displayedRun?.runId
+                    allowPrivatePersistent && runtimeRun?.runId === displayedRun?.runId
                       ? runtimeRun?.persistentActivity
                       : undefined
                   }

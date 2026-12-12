@@ -17,3 +17,10 @@ The `?persistent` fixture case also checks capability gating, the four-hour defa
 retained effort, private session and group participant isolation, direct keyboard entry
 and −/+ stepping for whole-hour durations (1–24), and exact addressed Extend requests
 with a Core-acknowledged countdown at desktop and narrow widths.
+
+The `?residents` case checks a mod-owned participant without a default connection:
+room-member-only model and effort save/reset, no Persistent Mode even on a capable
+model, and native run Extend while the resident is selected. It also checks no write
+to another member or room, no fallback when membership or A2A eligibility changes,
+restoration when A2A returns, and long active room names at 390px and in the
+accessibility tree.
