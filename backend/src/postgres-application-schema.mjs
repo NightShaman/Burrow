@@ -1,3 +1,4 @@
+import { POSTGRES_CONVERSATION_STATISTICS_SQL } from './postgres-conversation-statistics.mjs';
 import { POSTGRES_MOD_CONVERSATION_SCHEMA_SQL, POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL } from './postgres-mod-conversation-store.mjs';
 import { POSTGRES_GROUP_CHANNEL_SCHEMA_SQL } from './postgres-group-channel-store.mjs';
 import { POSTGRES_MCP_APPS_SQL, POSTGRES_MCP_APP_DOCUMENTS_SQL, POSTGRES_MCP_APP_SANDBOX_SQL } from './postgres-mcp-app-store.mjs';
@@ -540,4 +541,5 @@ CREATE INDEX task_board_prerequisite_idx ON task_board_tasks(project_id,prerequi
   { version: 136, name: 'mod-minion-claim-token', sql: `
 ALTER TABLE mod_minion_jobs ADD COLUMN claim_token UUID;
 ` },
+  { version: 137, name: 'conversation-planner-statistics', sql: POSTGRES_CONVERSATION_STATISTICS_SQL },
 ]);
