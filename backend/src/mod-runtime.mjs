@@ -108,6 +108,16 @@ function manifestContributions(id, value = {}, ui = {}) {
   const contributions = {};
   const capabilities = {};
   if (ui.settings) capabilities.settingsUi = { endpoint: ui.settings.url };
+  if (value.taskBoard !== undefined) {
+    const view = value.taskBoard;
+    const errorCode = `mod_task_board_view_invalid:${id}`;
+    if (!ui.control || typeof view?.title !== 'string') throw new Error(errorCode);
+    if (view.editor !== undefined && typeof view.editor !== 'boolean') throw new Error(errorCode);
+    contributions.taskBoard = {
+      title: boundedManifestText(view.title, { required: true, errorCode }),
+      ...(view.editor ? { editor: true } : {}),
+    };
+  }
   if (value.apiTargets !== undefined) {
     const endpoint = modEndpoint(id, value.apiTargets, 'mod_api_targets_invalid');
     contributions.apiTargets = endpoint;

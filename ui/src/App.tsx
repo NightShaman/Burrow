@@ -1,3 +1,4 @@
+import { taskIdFromLocation } from './features/tasks/taskLinks';
 import {
   loadModSettingsContributions,
   modContributionsChangedEvent,
@@ -110,7 +111,9 @@ function AppContent() {
     previewFirstRun ||
     setupStatus?.wizardStep === 'fresh' ||
     setupStatus?.wizardStep === 'incomplete';
-  const [page, setPage] = useState<Page>(() => (previewFirstRun ? 'settings' : 'chat'));
+  const [page, setPage] = useState<Page>(() =>
+    previewFirstRun ? 'settings' : taskIdFromLocation() ? 'tasks' : 'chat',
+  );
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() =>
     previewFirstRun ? 'agents' : 'general',
   );
@@ -142,7 +145,7 @@ function AppContent() {
     setPage('chat');
   };
   // Burrow is a single local runtime. Node Goblin integrations are explicit mod-owned APIs.
-  const { modPanels, modArchives, modsLoaded } = useModDiscovery();
+  const { modPanels, taskViews, modArchives, modsLoaded } = useModDiscovery();
   const [activeModId, setActiveModId] = useState<string | null>(null);
   const activeMod = modPanels.find((mod) => mod.modId === activeModId);
   useEffect(() => {
@@ -1008,6 +1011,7 @@ function AppContent() {
           ) : page === 'tasks' ? (
             <Tasks
               agents={agents}
+              taskViews={taskViews}
               onDispatch={(targetSessionId, agentId) => {
                 const agent = agents.find((item) => (item.resourceId ?? item.id) === agentId);
                 if (!agent) {

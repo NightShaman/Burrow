@@ -448,6 +448,18 @@
   gap: 14px;
   align-content: start;
 }
+.task-editor-mod-fields,
+.task-editor-mod-fields [data-task-editor-mod] {
+  display: contents;
+}
+.task-editor-mod-recovery {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.task-editor-mod-recovery p {
+  margin: 0;
+}
 .task-metadata {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

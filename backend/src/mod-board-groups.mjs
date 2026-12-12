@@ -30,9 +30,26 @@ export function createModBoardAndGroups({ stores, ownerModId, groupChannelRoot, 
       return bounded({ projects: (await board().listProjects()).map(({ id, name }) => ({ id, name })) });
     },
     async listBoardTasks(value = {}) {
-      input(value, ['projectId']);
+      input(value, ['projectId','assignedAgentId','cursor']);
       if (value.projectId !== undefined) id(value.projectId);
-      return bounded({ tasks: await board().listTasks(value) });
+      if (value.assignedAgentId !== undefined) id(value.assignedAgentId);
+      if (value.cursor === undefined) return bounded({ tasks: await board().listTasks(value) });
+      // Large boards exceed one capability envelope. Stable ID order avoids
+      // duplicating cards when their mutable priority or update time changes.
+      const {cursor, ...filter} = value;
+      if (cursor !== null) id(cursor);
+      const rows = (await board().listTasks(filter)).filter(row => !cursor || row.id > cursor)
+        .sort((a,b) => a.id < b.id ? -1 : a.id === b.id ? 0 : 1);
+      const tasks = [];
+      let bytes = 0;
+      for (const row of rows) {
+        bytes += Buffer.byteLength(JSON.stringify(row)) + (tasks.length ? 1 : 0);
+        const nextCursor = tasks.length + 1 < rows.length ? row.id : null;
+        if (bytes + Buffer.byteLength(JSON.stringify({tasks:[],nextCursor})) > MOD_CAPABILITY_RESULT_MAX_BYTES) break;
+        tasks.push(row);
+      }
+      if (rows.length && !tasks.length) throw new Error('mod_capability_result_too_large');
+      return bounded({ tasks, nextCursor: tasks.length < rows.length ? tasks.at(-1).id : null });
     },
     async readBoardTask(value) {
       input(value, ['taskId']);

@@ -110,7 +110,23 @@ function taskRow(r, at = new Date()) {
     ...taskArchiveState({ status: r.status, terminalAt: metadata.terminalAt, updatedAt: r.updated_at, createdAt: r.created_at }, at),
   };
 }
-function taskInput(input = {}, partial = false) {
+// A native editor submits changed fields, never a stale copy of the whole card.
+// Merge against the locked row; fields (including maps and null) are atomic.
+function patchMetadata(current, patch) {
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const invalid = () => Object.assign(new Error('task_metadata_patch_invalid'), { statusCode: 400 });
+  if (!record(patch)) throw invalid();
+  const result = { ...current };
+  for (const [namespace, fields] of Object.entries(patch)) {
+    if (!namespace.trim() || ['createdBy', 'editedBy', 'terminalAt', '__proto__', 'constructor', 'prototype'].includes(namespace)
+      || !record(fields)) throw invalid();
+    const previous = Object.hasOwn(current, namespace) ? current[namespace] : {};
+    if (!record(previous)) throw invalid();
+    result[namespace] = { ...previous, ...fields };
+  }
+  return result;
+}
+function taskInput(input = {}, partial = false, currentMetadata) {
   const r = {};
   if (!partial || input.title !== undefined) {
     r.title = text(input.title);
@@ -140,6 +156,11 @@ function taskInput(input = {}, partial = false) {
       input.assignedAgentId == null || input.assignedAgentId === ""
         ? null
         : id(input.assignedAgentId, "task_assigned_agent_id");
+  if (input.metadataPatch !== undefined) {
+    if (!partial || input.metadata !== undefined)
+      throw Object.assign(new Error('task_metadata_patch_invalid'), { statusCode: 400 });
+    r.metadata = patchMetadata(currentMetadata, input.metadataPatch);
+  }
   if (input.metadata !== undefined) {
     if (
       !input.metadata ||
@@ -416,7 +437,7 @@ export class PostgresTaskBoardStore {
       assertActive?.();
       const current = taskRow(r.rows[0]);
       assertCurrent?.(current);
-      const t = taskInput(input, true);
+      const t = taskInput(input, true, current.metadata);
       if (t.projectId && !(await this.getProject(t.projectId, c)))
         throw new Error("task_project_not_found");
       const prerequisiteTaskId = t.prerequisiteTaskId === undefined ? current.prerequisiteTaskId : t.prerequisiteTaskId;

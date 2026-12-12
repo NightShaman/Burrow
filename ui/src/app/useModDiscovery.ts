@@ -5,6 +5,7 @@ import { loadModDiscovery, modsChangedEvent } from './modPanels';
 export function useModDiscovery() {
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadModDiscovery>>>({
     modPanels: [],
+    taskViews: [],
     modArchives: [],
   });
   const [modsLoaded, setModsLoaded] = useState(false);

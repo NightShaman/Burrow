@@ -3393,7 +3393,7 @@
             }
           }
         ],
-        "description": "Optional prerequisite in this project. Null removes the link; omission on update preserves it. Does not change task status."
+        "description": "Optional prerequisite in this project. Null removes the link; omission on update preserves it. Does not change task status. Optional metadataPatch maps namespace objects to changed fields, merged under the task lock. Field values replace rather than recursively merge; null is stored. Do not combine with metadata or patch Core attribution and terminal fields."
       },
       "delete": {
         "tags": [

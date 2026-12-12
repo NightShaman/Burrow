@@ -4,6 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import type { ModPanel } from '../../app/modPanels';
 
+import { controlModuleUrl, modPanelApi } from './controlModule';
+
+type TaskBoardBridge = { taskHref: (taskId: string) => string; openTask: (taskId: string) => void };
+
 type Cleanup = void | (() => void) | { unmount: () => void };
 type ControlModule = {
   mountControl?: (context: {
@@ -14,13 +18,20 @@ type ControlModule = {
         options: FictionChatOptions,
       ) => ReturnType<typeof mountFictionChat>;
     };
+    taskBoard?: TaskBoardBridge;
     modId: string;
     root: HTMLElement;
     api: <T = unknown>(path: string, init?: RequestInit) => Promise<T>;
   }) => Cleanup | Promise<Cleanup>;
 };
 
-export function ModPanelHost({ panel }: { panel: ModPanel }) {
+export function ModPanelHost({
+  panel,
+  taskBoard,
+}: {
+  panel: ModPanel;
+  taskBoard?: TaskBoardBridge;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -58,7 +69,7 @@ export function ModPanelHost({ panel }: { panel: ModPanel }) {
     const timer = window.setTimeout(() => fail('The mod panel took too long to load.'), 15000);
     setError('');
     setLoading(true);
-    const url = panel.controlUrl + (panel.version ? `?v=${encodeURIComponent(panel.version)}` : '');
+    const url = controlModuleUrl(panel);
     void import(/* @vite-ignore */ url)
       .then(async (module: ControlModule) => {
         if (disposed) return;
@@ -87,20 +98,17 @@ export function ModPanelHost({ panel }: { panel: ModPanel }) {
               return wrapped;
             },
           },
+          ...(taskBoard && {
+            taskBoard: {
+              taskHref: taskBoard.taskHref,
+              openTask: (taskId) => {
+                if (!disposed) taskBoard.openTask(taskId);
+              },
+            },
+          }),
           modId: panel.modId,
           root: node,
-          api: <T,>(path: string, init?: RequestInit) => {
-            const normalized = path.startsWith('/') ? path : `/${path}`;
-            const pathname = normalized.split('?')[0];
-            if (
-              pathname.includes('..') ||
-              normalized.includes('#') ||
-              pathname.includes('\\') ||
-              /%2e|%2f|%5c/i.test(pathname)
-            )
-              return Promise.reject(new Error('Invalid mod API path.'));
-            return api<T>(`/api/mods/${panel.modId}${normalized}`, init);
-          },
+          api: modPanelApi(panel.modId),
         });
         const release = typeof result === 'function' ? result : result?.unmount;
         if (disposed) {
@@ -117,7 +125,7 @@ export function ModPanelHost({ panel }: { panel: ModPanel }) {
         fail(cause instanceof Error ? cause.message : 'Could not load mod panel.');
       });
     return dispose;
-  }, [panel.modId, panel.controlUrl, panel.version]);
+  }, [panel.modId, panel.controlUrl, panel.version, taskBoard]);
   return (
     <div className="page-view mod-panel-page" data-mod-id={panel.modId}>
       {loading && !error && <p role="status">Loading {panel.name}…</p>}

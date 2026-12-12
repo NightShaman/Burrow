@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type SetStateAction,
+} from 'react';
 import { api, jsonMutation } from '../../app/api';
+import type { TaskMetadataPatch } from '../mods/TaskEditorFields';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { uploadTaskDocument } from './TaskActivity';
 import {
@@ -20,7 +28,10 @@ const prerequisiteErrors: Record<string, string> = {
 
 /** Owns board IO and task-opening continuations together. Polling updates the board only;
  * editor reconciliation remains exclusive to the owning save/execute continuation. */
-export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string) => void) {
+export function useTaskWorkflow(
+  onDispatch?: (sessionId: string, agentId: string) => void,
+  collectModFields?: () => TaskMetadataPatch | undefined,
+) {
   const confirm = useConfirm();
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<BoardTask[]>([]);
@@ -28,12 +39,16 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
   // Each opening owns its continuations, even when the same record is reopened.
   const [editor, storeEditor] = useState<TaskEditorState | null>(null);
   const editorRef = useRef<TaskEditorState | null>(null);
-  function setEditor(action: SetStateAction<TaskEditorState | null>) {
+  const lookup = useRef<AbortController | null>(null);
+  const setEditor = useCallback((action: SetStateAction<TaskEditorState | null>) => {
     const next = typeof action === 'function' ? action(editorRef.current) : action;
-    if (typeof action !== 'function') setError('');
+    if (typeof action !== 'function') {
+      lookup.current?.abort();
+      setError('');
+    }
     editorRef.current = next ? { ...next, owner: next.owner ?? Symbol('task editor') } : null;
     storeEditor(editorRef.current);
-  }
+  }, []);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<Set<symbol>>(new Set());
   const saving = pending.has(editor?.owner as symbol);
@@ -46,6 +61,42 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
     });
   const [error, setError] = useState('');
   const documentInput = useRef<HTMLInputElement>(null);
+
+  const cancelTaskLookup = useCallback(() => lookup.current?.abort(), []);
+  useEffect(() => cancelTaskLookup, [cancelTaskLookup]);
+
+  // Task links can originate outside the board's cached list. Read a fresh native record.
+  const openTask = useCallback(
+    (taskId: string) => {
+      if (typeof taskId !== 'string' || !taskId || editorRef.current) return;
+      cancelTaskLookup();
+      const request = (lookup.current = new AbortController());
+      setError('');
+      const unavailable =
+        'This task is not on the current board. It may have been archived or deleted.';
+      if (taskId === '.' || taskId === '..') {
+        setError(unavailable);
+        return;
+      }
+      void api<{ task: BoardTask }>(`/api/task-board/tasks/${encodeURIComponent(taskId)}`, {
+        signal: request.signal,
+      })
+        .then(({ task }) => {
+          if (request.signal.aborted) return;
+          if (task?.id === taskId && !task.archived) setEditor({ mode: 'edit', task });
+          else setError(unavailable);
+        })
+        .catch((error: { status?: number }) => {
+          if (!request.signal.aborted)
+            setError(
+              error?.status === 404
+                ? unavailable
+                : 'Could not open this task. Try opening it again.',
+            );
+        });
+    },
+    [cancelTaskLookup, setEditor],
+  );
 
   async function loadBoard() {
     setLoading(true);
@@ -120,8 +171,17 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
       setError('Choose a project before saving the task.');
       return;
     }
+    if (pending.has(owner)) return;
+    let metadataPatch: TaskMetadataPatch | undefined;
+    try {
+      metadataPatch = collectModFields?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not read Mod task fields.');
+      return;
+    }
     const payload = {
       projectId,
+      ...(metadataPatch && (editingTask ? { metadataPatch } : { metadata: metadataPatch })),
       title: String(form.get('title') ?? ''),
       description: String(form.get('description') ?? ''),
       status: String(form.get('status') ?? 'todo'),
@@ -132,7 +192,6 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
         ? {}
         : { prerequisiteTaskId: draft.prerequisiteTaskId }),
     };
-    if (pending.has(owner)) return;
     const submittedDraft = editorRef.current?.draft;
     const files = [...(editorRef.current?.files ?? [])];
     setSaving(owner, true);
@@ -239,7 +298,14 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
     if (!owner) return;
     const owns = () => editorRef.current?.owner === owner;
     if (!editingTask) return;
-    if (JSON.stringify(draft) !== JSON.stringify(taskDraft(editingTask))) {
+    let modFieldsChanged = false;
+    try {
+      modFieldsChanged = Boolean(collectModFields?.());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not read Mod task fields.');
+      return;
+    }
+    if (modFieldsChanged || JSON.stringify(draft) !== JSON.stringify(taskDraft(editingTask))) {
       setError(
         'Save changes before executing. Execute uses the saved task, not the unsaved draft.',
       );
@@ -277,6 +343,8 @@ export function useTaskWorkflow(onDispatch?: (sessionId: string, agentId: string
     setSelectedProjectId,
     editor,
     setEditor,
+    openTask,
+    cancelTaskLookup,
     loading,
     pending,
     saving,

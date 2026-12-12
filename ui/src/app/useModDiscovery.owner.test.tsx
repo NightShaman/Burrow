@@ -35,17 +35,19 @@ it('orders overlapping initial, event and polling reads and removes listeners on
   await act(async () => {
     third.resolve({
       modPanels: newest,
+      taskViews: newest,
       modArchives: [{ modId: 'new', name: 'New', archiveUrl: '/new' }],
     });
     await third.promise;
   });
   await act(async () => {
-    first.resolve({ modPanels: [], modArchives: [] });
-    second.resolve({ modPanels: [], modArchives: [] });
+    first.resolve({ modPanels: [], taskViews: [], modArchives: [] });
+    second.resolve({ modPanels: [], taskViews: [], modArchives: [] });
     await Promise.all([first.promise, second.promise]);
   });
   expect(result.current).toEqual({
     modPanels: newest,
+    taskViews: newest,
     modArchives: [{ modId: 'new', name: 'New', archiveUrl: '/new' }],
     modsLoaded: true,
   });

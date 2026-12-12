@@ -1,6 +1,12 @@
 import { apiLocal } from './api';
 
-export type ModPanel = { modId: string; name: string; controlUrl: string; version?: string };
+export type ModPanel = {
+  modId: string;
+  name: string;
+  controlUrl: string;
+  version?: string;
+  taskEditor?: true;
+};
 export const modsChangedEvent = 'burrow:mods-changed';
 
 type ModCatalog = {
@@ -9,16 +15,22 @@ type ModCatalog = {
     name?: unknown;
     status?: unknown;
     version?: unknown;
+    contributions?: { taskBoard?: { title?: unknown; editor?: unknown } };
     ui?: { controlUrl?: unknown; archiveUrl?: unknown };
   }>;
 };
 
 export async function loadModDiscovery(signal?: AbortSignal) {
   const catalog = await apiLocal<ModCatalog>('/api/mods', { signal });
-  return { modPanels: modPanelsFromCatalog(catalog), modArchives: modArchivesFromCatalog(catalog) };
+  const destinations = controlDestinations(catalog);
+  return {
+    modPanels: destinations.filter(({ inTasks }) => !inTasks).map(({ panel }) => panel),
+    taskViews: destinations.filter(({ inTasks }) => inTasks).map(({ panel }) => panel),
+    modArchives: modArchivesFromCatalog(catalog),
+  };
 }
 
-function modPanelsFromCatalog(catalog: ModCatalog): ModPanel[] {
+function controlDestinations(catalog: ModCatalog): Array<{ panel: ModPanel; inTasks: boolean }> {
   return (catalog.mods ?? []).flatMap((mod) => {
     if (
       typeof mod.id !== 'string' ||
@@ -33,15 +45,24 @@ function modPanelsFromCatalog(catalog: ModCatalog): ModPanel[] {
       !url.startsWith(`/api/mods/${mod.id}/`) ||
       url.includes('?') ||
       url.includes('#') ||
-      url.split('/').includes('..')
+      url.split('/').includes('..') ||
+      /[\s\\]|%2e|%2f|%5c/i.test(url)
     )
       return [];
+    const contribution = mod.contributions?.taskBoard;
+    const title = typeof contribution?.title === 'string' ? contribution.title.trim() : '';
+    if (contribution != null && !title) return [];
     return [
       {
-        modId: mod.id,
-        name: typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id,
-        controlUrl: url,
-        ...(typeof mod.version === 'string' ? { version: mod.version } : {}),
+        inTasks: Boolean(title),
+        panel: {
+          modId: mod.id,
+          name:
+            title || (typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id),
+          controlUrl: url,
+          ...(contribution?.editor === true ? { taskEditor: true as const } : {}),
+          ...(typeof mod.version === 'string' ? { version: mod.version } : {}),
+        },
       },
     ];
   });
