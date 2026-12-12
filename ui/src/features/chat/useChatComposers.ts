@@ -8,6 +8,8 @@ import type { Agent, Tab } from '../../app/types';
 
 type ChatComposerOptions = {
   agents?: Agent[];
+  groupVisible?: boolean;
+  activeTabId?: string;
   selectedAgentId: string;
   sessionId?: string;
   activeRunId: string | null;
@@ -23,6 +25,8 @@ type ChatComposerOptions = {
 
 export function useChatComposers({
   agents,
+  groupVisible = false,
+  activeTabId,
   sessionId = '',
   selectedAgentId,
   sessions,
@@ -72,16 +76,28 @@ export function useChatComposers({
   const [deleteError, setDeleteError] = useState('');
   const [roomsLoading, setRoomsLoading] = useState(false);
   const [roomsError, setRoomsError] = useState('');
+  const [roomListRevision, setRoomListRevision] = useState(0);
+  const reloadRooms = () => setRoomListRevision((current) => current + 1);
+  const creatingGroup = useRef(false);
+  const groupNavigation = useRef({ groupVisible, activeTabId });
+  if (
+    groupNavigation.current.groupVisible !== groupVisible ||
+    groupNavigation.current.activeTabId !== activeTabId
+  )
+    groupNavigation.current = { groupVisible, activeTabId };
   useEffect(() => {
-    if (!isGroupOpen) return;
-    let live = true;
+    if (!groupVisible) return;
+    const controller = new AbortController();
+    const isLive = () => !controller.signal.aborted;
     setRoomsLoading(true);
     setRoomsError('');
-    setRooms([]);
-    void api<{ ok: boolean; channels: unknown }>('/api/group-channels')
+    void api<{ ok: boolean; channels: unknown }>('/api/group-channels', {
+      signal: controller.signal,
+    })
       .then((response) => {
-        if (!live) return;
-        if (!Array.isArray(response.channels)) throw new Error('Invalid room list from server.');
+        if (!isLive()) return;
+        if (!response.ok || !Array.isArray(response.channels))
+          throw new Error('Invalid room list from server.');
         setRooms(
           response.channels.flatMap((value: unknown) => {
             if (!value || typeof value !== 'object') return [];
@@ -106,15 +122,13 @@ export function useChatComposers({
         );
       })
       .catch((error: Error) => {
-        if (live) setRoomsError(`Could not load group chats: ${error.message}`);
+        if (isLive()) setRoomsError(`Could not load group chats: ${error.message}`);
       })
       .finally(() => {
-        if (live) setRoomsLoading(false);
+        if (isLive()) setRoomsLoading(false);
       });
-    return () => {
-      live = false;
-    };
-  }, [isGroupOpen]);
+    return () => controller.abort();
+  }, [groupVisible, roomListRevision]);
   const openExistingGroup = useCallback(
     (room: { id: string; name: string }) => {
       if (
@@ -132,7 +146,8 @@ export function useChatComposers({
             : [...current, { id: tabId, label: room.name, kind: 'group', channelId: room.id }],
         );
       setActiveTabId(tabId);
-      setIsGroupOpen(false);
+      setDeleteTarget(null);
+      setDeleteError('');
     },
     [rooms, setActiveTabId, setTabs, tabs],
   );
@@ -273,12 +288,18 @@ export function useChatComposers({
     );
   }, []);
   const createGroup = useCallback(async () => {
+    if (creatingGroup.current || deletingRef.current) return;
     const name = groupName.trim();
     if (!name) return setGroupError('Give the group chat a name.');
     const participantAgentIds = agents
-      ? groupAgentIds.filter((id) => chatAgents(agents).some((agent) => agent.id === id))
+      ? groupAgentIds.flatMap((id) => {
+          const agent = chatAgents(agents).find((candidate) => candidate.id === id);
+          return agent ? [agent.resourceId ?? agent.id] : [];
+        })
       : groupAgentIds;
     if (participantAgentIds.length < 2) return setGroupError('Select at least two agents.');
+    creatingGroup.current = true;
+    const navigation = groupNavigation.current;
     setIsCreatingGroup(true);
     setGroupError('');
     try {
@@ -293,7 +314,8 @@ export function useChatComposers({
         | { id?: string; name?: string }
         | undefined;
       if (!channel?.id) throw new Error('The server did not return a group chat id.');
-      const tabId = `group:${channel.id}`;
+      const id = channel.id;
+      const tabId = `group:${id}`;
 
       setTabs((current) =>
         current.some((tab) => tab.kind === 'group' && tab.channelId === channel.id)
@@ -303,18 +325,26 @@ export function useChatComposers({
               { id: tabId, label: channel.name || name, kind: 'group', channelId: channel.id },
             ],
       );
-      setActiveTabId(
-        tabs.find((tab) => tab.kind === 'group' && tab.channelId === channel.id)?.id ?? tabId,
-      );
+      if (groupNavigation.current === navigation && navigation.groupVisible)
+        setActiveTabId(
+          tabsRef.current.find((tab) => tab.kind === 'group' && tab.channelId === channel.id)?.id ??
+            tabId,
+        );
+      setRooms((current) => [
+        { id, name: channel.name || name, participantAgentIds },
+        ...current.filter((room) => room.id !== channel.id),
+      ]);
+      setRoomListRevision((current) => current + 1);
       setIsGroupOpen(false);
       setGroupName('');
       setGroupAgentIds([]);
     } catch (error) {
       setGroupError(`Could not create group chat: ${(error as Error).message}`);
     } finally {
+      creatingGroup.current = false;
       setIsCreatingGroup(false);
     }
-  }, [agents, groupAgentIds, groupName, setActiveTabId, setTabs, tabs]);
+  }, [agents, groupAgentIds, groupName, setActiveTabId, setTabs]);
 
   return {
     session: {
@@ -342,6 +372,7 @@ export function useChatComposers({
       cancelDelete,
       deleteGroup,
       roomsLoading,
+      reload: reloadRooms,
       roomsError,
       openExisting: openExistingGroup,
       open: openGroup,

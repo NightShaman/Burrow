@@ -177,13 +177,15 @@ describe('useChatComposers', () => {
       kind: 'group' as const,
       channelId: 'design',
     };
-    const { result, options, rerender } = renderComposers({ tabs: [existing] });
-    act(() => result.current.group.open());
+    const { result, options, rerender } = renderComposers({ tabs: [existing], groupVisible: true });
     await waitFor(() => expect(result.current.group.rooms).toHaveLength(1));
     act(() => result.current.group.openExisting(result.current.group.rooms[0]));
     expect(options.setTabs).not.toHaveBeenCalled();
     expect(options.setActiveTabId).toHaveBeenCalledWith(existing.id);
-    act(() => result.current.group.open());
+    options.groupVisible = false;
+    rerender();
+    options.groupVisible = true;
+    rerender();
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
     // Closing a tab is a local view operation: the next fetch still discovers the server room.
     rerender();
@@ -195,8 +197,7 @@ describe('useChatComposers', () => {
       ok: true,
       channels: [{ id: 'from-server', name: 'Saved room', participantAgentIds: [] }],
     });
-    const { result, options } = renderComposers();
-    act(() => result.current.group.open());
+    const { result, options } = renderComposers({ groupVisible: true });
     await waitFor(() => expect(result.current.group.rooms).toHaveLength(1));
     act(() => result.current.group.openExisting(result.current.group.rooms[0]));
     const updater = vi.mocked(options.setTabs).mock.calls[0][0] as (
@@ -210,8 +211,7 @@ describe('useChatComposers', () => {
 
   it('keeps a failed discovery distinct from an empty room inventory', async () => {
     apiMock.mockRejectedValue(new Error('offline'));
-    const { result } = renderComposers();
-    act(() => result.current.group.open());
+    const { result } = renderComposers({ groupVisible: true });
     await waitFor(() => expect(result.current.group.roomsError).toContain('offline'));
     expect(result.current.group.roomsLoading).toBe(false);
     expect(result.current.group.rooms).toEqual([]);
@@ -250,8 +250,7 @@ describe('group deletion', () => {
     apiMock.mockResolvedValue({ ok: true, channels: [room] });
   });
   it('cancels without a request and preserves rooms on server failure', async () => {
-    const { result, options } = renderComposers();
-    act(() => result.current.group.open());
+    const { result, options } = renderComposers({ groupVisible: true });
     await waitFor(() => expect(result.current.group.rooms).toHaveLength(1));
     act(() => result.current.group.requestDelete(room));
     act(() => result.current.group.cancelDelete());
@@ -271,8 +270,7 @@ describe('group deletion', () => {
         { id: 'group:design', kind: 'group', channelId: 'design', label: 'Design' },
         { id: 'group:other', kind: 'group', channelId: 'other', label: 'Other' },
       ] as Parameters<typeof useChatComposers>[0]['tabs'];
-      const { result, options } = renderComposers({ tabs });
-      act(() => result.current.group.open());
+      const { result, options, rerender } = renderComposers({ tabs, groupVisible: true });
       await waitFor(() => expect(result.current.group.rooms).toHaveLength(1));
       act(() => result.current.group.requestDelete(room));
       apiMock.mockResolvedValueOnce({ ok: true, id: room.id });
@@ -287,8 +285,10 @@ describe('group deletion', () => {
       ) => string;
       expect(updateActive(active)).toBe(active === 'group:design' ? 'chat' : active);
       expect(result.current.group.rooms).toEqual([]);
-      act(() => result.current.group.close());
-      act(() => result.current.group.open());
+      options.groupVisible = false;
+      rerender();
+      options.groupVisible = true;
+      rerender();
       await waitFor(() => expect(result.current.group.roomsLoading).toBe(false));
       expect(result.current.group.rooms).toEqual([]);
     },
@@ -299,8 +299,7 @@ it('uses current tab ownership after a pending deletion and blocks reopening', a
   vi.resetAllMocks();
   const room = { id: 'design', name: 'Design', participantAgentIds: [] };
   apiMock.mockResolvedValue({ ok: true, channels: [room] });
-  const { result, options, rerender } = renderComposers();
-  act(() => result.current.group.open());
+  const { result, options, rerender } = renderComposers({ groupVisible: true });
   await waitFor(() => expect(result.current.group.rooms).toHaveLength(1));
   act(() => result.current.group.requestDelete(room));
   let resolve!: (value: unknown) => void;
@@ -324,4 +323,41 @@ it('uses current tab ownership after a pending deletion and blocks reopening', a
   const update = vi.mocked(options.setActiveTabId).mock.calls.at(-1)![0] as (id: string) => string;
   expect(update('restored')).toBe('chat');
   expect(update('elsewhere')).toBe('elsewhere');
+});
+
+it('records a created room without switching conversations after the operator navigates away', async () => {
+  const room = { id: 'created', name: 'New room', participantAgentIds: ['smatchet', 'hatchet'] };
+  apiMock.mockResolvedValue({ ok: true, channels: [] });
+  const { result, options, rerender } = renderComposers({
+    groupVisible: true,
+    activeTabId: 'chat',
+  });
+  await waitFor(() => expect(result.current.group.roomsLoading).toBe(false));
+  act(() => {
+    result.current.group.open();
+    result.current.group.setName(room.name);
+    for (const id of room.participantAgentIds) result.current.group.toggleAgent(id);
+  });
+  let resolve!: (value: unknown) => void;
+  apiMock.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  let pending!: Promise<void>;
+  act(() => {
+    pending = result.current.group.create();
+    void result.current.group.create();
+  });
+  expect(apiMock).toHaveBeenCalledTimes(2); // initial directory GET and one POST
+  options.groupVisible = false;
+  options.activeTabId = 'elsewhere';
+  rerender();
+  await act(async () => {
+    resolve({ ok: true, channel: room });
+    await pending;
+  });
+  expect(result.current.group.rooms).toContainEqual(room);
+  expect(options.setTabs).toHaveBeenCalledOnce();
+  expect(options.setActiveTabId).not.toHaveBeenCalled();
 });

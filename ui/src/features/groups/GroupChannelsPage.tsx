@@ -1,6 +1,7 @@
 import { isAgentEnabled } from '../../app/agentCatalog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { api, jsonMutation } from '../../app/api';
 import type { Agent } from '../../app/types';
 import type {
@@ -192,6 +193,7 @@ export function GroupChannelsPage({
   selectionBlocked,
   onParticipantSettings,
   onParticipantsChange,
+  participantControlsHost,
 }: {
   channelId: string;
   agents: Agent[];
@@ -203,6 +205,7 @@ export function GroupChannelsPage({
   selectionBlocked?: boolean;
   onParticipantSettings?: (id: string) => void;
   onParticipantsChange?: (ids: string[]) => void;
+  participantControlsHost?: HTMLElement | null;
 }) {
   const [channel, setChannel] = useState<GroupChannel | null>(null);
   const [identityAvatars, setIdentityAvatars] = useState<Record<string, string>>({});
@@ -648,7 +651,14 @@ export function GroupChannelsPage({
       );
       setAddId('');
 
-      await load();
+      // The mutation already returned authoritative membership. A detail refresh
+      // failure is a sync error, not a failed add.
+      try {
+        await load();
+      } catch (reason) {
+        if (mounted.current && scope.current === owner)
+          setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
+      }
     } catch (reason) {
       if (mounted.current && scope.current === owner)
         setMemberError(`Could not add participant: ${(reason as Error).message}`);
@@ -693,13 +703,51 @@ export function GroupChannelsPage({
         </div>
       </div>
     );
+  const eligibleParticipants = agents.filter(
+    (agent) =>
+      isAgentEnabled(agent) && !channel.participantAgentIds.includes(agent.resourceId ?? agent.id),
+  );
+  const participantControls = (
+    <div className="group-add-participant">
+      <select
+        className="chat-compact-select"
+        aria-label="Add participant"
+        value={addId}
+        disabled={adding || !eligibleParticipants.length}
+        onChange={(event) => setAddId(event.target.value)}
+      >
+        <option value="">Add participant…</option>
+        {eligibleParticipants.map((agent) => (
+          <option key={agent.id} value={agent.resourceId ?? agent.id}>
+            {agent.name}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={
+          adding || !eligibleParticipants.some((agent) => (agent.resourceId ?? agent.id) === addId)
+        }
+        onClick={() => void addParticipant()}
+      >
+        {adding ? 'Adding…' : 'Add'}
+      </button>
+      {memberError && (
+        <p className="group-error" role="alert">
+          {memberError}
+        </p>
+      )}
+    </div>
+  );
   return (
     <div className="group-page">
+      {/* Membership and its refresh stay scoped to the mounted room. */}
+      {participantControlsHost && createPortal(participantControls, participantControlsHost)}
       <main className="group-transcript">
         <header className="group-heading">
           <h1>{channel.name}</h1>
         </header>
-        {[olderError, memberError, cancelError].filter(Boolean).map((message) => (
+        {[olderError, cancelError].filter(Boolean).map((message) => (
           <p className="group-error" role="alert" key={message}>
             {message}
           </p>
@@ -896,29 +944,7 @@ export function GroupChannelsPage({
                 </div>
               );
             })}
-          <select
-            className="chat-compact-select"
-            aria-label="Add participant"
-            value={addId}
-            disabled={adding}
-            onChange={(event) => setAddId(event.target.value)}
-          >
-            <option value="">Add participant…</option>
-            {agents
-              .filter(
-                (agent) =>
-                  isAgentEnabled(agent) &&
-                  !channel.participantAgentIds.includes(agent.resourceId ?? agent.id),
-              )
-              .map((agent) => (
-                <option key={agent.id} value={agent.resourceId ?? agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-          </select>
-          <button type="button" disabled={!addId || adding} onClick={() => void addParticipant()}>
-            Add
-          </button>
+          {participantControlsHost === undefined && participantControls}
         </div>
         <div className="group-composer">
           {mentionCandidates.length > 0 && (

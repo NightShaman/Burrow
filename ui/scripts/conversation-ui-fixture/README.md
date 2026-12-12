@@ -4,4 +4,5 @@ From the UI checkout, start `npm run dev -- --port 5186`, then run
 `node scripts/conversation-ui-fixture/headless.mjs 5186`. This mounts the real App with a
 synthetic in-browser API and uses a disposable Chromium profile. It checks restoration of
 both rails in both saved states, stable draft/scroll, room and participant model scope,
-and room project selection. It does not exercise a running Core or any model provider.
+and room project selection. It also checks keyboard access to the Group Chat tab, room
+selection, inline creation and membership, and cancel/confirm deletion. It does not exercise a running Core or any model provider.

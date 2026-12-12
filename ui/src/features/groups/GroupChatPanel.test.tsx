@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Agent } from '../../app/types';
-import { ChatComposerDialogs } from './ChatComposerDialogs';
+import { GroupChatPanel } from './GroupChatPanel';
 afterEach(cleanup);
 it('shows Menagerie avatar in group selection without changing checkbox behavior', () => {
   const avatar = 'data:image/webp;base64,cmVzaWRlbnQ=';
@@ -23,20 +23,19 @@ it('shows Menagerie avatar in group selection without changing checkbox behavior
     modAgent: { ownerModId: 'burrow-menagerie', capabilities: {}, visibility: { agents: false } },
   };
   render(
-    <ChatComposerDialogs
+    <GroupChatPanel
       agents={[resident, { ...resident, id: 'kerning', name: 'Kerning', avatar: 'K' }]}
-      session={{
-        isOpen: false,
-        isCreating: false,
-        name: '',
-        error: '',
-        close: vi.fn(),
-        setName: vi.fn(),
-        create: async () => {},
-      }}
       group={{
         isOpen: true,
         isCreating: false,
+        isDeleting: false,
+        deleteTarget: null,
+        deleteError: '',
+        requestDelete: vi.fn(),
+        cancelDelete: vi.fn(),
+        deleteGroup: async () => {},
+        open: vi.fn(),
+        reload: vi.fn(),
         name: '',
         setName: vi.fn(),
         agentIds: [],

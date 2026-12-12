@@ -65,6 +65,7 @@ const Brains = lazy(() =>
 const Archive = lazy(() =>
   import('./features/tasks/ArchivePage').then(({ Archive }) => ({ default: Archive })),
 );
+import { GroupChatPanel } from './features/groups/GroupChatPanel';
 import { GroupChannelsPage } from './features/groups/GroupChannelsPage';
 import { Forge } from './features/forge/ForgePage';
 
@@ -420,6 +421,9 @@ function AppContent() {
   const settingsAgent =
     baseSettingsAgent && conversationAgent(baseSettingsAgent, modelOverride, savedProviders);
   const settingsOpen = inChat && openedSettings;
+  const [participantControlsHost, setParticipantControlsHost] = useState<HTMLDivElement | null>(
+    null,
+  );
   const settingsOpener = useRef<HTMLElement | null>(null);
   const closeChatSettings = () => {
     setOpenedSettings(false);
@@ -600,6 +604,8 @@ function AppContent() {
       : () => {};
   const composers = useChatComposers({
     agents: availableAgents,
+    groupVisible: settingsOpen && railTab === 'group',
+    activeTabId: activeTab.id,
     sessionId,
     selectedAgentId,
     activeRunId,
@@ -831,7 +837,6 @@ function AppContent() {
                 onSessionChange={() => {}}
                 onNewSession={() => {}}
                 onNewNamedSession={() => {}}
-                onCreateGroup={() => {}}
               />
               {settings.data && (
                 <div className="chat-model-inheritance">
@@ -855,6 +860,22 @@ function AppContent() {
           )}
         </>
       }
+      group={
+        settingsOpen &&
+        railTab === 'group' && (
+          <GroupChatPanel
+            agents={availableAgents}
+            group={composers.group}
+            activeRoomId={roomId}
+            activeMemberCount={
+              roomId && roomMembers?.roomId === roomId ? roomMembers.ids.length : undefined
+            }
+            participantControls={
+              <div className="group-participant-slot" ref={setParticipantControlsHost} />
+            }
+          />
+        )
+      }
       room={
         roomId ? (
           <p className="chat-settings-room-name">{activeTab.label}</p>
@@ -869,7 +890,6 @@ function AppContent() {
             onSessionChange={selectSession}
             onNewSession={startNewSession}
             onNewNamedSession={composers.session.open}
-            onCreateGroup={composers.group.open}
             locked={Boolean(displayedRun)}
             isResettingSession={isResettingSession}
           />
@@ -1044,15 +1064,6 @@ function AppContent() {
                 onSelect={setActiveTabId}
                 onClose={closeTab}
               />
-              <div className="workspace-toolbar conversation-header">
-                <button
-                  type="button"
-                  className="new-session group-chat-trigger"
-                  onClick={composers.group.open}
-                >
-                  Group Chat
-                </button>
-              </div>
               {activeTab.kind === 'file' ? (
                 <Editor tab={activeTab} setTabs={setTabs} onSave={saveFile} />
               ) : activeTab.kind === 'group' && activeTab.channelId ? (
@@ -1068,6 +1079,7 @@ function AppContent() {
                   selectionBlocked={Boolean(settings.pending)}
                   onParticipantSettings={openChatSettings}
                   onParticipantsChange={reportRoomMembers}
+                  participantControlsHost={participantControlsHost}
                 />
               ) : (
                 <Chat
@@ -1160,11 +1172,7 @@ function AppContent() {
         </div>
       )}
       {chatSettingsSide === 'right' && chatSettingsRail}
-      <ChatComposerDialogs
-        agents={availableAgents}
-        session={composers.session}
-        group={composers.group}
-      />
+      <ChatComposerDialogs session={composers.session} />
       <AppStatusBar runtimeVersion={runtimeVersion} registryStale={registryStale} />
     </main>
   );

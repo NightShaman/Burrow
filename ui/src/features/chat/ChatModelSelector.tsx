@@ -40,7 +40,7 @@ export function ChatModelSelector({
   onSessionChange: (sessionId: string) => void;
   onNewSession: () => void;
   onNewNamedSession: () => void;
-  onCreateGroup: () => void;
+  onCreateGroup?: () => void;
   section?: 'all' | 'agent' | 'room';
   ownerEditor?: { label: string; onOpen: () => void };
   locked?: boolean;
@@ -346,7 +346,7 @@ export function ChatModelSelector({
       )}
       {section !== 'agent' && (
         <div className="session-controls">
-          {section === 'all' && (
+          {section === 'all' && onCreateGroup && (
             <button className="new-session group-chat-trigger" onClick={onCreateGroup}>
               Group Chat
             </button>

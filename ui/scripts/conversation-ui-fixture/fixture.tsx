@@ -21,6 +21,10 @@ const agents = [
   { id: 'hatchet', name: 'Hatchet', avatar: 'H', enabled: true },
   { id: 'quill', name: 'Quill', avatar: 'Q', enabled: true },
 ];
+const roomNames: Record<string, string> = {
+  'room-a': 'Release planning',
+  'room-b': 'Design studio',
+};
 const members: Record<string, string[]> = {
   'room-a': ['smatchet', 'hatchet'],
   'room-b': ['hatchet'],
@@ -60,7 +64,7 @@ const makeTurns = (count: number, start: number) =>
   });
 const group = (id: string, before = false) => ({
   id,
-  name: id === 'room-a' ? 'Release planning' : 'Design studio',
+  name: roomNames[id],
   participantAgentIds: members[id],
   turns: before ? makeTurns(16, 0) : makeTurns(20, 16),
   olderCursor: before ? null : 'older-fixture',
@@ -122,9 +126,24 @@ window.fetch = async (input, init) => {
     }
     return json(value);
   }
-  const room = /^\/api\/group-channels\/(room-[ab])(?:\/(participants|events))?$/.exec(path);
+  if (path === '/api/group-channels') {
+    if (method === 'POST') {
+      roomNames['room-created'] = body.name;
+      members['room-created'] = body.participantAgentIds;
+      return json({ ok: true, channel: group('room-created') });
+    }
+    return json({ ok: true, channels: Object.keys(roomNames).map((id) => group(id)) });
+  }
+  const room = /^\/api\/group-channels\/(room-(?:[ab]|created))(?:\/(participants|events))?$/.exec(
+    path,
+  );
   if (room) {
     const [, id, operation] = room;
+    if (method === 'DELETE') {
+      delete roomNames[id];
+      delete members[id];
+      return json({ ok: true, id });
+    }
     if (operation === 'events')
       return new Response(new ReadableStream(), {
         headers: { 'content-type': 'text/event-stream' },

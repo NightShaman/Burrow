@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { rovingKeys } from '../../app/keyboardWidgets';
 
 export type ChatSettingsSide = 'left' | 'right';
-export type ChatSettingsTab = 'agent' | 'room';
+const tabs = { agent: 'Agent', room: 'Room', group: 'Group Chat' } as const;
+export type ChatSettingsTab = keyof typeof tabs;
 
 export function ChatSettingsRail({
   side,
@@ -12,6 +13,7 @@ export function ChatSettingsRail({
   onClose,
   agent,
   room,
+  group,
   error,
   onRetry,
 }: {
@@ -22,6 +24,7 @@ export function ChatSettingsRail({
   onClose: () => void;
   agent: ReactNode;
   room: ReactNode;
+  group: ReactNode;
   error?: string;
   onRetry?: () => void;
 }) {
@@ -55,7 +58,7 @@ export function ChatSettingsRail({
           aria-label="Chat Settings sections"
           onKeyDown={(event) => rovingKeys(event, '[role="tab"]')}
         >
-          {(['agent', 'room'] as const).map((item) => (
+          {(Object.keys(tabs) as ChatSettingsTab[]).map((item) => (
             <button
               type="button"
               key={item}
@@ -66,11 +69,11 @@ export function ChatSettingsRail({
               tabIndex={tab === item ? 0 : -1}
               onClick={() => onTab(item)}
             >
-              {item === 'agent' ? 'Agent' : 'Room'}
+              {tabs[item]}
             </button>
           ))}
         </div>
-        {error && (
+        {error && tab !== 'group' && (
           <div className="chat-settings-error">
             <p className="error" role="alert">
               {error}
@@ -97,6 +100,14 @@ export function ChatSettingsRail({
           hidden={tab !== 'room'}
         >
           {room}
+        </div>
+        <div
+          role="tabpanel"
+          id="chat-settings-group"
+          aria-labelledby="chat-settings-tab-group"
+          hidden={tab !== 'group'}
+        >
+          {group}
         </div>
       </div>
     </aside>

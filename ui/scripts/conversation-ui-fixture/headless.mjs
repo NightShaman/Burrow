@@ -153,9 +153,72 @@ try {
     await wait(
       "document.querySelector('#chat-session')?.getClientRects().length > 0 && !!document.querySelector('#chat-a2a-in-default')",
     );
+    assert(
+      await evaluate("!document.querySelector('.group-chat-trigger')"),
+      'legacy header trigger remains',
+    );
+    await evaluate("document.querySelector('#chat-settings-tab-room').focus()");
+    await c('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' });
+    await wait(
+      "document.activeElement.id==='chat-settings-tab-group' && document.querySelector('#chat-settings-tab-group').ariaSelected==='true' && document.querySelectorAll('.group-room-actions').length===2",
+    );
+    assert(
+      await evaluate(
+        "!document.querySelector('[role=dialog]') && !!document.querySelector('textarea').getClientRects().length",
+      ),
+      'group directory obstructs private chat',
+    );
+    if (side === 'right' && collapsed) {
+      await screenshot('private-right-group');
+      await click('.group-panel-heading button');
+      await wait("document.activeElement.id==='new-group-name'");
+      await screenshot('private-right-group-create');
+      await fill('#new-group-name', 'New release sync');
+      await click('.group-participant:nth-child(1) input');
+      await click('.group-participant:nth-child(2) input');
+      await click('#create-group-room [type=submit]');
+      await wait(
+        "document.querySelector('.group-heading h1')?.textContent==='New release sync' && document.querySelector('[aria-current=true] strong')?.textContent==='New release sync'",
+      );
+      await fill('[aria-label="Add participant"]', 'quill');
+      await click('.group-add-participant button');
+      await wait(
+        `!!document.querySelector('.group-members [aria-label="Settings for Quill"]') && document.querySelector('[aria-current=true] small')?.textContent==='3 members'`,
+      );
+      assert(
+        await evaluate(
+          "conversationFixtureEvidence.some(r=>r.method==='POST' && r.path==='/api/group-channels/room-created/participants' && r.body.participantAgentIds.join()==='quill')",
+        ),
+        'wrong add scope',
+      );
+      await click('[aria-label="Delete New release sync"]');
+      await click('.group-room-confirm .secondary');
+      assert(
+        await evaluate("!conversationFixtureEvidence.some(r=>r.method==='DELETE')"),
+        'cancel deleted the room',
+      );
+      await click('[aria-label="Delete New release sync"]');
+      await click('.group-room-confirm .danger');
+      await wait(
+        `document.querySelector('textarea')?.value==='Unsent private draft' && !document.querySelector('[aria-label="Delete New release sync"]')`,
+      );
+      assert(
+        await evaluate(
+          "conversationFixtureEvidence.some(r=>r.method==='DELETE' && r.path==='/api/group-channels/room-created')",
+        ),
+        'wrong deletion scope',
+      );
+    }
+    if (side === 'left' && collapsed) {
+      await click('.group-room-actions button:first-child');
+      await wait(
+        "document.querySelector('.group-heading h1')?.textContent==='Release planning' && document.querySelector('[aria-current=true] strong')?.textContent==='Release planning'",
+      );
+      await screenshot('group-left-directory');
+    }
+    await click('#chat-settings-tab-room');
     if (side === 'right' && collapsed) await screenshot('private-right-room');
     if (side === 'left' && collapsed) {
-      await click('[role="tab"][aria-selected="false"]:is(.document-tab-select)');
       await wait(
         "document.querySelector('.group-heading')?.textContent.includes('Release planning')",
       );
@@ -209,7 +272,7 @@ try {
         !after.overflow,
       'saved rail/draft not restored',
     );
-    if (!(side === 'left' && collapsed))
+    if (!collapsed)
       assert(
         Math.abs(before.scroll - after.scroll) < 4,
         `scroll drift: ${before.scroll} -> ${after.scroll}`,

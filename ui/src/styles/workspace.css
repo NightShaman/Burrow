@@ -278,9 +278,6 @@
   background: var(--panel-2);
   color: var(--text-strong);
 }
-.group-dialog {
-  width: min(520px, calc(100vw - 40px));
-}
 .group-participants {
   min-width: 0;
   margin: 8px 0 0;
@@ -385,12 +382,14 @@
   }
 }
 
-.group-room-picker {
-  padding: 14px 20px 0;
+.group-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
 }
-.group-room-picker h3,
-.group-dialog form h3 {
-  margin: 0 0 8px;
+.group-panel-heading h3 {
+  margin: 0;
   color: var(--text-strong);
   font-size: 13px;
 }
@@ -403,7 +402,7 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 180px;
+  max-height: 16rem;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -424,8 +423,12 @@
   cursor: pointer;
 }
 .group-room-picker li button:hover,
-.group-room-picker li button:focus-visible {
+.group-room-picker li button:focus-visible,
+.group-room-picker li button[aria-current='true'] {
   background: var(--accent-subtle);
+}
+.group-room-picker li button[aria-current='true'] {
+  box-shadow: inset 3px 0 var(--accent);
 }
 .group-room-picker li strong {
   overflow: hidden;
@@ -435,10 +438,6 @@
 .group-room-picker li small {
   flex: none;
   color: var(--muted);
-}
-.group-dialog {
-  max-height: calc(100dvh - 40px);
-  overflow: auto;
 }
 .group-room-picker li button:focus-visible {
   outline: 2px solid var(--accent);

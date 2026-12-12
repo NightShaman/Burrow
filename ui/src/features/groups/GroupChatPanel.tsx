@@ -1,0 +1,189 @@
+import { chatAgents } from '../../app/agentCatalog';
+import type { Agent } from '../../app/types';
+import type { useChatComposers } from '../chat/useChatComposers';
+import { useRef, type ReactNode } from 'react';
+
+export function GroupChatPanel({
+  agents,
+  group,
+  activeRoomId,
+  activeMemberCount,
+  participantControls,
+}: {
+  agents: Agent[];
+  group: ReturnType<typeof useChatComposers>['group'];
+  activeRoomId?: string;
+  activeMemberCount?: number;
+  participantControls?: ReactNode;
+}) {
+  const toggleCreate = useRef<HTMLButtonElement>(null);
+  const closeCreate = () => {
+    group.close();
+    toggleCreate.current?.focus();
+  };
+  return (
+    <div className="group-chat-panel">
+      <div className="group-room-picker" aria-label="Existing group chats">
+        <header className="group-panel-heading">
+          <h3>Rooms</h3>
+          <button
+            className="secondary"
+            type="button"
+            aria-expanded={group.isOpen}
+            aria-controls="create-group-room"
+            ref={toggleCreate}
+            onClick={group.isOpen ? closeCreate : group.open}
+            disabled={group.isCreating || group.isDeleting}
+          >
+            New room
+          </button>
+        </header>
+        {group.roomsLoading && !group.rooms.length && <p role="status">Loading rooms…</p>}
+        {group.roomsError && (
+          <div>
+            <p role="alert">{group.roomsError}</p>
+            <button className="secondary" type="button" onClick={group.reload}>
+              Retry
+            </button>
+          </div>
+        )}
+        {group.rooms.length > 0 ? (
+          <ul>
+            {group.rooms.map((room) => {
+              const count =
+                (activeRoomId === room.id ? activeMemberCount : undefined) ??
+                room.participantAgentIds.length;
+              return (
+                <li key={room.id}>
+                  <div className="group-room-actions">
+                    <button
+                      type="button"
+                      disabled={group.isDeleting}
+                      aria-current={activeRoomId === room.id || undefined}
+                      onClick={() => group.openExisting(room)}
+                    >
+                      <strong>{room.name}</strong>
+                      <small>
+                        {count} {count === 1 ? 'member' : 'members'}
+                      </small>
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label={`Delete ${room.name}`}
+                      disabled={group.isDeleting}
+                      onClick={() => group.requestDelete(room)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                  {group.deleteTarget?.id === room.id && (
+                    <div
+                      className="group-room-confirm"
+                      role="group"
+                      aria-label={`Confirm deletion of ${room.name}`}
+                    >
+                      <p>
+                        Delete “{room.name}” and its transcript? Active group activity will stop.
+                        Individual chats are kept.
+                      </p>
+                      {group.deleteError && (
+                        <p role="alert" className="session-dialog-error">
+                          {group.deleteError}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={group.isDeleting}
+                        onClick={group.cancelDelete}
+                      >
+                        Keep group
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={group.isDeleting}
+                        onClick={() => void group.deleteGroup()}
+                      >
+                        {group.isDeleting ? 'Deleting…' : 'Delete group'}
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          !group.roomsLoading && !group.roomsError && <p>No group chats yet.</p>
+        )}
+      </div>
+      {participantControls}
+      <form
+        id="create-group-room"
+        hidden={!group.isOpen}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void group.create();
+        }}
+      >
+        {group.isOpen && (
+          <>
+            <label htmlFor="new-group-name">Group name</label>
+            <input
+              className="chat-compact-select"
+              id="new-group-name"
+              autoFocus
+              value={group.name}
+              onChange={(event) => group.setName(event.target.value)}
+              placeholder="Design review"
+              maxLength={240}
+              disabled={group.isCreating}
+            />
+            <fieldset className="group-participants">
+              <legend>Participants</legend>
+              <div className="group-participant-grid">
+                {chatAgents(agents).map((agent) => (
+                  <label className="group-participant" key={agent.id}>
+                    <input
+                      type="checkbox"
+                      checked={group.agentIds.includes(agent.id)}
+                      onChange={() => group.toggleAgent(agent.id)}
+                      disabled={group.isCreating}
+                    />
+                    <span className="group-participant-avatar" aria-hidden="true">
+                      {agent.avatar.startsWith('data:image/') ? (
+                        <img src={agent.avatar} alt="" />
+                      ) : (
+                        agent.name.slice(0, 1).toUpperCase() || '?'
+                      )}
+                    </span>
+                    <span>{agent.name}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {group.error && (
+              <p className="session-dialog-error" role="alert">
+                {group.error}
+              </p>
+            )}
+            <footer>
+              <button
+                className="secondary"
+                type="button"
+                onClick={closeCreate}
+                disabled={group.isCreating}
+              >
+                Cancel
+              </button>
+              <button className="primary" type="submit" disabled={group.isCreating}>
+                {group.isCreating ? 'Creating…' : 'Create group chat'}
+              </button>
+            </footer>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}

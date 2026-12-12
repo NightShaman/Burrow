@@ -298,3 +298,48 @@
   max-width: 200px;
   min-width: 0;
 }
+
+/* Inline room management in Chat Settings. */
+.group-chat-panel {
+  display: grid;
+  gap: 12px;
+}
+.group-participant-slot:empty {
+  display: none;
+}
+.group-chat-panel .group-participant-grid {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 13rem;
+  overflow-y: auto;
+  padding: 3px;
+}
+.group-chat-panel form:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.group-chat-panel form footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.group-add-participant {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.group-add-participant select {
+  min-width: 0;
+}
+.group-add-participant .group-error {
+  grid-column: 1 / -1;
+}
+.group-chat-panel :is(.group-panel-heading, .group-add-participant, form footer) button {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
