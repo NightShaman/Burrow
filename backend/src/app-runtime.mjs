@@ -535,7 +535,7 @@ async function runAskChatUnserialized({
       }
     },
     onTerminal: (result) => { committedTerminalResult = result; rememberTelemetryTerminal(result); }, testHooks });
-  const runAgentReply = async ({ recipientRuntime, recipientSessionId, content, senderAgentId, sourceSessionId, sourceRunId, messageMode = 'request_reply', inboundEntryId, contextBoundary = null, parentTraceContext = null, parentSignal = null, groupChannelContext = null }) => {
+  const runAgentReply = async ({ recipientRuntime, recipientSessionId, content, citations = null, senderAgentId, sourceSessionId, sourceRunId, messageMode = 'request_reply', inboundEntryId, contextBoundary = null, parentTraceContext = null, parentSignal = null, groupChannelContext = null }) => {
     // Ingress is already durable/idempotent before this callback. Each distinct
     // exchange needs a distinct run, while replays retain the same identity.
     if (!inboundEntryId) throw new Error('agent_message_inbound_identity_required');
@@ -559,7 +559,7 @@ async function runAskChatUnserialized({
         agentRuntime: recipientRuntime,
         resolveAgentRuntime,
         contextBoundary,
-        incomingAgentMessage: { senderAgentId, sourceSessionId, sourceRunId, messageMode, inboundEntryId },
+        incomingAgentMessage: { citations, senderAgentId, sourceSessionId, sourceRunId, messageMode, inboundEntryId },
         groupChannelContext,
         registerNestedAgentRun,
         stores: historyStores,

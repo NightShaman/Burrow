@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { contextSessionId } from './model-context-boundary.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { assertModAgentAvailable } from './mod-agent-runtime.mjs';
+import { resolveCitations } from './a2a-citations.mjs';
 import { chatTerminalStatus } from './chat-result-metadata.mjs';
 import { classifyModelFailure, sanitizeProviderMessage } from './model-failure.mjs';
 import { projectModelFailure, projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
@@ -126,14 +127,14 @@ function provenance({ sender, senderRuntime, recipient, sourceSessionId, targetS
   };
 }
 
-async function appendAgentMessage({ conversationStore, agentId: transcriptAgentId, sessionId: targetSessionId, content, sender, senderRuntime, recipient, sourceSessionId, sourceRunId, messageMode, direction, deliveryId, replyToEntryId = null, entersPrompt = undefined, replyOutcome = null }) {
+async function appendAgentMessage({ conversationStore, agentId: transcriptAgentId, sessionId: targetSessionId, content, sender, senderRuntime, recipient, sourceSessionId, sourceRunId, messageMode, direction, deliveryId, replyToEntryId = null, entersPrompt = undefined, replyOutcome = null, citationFields = {} }) {
   return conversationAuthority({ store: conversationStore, agentId: transcriptAgentId }).appendTurnIfAbsent({
     sessionId: targetSessionId,
     role: 'agent',
     content,
     runId: sourceRunId,
     ...(entersPrompt === undefined ? {} : { entersPrompt }),
-    metadata: { ...provenance({ sender, senderRuntime, recipient, sourceSessionId, targetSessionId, sourceRunId, messageMode, direction, replyToEntryId }), ...(replyOutcome || {}) },
+    metadata: { ...provenance({ sender, senderRuntime, recipient, sourceSessionId, targetSessionId, sourceRunId, messageMode, direction, replyToEntryId }), ...citationFields, ...(replyOutcome || {}) },
   }, { idempotencyKey: `${deliveryId}:${direction}` });
 }
 
@@ -141,7 +142,7 @@ async function appendAgentMessage({ conversationStore, agentId: transcriptAgentI
 // user turn; attribution identifies where the message came from.
 // parentTraceContext is runtime-only transport: never add it to delivery identity,
 // persisted requests, transcript provenance, or model-visible content.
-export async function sendAgentMessage({ conversationStore = null, senderRuntime, resolveRecipientRuntime, runRecipientReply = null, recipientAgentId, targetSessionId = null, replyTo = null, content, messageMode = 'request_reply', runId = null, sourceSessionId = null, parentTraceContext = null, abortSignal = null, onAddressedParticipant = null, groupChannelContext = null, groupSessionRoot = null } = {}) {
+export async function sendAgentMessage({ conversationStore = null, senderRuntime, resolveRecipientRuntime, runRecipientReply = null, recipientAgentId, targetSessionId = null, replyTo = null, citationEntryIds = null, content, messageMode = 'request_reply', runId = null, sourceSessionId = null, parentTraceContext = null, abortSignal = null, onAddressedParticipant = null, groupChannelContext = null, groupSessionRoot = null } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
   abortSignal?.throwIfAborted();
   const sender = agentId(senderRuntime?.agentId, 'agent_message_sender');
@@ -177,13 +178,19 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   const peerInbox = !room && separateInbox && ((!explicitSession && !implicitReplySession) || requestedSession === 'default');
   const sourceMetadata = await conversationStore.getMetadata({ agentId: sender, sessionId: sourceSessionId || 'default' });
   const source = sessionId(sourceMetadata?.contextIsolation?.historySessionId || sourceSessionId || 'default');
-  const deliveryId = createHash('sha256').update(JSON.stringify([sender, recipient, source, session, runId || null, resolvedMode, body, ...(room ? [room.rootDir, room.channelId] : [])])).digest('hex');
+  if (citationEntryIds != null && (groupChannelContext || resolvedMode === 'deliver' || !sourceSessionId)) {
+    throw new Error('agent_message_citations_private_reply_only');
+  }
+  const citations = citationEntryIds == null ? null
+    : await resolveCitations(conversationStore, sender, source, citationEntryIds, abortSignal);
+  const citationFields = citations ? { citationEntryIds: citations.entries.map(entry => entry.entryId) } : {};
+  const deliveryId = createHash('sha256').update(JSON.stringify([sender, recipient, source, session, runId || null, resolvedMode, body, ...(citations ? [citations] : []), ...(room ? [room.rootDir, room.channelId] : [])])).digest('hex');
   // A runtime-attested return is part of the original conversation, not a
   // new independent A2A ingress (even when that agent has a dedicated inbox).
   const contextBoundary = room ? { key: `room-a2a:${sender}:${source}:${runId || deliveryId}` } : session !== implicitReplySession && session !== 'default' && recipientRuntime.agent?.contextConfig?.a2aInDefault === false
     ? { key: `a2a:${sender}:${source}:${runId || deliveryId}` } : null;
   const executionSession = contextBoundary ? contextSessionId({ agentId: recipient, historySessionId: session, key: contextBoundary.key }) : null;
-  const deliveryRequest = { sender, recipient, sourceSessionId: source, targetSessionId: session, runId: runId || null, messageMode: resolvedMode, content: body };
+  const deliveryRequest = { sender, recipient, sourceSessionId: source, targetSessionId: session, runId: runId || null, messageMode: resolvedMode, content: body, ...citationFields };
 
   const deliver = async () => {
     // A queued request must not enter either transcript if its owner went away.
@@ -205,14 +212,14 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
     const recipientEntry = await appendAgentMessage({
       conversationStore, agentId: recipient, sessionId: session, content: body,
       sender, senderRuntime, recipient, sourceSessionId: source, sourceRunId: runId,
-      messageMode: resolvedMode, direction: 'inbound', deliveryId,
+      messageMode: resolvedMode, direction: 'inbound', deliveryId, citationFields,
     });
     // Routing fact only: recipient ingress succeeded, independently of reply outcome.
     onAddressedParticipant?.(recipientRuntime);
     const sourceEntry = await appendAgentMessage({
       conversationStore, agentId: sender, sessionId: source, content: body,
       sender, senderRuntime, recipient, sourceSessionId: source, sourceRunId: runId,
-      messageMode: resolvedMode, direction: 'outbound', deliveryId, replyToEntryId: recipientEntry.id,
+      messageMode: resolvedMode, direction: 'outbound', deliveryId, citationFields, replyToEntryId: recipientEntry.id,
     });
     const roomEntry = room ? await appendGroupChannelA2A(room, { conversationStore, sender, recipient,
       role: 'agent', content: body, runId, idempotencyKey: `${deliveryId}:room-request`,
@@ -223,7 +230,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
       recipientEntry,
       sourceEntry,
       receipt: {
-        tool: 'agent_send_message', ok: true, messageMode: resolvedMode,
+        tool: 'agent_send_message', ok: true, messageMode: resolvedMode, ...citationFields,
         deliveryId, senderAgentId: sender, recipientAgentId: recipient, sourceSessionId: source, targetSessionId: session,
         sourceEntryId: sourceEntry.id, recipientEntryId: recipientEntry.id, deliveredAt: recipientEntry.ts,
         ...(roomEntry ? { roomEntryId: roomEntry.id, channelId: room.channelId } : {}),
@@ -318,7 +325,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
           }) : null;
           let response;
           try {
-            response = await runRecipientReply({ recipientRuntime: currentRecipientRuntime, recipientSessionId: session, content: body, senderAgentId: sender, sourceSessionId: room ? sourceSessionId || 'default' : source, sourceRunId: runId, messageMode: resolvedMode, inboundEntryId: delivery.recipientEntry.id, contextBoundary, parentTraceContext, parentSignal: abortSignal,
+            response = await runRecipientReply({ recipientRuntime: currentRecipientRuntime, recipientSessionId: session, content: body, citations, senderAgentId: sender, sourceSessionId: room ? sourceSessionId || 'default' : source, sourceRunId: runId, messageMode: resolvedMode, inboundEntryId: delivery.recipientEntry.id, contextBoundary, parentTraceContext, parentSignal: abortSignal,
               groupChannelContext: currentRoom });
           } catch (error) {
             // Only the nested execution boundary classifies thrown model/config
