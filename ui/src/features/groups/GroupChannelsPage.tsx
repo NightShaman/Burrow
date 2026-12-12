@@ -14,6 +14,7 @@ import type {
   SessionTurn,
   ToolActivity,
 } from '../../app/api';
+import { isPersistentRun } from '../chat/persistentRun';
 import { ChatComposer } from '../chat/ChatComposer';
 import { ChatMessage, formatTime } from '../chat/ChatMessage';
 import { useTranscriptScroll } from '../chat/useTranscriptScroll';
@@ -887,6 +888,19 @@ export function GroupChannelsPage({
                 text={run.answerText}
                 activity={run.activity}
                 activityLive={activeRuns.includes(run)}
+                persistentActivity={
+                  activeRuns.includes(run) &&
+                  run.sessionId &&
+                  isPersistentRun(run.metadata.persistent)
+                    ? {
+                        runId: run.runId,
+                        sessionId: run.sessionId,
+                        agentId: run.agentId,
+                        persistent: run.metadata.persistent,
+                        cancelling: run.status === 'cancelling',
+                      }
+                    : undefined
+                }
                 progress={run.metadata.progress as RunProgress | undefined}
                 terminal={chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata })}
                 followThroughMinions={projectBackgroundMinions(

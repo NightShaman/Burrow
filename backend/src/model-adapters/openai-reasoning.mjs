@@ -33,3 +33,25 @@ export function responseReasoningMessage(output, owner, assistant) {
   }
   return items.length ? { ...assistant, responsesReasoning: { owner, items } } : null;
 }
+
+// Timing payloads are provider protocol state, never assistant prose or local
+// tools. Keep the four recognized item types intact; their wire fields may
+// evolve independently of Burrow's tool schema.
+const RESPONSES_TIMING_TYPES = new Set(['reasoning_deadline', 'current_time_reminder', 'clock_call', 'clock_call_output']);
+
+export function responseTimingItem(item) {
+  return item && RESPONSES_TIMING_TYPES.has(item.type) ? structuredClone(item) : null;
+}
+
+export function isResponsesOutputOrder(order) {
+  return Array.isArray(order) && order.every(item => item && (
+    ['call', 'text', 'reasoning'].includes(item.kind) ||
+    (item.kind === 'timing' && responseTimingItem(item.item))
+  ));
+}
+
+export function canReplayResponsesTiming(message, owner, persistentRunId) {
+  return typeof owner === 'string' && owner.length > 0 && message.responsesOutputOwner === owner &&
+    typeof persistentRunId === 'string' && persistentRunId.trim().length > 0 &&
+    message.responsesPersistentRunId === persistentRunId;
+}

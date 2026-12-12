@@ -1470,7 +1470,14 @@
         "operationId": "getGroupChannel",
         "responses": {
           "200": {
-            "$ref": "#/components/responses/JsonResponse"
+            "description": "Room history and current participant runs with fresh process-local Persistent Mode snapshots.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersistentGroupChannelDetail"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -12091,6 +12098,63 @@
           }
         }
       }
+    },
+    "/api/chat/{runId}/extend": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Extend a local Persistent Mode run",
+        "operationId": "extendPersistentChatRun",
+        "description": "Requires agentId, sessionId and path runId to match a local private or group participant run with persistent authority. Side questions, cancelled/cancelling runs and missing authority return 404. Ambiguous local identities return 409. Agent authorization applies. Returns {persistent} without an ok field.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtendPersistentRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Persistent Mode snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtendPersistentRunResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14816,6 +14880,17 @@
                     "null"
                   ],
                   "description": "Saved root run marker, or ancestry-derived root run when available; null when unavailable."
+                },
+                "persistent": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PersistentRunSnapshot"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Current process-local snapshot, or null when no persistent authority exists for this run."
                 }
               },
               "required": [
@@ -24700,6 +24775,13 @@
             "type": "boolean",
             "readOnly": true,
             "description": "Claude configuration eligibility: enabled !== false, apiType anthropic-messages, auth.type oauth, and case-insensitive auth.provider anthropic or claude. Also eligible: enabled anthropic-lb load balancers with pool.enabled and a structurally eligible direct OAuth member sharing an enabled model. Does not guarantee any enabled model: additionally require an exact model ID with selected !== false. Independent of Codex eligibility and transient quota/cooldown; not a guarantee of CLI execution or credential readiness."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersistentModelMetadata"
+            },
+            "description": "Sanitized model metadata. Provider persistentProfile instructions and budget templates are internal and omitted."
           }
         },
         "additionalProperties": true,
@@ -28979,7 +29061,8 @@
             "minLength": 1
           },
           "effort": {
-            "type": "string"
+            "type": "string",
+            "description": "Ordinary reasoning effort supported by the selected model, or off. The persistent effort value (case-insensitive after trimming) is rejected; use persistent.enabled separately."
           },
           "temperature": {
             "type": "number",
@@ -29000,6 +29083,9 @@
               "between_tools"
             ],
             "description": "Null preserves legacy effort-based Anthropic behavior. Explicit modes are validated for the selected provider/model."
+          },
+          "persistent": {
+            "$ref": "#/components/schemas/ConversationPersistentSettings"
           }
         }
       },
@@ -29050,6 +29136,141 @@
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/ConversationModelOverride"
+            }
+          }
+        }
+      },
+      "ConversationPersistentSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24,
+            "default": 4
+          }
+        },
+        "description": "Conversation-local Persistent Mode; hours defaults to 4 and is normalized on save. Enabling requires persistentSupported on the selected model."
+      },
+      "PersistentRunSnapshot": {
+        "type": "object",
+        "description": "Process-local Persistent Mode snapshot for the exact agentId, sessionId and runId.",
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hours": {
+            "type": "integer"
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "hours": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 24
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ExtendPersistentRunRequest": {
+        "type": "object",
+        "required": [
+          "agentId",
+          "sessionId",
+          "hours"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24
+          }
+        }
+      },
+      "ExtendPersistentRunResponse": {
+        "type": "object",
+        "required": [
+          "persistent"
+        ],
+        "properties": {
+          "persistent": {
+            "$ref": "#/components/schemas/PersistentRunSnapshot"
+          }
+        }
+      },
+      "PersistentModelMetadata": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "persistentSupported": {
+            "type": "boolean",
+            "description": "Server-derived capability, independent of ordinary reasoning effort. Only eligible native gpt-6.3-astra models and qualifying pools support Persistent Mode."
+          }
+        }
+      },
+      "PersistentGroupChannelDetail": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "agentId": {
+                  "type": "string"
+                },
+                "sessionId": {
+                  "type": "string"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "persistent": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PersistentRunSnapshot"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Current process-local snapshot, or null when no persistent authority exists for this run."
+                }
+              }
             }
           }
         }

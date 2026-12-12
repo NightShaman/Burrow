@@ -220,6 +220,7 @@ function AppContent() {
     leaveNewSessionForMessage,
     sessions,
     sessionId,
+    isChildSession,
     turns,
     chatError,
     reportError,
@@ -421,6 +422,7 @@ function AppContent() {
   const modelOverride = settingsAgentId ? settings.data?.models?.[settingsAgentId] : undefined;
   const settingsAgent =
     baseSettingsAgent && conversationAgent(baseSettingsAgent, modelOverride, savedProviders);
+  const allowPersistent = Boolean(roomId || (nativePrivate && !isChildSession));
   const settingsOpen = inChat && openedSettings;
   const [participantControlsHost, setParticipantControlsHost] = useState<HTMLDivElement | null>(
     null,
@@ -453,10 +455,14 @@ function AppContent() {
     const next = { ...settingsAgent, ...patch };
     if (!next.modelConnectionId || !next.model) return false;
     const modelChanged = Boolean(patch.modelConnectionId || patch.model);
-    const supportsTemperature =
-      savedProviders
-        .find(({ id }) => id === next.modelConnectionId)
-        ?.connectionModels?.find(({ id }) => id === next.model)?.supportsTemperature !== false;
+    const catalogModel = savedProviders
+      .find(({ id }) => id === next.modelConnectionId)
+      ?.connectionModels?.find(({ id }) => id === next.model);
+    const supportsTemperature = catalogModel?.supportsTemperature !== false;
+    const persistent =
+      allowPersistent && !modelChanged && catalogModel?.persistentSupported === true
+        ? next.persistent
+        : undefined;
     const temperature =
       supportsTemperature && !modelChanged
         ? (patch.temperature ?? modelOverride?.temperature)
@@ -470,6 +476,7 @@ function AppContent() {
             effort: next.effort,
             ...(next.thinkingMode !== undefined ? { thinkingMode: next.thinkingMode } : {}),
             ...(temperature !== undefined ? { temperature } : {}),
+            ...(persistent ? { persistent } : {}),
           },
         },
       });
@@ -790,6 +797,7 @@ function AppContent() {
               <ChatModelSelector
                 key={JSON.stringify([roomId, sessionId, settingsAgentId])}
                 section="agent"
+                allowPersistent={allowPersistent}
                 selected={settingsAgent}
                 savedProviders={savedProviders}
                 updateAgent={roomId || nativePrivate ? writeScopedModel : updateAgent}
@@ -1123,6 +1131,11 @@ function AppContent() {
                       runtimeRun.steeringReady,
                   )}
                   activeRunId={displayedRun?.runId ?? ''}
+                  persistentActivity={
+                    allowPersistent && runtimeRun?.runId === displayedRun?.runId
+                      ? runtimeRun?.persistentActivity
+                      : undefined
+                  }
                   submittedMessage={activeRunForSelection?.submittedMessage}
                   activeToolActivity={
                     activeRunForSelection

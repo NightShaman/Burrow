@@ -332,9 +332,19 @@ export class PostgresModelSettingsStore {
       if (duplicate.rows[0]) throw new Error('provider_label_duplicate');
       const stamp = this.clock();
       const priorRow = existing.rows[0] ? await client.query('SELECT models_json::text AS models_json FROM model_connections WHERE id=$1', [id]) : null;
-      const existingModels = normalizeModels(json(priorRow?.rows[0]?.models_json, []), { provider: connection.provider, apiType: connection.apiType });
-      const submittedModels = normalizeModels(input.models, { provider: connection.provider, apiType: connection.apiType });
+      const existingModels = normalizeModels(json(priorRow?.rows[0]?.models_json, []), connection);
       const priorById = new Map(existingModels.map((model) => [model.id, model]));
+      // UI capability receipts cannot write provider instructions. Resolve their
+      // profiles under the write lock so a concurrent refresh remains authoritative.
+      const submitted = discoveryOptions.uiSave && Array.isArray(input.models) ? input.models.map(model => {
+        if (!model || typeof model !== 'object') return model;
+        const { persistentProfile, ...metadata } = model;
+        const hosted = connection.apiType === 'openai-responses' && new URL(connection.baseUrl).origin === 'https://api.openai.com';
+        const profile = !model.manual && model.id === 'gpt-6.3-astra'
+          ? hosted ? { hosted: true } : priorById.get(model.id)?.persistentProfile : null;
+        return { ...metadata, persistentSupported: Boolean(profile), ...(profile ? { persistentProfile: profile } : {}) };
+      }) : input.models;
+      const submittedModels = normalizeModels(submitted, connection);
       const submittedById = new Map((Array.isArray(input.models) ? input.models : []).filter(model => model && typeof model === 'object').map(model => [String(model.id ?? '').trim(), model]));
       if (antigravity && submittedModels.some(model => !priorById.has(model.id) || model.manual)) throw new Error('antigravity_model_not_discovered');
       let models = submittedModels.map(model => {

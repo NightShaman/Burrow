@@ -4,7 +4,7 @@ import { conversationSpeaker } from './conversation-speaker.mjs';
 // boundary. Keep dialogue roles meaningful; provenance belongs in receipts, not
 // in fake `user:` / `assistant:` content prefixes.
 import { createHash } from 'node:crypto';
-import { isResponsesReasoning } from './model-adapters/openai-reasoning.mjs';
+import { isResponsesReasoning, isResponsesOutputOrder } from './model-adapters/openai-reasoning.mjs';
 import { historicalProviderMessage, historicalProviderTurnMessages } from './provider-turn-replay.mjs';
 
 const PROVIDER_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool']);
@@ -65,8 +65,9 @@ export function normalizeProviderMessage(message = {}) {
   if (role === 'tool' && message.tool_call_id) normalized.tool_call_id = String(message.tool_call_id);
   if (role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length) normalized.tool_calls = message.tool_calls;
   if (role === 'assistant' && isResponsesReasoning(message.responsesReasoning)) normalized.responsesReasoning = message.responsesReasoning;
-  if (role === 'assistant' && Array.isArray(message.responsesOutputOrder) && message.responsesOutputOrder.every(item => item && ['call', 'text', 'reasoning'].includes(item.kind))) normalized.responsesOutputOrder = message.responsesOutputOrder;
+  if (role === 'assistant' && isResponsesOutputOrder(message.responsesOutputOrder)) normalized.responsesOutputOrder = message.responsesOutputOrder;
   if (role === 'assistant' && typeof message.responsesOutputOwner === 'string') normalized.responsesOutputOwner = message.responsesOutputOwner;
+  if (role === 'assistant' && typeof message.responsesPersistentRunId === 'string' && message.responsesPersistentRunId.trim()) normalized.responsesPersistentRunId = message.responsesPersistentRunId;
   return normalized;
 }
 
@@ -254,7 +255,7 @@ export function pruneProviderToolResults(messages = [], { maxChars, maxToolRound
       // conversation state with it.
       const pending = round[0];
       const prose = pending?.role === 'assistant' && Array.isArray(pending.tool_calls) && renderedContent(pending.content)
-        ? [{ ...pending, tool_calls: undefined, responsesReasoning: undefined, responsesOutputOrder: undefined, responsesOutputOwner: undefined }]
+        ? [{ ...pending, tool_calls: undefined, responsesReasoning: undefined, responsesOutputOrder: undefined, responsesOutputOwner: undefined, responsesPersistentRunId: undefined }]
         : [];
       return [...prose, ...round.slice(1).filter(message => message.role !== 'tool')];
     })],

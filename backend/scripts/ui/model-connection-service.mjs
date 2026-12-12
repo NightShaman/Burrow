@@ -1,3 +1,4 @@
+import { projectModelSettings } from '../../src/model-settings-projection.mjs';
 import { effectiveAgentModelSelection } from '../../src/agent-model-selection.mjs';
 import path from 'node:path';
 import {
@@ -379,7 +380,22 @@ export function createModelConnectionService({
 
   async function saveModelConnection(body = {}) {
     try {
-      return { ok: true, connection: await modelsStore().save(body) };
+      const existing = body.id ? await modelsStore().get(String(body.id)) : null;
+      const baseUrl = body.baseUrl || existing?.baseUrl;
+      const apiType = body.apiType || existing?.apiType;
+      const hosted = apiType === 'openai-responses' && (() => { try { return new URL(baseUrl).origin === 'https://api.openai.com'; } catch { return false; } })();
+      const models = Array.isArray(body.models) ? body.models.map(model => {
+        if (!model || typeof model !== 'object') return model;
+        const { persistentProfile, ...metadata } = model;
+        const prior = existing?.models?.find(item => item.id === model.id);
+        const sameConnection = apiType === existing?.apiType && baseUrl === existing?.baseUrl;
+        // Discovery owns this profile; UI redaction and capability flags cannot
+        // replace or revoke provider instructions. Refresh removes stale support.
+        const profile = hosted && model.id === 'gpt-6.3-astra' && !model.manual ? { hosted: true }
+          : sameConnection && !model.manual ? prior?.persistentProfile : null;
+        return { ...metadata, persistentSupported: Boolean(profile), ...(profile ? { persistentProfile: profile } : {}) };
+      }) : body.models;
+      return { ok: true, connection: await modelsStore().save({ ...body, models }, { uiSave: true }) };
     } catch (error) {
       return { ok: false, status: 400, error: String(error?.message || error) };
     }
@@ -421,7 +437,7 @@ export function createModelConnectionService({
     };
   }
 
-  return {
+  return Object.fromEntries(Object.entries({
     modelConnections,
     ensureClaudeCodeConnection,
     startClaudeCodeLoginApi,
@@ -452,5 +468,8 @@ export function createModelConnectionService({
     discoverModelConnection,
     saveModelConnection,
     resolveModelConnectionChatBody,
-  };
+  }).map(([name, operation]) => [name, (...args) => {
+    const result = operation(...args);
+    return result && typeof result.then === 'function' ? result.then(projectModelSettings) : projectModelSettings(result);
+  }]));
 }

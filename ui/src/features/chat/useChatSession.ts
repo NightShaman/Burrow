@@ -117,6 +117,9 @@ export function useChatSession(selectedAgentId: string) {
     selectedChatRef.current = { agentId: selectedAgentId, sessionId };
   }, [selectedAgentId, sessionId]);
 
+  const isChildSession = childSessionsRef.current.has(
+    conversationCacheKey(selectedAgentId, sessionId),
+  );
   const {
     a2aActivities,
     runtimeRun,
@@ -130,7 +133,7 @@ export function useChatSession(selectedAgentId: string) {
     agentId: selectedAgentId,
     sessionId,
     enabled: !isNewSession,
-    isChildSession: childSessionsRef.current.has(conversationCacheKey(selectedAgentId, sessionId)),
+    isChildSession,
     onError: setChatError,
     onRefresh: async ({ current, generation, signal, recoveredProgress }) => {
       const cacheKey = conversationCacheKey(selectedAgentId, sessionId);
@@ -490,6 +493,7 @@ export function useChatSession(selectedAgentId: string) {
     leaveNewSessionForMessage,
     sessions,
     sessionId,
+    isChildSession,
     turns,
     chatError,
     reportError,

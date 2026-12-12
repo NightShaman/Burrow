@@ -8,7 +8,7 @@ async function supersededModelExecutionResult({ continuityAuthority = null, comm
   return { superseded: true, result: json ? superseded : compactAskChatResult(superseded) };
 }
 
-export async function runRuntimeModelExecution({ continuityAuthority = null, runtimeTurn, prompt, message, shouldCallModel, modelConfig, logger, resolvedWorkingRoot, rootDir, dataRoot, resolvedSessionId, conversationId, runtimeConfig, executionPolicy, executionContext, normalizedArgs, attachments, sessionRoot, resolvedRunId, continuity, initialWorkingContext, onTextDelta, onThoughtDelta, onContextUsage, command = 'chat', json = false, beforeProviderAttempt = null } = {}) {
+export async function runRuntimeModelExecution({ continuityAuthority = null, runtimeTurn, prompt, message, shouldCallModel, modelConfig, persistentTurn, logger, resolvedWorkingRoot, rootDir, dataRoot, resolvedSessionId, conversationId, runtimeConfig, executionPolicy, executionContext, normalizedArgs, attachments, sessionRoot, resolvedRunId, continuity, initialWorkingContext, onTextDelta, onThoughtDelta, onContextUsage, command = 'chat', json = false, beforeProviderAttempt = null } = {}) {
   if (!continuityAuthority?.current || !continuityAuthority?.read) throw new Error('runtime_continuity_authority_required');
   // Planning and prompt preparation can be substantial. Do not begin model/tool
   // execution if a newer turn already owns this session; this is particularly
@@ -24,12 +24,13 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
       prompt,
       message,
       shouldCallModel,
-      modelConfig,
+      modelConfig, persistentTurn,
       beforeModelAttempt: async () => {
         const current = await continuityAuthority.current({ rootDir: sessionRoot, sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation });
         if (!current) throw new Error('superseded_by_newer_session_run');
         await executionContext?.groupChatContinuation?.assertCurrent();
         await beforeProviderAttempt?.();
+        persistentTurn?.check();
       },
       contextThreshold: runtimeConfig.contextConfig.contextThreshold,
       traceLogger: logger,
@@ -43,8 +44,8 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
       loopWarningThreshold: runtimeConfig.chatToolLoopConfig.loopWarningThreshold,
       loopBlockThreshold: runtimeConfig.chatToolLoopConfig.loopBlockThreshold,
       executionPolicy,
-      executionContext,
-      abortSignal: normalizedArgs.abort_signal || normalizedArgs.abortSignal || null,
+      executionContext: persistentTurn ? {...executionContext,abortSignal:persistentTurn.signal} : executionContext,
+      abortSignal: persistentTurn?.signal || normalizedArgs.abort_signal || normalizedArgs.abortSignal || null,
       liveSteering: normalizedArgs.live_steering || null,
       onTextDelta,
       onThoughtDelta,
@@ -52,6 +53,11 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
       attachments,
     },
   });
+  if (persistentTurn && !modelTurn.model?.ok && (persistentTurn.expired() || modelTurn.model?.error === 'model_response_reasoning_deadline_exceeded')) {
+    modelTurn.budgetExhausted = true;
+    modelTurn.answerText = [modelTurn.answerText, 'Time budget exhausted. Work stopped; check completed tool actions in Proof before continuing.'].filter(Boolean).join('\n\n');
+    modelTurn.model = {ok:false,error:'time_budget_exhausted',usage:modelTurn.model?.usage};
+  }
   const stillCurrent = await continuityAuthority.current({ rootDir: sessionRoot, sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation });
   if (!stillCurrent) return supersededModelExecutionResult({ continuityAuthority, command, json, resolvedRunId, resolvedSessionId, sessionRoot });
   const toolResults = modelTurn.chatToolLoop?.toolResults || [];

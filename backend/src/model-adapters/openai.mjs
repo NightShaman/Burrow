@@ -1,3 +1,4 @@
+import { applyPersistent } from './persistent-responses.mjs';
 import { createHash } from 'node:crypto';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback } from './provider-fetch.mjs';
@@ -23,6 +24,7 @@ function orderChatGptRuntimeSupport(input) {
 export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = globalThis.fetch, clock = () => new Date().toISOString(), idFactory = randomUUID } = {}) {
   if (!fetchImpl) throw new Error('fetch implementation is required');
   const mode = apiMode(config);
+  const turn = config.persistentTurn;
   const chatGptBackend = isChatGptBackendBaseUrl(config.baseUrl || config.apiBaseUrl || config.url);
   const codexBackend = isCodexBackendConfig(config);
   const url = mode === 'openai-responses' ? responsesUrl(config) : completionUrl(config);
@@ -106,7 +108,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     // messages into non-inherited instructions. Replay preserves both rules and calls.
     const transcript = compatibleTranscript(providerContinuationMessages || resolvedMessages, estimate);
     const responseInput = mode === 'openai-responses'
-      ? ((!isToolContinuation && !messages?.length) ? String(prompt || '') : messagesToResponsesInput(transcript, prompt, reasoningOwner, estimate))
+      ? ((!isToolContinuation && !messages?.length) ? String(prompt || '') : messagesToResponsesInput(transcript, prompt, reasoningOwner, estimate, turn?.runId))
       : null;
     if (chatGptBackend && Array.isArray(responseInput)) orderChatGptRuntimeSupport(responseInput);
     const continuationMessages = isToolContinuation && mode !== 'openai-responses' ? transcript : null;
@@ -135,6 +137,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       body.input = responseInput;
       if (nativeResponses && !configuredIncludes.includes(ENCRYPTED_INCLUDE)) body.include = [...configuredIncludes, ENCRYPTED_INCLUDE];
       delete body.previous_response_id;
+      applyPersistent(body, turn, config.persistentProfile, {hosted:publicOpenAI,chat:chatGptBackend,owner:reasoningOwner,estimate});
     }
     // ChatGPT's account/Codex backend is not the public Responses API.
     // It rejects output limits, including explicit caller or extra values.
@@ -271,6 +274,11 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       if (replayAssistant && mode === 'openai-responses' && choice.outputOrder?.length) {
         replayAssistant.responsesOutputOrder = choice.outputOrder.filter(item => item.kind !== 'reasoning' || reasoningEnabled);
         replayAssistant.responsesOutputOwner = reasoningOwner;
+        if (turn) {
+          replayAssistant.responsesPersistentRunId = turn.runId;
+          const deadline=data.output?.findLast(item=>item.type==='reasoning_deadline');
+          if (deadline) turn.providerDeadlines.set(reasoningOwner,structuredClone(deadline));
+        }
       }
       const result = {
         ok,

@@ -1,5 +1,5 @@
 import { isProviderPool, normalizeProviderPool } from './provider-pool-settings.mjs';
-import { canonicalizeOauthConnection } from './model-settings-auth.mjs';
+import { canonicalizeOauthConnection, isChatGptBackendUrl } from './model-settings-auth.mjs';
 import { anthropicSupportsTemperature, isAnthropicMessagesConnection, normalizeAnthropicModelMetadata, anthropicDiscoveredReasoningEfforts, anthropicThinkingCapabilities } from './anthropic-model-capabilities.mjs';
 
 function normalize(value) { return String(value ?? '').trim(); }
@@ -79,7 +79,24 @@ function normalizeCapabilityProvenance(value) {
   return source && snapshotAt && matchedProvider && matchedModel ? { source, snapshotAt, matchedProvider, matchedModel, ...(fields ? { fields } : {}) } : null;
 }
 
-export function safeModelMetadata(model = {}, { provider = '', apiType = '' } = {}) {
+// Provider instructions remain internal catalogue metadata. UI projections remove
+// this profile while retaining the capability flag.
+export function normalizePersistentProfile(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value.hosted === true) return { hosted: true };
+  const budget = value.budget;
+  if (typeof value.instructions !== 'string' || !value.instructions.trim() || !budget ||
+      typeof budget.instructions !== 'string' || !budget.instructions.trim() ||
+      typeof budget.deadline_template !== 'string' || !budget.deadline_template.trim() ||
+      !Number.isFinite(budget.budget_seconds) || budget.budget_seconds <= 0 ||
+      !Number.isFinite(budget.refresh_interval_seconds) || budget.refresh_interval_seconds <= 0) return null;
+  return { instructions: value.instructions, budget: {
+    instructions: budget.instructions, deadline_template: budget.deadline_template,
+    budget_seconds: budget.budget_seconds, refresh_interval_seconds: budget.refresh_interval_seconds,
+  } };
+}
+
+export function safeModelMetadata(model = {}, { provider = '', apiType = '', baseUrl = '' } = {}) {
   const metadata = model?.metadata && typeof model.metadata === 'object' ? model.metadata : {};
   const capabilities = model?.capabilities && typeof model.capabilities === 'object' ? model.capabilities : {};
   const nativeProtocol = ['anthropic-messages', 'anthropic-lb'].includes(normalize(apiType));
@@ -130,8 +147,22 @@ export function safeModelMetadata(model = {}, { provider = '', apiType = '' } = 
             : [];
   const reasoningEfforts = nativeEfforts ?? [...new Set(supportedReasoningLevels
     .map((level) => normalize(typeof level === 'string' ? level : level?.effort ?? level?.id ?? level?.name))
-    .filter(Boolean))];
-  const defaultReasoningEffort = normalize(model.defaultReasoningEffort ?? model.default_reasoning_effort ?? model.default_reasoning_level ?? model.defaultReasoningLevel ?? metadata.default_reasoning_level ?? metadata.defaultReasoningLevel);
+    .filter(level => level && level.toLowerCase() !== 'persistent'))];
+  const advertisedDefaultReasoningEffort = normalize(model.defaultReasoningEffort ?? model.default_reasoning_effort ?? model.default_reasoning_level ?? model.defaultReasoningLevel ?? metadata.default_reasoning_level ?? metadata.defaultReasoningLevel);
+  const defaultReasoningEffort = advertisedDefaultReasoningEffort.toLowerCase() === 'persistent' ? '' : advertisedDefaultReasoningEffort;
+  const persistentEligible = model.id === 'gpt-6.3-astra' && !model.manual && (!apiType || ['openai-responses', 'openai-lb'].includes(apiType));
+  let persistentProfile = persistentEligible ? normalizePersistentProfile(model.persistentProfile) : null;
+  let persistentEndpointEligible = true;
+  if (baseUrl && apiType !== 'openai-lb') {
+    let hosted = false;
+    try { hosted = new URL(baseUrl).origin === 'https://api.openai.com'; } catch {}
+    const chatGpt = isChatGptBackendUrl(baseUrl);
+    persistentEndpointEligible = hosted || chatGpt;
+    if (persistentProfile && (persistentProfile.hosted ? !hosted : !chatGpt)) {
+      persistentProfile = null;
+      persistentEndpointEligible = false;
+    }
+  }
   const knownCapabilities = knownModelCapabilities({ provider, apiType, modelId: model.id });
   const supportsTemperatureValue = model.supportsTemperature ?? model.supports_temperature ?? metadata.supportsTemperature ?? metadata.supports_temperature ?? capabilities.supportsTemperature ?? capabilities.supports_temperature ?? knownCapabilities.supportsTemperature;
   const outputTokens = positiveInteger(anthropicMetadata?.max_tokens) ?? positiveInteger(projected('outputTokens') ?? model.output_tokens ?? model.maxOutputTokens ?? model.max_output_tokens ?? metadata.output_tokens ?? metadata.outputTokens ?? metadata.max_output_tokens ?? metadata.maxOutputTokens ?? capabilities.output_tokens ?? capabilities.outputTokens ?? capabilities.max_output_tokens ?? capabilities.maxOutputTokens);
@@ -144,6 +175,8 @@ export function safeModelMetadata(model = {}, { provider = '', apiType = '' } = 
   const capabilityProvenance = incompatibleNative ? null : normalizeCapabilityProvenance(model.capabilityProvenance);
   const fallbackCapabilityProvenance = fallbackFields.length ? { ...fallbackProvenance, fields: fallbackFields } : null;
   return {
+    ...(model.id === 'gpt-6.3-astra' ? { persistentSupported: persistentEligible && persistentEndpointEligible && (Boolean(persistentProfile) || model.persistentSupported === true) } : {}),
+    ...(persistentProfile ? { persistentProfile } : {}),
     ...(nativeProtocol ? anthropicThinkingCapabilities({ model: model.id, anthropicMetadata, reasoningEfforts: reasoningEfforts.length ? reasoningEfforts : undefined }) : {}),
     ...(anthropicMetadata ? { anthropicMetadata } : nativeOwned && model.anthropicMetadata === null ? { anthropicMetadata: null } : {}),
     ...(Array.isArray(model.supportedGenerationMethods) ? { supportedGenerationMethods: model.supportedGenerationMethods.filter(x => typeof x === 'string') } : {}),
@@ -165,11 +198,11 @@ export function safeModelMetadata(model = {}, { provider = '', apiType = '' } = 
   };
 }
 
-export function normalizeModels(models = [], { provider = '', apiType = '' } = {}) {
+export function normalizeModels(models = [], { provider = '', apiType = '', baseUrl = '' } = {}) {
   const ids = new Set();
   return (Array.isArray(models) ? models : []).map((model) => {
     const input = typeof model === 'string' ? { id: model } : (model || {});
-    const metadata = safeModelMetadata(input, { provider, apiType });
+    const metadata = safeModelMetadata(input, { provider, apiType, baseUrl });
     const acceptedInput = metadata.acceptedInputOverride ?? metadata.discoveredInput;
     const acceptedOutput = metadata.acceptedOutputOverride ?? metadata.discoveredOutput;
     return {
@@ -186,16 +219,19 @@ export function normalizeModels(models = [], { provider = '', apiType = '' } = {
 // A successful catalogue snapshot replaces provider facts, not operator intent.
 // Selection-only saves still patch existing metadata; an absent proxy capability
 // is unknown and must not revive an old native projection during refresh.
-export function mergeModelMetadata(prior, model, { provider = '', apiType = '', refresh = false } = {}) {
+export function mergeModelMetadata(prior, model, { provider = '', apiType = '', baseUrl = '', refresh = false } = {}) {
   const nativeSnapshot = refresh || apiType === 'anthropic-messages' && (model.anthropicMetadata || model.capabilityProvenance?.source === 'anthropic-models-api');
   const retained = nativeSnapshot ? Object.fromEntries(
     ['acceptedInputOverride', 'acceptedOutputOverride', 'contextWindowOverride', 'selected', 'manual']
       .filter(key => prior?.[key] !== undefined).map(key => [key, prior[key]]),
   ) : prior;
   const merged = { ...retained, ...model };
+  // UI discovery receipts omit provider instructions. An already persisted
+  // profile can accompany a positive receipt, but never a negative refresh.
+  if (model.persistentSupported === true && !Object.hasOwn(model, 'persistentProfile') && prior?.persistentProfile) merged.persistentProfile = prior.persistentProfile;
   // The effective projection of a removed override is not a discovery fact.
   if (model.contextWindowOverride === null && !Object.hasOwn(model, 'contextWindow')) delete merged.contextWindow;
-  return normalizeModels([merged], { provider, apiType })[0];
+  return normalizeModels([merged], { provider, apiType, baseUrl })[0];
 }
 
 export function normalizeTemperature(value, fallback = 0.2) {
@@ -232,7 +268,7 @@ export function publicConnection(row) {
     autoUseExpiringResets: row.auto_use_expiring_resets === true && !isProviderPool({ apiType: canonical.apiType }),
     ...(isProviderPool({ apiType: canonical.apiType }) ? { pool: parseJson(row.pool_json, null) } : {}),
     acceptedInput: parseJson(row.accepted_input_json, ['text', 'image']),
-    models: normalizeModels(parseJson(row.models_json, []), { provider: row.provider, apiType: canonical.apiType }),
+    models: normalizeModels(parseJson(row.models_json, []), { provider: row.provider, apiType: canonical.apiType, baseUrl: row.base_url }),
     apiKeyConfigured: Boolean(row.secret_id || row.auth_secret_id),
     authConfigured: Boolean(row.secret_id || row.auth_secret_id),
     auth: hasStructuredAuth ? {

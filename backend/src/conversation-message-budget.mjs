@@ -47,7 +47,8 @@ export function providerTurnChars(snapshot, options = {}) {
   let imageCount = 0;
   const messages = historicalProviderTurnMessages(snapshot, options);
   // Assistant snapshots contain parallel normalized and ordered representations.
-  // Charge the actual replay projection once, including calls and opaque state.
+  // Charge the historical replay projection once, including calls and opaque
+  // reasoning. No persistent run is supplied: expired timing is never history.
   if (messages.some(message => message.role === 'assistant')) {
     const accounting = providerInputAccounting([messagesToResponsesInput(messages, undefined, null, true)]);
     return contextUsageFromRequest(accounting).estimatedTokens * 4;

@@ -8,3 +8,8 @@ and room project selection. It also checks keyboard access to the Group Chat tab
 selection, inline creation and membership, and cancel/confirm deletion. Desktop, tablet,
 and narrow viewport cases check equal tab widths, active styling, and no horizontal rail
 overflow; narrow cases also exercise long room and participant names. It does not exercise a running Core or any model provider.
+
+The `?persistent` fixture case also checks capability gating, the four-hour default,
+retained effort, private session and group participant isolation, direct keyboard entry
+and −/+ stepping for whole-hour durations (1–24), and exact addressed Extend requests
+with a Core-acknowledged countdown at desktop and narrow widths.

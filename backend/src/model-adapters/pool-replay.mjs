@@ -6,7 +6,7 @@ import { normalizeProviderMessages } from '../provider-messages.mjs';
 
 const fail = (reason) => { throw new Error(`provider_pool_replay_${reason}`); };
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const MESSAGE_KEYS = ['role', 'phase', 'content', 'tool_calls', 'tool_call_id', 'continuationRecap', 'responsesOutputOrder', 'responsesOutputOwner'];
+const MESSAGE_KEYS = ['role', 'phase', 'content', 'tool_calls', 'tool_call_id', 'continuationRecap', 'responsesOutputOrder', 'responsesOutputOwner', 'responsesPersistentRunId'];
 // Phases the provider grammar actually labels assistant turns with. A label is
 // visible turn structure, not account-bound state, so it travels; an unknown
 // label is not portable grammar and is never rewritten into a known one.

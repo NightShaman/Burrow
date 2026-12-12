@@ -3,6 +3,7 @@ import {
   loadSwitchboardSessionLabels,
   type SwitchboardSessionLabel,
 } from './telegramSessionLabels';
+import type { PersistentActivity } from './persistentRun';
 import type { ChatLiveStage } from './chatLiveStage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../app/api';
@@ -62,6 +63,7 @@ export function Chat({
   liveProgress,
   liveAnswer,
   liveStage,
+  persistentActivity,
   a2aActivities,
   runtimeUserMessage,
   runtimeUserMessageMetadata,
@@ -103,6 +105,7 @@ export function Chat({
   liveProgress: ProgressEntry[];
   liveAnswer: string;
   liveStage?: ChatLiveStage;
+  persistentActivity?: PersistentActivity;
   a2aActivities?: import('../../app/api').ActiveA2AActivity[];
   onLoadOlder?: () => Promise<void>;
   hasOlder?: boolean;
@@ -417,6 +420,7 @@ export function Chat({
         liveProgress={liveProgress}
         liveAnswer={liveAnswer}
         liveStage={liveStage}
+        persistentActivity={persistentActivity}
         a2aActivities={a2aActivities}
         runtimeUserMessage={runtimeUserMessage}
         runtimeUserMessageMetadata={runtimeUserMessageMetadata}

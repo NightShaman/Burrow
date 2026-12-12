@@ -1,4 +1,4 @@
-import { responseReasoningItem, isResponsesReasoning } from './openai-reasoning.mjs';
+import { responseReasoningItem, isResponsesReasoning, responseTimingItem, canReplayResponsesTiming } from './openai-reasoning.mjs';
 import { DEFAULT_MAX_RESPONSE_BYTES, MAX_MODEL_TEXT_CHARS, boundedText, normalizeToolCall, jsonText, providerResponseModel, providerResponseIdentifier } from './adapter-primitives.mjs';
 import { isGoogleOpenAICompatible } from './google-wire.mjs';
 import { readProviderChunk } from './provider-fetch.mjs';
@@ -16,7 +16,7 @@ function isEmptyResponsesOutput(data) {
   if (data.output === undefined) return typeof data.output_text === 'string';
   return Array.isArray(data.output) && data.output.every(item =>
     (item?.status == null || item.status === 'completed') && (
-      item?.type === 'reasoning' ||
+      item?.type === 'reasoning' || responseTimingItem(item) ||
       (item?.type === 'message' && (item.role == null || item.role === 'assistant') &&
         Array.isArray(item.content) && item.content.every(isEmptyResponsesText))
     ));
@@ -33,6 +33,7 @@ export function validateOpenAIEnvelope(data, mode, allowEmptyResponse = false) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'model_response_malformed_envelope' };
   if (data.error) return { error: data.error.message || 'model_response_provider_error' };
   if (mode === 'openai-responses') {
+    if (data.status === 'incomplete' && data.incomplete_details?.reason === 'reasoning_deadline_exceeded') return { error: 'model_response_reasoning_deadline_exceeded' };
     if (data.status !== 'completed') return { error: `model_response_${data.status || 'missing_status'}` };
     if (!Array.isArray(data.output) && typeof data.output_text !== 'string') return { error: 'model_response_malformed_envelope' };
     if (Array.isArray(data.output) && data.output.some(item => Array.isArray(item?.content) && item.content.some(part => part?.type === 'refusal'))) {
@@ -97,6 +98,7 @@ function textFromResponses(data = {}) {
   if (typeof data.output_text === 'string') return data.output_text;
   const chunks = [];
   for (const item of (Array.isArray(data.output) ? data.output : [])) {
+    if (item?.type !== 'message') continue;
     for (const part of (Array.isArray(item?.content) ? item.content : [])) {
       if (typeof part?.text === 'string') chunks.push(part.text);
     }
@@ -207,7 +209,7 @@ function supportedCallItemFields(item) {
 // output-text structure are visible fields of items replayed in full, so they
 // travel with the text and calls they belong to.
 function portableResponsesOutputOrder(order) {
-  return (Array.isArray(order) ? order : []).filter(item => item?.kind !== 'reasoning');
+  return (Array.isArray(order) ? order : []).filter(item => !['reasoning', 'timing'].includes(item?.kind));
 }
 
 function normalizeResponseChoice(data = {}) {
@@ -220,6 +222,8 @@ function normalizeResponseChoice(data = {}) {
     toolCalls: normalizeResponseToolCalls(data),
     outputOrder: (Array.isArray(data.output) ? data.output : []).flatMap(item => {
       if (item?.type === 'function_call' || item?.type === 'tool_call') return [{ kind: 'call', callId: item.call_id || item.id, ...supportedCallItemFields(item) }];
+      const timing = responseTimingItem(item);
+      if (timing) return [{ kind: 'timing', item: timing }];
       if (responseReasoningItem(item)) return [{ kind: 'reasoning', id: item.id }];
       const text = (Array.isArray(item?.content) ? item.content : []).filter(part => typeof part?.text === 'string').map(part => part.text).join('');
       return item?.type === 'message' ? [{ kind: 'text', text, ...(Object.hasOwn(item, 'phase') ? { phase: item.phase } : {}), ...supportedMessageItemFields(item) }] : [];
@@ -265,7 +269,7 @@ function orderedResponsesFunctionCall(call, part = {}) {
   };
 }
 
-function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estimate = false) {
+function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estimate = false, persistentRunId = null) {
   if (!messages?.length) return String(prompt || '');
   const input = [];
   for (const message of messages) {
@@ -279,6 +283,9 @@ function messagesToResponsesInput(messages, prompt, reasoningOwner = null, estim
           const call = calls[callIndex++];
           if (!call) continue;
           input.push(orderedResponsesFunctionCall(call, part));
+        } else if (part.kind === 'timing' && canReplayResponsesTiming(message, reasoningOwner, persistentRunId)) {
+          const timing = responseTimingItem(part.item);
+          if (timing) input.push(timing);
         } else if (part.kind === 'reasoning' && (estimate || message.responsesOutputOwner === reasoningOwner)) {
           const state = message.responsesReasoning?.items?.find(item => item.id === part.id);
           const reasoning = responseReasoningItem({ ...state, type: 'reasoning' });
@@ -612,7 +619,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
         let callIndex = 0;
         for (const [index, item] of (Array.isArray(event.response.output) ? event.response.output : []).entries()) {
           collectReasoning(item, index);
-          if (item?.type === 'message') responseOutputItems.set(index, item);
+          if (item?.type === 'message' || responseTimingItem(item)) responseOutputItems.set(index, item);
           if (!['function_call', 'tool_call'].includes(item?.type)) continue;
           collectCallItem(item);
           const call = finalData.output[callIndex++];
@@ -624,7 +631,8 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
       }
       if (event?.type === 'response.incomplete') {
         terminalEventSeen = true;
-        streamError = 'model_response_incomplete';
+        streamError = event.response?.incomplete_details?.reason === 'reasoning_deadline_exceeded'
+          ? 'model_response_reasoning_deadline_exceeded' : 'model_response_incomplete';
         streamErrorDetails = {
           eventType: 'response.incomplete',
           responseStatus: boundedText(event.response?.status || 'incomplete', 128),

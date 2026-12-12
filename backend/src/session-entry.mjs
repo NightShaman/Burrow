@@ -92,7 +92,10 @@ function isCompactionTailEntry(entry) {
 }
 
 // Durable replay needs opaque continuation bytes; all inspectable fields still
-// cross the structured secret boundary. Diagnostic readers redact these bytes.
+// cross the structured secret boundary. Ordered timing items and their persistent
+// run scope survive this projection as structured fields; they grant no replay
+// authority without the matching live run and owner. Diagnostic readers redact
+// opaque reasoning bytes.
 function redactedProviderHistory(content) {
   const redacted = redactStructuredJsonText(content);
   try {

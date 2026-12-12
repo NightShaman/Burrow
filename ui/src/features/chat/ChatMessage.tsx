@@ -1,3 +1,5 @@
+import { PersistentRunActivity } from './PersistentRunActivity';
+import type { PersistentActivity } from './persistentRun';
 import { McpAppCard } from './McpAppCard';
 import { mcpAppDescriptor } from './mcpApps';
 import { chatValuesEqual } from './chatValueEquality';
@@ -256,6 +258,7 @@ export function LiveAssistantTurn({
   activity,
   answer,
   stage,
+  persistentActivity,
 }: {
   name: string;
   avatar: string;
@@ -263,6 +266,7 @@ export function LiveAssistantTurn({
   activity?: ToolActivity;
   answer: string;
   stage?: ChatLiveStage;
+  persistentActivity?: PersistentActivity;
 }) {
   const image = avatarSource(avatar);
   return (
@@ -272,6 +276,7 @@ export function LiveAssistantTurn({
       </div>
       <div className="message-content">
         <small>{name.toUpperCase()} · NOW</small>
+        {persistentActivity && <PersistentRunActivity run={persistentActivity} />}
         {activity && <ToolActivityCard activity={activity} live />}
         {progress.length > 0 && <ProgressCard items={progress} live />}
         {stage?.startsWith('compact') && (
@@ -621,8 +626,10 @@ export const ChatMessage = memo(function ChatMessage({
   replyTarget,
   onReply,
   actions,
+  persistentActivity,
 }: {
   actions?: ReactNode;
+  persistentActivity?: PersistentActivity;
   chatInput?: ChatInputMetadata;
   input?: ChatInput;
   onPromote?: (id: string, text: string) => void;
@@ -688,6 +695,7 @@ export const ChatMessage = memo(function ChatMessage({
         <small>
           {name.toUpperCase()} · {time.toUpperCase()}
         </small>
+        {persistentActivity && <PersistentRunActivity run={persistentActivity} />}
         {!text && !report && sentQuote}
         {chatInput && <span className="chat-input-label">{chatInputLabel(chatInput)}</span>}
         {attachments.length ? (

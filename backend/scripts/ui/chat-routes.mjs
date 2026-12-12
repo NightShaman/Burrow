@@ -1,4 +1,5 @@
-export function createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, chatInputs = null } = {}) {
+import { coreApiCaller } from '../../src/core-api-dispatch.mjs';
+export function createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs = null } = {}) {
   return async function handleChatRoute({ req, res, url } = {}) {
     if (chatInputs && url.pathname === '/api/chat/inputs' && ['GET','POST'].includes(req.method)) {
       try {
@@ -19,6 +20,18 @@ export function createChatRoutes({ handleChat, readJsonBody, sendJson, selectedA
       return true;
     }
     if (req.method === 'POST' && url.pathname === '/api/chat') return await handleChat(req, res) || true;
+    const extendRoute = url.pathname.match(/^\/api\/chat\/([^/]+)\/extend$/);
+    if (extendRoute && req.method === 'POST') {
+      try {
+        if (coreApiCaller(req)) { sendJson(res, 403, {ok:false,error:'operator_required'}); return true; }
+        const runId = decodeURIComponent(extendRoute[1]);
+        const body = await readJsonBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw Object.assign(new Error('invalid_request_body'), { statusCode: 400 });
+        const runtime = await selectedAgentRuntime(body.agentId);
+        sendJson(res, 200, await extendChatRun(runId, body, runtime));
+      } catch (error) { sendJson(res, error.statusCode || 500, { ok: false, error: String(error.message || error) }); }
+      return true;
+    }
     const steeringRoute = url.pathname.match(/^\/api\/chat\/([^/]+)\/(steer|steering)$/);
     if (steeringRoute && ((req.method === 'POST' && steeringRoute[2] === 'steer') || (req.method === 'GET' && steeringRoute[2] === 'steering'))) {
       const runId = decodeURIComponent(steeringRoute[1]);

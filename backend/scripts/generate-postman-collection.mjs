@@ -81,6 +81,7 @@ const collection = {
       req('Forge diagnostic jobs', 'GET', '/api/diagnostics/forge/jobs'),
       req('Forge diagnostic job', 'GET', '/api/diagnostics/forge/jobs/{{forgeJobId}}'),
       req('Agent status', 'GET', '/api/agent-status', { query: [['agentId', '{{agentId}}'], ['sessionId', '{{sessionId}}']] }),
+      req('Extend Persistent Mode run', 'POST', '/api/chat/{{runId}}/extend', { body: { agentId: '{{agentId}}', sessionId: '{{sessionId}}', hours: 1 }, description: 'Extend an exact local private or group participant run with persistent authority. Returns {persistent}.' }),
       req('Steer existing chat run', 'POST', '/api/chat/{{runId}}/steer', { body: { agentId: '{{agentId}}', sessionId: '{{sessionId}}', idempotencyKey: 'client-steering-1', message: 'Additional instruction', generation: 0 } }),
       req('List chat inputs', 'GET', '/api/chat/inputs', { query: [['agentId', '{{agentId}}'], ['sessionId', '{{sessionId}}']] }),
       req('Queue next operator turn', 'POST', '/api/chat/inputs', { body: { agentId:'{{agentId}}',sessionId:'{{sessionId}}',generation:0,intent:'queue_next',idempotencyKey:'client-queue-1',message:'After this, summarize the verified result.' }, description:'Durable acceptance, not completion. Retry the same payload with the same idempotency key.' }),

@@ -139,6 +139,7 @@ export type RuntimeModel = {
   outputTokens?: number;
   reasoningEfforts?: string[];
   supportsTemperature?: boolean;
+  persistentSupported?: boolean;
   defaultReasoningEffort?: string;
   thinkingModes?: string[];
   thinkingEfforts?: Record<string, string[]>;
@@ -412,7 +413,15 @@ export type WorkflowCompletionEvent = {
   url?: string;
 };
 
+export type PersistentRun = {
+  startedAt: string;
+  deadline: string;
+  hours: number;
+  extensions: unknown[];
+};
+
 export type ActiveChatRun = MinionAncestry & {
+  persistent?: PersistentRun | null;
   lane?: 'main' | 'side_question';
   inputId?: string | null;
   answerText?: string;

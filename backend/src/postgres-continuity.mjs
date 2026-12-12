@@ -1,3 +1,4 @@
+import { initialBudget } from './persistent-turn.mjs';
 import { randomUUID } from 'node:crypto';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
 import { migrationLockKey } from './postgres-foundation.mjs';
@@ -38,6 +39,13 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
  };
  return {
   async close() { await owner.close(); },
+  async saveBudget({sessionId,runId,generation},persistent) {
+   await updateMetadata({...scope(sessionId),update:metadata=>{
+    const head=metadata.continuityHead;
+    if(!matches(head,{runId,generation}) || !head.persistent) throw Object.assign(new Error('chat_run_not_found'),{statusCode:404});
+    return {...metadata,continuityHead:{...head,persistent}};
+   }});
+  },
   async reconcile({sessionId}) {
    const transcript=(await store.projection({...scope(sessionId),visibility:'chat',limit:RECOVERY_TRANSCRIPT_MAX_MESSAGES,predicate:isChatMessage})).filter(isChatMessage);
    const key=repairKey(sessionId), repair=repairs.get(key);
@@ -73,7 +81,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
   },
   async read({sessionId}) {return (await state.read(sessionId))?.continuityHead || null;},
   async current(args) {await owner.ready();return matches(await this.read(args),args);},
-  async claim({sessionId,runId,objective=null,expectedResetGeneration,expectedFollowThroughOrigin,chatInputId,recoveryPolicy=null,requireRecoveryClaim=false,foregroundChat=false,signal=null}) {
+  async claim({sessionId,runId,persistentHours,objective=null,expectedResetGeneration,expectedFollowThroughOrigin,chatInputId,recoveryPolicy=null,requireRecoveryClaim=false,foregroundChat=false,signal=null}) {
    signal?.throwIfAborted();
    await this.reconcile({sessionId});
    let result;
@@ -112,6 +120,9 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
      signal?.throwIfAborted();
     }
     const head={version:1,sessionId,ownerId,ownershipProtocol:'postgres-session-lock-v1',objective,...(['scheduled-task','group-chat','mod-follow-through','workflow-follow-through'].includes(recoveryPolicy)?{recoveryPolicy}:{}),processId:process.pid,generation:Number(prior?.generation||0)+1,runId:String(runId),latestRunId:prior?.latestRunId||metadata.lastRunId||null,state:'running',claimedAt:clock(),completedAt:null};
+    if(requireRecoveryClaim) {
+      if(prior?.persistent && prior.runId===metadata.interruptedRun.runId) head.persistent=prior.persistent;
+    } else if(persistentHours!=null) head.persistent=initialBudget(persistentHours,head.claimedAt);
     const recoveryManifest=metadata.interruptedRun?.status==='interrupted' && (recovery?.status==='pending' || ownsCurrentRecovery)
      ? metadata.interruptedRun : null;
     if (typeof objective === 'string' && objective.trim()) head.objectiveProvenance={kind:'continuity-claim-v1',sessionId,runId:String(runId),generation:head.generation};

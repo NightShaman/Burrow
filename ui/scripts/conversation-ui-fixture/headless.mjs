@@ -388,6 +388,138 @@ try {
     await wait("document.activeElement.textContent.trim() === 'New room'");
     console.log(`${width}×${height} ${side} rail long room and participant names verified`);
   }
+  const persistentSwitch = '#chat-persistent-mode';
+  const duration = '.chat-settings-rail .persistent-hours-input input';
+  const extension = '.persistent-run-activity .persistent-hours-input input';
+  const extend = '.persistent-run-extension > button';
+  const runPlus = '.chat-settings-rail button[aria-label^="Increase run duration"]';
+  const extensionPlus = 'button[aria-label^="Increase extension duration"]';
+  const extensionMinus = 'button[aria-label^="Decrease extension duration"]';
+  const typeHours = async (selector, text) => {
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).select()`);
+    await c('Input.insertText', { text });
+  };
+  const changeTabByLabel = (label) =>
+    evaluate(
+      `[...document.querySelectorAll('.document-tab-select')].find(e => e.textContent === ${JSON.stringify(label)}).click()`,
+    );
+  await c('Emulation.setDeviceMetricsOverride', {
+    width: 1440,
+    height: 960,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await c('Page.navigate', { url: `${base}?empty&persistent` });
+  await wait(`!!document.querySelector('${gear}')`);
+  await click(gear);
+  await wait(`document.querySelector('${persistentSwitch}')?.disabled === false`);
+  await fill('#chat-effort', 'high');
+  await wait(
+    `document.querySelector('#chat-effort')?.value === 'high' && !document.querySelector('#chat-effort').disabled`,
+  );
+  await click(persistentSwitch);
+  await wait(
+    `document.querySelector('#chat-effort')?.disabled && document.querySelector('${duration}')?.value === '4' && !document.querySelector('${duration}').disabled`,
+  );
+  await click(runPlus);
+  await wait(
+    `document.querySelector('${duration}')?.value === '5' && !document.querySelector('${duration}').disabled && conversationFixtureEvidence.some(r => r.method === 'PATCH' && r.body.models?.smatchet?.persistent?.hours === 5)`,
+  );
+  await typeHours(duration, '24');
+  assert(
+    await evaluate(
+      '!conversationFixtureEvidence.some(r => r.body?.models?.smatchet?.persistent?.hours === 24)',
+    ),
+    'Typing changed the saved run duration before commit',
+  );
+  await c('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+  });
+  await c('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+  });
+  await wait(
+    `conversationFixtureEvidence.some(r => r.method === 'PATCH' && r.path.includes('agentId=smatchet&sessionId=default') && r.body.models?.smatchet?.persistent?.hours === 24 && r.body.models.smatchet.effort === 'high') && !document.querySelector('${persistentSwitch}').disabled`,
+  );
+  await screenshot('persistent-private-settings');
+  await click(persistentSwitch);
+  await wait(
+    `!document.querySelector('#chat-effort')?.disabled && document.querySelector('#chat-effort')?.value === 'high'`,
+  );
+  await fill('#chat-model', 'gpt-5.2-mini');
+  await wait(
+    `document.querySelector('#chat-model')?.value === 'gpt-5.2-mini' && !document.querySelector('${persistentSwitch}')`,
+  );
+  assert(
+    await evaluate(
+      "!('persistent' in conversationFixtureEvidence.filter(r => r.method === 'PATCH').at(-1).body.models.smatchet)",
+    ),
+    'Persistent Mode leaked across model identity',
+  );
+  await click('#chat-settings-tab-room');
+  await fill('#chat-session', 'notes');
+  await wait(`!!document.querySelector('${extend}')`);
+  await click(close);
+  await typeHours(extension, '25');
+  await wait(`document.querySelector('${extend}').disabled`);
+  await typeHours(extension, '2');
+  await wait(`!document.querySelector('${extend}').disabled`);
+  assert(
+    await evaluate("!conversationFixtureEvidence.some(r => r.path.endsWith('/extend'))"),
+    'Selecting hours unexpectedly extended a run',
+  );
+  await click(extend);
+  await wait(
+    `document.querySelector('[role="timer"]')?.textContent.startsWith('5h') && conversationFixtureEvidence.some(r => r.path === '/api/chat/private-persistent/extend' && r.body.agentId === 'smatchet' && r.body.sessionId === 'notes' && r.body.hours === 2)`,
+  );
+  await screenshot('persistent-private-live');
+  await changeTabByLabel('Release planning');
+  await wait(`!!document.querySelector('${extend}')`);
+  await click(gear);
+  await click('#chat-settings-tab-agent');
+  const participant = '.chat-settings-field select';
+  await fill(participant, 'hatchet');
+  await wait(`document.querySelector('${persistentSwitch}')?.disabled === false`);
+  await click(persistentSwitch);
+  await wait(
+    `conversationFixtureEvidence.some(r => r.method === 'PATCH' && r.path.includes('channelId=room-a') && Object.keys(r.body.models ?? {}).join() === 'hatchet' && r.body.models.hatchet.persistent?.enabled)`,
+  );
+  await fill(participant, 'smatchet');
+  await wait(`document.querySelector('${persistentSwitch}')?.checked === false`);
+  await fill(participant, 'hatchet');
+  await wait(`document.querySelector('${persistentSwitch}')?.checked === true`);
+  await click(extensionPlus);
+  await wait(`document.querySelector('${extension}').value === '2'`);
+  await click(extensionMinus);
+  await wait(`document.querySelector('${extension}').value === '1'`);
+  await click(extend);
+  await wait(
+    `document.querySelector('[role="timer"]')?.textContent.startsWith('4h') && conversationFixtureEvidence.some(r => r.path === '/api/chat/group-persistent/extend' && r.body.agentId === 'hatchet' && r.body.sessionId === 'group-room-a' && r.body.hours === 1)`,
+  );
+  await screenshot('persistent-group-live');
+  await c('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await click(close);
+  assert(
+    await evaluate(
+      "(() => { const e = document.querySelector('.persistent-run-activity'); return e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth; })()",
+    ),
+    'Live controls clipped at narrow width',
+  );
+  await screenshot('persistent-live-narrow');
+  console.log(
+    'Persistent Mode: keyboard entry, step buttons, bounds, private settings and named run, participant isolation, explicit extension and narrow live layout verified',
+  );
   assert(!exceptions.length, 'Uncaught browser exception');
   assert(
     network.every((url) => url.startsWith('http://127.0.0.1:') || url.startsWith('data:')),

@@ -37,14 +37,22 @@ async function nativeAgent(stores, id) {
   return agent;
 }
 async function validateOverride(stores, agentId, value) {
-  if (!object(value) || Object.keys(value).some(k => !['modelConnectionId', 'model', 'effort', 'temperature', 'thinkingMode'].includes(k)) || !identity(value.modelConnectionId) || !identity(value.model)) fail('conversation_model_invalid');
+  if (!object(value) || Object.keys(value).some(k => !['modelConnectionId', 'model', 'effort', 'temperature', 'thinkingMode', 'persistent'].includes(k)) || !identity(value.modelConnectionId) || !identity(value.model)) fail('conversation_model_invalid');
+  let persistent;
+  if (value.persistent !== undefined) {
+    const input = value.persistent;
+    if (!object(input) || Object.keys(input).some(k => !['enabled', 'hours'].includes(k)) || typeof input.enabled !== 'boolean' ||
+        (input.hours !== undefined && (!Number.isInteger(input.hours) || input.hours < 1 || input.hours > 24))) fail('conversation_persistent_invalid');
+    persistent = { enabled: input.enabled, hours: input.hours ?? 4 };
+  }
   if (value.thinkingMode !== undefined && value.thinkingMode !== null && !ANTHROPIC_THINKING_MODES.includes(value.thinkingMode)) fail('conversation_thinking_mode_invalid');
-  if (value.effort !== undefined && typeof value.effort !== 'string') fail('conversation_effort_invalid');
+  if (value.effort !== undefined && (typeof value.effort !== 'string' || value.effort.trim().toLowerCase() === 'persistent')) fail('conversation_effort_invalid');
   if (value.temperature !== undefined && (typeof value.temperature !== 'number' || !Number.isFinite(value.temperature) || value.temperature < 0 || value.temperature > 2)) fail('conversation_temperature_invalid');
   const connection = await stores.models.get(value.modelConnectionId);
   if (!connection || connection.enabled === false || connection.disabled === true || connection.pool?.enabled === false) fail('conversation_model_unavailable');
   const model = connection.models?.find(item => item.id === value.model && item.selected !== false);
   if (!model || !(model.acceptedInput ?? model.discoveredInput ?? ['text']).includes('text') || !(model.acceptedOutput ?? model.discoveredOutput ?? ['text']).includes('text')) fail('conversation_model_unavailable');
+  if (persistent?.enabled && model.persistentSupported !== true) fail('conversation_persistent_unsupported');
   if (value.effort !== undefined && value.effort !== 'off' && Array.isArray(model.reasoningEfforts) && !model.reasoningEfforts.includes(value.effort)) fail('conversation_effort_invalid');
   if (value.temperature !== undefined && model.supportsTemperature === false) fail('conversation_temperature_unsupported');
   try {
@@ -55,7 +63,7 @@ async function validateOverride(stores, agentId, value) {
     if (error.status) throw error;
     fail('conversation_model_invalid');
   }
-  return { ...value };
+  return { ...value, ...(persistent ? { persistent } : {}) };
 }
 export async function readConversationSettings({ stores, scope }) {
   const saved = await stores.metadata.get(key(scope)) || empty();
@@ -105,6 +113,11 @@ export async function runtimeConversationScope({ stores, agentId, sessionId, gro
   return { agentId, sessionId, participants: [agentId] };
 }
 export async function conversationRuntimeArgs({ stores, args, agentId, sessionId, groupChannelContext }) {
+  const session = await stores.conversations.getMetadata({ agentId, sessionId });
+  if (session?.sessionKind === 'subagent' || session?.parentChild || session?.minionDepth?.depth > 0) {
+    const { conversationPersistent, ...childArgs } = args;
+    return childArgs;
+  }
   const scope = await runtimeConversationScope({ stores, agentId, sessionId, groupChannelContext });
   if (!scope) return args;
   const saved = await stores.metadata.get(key(scope));
@@ -113,8 +126,8 @@ export async function conversationRuntimeArgs({ stores, args, agentId, sessionId
   // Explicit job model pairs and their sampling settings retain full precedence.
   if (['model_connection_id', 'modelConnectionId', 'model', 'model_id', 'modelId'].some(k => args[k] != null && args[k] !== '')) return args;
   await nativeAgent(stores, agentId);
-  await validateOverride(stores, agentId, override);
-  return { ...args, model_connection_id: override.modelConnectionId, model: override.model,
+  const validated = await validateOverride(stores, agentId, override);
+  return { ...args, ...(validated.persistent ? { conversationPersistent: validated.persistent } : {}), model_connection_id: override.modelConnectionId, model: override.model,
     ...(!['model_reasoning_effort', 'reasoning_effort', 'reasoningEffort'].some(k => args[k] !== undefined) && override.effort !== undefined ? { model_reasoning_effort: override.effort } : {}),
     ...(!['model_thinking_mode', 'thinking_mode', 'thinkingMode'].some(k => args[k] !== undefined) ? { model_thinking_mode: override.thinkingMode ?? null } : {}),
     ...(args.temperature === undefined && args.model_temperature === undefined && override.temperature !== undefined ? { temperature: override.temperature } : {}) };

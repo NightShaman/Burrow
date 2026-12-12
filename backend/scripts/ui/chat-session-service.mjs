@@ -1,3 +1,4 @@
+import { extendPersistent } from '../../src/persistent-turn.mjs';
 import { executeChatCommand } from '../../src/chat-command-execution.mjs';
 import { mcpAppDescriptor } from '../../src/mcp-app-protocol.mjs';
 import { workflowOrigin } from '../../src/workflow-follow-through-tools.mjs';
@@ -89,7 +90,7 @@ export function publicChatProgress(record = {}) {
 export function createChatSessionService({ runtime, http, commands, sessions, observability = {}, runPolicy = {} } = {}) {
   if (!runtime || !http || !commands || !sessions) throw new TypeError('chat_session_service_dependencies_required');
   const {
-    projectRoot, postgresApplication, requestLifecycle, resolveAgentRuntime,
+    projectRoot, postgresApplication, requestLifecycle, resolveAgentRuntime, groupChannelRuns = new Map(),
     resolveModelConnectionChatBody, runChatTurnFromBody, serializeSessionExecution,
     telemetry: otelRuntime, logger: serverLogger, getCompletionDispatch = () => null, getBackgroundProgress = () => null,
     postgresContinuity = postgresContinuityDefault, registerActiveAgentRun: registerActiveAgentRunImpl = registerActiveAgentRun, cancelActiveChatRun: cancelActiveChatRunImpl = cancelActiveChatRun,
@@ -463,6 +464,25 @@ function finishSessionAdmissionsReset(tokens = {}) {
   finishRuntimeSessionExecutionSupersession(tokens.runtime);
   finishSessionAdmissionSupersession(tokens.http);
 }
+async function extendChatRun(runId, body, agentRuntime) {
+  if (!agentRuntime || typeof body.agentId !== 'string' || !body.agentId.trim()) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
+  if (typeof body.sessionId !== 'string' || !body.sessionId.trim()) throw Object.assign(new Error('session_id_required'), { statusCode: 400 });
+  if (!Number.isInteger(body.hours) || body.hours < 1 || body.hours > 24) throw Object.assign(new Error('persistent_hours_invalid'), { statusCode: 400 });
+  const identity = { agentId: agentRuntime.agentId, sessionId: body.sessionId, runId };
+  const matches = [...new Set([...activeChatRuns.values(), ...groupChannelRuns.values()])]
+    .filter(record => record.agentId === identity.agentId && record.sessionId === identity.sessionId && record.runId === runId);
+  if (matches.length > 1) throw Object.assign(new Error('chat_run_ambiguous'), { statusCode: 409 });
+  const record = matches[0];
+  // Persistent authority is process-local: never extend a different run or
+  // pretend a remote worker's registry was updated.
+  if (!record || record.sessionId !== identity.sessionId || record.lane === 'side_question' || record.controller?.signal.aborted || record.cancelled || record.phase === 'cancelling') {
+    throw Object.assign(new Error('chat_run_not_found'), { statusCode: 404 });
+  }
+  const persistent = await extendPersistent({ ...identity, hours: body.hours });
+  if (!persistent) throw Object.assign(new Error('chat_run_not_found'), { statusCode: 404 });
+  return { persistent };
+}
+
 async function steerChatRun(runId, body, agentRuntime) {
   if (!agentRuntime) throw Object.assign(new Error('agent_id_required'),{statusCode:400});
   const input = chatTurnInputFromBody({ body });
@@ -490,7 +510,8 @@ async function listChatSteering(runId, body, agentRuntime) {
 }
 
 async function currentActiveChatRunSummaries({ agentId = null, sessionId = null } = {}) {
-  const allRuns = activeChatRunSummaries(activeChatRuns, { agentId });
+  const combined = new Map([...new Set([...activeChatRuns.values(), ...groupChannelRuns.values()])].map((record, index) => [index, record]));
+  const allRuns = activeChatRunSummaries(combined, { agentId });
   const runs = [];
   const childRecords = [];
   let backgroundFollowThrough;
@@ -553,7 +574,7 @@ async function currentActiveChatRunSummaries({ agentId = null, sessionId = null 
     registerRuntimeActiveRun, retireCancelledRun,
     registerActiveRun: registerRuntimeActiveRun,
     cancelChatRun, supersedeSessionRuns, beginSessionAdmissionsReset, finishSessionAdmissionsReset,
-    steerChatRun, listChatSteering,
+    steerChatRun, listChatSteering, extendChatRun,
     activeRunSummaries: ({ agentId = null, sessionId = null } = {}) => activeChatRunSummaries(activeChatRuns, { agentId, sessionId }),
     currentActiveChatRunSummaries,
   });

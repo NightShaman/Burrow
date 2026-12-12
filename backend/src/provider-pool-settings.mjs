@@ -33,5 +33,13 @@ export function providerPoolModels(members = []) {
   const catalogs = members.map(member => new Map((member.models || [])
     .filter(model => !model.manual).map(model => [model.id, model])));
   return [...catalogs[0].values()].filter(model => catalogs.every(catalog => catalog.has(model.id)))
-    .map(model => ({ ...model, selected: true }));
+    .map(model => {
+      const persistentSupported = model.id === 'gpt-6.3-astra' && members.every((member, index) =>
+        member.apiType === 'openai-responses' && member.enabled !== false && member.disabled !== true &&
+        catalogs[index].get(model.id).persistentSupported === true);
+      const { persistentProfile, ...metadata } = model;
+      // The selected account owns its profile; a logical pool must not borrow
+      // instructions from the first account in its intersection.
+      return { ...metadata, selected: true, ...(model.id === 'gpt-6.3-astra' ? { persistentSupported } : {}) };
+    });
 }

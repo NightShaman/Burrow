@@ -1,3 +1,4 @@
+import { isPersistentRun, type PersistentActivity } from './persistentRun';
 import { mcpAppDescriptor } from './mcpApps';
 import { chatToolIdentity } from './chatToolIdentity';
 import { minionOutcome } from '../../app/minionOutcome';
@@ -51,6 +52,7 @@ export type RuntimeRunForSelection = {
   agentId: string;
   sessionId: string;
   steeringReady: boolean;
+  persistentActivity?: PersistentActivity;
   latestUserMessage: string;
   userMessageMetadata?: SessionTurn['metadata'];
   answerText?: string;
@@ -138,6 +140,17 @@ function runtimeRunForSelection(
     agentId: run.agentId,
     sessionId: run.sessionId,
     steeringReady: run.steeringReady === true,
+    ...(isPersistentRun(run.persistent)
+      ? {
+          persistentActivity: {
+            runId: run.runId,
+            agentId: run.agentId,
+            sessionId: run.sessionId,
+            persistent: run.persistent,
+            cancelling: run.status === 'cancelling',
+          },
+        }
+      : {}),
     answerText: typeof run.answerText === 'string' ? run.answerText : '',
     latestUserMessage: typeof run.latestUserMessage === 'string' ? run.latestUserMessage : '',
     stage: (run.progress ?? []).reduce<LiveStageProjection>(

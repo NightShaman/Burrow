@@ -195,6 +195,7 @@ export async function resolveModelConfig(args = {}, { resolveCredentials = true 
     ...(isAnthropic ? { thinkingMode, ...(effortSelected ? { reasoningEffort } : {}) } : {}),
     extra,
     connectionId: connection.id,
+    ...(model.persistentProfile ? {persistentProfile:model.persistentProfile} : {}),
     availableModels: selectedModels(connection),
     selectedModel: model.id,
     // All model connections use the direct API runtime.

@@ -1,3 +1,4 @@
+import { startPersistent } from './persistent-turn.mjs';
 import { conversationRuntimeArgs } from './conversation-settings.mjs';
 import { groupConversationAuthority } from './group-conversation-context.mjs';
 import { restoreSubagentExecutionDestination } from './subagent-session.mjs';
@@ -277,6 +278,7 @@ async function runAskChatUnserialized({
   const { normalizedArgs, attachments } = normalizeRuntimeTurnInput({ args, workspaceRoot, target, action, noCallModel, callModel, agentRuntime });
   if (!message && !attachments.length) throw new Error('message is required');
   normalizedArgs.abort_signal?.throwIfAborted();
+  delete normalizedArgs.conversationPersistent;
   const scopedModelArgs = await conversationRuntimeArgs({ stores, args: normalizedArgs,
     agentId: agentRuntime?.agentId || resolveRuntimeStateConfig({ rootDir, args: normalizedArgs }).agentId,
     sessionId: sessionId || normalizedArgs.session_id || normalizedArgs.run_id || 'default', groupChannelContext });
@@ -402,6 +404,7 @@ async function runAskChatUnserialized({
   let modContinuityAuthority = null;
   let modContinuity = null;
   let committedTerminalResult = null;
+  let persistentTurn;
   try {
   const groupPeerMessage = groupChannelContext?.peerMessage || null;
   const turnSourceName = incomingAgentMessage ? 'a2a' : externalTurnMetadata ? 'mod/external'
@@ -417,6 +420,8 @@ async function runAskChatUnserialized({
     objective: message,
     recoveryPolicy: groupChannelContext ? 'group-chat' : recoveryPolicy,
     requireRecoveryClaim: recoveryTurn,
+    persistentHours: scopedModelArgs.conversationPersistent?.enabled && (operatorTurn || Boolean(groupChannelContext && !groupChannelContext.scheduledJobId)) && !noCallModel && !modAgent
+      ? scopedModelArgs.conversationPersistent.hours : null,
     expectedResetGeneration: chatInput?.generation,
     expectedFollowThroughOrigin: followThrough,
     chatInputId: chatInput?.id,
@@ -492,6 +497,15 @@ async function runAskChatUnserialized({
   const logger = createTraceLogger({ rootDir: traceRoot, runId: resolvedRunId, sessionId: resolvedSessionId, conversationId, onRecord: observeTrace });
   if (latencyTiming) await logger.event('chat-admission-timing', { ...latencyTiming, clockDomain: 'server-process' });
   let messageEntryId = incomingAgentMessage?.inboundEntryId ?? null;
+  if (continuity.persistent) {
+    const activation = modelConfig?.providerPool ? 'member' : modelConfig?.persistentProfile?.hosted ? 'hosted' : 'client';
+    persistentTurn = startPersistent(steeringIdentity, continuity.persistent, {
+      signal: normalizedArgs.abort_signal ?? normalizedArgs.abortSignal,
+      persist: budget => continuityAuthority.saveBudget({...steeringIdentity,generation:continuity.generation},budget),
+      event: (kind,snapshot) => logger.event(kind,snapshot),
+    });
+    await logger.event('persistent-started',{activation,...persistentTurn.snapshot()});
+  }
   const commitTerminalResult = createTerminalCommitter({ stores, agentId:runtimeState.agentId, continuityAuthority, rootDir, sessionRoot, sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation, command, json, initialWorkingContext, pathContext: { workspaceRoot: resolvedWorkingRoot, remote: agentRuntime?.executionEnvironment?.kind === 'remote' }, objective: message, traceRef: logger.traceDir, logger,
     onCompletionTransaction: completionState && stores.agentRuns?.recordInTransaction && completionMetadata
       ? async (client, value, completedAt) => {
@@ -790,7 +804,11 @@ async function runAskChatUnserialized({
   }
 
   if (modAgent) assertOwnerStillCurrent();
-  const modelExecution = await runRuntimeModelExecution({ continuityAuthority, runtimeTurn, prompt, message, shouldCallModel, modelConfig, logger, resolvedWorkingRoot, rootDir, dataRoot, resolvedSessionId, conversationId, runtimeConfig, executionPolicy, executionContext, normalizedArgs, attachments: turnAttachments, sessionRoot, resolvedRunId, continuity, initialWorkingContext, onTextDelta: onModelTextDelta, onThoughtDelta: onModelThoughtDelta, onContextUsage: onModelContextUsage, command, json, beforeProviderAttempt: modAgent ? assertOwnerStillCurrent : null });
+  const modelExecution = await runRuntimeModelExecution({ continuityAuthority, runtimeTurn, prompt, message, shouldCallModel, modelConfig, persistentTurn, logger, resolvedWorkingRoot, rootDir, dataRoot, resolvedSessionId, conversationId, runtimeConfig, executionPolicy, executionContext, normalizedArgs, attachments: turnAttachments, sessionRoot, resolvedRunId, continuity, initialWorkingContext, onTextDelta: onModelTextDelta, onThoughtDelta: onModelThoughtDelta, onContextUsage: onModelContextUsage, command, json, beforeProviderAttempt: modAgent ? assertOwnerStillCurrent : null });
+  if (persistentTurn) {
+    persistentTurn.close();
+    await logger.event('persistent-finished',{...persistentTurn.snapshot(),reason:modelExecution.superseded?'superseded':modelExecution.modelTurn?.budgetExhausted?'time_budget_exhausted':persistentTurn.signal.aborted?'cancelled':modelExecution.modelTurn?.model?.ok?'completed':'failed'});
+  }
   if (modelExecution.superseded) {
     rememberTelemetryTerminal(modelExecution.result);
     await continuityAuthority.interrupt({
@@ -830,6 +848,7 @@ async function runAskChatUnserialized({
     rememberTelemetryTerminal({ ok: false, status: normalizedArgs.abort_signal?.aborted || error?.name === 'AbortError' ? 'cancelled' : 'failed' });
     throw error;
   } finally {
+    persistentTurn?.close();
     try {
       if (stores.steering) await stores.steering.boundary(steeringIdentity, { finish: true });
     } catch (error) {

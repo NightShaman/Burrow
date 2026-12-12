@@ -259,6 +259,7 @@ export async function runPlainModelTurn({
   modelConfig = null,
   contextThreshold = null,
   modelAdapter = null,
+  persistentTurn = null,
   traceLogger = null,
   workspaceRoot = null,
   rootDir = null,
@@ -346,7 +347,7 @@ export async function runPlainModelTurn({
     // Fail at the conversational admission boundary, before constructing an
     // empty provider adapter. No-call/modelAdapter test paths remain valid.
     if (!modelAdapter && !modelConfig) throw Object.assign(new Error('No conversational model is available. Select a model connection and model for this agent.'), { code: 'model_selection_required' });
-    const adapter = recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: modelConfig }), {
+    const adapter = recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: persistentTurn ? {...modelConfig,persistentTurn} : modelConfig }), {
       ...modelRecoveryOptions,
       protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,

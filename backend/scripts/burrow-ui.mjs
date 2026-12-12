@@ -310,7 +310,7 @@ const mcpAppRoute = createMcpAppRoutes({ service: mcpAppService, listener: {
   binding: parentOrigin => mcpAppListener.binding(parentOrigin),
 }, readJsonBody, sendJson });
 const chatSession = createChatSessionService({
-  runtime: { projectRoot, postgresApplication, requestLifecycle, resolveAgentRuntime,
+  runtime: { projectRoot, postgresApplication, requestLifecycle, resolveAgentRuntime, groupChannelRuns,
     resolveModelConnectionChatBody, runChatTurnFromBody, serializeSessionExecution,
     telemetry: otelRuntime, logger: serverLogger, getCompletionDispatch: () => completionDispatch, getBackgroundProgress: (id) => workflowFollowThroughRunner.progressFor(id),
     cancellationGraceMs: RUN_CANCELLATION_GRACE_MS },
@@ -324,7 +324,7 @@ const chatSession = createChatSessionService({
 });
 const { activeChatRuns, sessionContinuityHeads, serializeSessionChat, sessionContinuityHeadKey,
   registerRuntimeActiveRun, retireCancelledRun, handleChat, cancelChatRun, supersedeSessionRuns,
-  beginSessionAdmissionsReset, finishSessionAdmissionsReset, steerChatRun, listChatSteering,
+  beginSessionAdmissionsReset, finishSessionAdmissionsReset, steerChatRun, listChatSteering, extendChatRun,
   currentActiveChatRunSummaries } = chatSession;
 const chatInputRunner = createChatInputRunner({ store: postgresApplication.stores.chatInputs, stores: postgresApplication.stores,
   resolveAgentRuntime, rootDir: projectRoot, registerActiveRun: registerRuntimeActiveRun, telemetry: otelRuntime,
@@ -1671,7 +1671,7 @@ const observabilityRoute = createObservabilityRoutes({ providerPoolMetrics: () =
 const scheduledChannelRoute = createScheduledChannelRoutes({ groupChatService, readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore: postgresApplication.stores.conversations });
 const authRoute = createAuthRoutes({ serverLogger, runtimeConfig, oidcLoginUrl, setOidcStateCookie, completeOidcCallback, sendOidcSessionCookie, clearOidcCookies, oidcCookieClearHeader, oidcSessionFromRequest, sendJson });
 const reportingRoute = createReportingRoutes({ reporting: createPostgresReporting(postgresApplication.pool), sendJson, authorizeRequest, bearerToken, serverLogger });
-const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, chatInputs });
+const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs });
 const modsRuntimeRoot = process.env.BURROW_RUNTIME_ROOT || process.env.BURROW_DATA_ROOT || '/mnt/local/burrow';
 const modAuthority = createModAuthority({ repositoryFactory: postgresApplication.modDistributionRepositoryFactory });
 await modAuthority.ready;

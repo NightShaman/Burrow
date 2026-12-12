@@ -9,6 +9,7 @@ import {
 } from '../../app/modelSelectionOptions';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import type { Agent, SavedProvider } from '../../app/types';
+import { PersistentRunDuration } from './PersistentHoursInput';
 import { providerOptionLabel } from '../settings/ProviderModelFields';
 import {
   loadSwitchboardSessionLabels,
@@ -27,6 +28,7 @@ export function ChatModelSelector({
   onCreateGroup,
   ownerEditor,
   section = 'all',
+  allowPersistent = false,
   locked = false,
   isResettingSession = false,
   savingSelection = false,
@@ -42,6 +44,7 @@ export function ChatModelSelector({
   onNewNamedSession: () => void;
   onCreateGroup?: () => void;
   section?: 'all' | 'agent' | 'room';
+  allowPersistent?: boolean;
   ownerEditor?: { label: string; onOpen: () => void };
   locked?: boolean;
   isResettingSession?: boolean;
@@ -51,9 +54,12 @@ export function ChatModelSelector({
   const providers = selectableChatProviders(savedProviders);
   const provider = chatProvider(selected, providers);
   const models = provider?.models ?? [];
-  const showTemperature =
-    provider?.connectionModels?.find(({ id }) => id === selected.model)?.supportsTemperature !==
-    false;
+  const catalogModel = provider?.connectionModels?.find(({ id }) => id === selected.model);
+  const showTemperature = catalogModel?.supportsTemperature !== false;
+  const showPersistent =
+    allowPersistent &&
+    models.includes(selected.model) &&
+    catalogModel?.persistentSupported === true;
   const model = selected.model;
   const native = isNativeThinkingProvider(provider);
   const identity = JSON.stringify([selected.id, provider?.id, model]);
@@ -68,6 +74,9 @@ export function ChatModelSelector({
   const temperatureRevision = useRef(0);
   const temperatureDraft = temperatureDrafts[identity];
   const nativeDraft = drafts[identity];
+  const persistent = nativeDraft?.patch.persistent ??
+    selected.persistent ?? { enabled: false, hours: 4 };
+  const persistentOn = showPersistent && persistent.enabled;
   const savingNative = savingSelection || nativeDraft?.pending === true;
   // Preserve native disabled guards, but distinguish transient persistence from
   // a run lock or an unavailable choice for stable save-only styling.
@@ -213,9 +222,12 @@ export function ChatModelSelector({
             ? void saveNative(thinkingMode, event.target.value)
             : void updateAgent({ effort: event.target.value })
         }
-        disabled={locked || savingNative || !provider || (native && thinkingMode == null)}
+        disabled={
+          persistentOn || locked || savingNative || !provider || (native && thinkingMode == null)
+        }
         data-saving-disabled={
-          (savingOnly && !!provider && (!native || thinkingMode != null)) || undefined
+          (!persistentOn && savingOnly && !!provider && (!native || thinkingMode != null)) ||
+          undefined
         }
       >
         {!efforts.includes(effort) && (
@@ -306,6 +318,37 @@ export function ChatModelSelector({
               ))}
             </select>
           </label>
+          {showPersistent && (
+            <>
+              <label className="a2a-default-control">
+                <span>Persistent Mode</span>
+                <input
+                  id="chat-persistent-mode"
+                  className="a2a-default-switch"
+                  type="checkbox"
+                  role="switch"
+                  checked={persistent.enabled}
+                  disabled={locked || savingNative}
+                  onChange={(event) =>
+                    void saveModelPatch(
+                      { persistent: { ...persistent, enabled: event.target.checked } },
+                      false,
+                    )
+                  }
+                />
+              </label>
+              {persistentOn && (
+                <PersistentRunDuration
+                  key={JSON.stringify([identity, sessionId])}
+                  hours={persistent.hours}
+                  disabled={locked || savingNative}
+                  onSave={(hours) =>
+                    void saveModelPatch({ persistent: { enabled: true, hours } }, false)
+                  }
+                />
+              )}
+            </>
+          )}
           {!native && (
             <>
               {effortControl}

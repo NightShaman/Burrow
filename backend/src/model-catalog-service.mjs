@@ -30,11 +30,18 @@ function chatGptCodexCatalogHeaders({ apiKey, auth = {} } = {}) {
   };
 }
 
-function normalizeCodexCatalogModels(body = {}) {
+function normalizeCodexCatalogModels(body = {}, apiType = 'openai-responses') {
   const data = Array.isArray(body.models) ? body.models : Array.isArray(body.data) ? body.data : [];
   return normalizeModels(data
     .filter((model) => model && typeof model === 'object' && model.supported_in_api !== false && normalize(model.visibility) !== 'hide' && normalize(model.slug || model.id) !== 'codex-auto-review')
-    .map((model) => ({ ...model, id: model.slug || model.id, selected: true, manual: false })));
+    .map((model) => {
+      const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
+      const persistent = levels.some(level => normalize(typeof level === 'string' ? level : level?.effort ?? level?.id ?? level?.name).toLowerCase() === 'persistent');
+      return { ...model, id: model.slug || model.id, selected: true, manual: false,
+        persistentSupported: false,
+        persistentProfile: persistent && normalize(model.slug || model.id) === 'gpt-6.3-astra'
+          ? { instructions: model.model_messages?.persistent_instructions, budget: model.model_messages?.persistent_turn_budget } : null };
+    }), { apiType });
 }
 
 function observedMinimumClientVersion(body = {}) {
@@ -87,7 +94,7 @@ export async function discoverModels({ baseUrl, provider = '', useModelsDev = fa
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { lastError = modelHttpError('model_discovery_failed', response.status); continue; }
       if (!Array.isArray(body.models)) throw Object.assign(new Error('model_discovery_invalid'), { upstreamStatus: response.status });
-      const models = normalizeCodexCatalogModels(body);
+      const models = normalizeCodexCatalogModels(body, apiType);
       const minimumObservedModelVersion = observedMinimumClientVersion(body);
       if (target) await writeCodexClientVersionCacheAsync(target, { lastGoodCatalogVersion: version, minimumObservedModelVersion, lastCatalogAt: new Date(nowMs).toISOString(), lastCatalogCount: models.length }, { nowMs });
       return enrich(models);
@@ -98,6 +105,7 @@ export async function discoverModels({ baseUrl, provider = '', useModelsDev = fa
   const url = modelDiscoveryUrl({ baseUrl, apiType });
   const headers = modelDiscoveryHeaders({ apiType, apiKey, auth });
   const anthropic = normalize(apiType) === 'anthropic-messages';
+  const hostedPersistent = apiType === 'openai-responses' && new URL(baseUrl).origin === 'https://api.openai.com';
   const models = [], cursors = new Set();
   let cursor = '';
   for (;;) {
@@ -119,6 +127,7 @@ export async function discoverModels({ baseUrl, provider = '', useModelsDev = fa
     if (!Array.isArray(body?.data) && !Array.isArray(body?.models)) throw Object.assign(new Error('model_discovery_invalid'), { upstreamStatus: response.status });
     const data = Array.isArray(body.data) ? body.data : body.models;
     models.push(...data.map(model => ({ ...model, id: model?.id, selected: true, manual: false,
+      persistentSupported: false, persistentProfile: hostedPersistent && model?.id === 'gpt-6.3-astra' ? { hosted: true } : null,
       ...(anthropic ? {
         capabilityProvenance: { source: 'anthropic-models-api', snapshotAt: new Date(nowMs).toISOString(), matchedProvider: 'anthropic', matchedModel: normalize(model.id) },
       } : {}),

@@ -467,7 +467,8 @@ function chatToolContinuationMessages({ baseMessages = [], toolCalls = [], toolR
   const round = nativeToolRound({ toolCalls, toolResults });
   const pending = baseMessages.at(-1);
   // Responses may return a pending assistant with encrypted reasoning around
-  // its calls. Attach the outputs to that assistant rather than replaying the
+  // its calls, including ordered timing items scoped to the persistent run.
+  // Attach the outputs to that assistant rather than replaying the
   // same calls a second time. Other protocols keep their existing projection.
   if ((pending?.responsesReasoning || pending?.responsesOutputOrder) && pending.tool_calls?.length && round.length &&
       JSON.stringify(pending.tool_calls) === JSON.stringify(round[0].tool_calls)) {

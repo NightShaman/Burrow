@@ -1,3 +1,4 @@
+import { readPersistent } from './persistent-turn.mjs';
 import { mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { applyModelRecoveryProgress, modelRecoveryProgress } from './model-recovery-projection.mjs';
 import { toolActivityPresentation } from './tool-activity-labels.mjs';
@@ -25,6 +26,7 @@ export function retainActiveChatProgress(record, event, nativeTool = false) {
 export function activeChatRunSummary(record = {}) {
   const cancelling = record.controller?.signal?.aborted === true || record.cancelled === true || record.phase === 'cancelling';
   return {
+    persistent: readPersistent({ agentId: record.agentId, sessionId: record.sessionId, runId: record.runId }),
     runId: record.runId,
     agentId: record.agentId,
     sessionId: record.sessionId,

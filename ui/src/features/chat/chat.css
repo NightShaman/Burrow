@@ -1788,3 +1788,60 @@
   color: var(--text);
   padding: 0 8px;
 }
+
+.persistent-hours-field {
+  display: grid;
+  gap: 4px;
+}
+.persistent-hours-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.persistent-hours-input button {
+  min-width: 29px;
+  min-height: 29px;
+  padding-inline: 5px;
+}
+.persistent-hours-input input {
+  width: 4ch;
+  padding-inline: 2px;
+  text-align: center;
+}
+.persistent-hours-input input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.persistent-run-activity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  gap: 6px 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-sunken);
+  color: var(--text-strong);
+  font-size: 12px;
+}
+.persistent-run-activity [role='timer'] {
+  margin-inline-start: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.persistent-run-extension {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.persistent-run-extension button {
+  min-height: 29px;
+}
+.persistent-run-error {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}

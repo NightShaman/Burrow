@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
 import type { Agent, SavedProvider } from '../../app/types';
 
-export type ConversationModel = Partial<Pick<Agent, 'effort' | 'temperature' | 'thinkingMode'>> & {
+export type ConversationModel = Partial<
+  Pick<Agent, 'effort' | 'temperature' | 'thinkingMode' | 'persistent'>
+> & {
   model: string;
   modelConnectionId: string;
 };

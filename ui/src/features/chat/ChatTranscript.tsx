@@ -8,6 +8,8 @@ import { BackgroundActivityCard } from './BackgroundActivityCard';
 import { contextReport } from './contextReport';
 import type { ChatInput } from './chatInputs';
 import { chatTerminalMetadata } from './chatTerminal';
+import { PersistentRunActivity } from './PersistentRunActivity';
+import type { PersistentActivity } from './persistentRun';
 import type { ChatLiveStage } from './chatLiveStage';
 import { memo } from 'react';
 import { useTranscriptScroll } from './useTranscriptScroll';
@@ -67,6 +69,7 @@ type ChatTranscriptProps = {
   liveProgress: ProgressEntry[];
   liveAnswer: string;
   liveStage?: ChatLiveStage;
+  persistentActivity?: PersistentActivity;
   a2aActivities?: import('../../app/api').ActiveA2AActivity[];
   runtimeUserMessage?: string;
   runtimeUserMessageMetadata?: SessionTurn['metadata'];
@@ -103,6 +106,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   liveProgress,
   liveAnswer,
   liveStage,
+  persistentActivity,
   a2aActivities = [],
   runtimeUserMessage = '',
   runtimeUserMessageMetadata,
@@ -475,6 +479,9 @@ export const ChatTranscript = memo(function ChatTranscript({
                 ))}
               </section>
             )}
+            {!showLiveAssistantTurn && persistentActivity && (
+              <PersistentRunActivity run={persistentActivity} />
+            )}
             {showLiveAssistantTurn && (
               <LiveAssistantTurn
                 name={selected.name}
@@ -483,6 +490,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 activity={activeActivity}
                 answer={liveAnswer}
                 stage={liveStage}
+                persistentActivity={persistentActivity}
               />
             )}
           </>

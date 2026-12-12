@@ -277,9 +277,9 @@ export async function finalizePlainChatRuntimeResult({
   subjectScope = null,
 } = {}) {
   const { model, proposal, answerText, generatedArtifactSources = [], chatToolLoop, contextUsage } = modelTurn || {};
-  const recoveryMetadata = projectModelRecoveryMetadata(modelTurn);
+  const recoveryMetadata = modelTurn?.budgetExhausted ? {} : projectModelRecoveryMetadata(modelTurn);
   // Unknown/legacy failures get a fixed safe code, not provider/error prose.
-  if (model && !model.ok && !recoveryMetadata.modelFailure) recoveryMetadata.modelFailure = projectModelFailure({});
+  if (model && !model.ok && !modelTurn?.budgetExhausted && !recoveryMetadata.modelFailure) recoveryMetadata.modelFailure = projectModelFailure({});
   validateRuntimeInvariantsBeforeSideEffects({ runtimeTurn, canonicalTurnEnvelope, chatToolLoop });
 
   // Persistence is all-or-error and precedes assistant-turn storage. Never
@@ -306,7 +306,7 @@ export async function finalizePlainChatRuntimeResult({
       ? { decision: 'answered', answerText: null, integrityViolation: null }
       : enforcePlainChatTerminalIntegrity({ modelOk: Boolean(model.ok), answerText, chatToolLoop })
     : { decision: 'routed', answerText: null, integrityViolation: null };
-  const decision = terminalIntegrity.decision;
+  const decision = modelTurn?.budgetExhausted ? 'incomplete' : terminalIntegrity.decision;
   const completion = completionEvidence({ toolResults: chatToolLoop?.toolResults || [], consequences: chatToolLoop?.consequences, decision });
   // Completion evidence is structured runtime metadata. It must not become
   // assistant transcript content; the transcript is the user-visible answer.
@@ -343,7 +343,7 @@ export async function finalizePlainChatRuntimeResult({
       entersPrompt: false,
       runId: logger.runId,
       traceDir: logger.traceDir,
-      metadata: { ...(subjectScope ? { subjectScope } : {}), decision: 'model_failed', ...chatResultMetadata({ ok: false, decision, ...recoveryMetadata }) },
+      metadata: { ...(subjectScope ? { subjectScope } : {}), decision, ...(modelTurn?.budgetExhausted ? {reason:'time_budget_exhausted'} : {}), ...chatResultMetadata({ ok: false, decision, ...recoveryMetadata }) },
     });
   }
   const outcome = buildOutcome({
@@ -377,6 +377,7 @@ export async function finalizePlainChatRuntimeResult({
 
   const result = {
     ok: model ? Boolean(model.ok) && decision === 'answered' : true,
+    ...(modelTurn?.budgetExhausted ? {blockedReason:'time_budget_exhausted'} : {}),
     ...chatResultMetadata({ ok: model ? Boolean(model.ok) && decision === 'answered' : true, decision, ...recoveryMetadata }),
     transportOk: model ? Boolean(model.ok) : null,
     mode: 'ask',
