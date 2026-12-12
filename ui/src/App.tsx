@@ -961,7 +961,7 @@ function AppContent() {
       )}
       {chatSettingsSide === 'left' && chatSettingsRail}
       <section
-        className={`workspace ${page === 'tasks' || page === 'archive' || page === 'brains' ? 'tasks-workspace' : page === 'forge' ? 'forge-workspace' : page === 'settings' ? 'settings-workspace' : activeMod ? 'mod-workspace' : ''}`}
+        className={`workspace ${page === 'tasks' || page === 'archive' || page === 'brains' ? 'tasks-workspace' : page === 'forge' ? 'forge-workspace' : page === 'settings' ? 'settings-workspace' : activeMod ? 'mod-workspace' : page === 'chat' ? 'conversation-workspace' : ''}`}
       >
         <div className="workspace-watermark" aria-hidden="true">
           <img src="/burrow-logo.png" alt="" />

@@ -100,6 +100,36 @@ try {
     const { data } = await c('Page.captureScreenshot', { format: 'jpeg', quality: 82 });
     await writeFile(`/tmp/smatchet-conversation-${name}.jpg`, Buffer.from(data, 'base64'));
   };
+  const assertComposerAtBottom = async (name) => {
+    const gap = await evaluate(`(() => {
+      const workspace = document.querySelector('.workspace').getBoundingClientRect();
+      const composer = document.querySelector('.workspace .composer-wrap').getBoundingClientRect();
+      return Math.round(workspace.bottom - composer.bottom);
+    })()`);
+    assert(gap >= 0 && gap <= 32, `${name}: composer is ${gap}px from workspace bottom`);
+  };
+  for (const [width, height] of [
+    [1440, 960],
+    [2540, 1270],
+  ]) {
+    await c('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await c('Page.navigate', { url: `${base}?empty` });
+    await wait("!!document.querySelector('.chat-view .composer-wrap')");
+    await assertComposerAtBottom(`Empty Private (${width}×${height})`);
+    await evaluate(
+      `Array.from(document.querySelectorAll('.document-tab-select')).find(button => button.textContent.includes('Release planning')).click()`,
+    );
+    await wait(
+      "!!document.querySelector('.group-page .composer-wrap') && document.querySelector('.group-heading h1')?.textContent === 'Release planning'",
+    );
+    await assertComposerAtBottom(`Empty Group (${width}×${height})`);
+    await screenshot(`empty-group-${width}`);
+  }
   const gear = '.chat-settings-trigger';
   const rail = '#conversation-settings-rail';
   const close = `${rail} [aria-label="Close Chat Settings"]`;
@@ -127,6 +157,7 @@ try {
     await wait(
       `document.querySelector('${gear}') && document.querySelectorAll('.chat-messages .message-bubble').length > 8`,
     );
+    await assertComposerAtBottom(`Populated Private (${width}×${height})`);
     await fill('textarea', 'Unsent private draft');
     await evaluate(`document.querySelector('.chat-messages').scrollTop = 170`);
     await sleep();
@@ -214,6 +245,7 @@ try {
       await wait(
         "document.querySelector('.group-heading h1')?.textContent==='Release planning' && document.querySelector('[aria-current=true] strong')?.textContent==='Release planning'",
       );
+      await assertComposerAtBottom(`Populated Group with settings open (${width}×${height})`);
       await screenshot('group-left-directory');
     }
     await click('#chat-settings-tab-room');

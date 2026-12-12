@@ -66,7 +66,7 @@ const group = (id: string, before = false) => ({
   id,
   name: roomNames[id],
   participantAgentIds: members[id],
-  turns: before ? makeTurns(16, 0) : makeTurns(20, 16),
+  turns: config.has('empty') ? [] : before ? makeTurns(16, 0) : makeTurns(20, 16),
   olderCursor: before ? null : 'older-fixture',
   runs: [],
 });
@@ -107,7 +107,9 @@ window.fetch = async (input, init) => {
     return json({
       session: {
         id: path.split('/')[3],
-        turns: makeTurns(24, 6).map((turn) => ({ ...turn, type: 'message' })),
+        turns: config.has('empty')
+          ? []
+          : makeTurns(24, 6).map((turn) => ({ ...turn, type: 'message' })),
       },
     });
   if (path === '/api/chat/runs/active') return json({ runs: [], subagents: [], a2aActivities: [] });
