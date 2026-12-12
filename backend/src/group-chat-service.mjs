@@ -168,9 +168,10 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
     return lifecycle.track(() => admitSend(options), 'send_admission');
   }
   async function admitSend({ channelId, senderAgentId, content, recipientAgentIds, wake = true,
-    sourceRunId, sourceSessionId, toolCallId, abortSignal = null } = {}) {
+    sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, assertCallerActive = null } = {}) {
     abortSignal?.throwIfAborted();
     lifecycle.signal.throwIfAborted();
+    assertCallerActive?.();
     const senderRuntime = await participant(senderAgentId);
     const rootDir = await runtimeDataRoot();
     const message = typeof content === 'string' ? content.trim() : '';
@@ -191,7 +192,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
         let result;
         try {
           result = await withGroupChannelAdmission({ rootDir, channelId }, async ({ appendTurn }) => {
-            abortSignal?.throwIfAborted(); lifecycle.signal.throwIfAborted();
+            abortSignal?.throwIfAborted(); lifecycle.signal.throwIfAborted(); assertCallerActive?.();
             const channel = await readGroupChannel({ rootDir, id: channelId });
             assertMember(channel, senderRuntime.agentId);
             let targets;
@@ -205,14 +206,15 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               if (!targets.length) throw new Error('group_chat_recipients_required');
               await Promise.all(targets.map(participant));
             }
-            abortSignal?.throwIfAborted(); lifecycle.signal.throwIfAborted();
+            abortSignal?.throwIfAborted(); lifecycle.signal.throwIfAborted(); assertCallerActive?.();
             // The existing session lock lends one transaction to transcript,
             // wake outbox, and immutable admission receipt. No visible post can
             // commit while silently losing its promised recipient wakes.
             const accepted = await conversationStore.withSessionLock({ agentId: 'group-channel', sessionId: channelId, signal: abortSignal }, async (transactionStore, transaction) => {
+              assertCallerActive?.(); abortSignal?.throwIfAborted();
               const entry = await appendTurn({ conversationStore: transactionStore, role: 'agent', content: message, runId: sourceRunId,
                 idempotencyKey: `group-chat-send:${identity}`, updateChannelMetadata: false,
-                metadata: { fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
+                metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
                   recipientAgentIds: targets, delivery: 'group-chat', wake, deliveryId: identity } });
               const wakes = wake ? await wakeStore.enqueue(targets.map(agentId => ({
                 deliveryId: identity, agentId, channelId, channelCreatedAt: channel.createdAt, entryId: entry.id,

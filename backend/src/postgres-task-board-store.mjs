@@ -405,7 +405,7 @@ export class PostgresTaskBoardStore {
       return this.getTask(taskId, c);
     });
   }
-  async updateTask(taskId, input = {}, audit = {}) {
+  async updateTask(taskId, input = {}, audit = {}, { signal, assertActive, assertCurrent, beforeCommit } = {}) {
     return withPostgresTransaction(this.pool, async (c) => {
       if (input.prerequisiteTaskId != null || input.projectId !== undefined) await lockPrerequisites(c);
       const r = await c.query(
@@ -413,8 +413,10 @@ export class PostgresTaskBoardStore {
         [id(taskId, "task_id")],
       );
       if (!r.rows[0]) return null;
-      const current = taskRow(r.rows[0]),
-        t = taskInput(input, true);
+      assertActive?.();
+      const current = taskRow(r.rows[0]);
+      assertCurrent?.(current);
+      const t = taskInput(input, true);
       if (t.projectId && !(await this.getProject(t.projectId, c)))
         throw new Error("task_project_not_found");
       const prerequisiteTaskId = t.prerequisiteTaskId === undefined ? current.prerequisiteTaskId : t.prerequisiteTaskId;
@@ -460,6 +462,7 @@ export class PostgresTaskBoardStore {
         assignedAgentId: t.assignedAgentId === undefined ? current.assignedAgentId : t.assignedAgentId,
         metadata: next,
       };
+      assertActive?.();
       await c.query(
         "UPDATE task_board_tasks SET project_id=$1,title=$2,description=$3,status=$4,priority=$5,assigned_agent_id=$6,metadata_json=$7::jsonb,updated_at=$8,prerequisite_task_id=$10 WHERE id=$9",
         [values.projectId, values.title, values.description, values.status, values.priority, values.assignedAgentId, json(values.metadata), stamp, current.id, prerequisiteTaskId],
@@ -469,7 +472,7 @@ export class PostgresTaskBoardStore {
         await this.audit.append(c, current.id, 'updated', { ...audit, at: stamp, changes });
       }
       return this.getTask(current.id, c);
-    });
+    }, { signal, beforeCommit });
   }
   async deleteTask(taskId, _audit = {}) {
     return withPostgresTransaction(this.pool, async (c) => {

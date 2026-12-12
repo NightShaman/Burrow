@@ -318,12 +318,13 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     // A pin read is admitted only inside a live Core-owned shared-context
     // resolution. It is not a tool invocation and grants no other authority.
     const pinTaskRead = message.method === 'readPinTask';
-    const parentRequired = message.method === 'readRuntimeDiagnostics' || message.method === 'requestCoreApi' || message.method.startsWith('management') || followThroughRegister || pinTaskRead;
+    const regularWrite = ['updateBoardTask', 'sendGroupMessage'].includes(message.method);
+    const parentRequired = message.method === 'readRuntimeDiagnostics' || message.method === 'requestCoreApi' || message.method.startsWith('management') || followThroughRegister || pinTaskRead || regularWrite;
     if (parentRequired && parentInvocationId && !invocation) {
-      child.send({ type: "capability-result", requestId, error: message.method === 'requestCoreApi' ? 'core_api_caller_required' : message.method.startsWith('management') ? 'mod_management_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_diagnostic_caller_required' }, () => {}); return;
+      child.send({ type: "capability-result", requestId, error: regularWrite ? 'mod_tool_caller_required' : message.method === 'requestCoreApi' ? 'core_api_caller_required' : message.method.startsWith('management') ? 'mod_management_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_diagnostic_caller_required' }, () => {}); return;
     }
     if (!parentRequired && parentInvocationId && !invocation) { child.send({ type: "capability-result", requestId, error: "mod_capability_cancelled" }, () => {}); return; }
-    if (!capabilities || !["requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
+    if (!capabilities || !["listBoardProjects", "listBoardTasks", "readBoardTask", "updateBoardTask", "listGroupRooms", "readGroupRoom", "sendGroupMessage", "requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
       child.send({ type: "capability-result", requestId, error: "mod_capability_unavailable" }, () => {}); return;
     }
     // Capability methods validate their own inputs; transport does not impose a
@@ -349,11 +350,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         const management = message.method.startsWith('management');
         const coreApi = message.method === 'requestCoreApi';
         let parent = null;
-        if (message.method === 'readRuntimeDiagnostics' || management || coreApi) {
+        if (message.method === 'readRuntimeDiagnostics' || management || coreApi || regularWrite) {
           if (coreApi && !(mod.systemCapabilities || []).includes('core-api-v1')) throw hostError('mod_capability_unavailable');
           if (management && !(mod.systemCapabilities || []).includes('mod-management-v1')) throw hostError('mod_capability_unavailable');
           parent = pending.get(String(message.parentInvocationId || ''));
-          if (!parent?.trustedCaller || !parent.routeId?.startsWith('tool:')) throw hostError(coreApi ? 'core_api_caller_required' : management ? 'mod_management_caller_required' : 'mod_diagnostic_caller_required');
+          if (!parent?.trustedCaller || !parent.routeId?.startsWith('tool:')) throw hostError(regularWrite ? 'mod_tool_caller_required' : coreApi ? 'core_api_caller_required' : management ? 'mod_management_caller_required' : 'mod_diagnostic_caller_required');
           caller = parent.trustedCaller;
         }
         if (followThroughRegister) {
@@ -362,9 +363,6 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           caller = parent.trustedCaller;
         }
         if (pinTaskRead) {
-          // The same operator grant as the privileged bridge; no separate or
-          // implied capability, and never general Core API access.
-          if (!(mod.systemCapabilities || []).includes('core-api-v1')) throw hostError('mod_capability_unavailable');
           // The child may never name the agent it is reading on behalf of.
           const supplied = message.input;
           if (supplied && typeof supplied === 'object' && !Array.isArray(supplied)
@@ -376,7 +374,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           caller = parent.contextRecipient;
         }
         const assertCallerActive = () => {
-          if (controller.signal.aborted || !parent || pending.get(String(message.parentInvocationId || '')) !== parent) throw hostError(coreApi ? 'core_api_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_management_caller_required');
+          if (controller.signal.aborted || !parent || pending.get(String(message.parentInvocationId || '')) !== parent) throw hostError(regularWrite ? 'mod_tool_caller_required' : coreApi ? 'core_api_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_management_caller_required');
         };
         return capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed, onContinuityRecall: invocation?.onContinuityRecall });
       })]);

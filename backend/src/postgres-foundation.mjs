@@ -158,6 +158,7 @@ export async function withPostgresTransaction(pool, work, acquisition = {}) {
     await client.query(`SAVEPOINT ${name}`);
     try {
       const result = await work(cancellableTransactionClient(client, acquisition.signal));
+      acquisition.beforeCommit?.(result);
       acquisition.signal?.throwIfAborted();
       await client.query(`RELEASE SAVEPOINT ${name}`);
       return result;
@@ -179,6 +180,7 @@ export async function withPostgresTransaction(pool, work, acquisition = {}) {
     try {
       signal?.throwIfAborted();
       const result = await work(cancellableTransactionClient(client, acquisition.signal));
+      acquisition.beforeCommit?.(result);
       signal?.throwIfAborted();
       await client.query('COMMIT');
       return result;

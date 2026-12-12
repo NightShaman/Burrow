@@ -1,3 +1,4 @@
+import { createModBoardAndGroups } from './mod-board-groups.mjs';
 import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
@@ -87,7 +88,7 @@ function summarizedRun(run) {
 }
 
 // Only this core-side service has access to PostgreSQL secrets and provider credentials.
-export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, taskBoardReader = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
+export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, groupChat = null, taskBoardReader = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
   if (typeof resolveAgentRuntime !== 'function') throw new Error('mod_agent_resolver_required');
   const injected = stores || {};
   for (const key of ['agents','models','scheduledJobs','conversations']) if (!injected[key]) throw new Error(`mod_${key}_store_required`);
@@ -135,25 +136,12 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
   // is host-bound by mod-host; this reader has no write, listing or HTTP path,
   // and it never inherits another agent's (for example the lead's) authority.
   async function readPinTask(input, { caller, signal, assertCallerActive } = {}) {
-    if (typeof taskBoardReader !== 'function' || typeof modAuthority?.captureAuthorizationFence !== 'function' || !caller?.agentId || typeof assertCallerActive !== 'function') throw new Error('pin_task_context_required');
+    if (typeof taskBoardReader !== 'function' || !caller?.agentId || typeof assertCallerActive !== 'function') throw new Error('pin_task_context_required');
     const value = exactKeys(plain(input), ['projectId', 'taskId']);
-    const projectId = bounded(value.projectId, 96);
-    const taskId = bounded(value.taskId, 96);
+    const projectId = bounded(value.projectId, 96), taskId = bounded(value.taskId, 96);
     if (!/^[A-Za-z0-9._-]{1,96}$/.test(projectId) || !/^[A-Za-z0-9._-]{1,96}$/.test(taskId)) invalid();
     assertCallerActive();
-    if (signal?.aborted) throw new Error('mod_capability_cancelled');
-    // Capture before authorization: another async snapshot cannot close the
-    // await gap. No await may separate a successful fence check from storage
-    // admission or from returning the projection (including a missing card).
-    const isAuthorityCurrent = modAuthority.captureAuthorizationFence(ownerModId);
-    const denyChangedAuthority = async () => {
-      await modAuthority.deny(ownerModId, 'core-api-v1', caller.agentId);
-      throw Object.assign(new Error('mod_authority_forbidden'), { statusCode: 403 });
-    };
-    await modAuthority.assertAllowed(ownerModId, 'core-api-v1', caller.agentId);
-    assertCallerActive();
-    if (signal?.aborted) throw new Error('mod_capability_cancelled');
-    if (!isAuthorityCurrent()) return denyChangedAuthority();
+    signal?.throwIfAborted();
     let task;
     // Storage failures must reject; a mod must never receive stale context
     // because a read failed.
@@ -161,7 +149,6 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     catch { throw new Error('pin_task_read_failed'); }
     assertCallerActive();
     if (signal?.aborted) throw new Error('mod_capability_cancelled');
-    if (!isAuthorityCurrent()) return denyChangedAuthority();
     // Missing and deleted cards are represented explicitly, never as an error
     // the mod could confuse with a transport failure.
     if (task == null) return { task: null };
@@ -333,6 +320,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
     readRuntimeDiagnostics,
     requestCoreApi,
     readPinTask,
+    ...createModBoardAndGroups({ stores: injected, ownerModId, groupChannelRoot, groupChat }),
     managementInventory: (input, options) => manage('inventory', input, options),
     managementSubmit: (input, options) => manage('submit', input, options),
     managementOperation: (input, options) => manage('operation', input, options),

@@ -243,10 +243,19 @@ async function activate(message) {
   }
   if (message.coreApi === true) {
     context.coreApi = Object.freeze({ request: (input, options) => capabilityRequest('requestCoreApi', input, options) });
-    // Read-only single-card projection, admitted only inside a live
-    // shared-context resolution for the agent Core is building context for.
-    context.taskBoard = Object.freeze({ readPinTask: (input, options) => capabilityRequest('readPinTask', input, options) });
   }
+  context.taskBoard = Object.freeze({
+    projects: (input = {}, options) => capabilityRequest('listBoardProjects', input, options),
+    tasks: (input = {}, options) => capabilityRequest('listBoardTasks', input, options),
+    read: (input, options) => capabilityRequest('readBoardTask', input, options),
+    update: (input, options) => capabilityRequest('updateBoardTask', input, options),
+    readPinTask: (input, options) => capabilityRequest('readPinTask', input, options),
+  });
+  context.groupChat = Object.freeze({
+    rooms: (input = {}, options) => capabilityRequest('listGroupRooms', input, options),
+    read: (input, options) => capabilityRequest('readGroupRoom', input, options),
+    send: (input, options) => capabilityRequest('sendGroupMessage', input, options),
+  });
   if (message.management === true) {
     context.modManagement = Object.freeze({
       inventory: (input = {}) => capabilityRequest('managementInventory', input),
