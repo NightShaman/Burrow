@@ -171,6 +171,28 @@ export function Tasks({
   const agentFor = (agentId: string | null) =>
     agents.find((agent) => (agent.resourceId ?? agent.id) === agentId);
 
+  const projectPicker = (
+    <label className="task-project-select">
+      <span>Project</span>
+      <select
+        value={selectedProjectId}
+        onChange={(event) => {
+          cancelTaskLookup();
+          if (activeView) setError('');
+          clearSelection();
+          setSelectedProjectId(event.target.value);
+        }}
+      >
+        <option value="">All projects</option>
+        {projects.map((project) => (
+          <option value={project.id} key={project.id}>
+            {project.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <div className="tasks-page-shell">
       {taskViews.length > 0 && (
@@ -192,6 +214,7 @@ export function Tasks({
               {view.name}
             </button>
           ))}
+          {selectionViews.length > 0 && (!activeView || activeView.taskSelection) && projectPicker}
         </nav>
       )}
       {activeView && (
@@ -215,23 +238,7 @@ export function Tasks({
               />
             </label>
             <div className="task-project-controls">
-              <label className="task-project-select">
-                <span>Project</span>
-                <select
-                  value={selectedProjectId}
-                  onChange={(event) => {
-                    clearSelection();
-                    setSelectedProjectId(event.target.value);
-                  }}
-                >
-                  <option value="">All projects</option>
-                  {projects.map((project) => (
-                    <option value={project.id} key={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {!selectionViews.length && projectPicker}
               <div className="task-heading-actions">
                 <button
                   className="secondary"

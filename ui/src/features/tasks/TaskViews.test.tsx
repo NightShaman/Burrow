@@ -215,14 +215,42 @@ it('scopes contribution controls, selection, and badges to the Board project and
   fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
   expect(await screen.findByText('Inherited: Release')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Queue selection' })).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'Project' })).toBe(project);
+  fireEvent.change(project, { target: { value: 'other' } });
+  expect(await screen.findByText('Inherited: Other')).toBeTruthy();
+  expect(screen.queryByText('Inherited: Release')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Board' }));
-  fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), {
-    target: { value: 'other' },
-  });
+  expect(project).toHaveProperty('value', 'other');
+  expect(screen.queryByText(task.title)).toBeNull();
   expect(
     await screen.findByRole('checkbox', { name: 'Select Check other project' }),
   ).toHaveProperty('checked', false);
   expect(screen.queryByText('Queued fixture')).toBeNull();
   rerender(renderTasks([plan]));
   expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('can select a project from All projects in a Mod and cancels stale card lookups on switch', async () => {
+  let resolve!: (value: Response) => void;
+  setup(
+    () =>
+      new Promise<Response>((r) => {
+        resolve = r;
+      }),
+  );
+  render(renderTasks([{ ...plan, taskSelection: true }]));
+  await screen.findByText(task.title);
+  fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
+  const picker = screen.getByRole('combobox', { name: 'Project' });
+  expect(picker).toHaveProperty('value', '');
+  fireEvent.change(picker, { target: { value: 'project' } });
+  await screen.findByText('Inherited: Release');
+  fireEvent.click(screen.getByRole('link', { name: 'Open contributed card' }));
+  fireEvent.change(picker, { target: { value: '' } });
+  await act(async () => resolve(response({ task })));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('Inherited: Release')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+  expect(screen.getByText(task.title)).toBeTruthy();
+  expect(screen.getByText('Check other project')).toBeTruthy();
 });
