@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { AgentReferenceSheets } from './AgentReferenceSheets';
 
+afterEach(cleanup);
 vi.mock('../../app/api', () => ({
   api: vi.fn(),
   fetchApi: vi.fn(async () => new Response(null, { status: 404 })),
@@ -59,4 +60,34 @@ it('keeps the old photo control when connected to an older backend', async () =>
     <AgentReferenceSheets agentId="quill" name="Quill" disabled={false} onBusyChange={vi.fn()} />,
   );
   await waitFor(() => expect(screen.getByText('Legacy reference photo')).toBeTruthy());
+});
+
+it('focuses a paste field and uploads clipboard image data without a file picker', async () => {
+  vi.mocked(api)
+    .mockReset()
+    .mockResolvedValue(library(['look']));
+  render(
+    <AgentReferenceSheets agentId="quill" name="Quill" disabled={false} onBusyChange={vi.fn()} />,
+  );
+  const dialog = screen.getByRole('dialog', { hidden: true });
+  dialog.setAttribute('open', '');
+  fireEvent.click(await within(dialog).findByText('Paste'));
+  const target = await within(dialog).findByRole('textbox', { name: /Paste reference sheet/ });
+  expect(document.activeElement).toBe(target);
+  fireEvent.paste(target, {
+    clipboardData: {
+      items: [
+        {
+          type: 'image/png',
+          getAsFile: () => new File(['png'], 'clipboard.png', { type: 'image/png' }),
+        },
+      ],
+    },
+  });
+  await waitFor(() =>
+    expect(api).toHaveBeenLastCalledWith(
+      base,
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('clipboard.png') }),
+    ),
+  );
 });

@@ -60,6 +60,12 @@ export function AgentReferenceSheets({
   const base = `/api/agents/${encodeURIComponent(agentId)}/reference-sheets`;
   const dialog = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const pasteTarget = useRef<HTMLTextAreaElement>(null);
+  const pasteAttempt = useRef(0);
+  useEffect(() => {
+    if (pasteOpen) pasteTarget.current?.focus();
+  }, [pasteOpen]);
   const lock = useRef(false);
   const [unsupported, setUnsupported] = useState(false);
   const [library, setLibrary] = useState<Library>();
@@ -152,6 +158,30 @@ export function AgentReferenceSheets({
       }),
     }));
   }
+  async function paste() {
+    const attempt = ++pasteAttempt.current;
+    const current = () => attempt === pasteAttempt.current && dialog.current?.open && !lock.current;
+    setError('');
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const type = imageTypes.find((candidate) => item.types.includes(candidate));
+          if (!type) continue;
+          const blob = await item.getType(type);
+          if (current()) {
+            setPasteOpen(false);
+            upload(new File([blob], `pasted-reference.${type.split('/')[1]}`, { type }));
+          }
+          return;
+        }
+        if (current()) setError('No supported image found on the clipboard.');
+      }
+    } catch {
+      if (current()) setError('Clipboard access was denied. Paste an image below instead.');
+    }
+    if (current()) setPasteOpen(true);
+  }
   function saveDefaults(ids: string[]) {
     void mutate('/defaults', 'PUT', { defaultSheetIds: ids });
   }
@@ -209,6 +239,8 @@ export function AgentReferenceSheets({
           if (locked) event.preventDefault();
         }}
         onClose={() => {
+          pasteAttempt.current += 1;
+          setPasteOpen(false);
           setRemoveId('');
           setLegacyOpen(false);
         }}
@@ -236,18 +268,7 @@ export function AgentReferenceSheets({
         )}
         {library && (
           <>
-            <div
-              className="reference-sheets-toolbar"
-              onPaste={(event) => {
-                const file = Array.from(event.clipboardData.items)
-                  .find((item) => imageTypes.includes(item.type))
-                  ?.getAsFile();
-                if (file && !locked) {
-                  event.preventDefault();
-                  upload(file);
-                }
-              }}
-            >
+            <div className="reference-sheets-toolbar">
               <label>
                 New sheet role{' '}
                 <select
@@ -270,6 +291,14 @@ export function AgentReferenceSheets({
               >
                 Add sheet
               </button>
+              <button
+                className="secondary"
+                type="button"
+                disabled={locked}
+                onClick={() => void paste()}
+              >
+                Paste
+              </button>
               <input
                 ref={fileInput}
                 type="file"
@@ -283,6 +312,31 @@ export function AgentReferenceSheets({
                 }}
               />
             </div>
+            {pasteOpen && (
+              <label className="field">
+                Paste reference sheet (Ctrl+V or ⌘V)
+                <textarea
+                  ref={pasteTarget}
+                  rows={2}
+                  readOnly
+                  disabled={locked}
+                  onPaste={(event) => {
+                    event.preventDefault();
+                    if (locked) return;
+                    const file = Array.from(event.clipboardData.items)
+                      .find((item) => imageTypes.includes(item.type))
+                      ?.getAsFile();
+                    if (!file) {
+                      setError('No supported image found on the clipboard.');
+                      return;
+                    }
+                    pasteAttempt.current += 1;
+                    setPasteOpen(false);
+                    upload(file);
+                  }}
+                />
+              </label>
+            )}
             <div className="reference-sheets-grid">
               <ul aria-label="Saved sheets">
                 {library.sheets.map((sheet) => (
