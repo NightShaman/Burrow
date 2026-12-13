@@ -131,14 +131,16 @@ it('merges cursor pages once, retains them on SSE refresh and offers Jump to lat
   });
   messages.scrollTop = 100;
   fireEvent.scroll(messages);
-  expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
+  const jump = screen.getByRole('button', { name: 'Jump to latest message' });
+  expect(jump.querySelector('svg[aria-hidden=true]')).toBeTruthy();
+  expect(jump.textContent).toBe('');
   fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
   await screen.findByText('Older message');
   await act(async () => change());
   expect(screen.getAllByText('Latest message')).toHaveLength(1);
   expect(screen.getByText('Older message')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Jump to latest message' }));
   expect(messages.scrollTop).toBe(1000);
 });
 

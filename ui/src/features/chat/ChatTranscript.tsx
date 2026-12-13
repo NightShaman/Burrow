@@ -1,3 +1,4 @@
+import { JumpToLatest } from './JumpToLatest';
 import { mcpAppDescriptor } from './mcpApps';
 import {
   projectBackgroundMinions,
@@ -511,19 +512,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           </div>
         )}
       </div>
-      {showJumpToLatest && (
-        <button
-          type="button"
-          className="chat-jump-latest"
-          aria-label="Jump to latest message"
-          title="Jump to latest message"
-          onClick={jumpToLatest}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 4v16m-6-6 6 6 6-6" />
-          </svg>
-        </button>
-      )}
+      {showJumpToLatest && <JumpToLatest onClick={jumpToLatest} />}
     </div>
   );
 });

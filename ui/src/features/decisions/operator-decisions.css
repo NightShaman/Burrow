@@ -86,30 +86,13 @@
   gap: 6px 12px;
 }
 
-.decisions-switch {
-  display: inline-flex;
-  gap: 3px;
-  padding: 3px;
-  background: var(--surface-sunken);
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-}
-
-.decisions-switch button {
-  min-height: 32px;
+.decisions-history {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 10px;
-  border-radius: 5px;
-  color: var(--muted);
-  font-weight: 650;
-}
-
-.decisions-switch button:hover,
-.decisions-switch button[aria-pressed='true'] {
-  color: var(--text-strong);
-  background: var(--panel-3);
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  background: var(--panel);
 }
 
 .decisions-notice,

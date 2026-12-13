@@ -1,3 +1,4 @@
+import { DecisionHistory } from '../decisions/OperatorDecisions';
 import { enabledAgents } from '../../app/agentCatalog';
 import { ForgeArchiveShelf } from '../forge/ForgeArchiveShelf';
 import { api } from '../../app/api';
@@ -30,6 +31,7 @@ const archiveKinds: { id: ArchiveKind; label: string; detail: string }[] = [
   { id: 'dreams', label: 'Dreams', detail: 'Small remembered things from your agents.' },
   { id: 'tiddle', label: 'Tiddle', detail: 'Warm continuity cards and their history.' },
   { id: 'tasks', label: 'Tasks', detail: 'Completed tasks.' },
+  { id: 'decisions', label: 'Decisions', detail: 'Answered operator decisions.' },
   { id: 'forge', label: 'Forge', detail: 'Retained generation execution evidence.' },
   {
     id: 'workflow-events',
@@ -43,11 +45,13 @@ export function Archive({
   agents,
   operatorName = 'Operator',
   repository,
+  decisionsEnabled = true,
   modArchives = [],
 }: {
   agents: Agent[];
   operatorName?: string;
   repository?: ArchiveRepository;
+  decisionsEnabled?: boolean;
   modArchives?: ModArchive[];
 }) {
   const archiveRepository = useMemo(() => {
@@ -64,6 +68,7 @@ export function Archive({
   const [modHeaderRoot, setModHeaderRoot] = useState<HTMLDivElement | null>(null);
   const activeMod = modArchives.find((mod) => mod.modId === modId);
   const [kind, setKind] = useState<ArchiveKind>('chat');
+  const decisionsOpen = !activeMod && kind === 'decisions';
   // One-shot shelf entry. The destination owns subsequent row selection; a filter
   // remount or a later visit from Browse must never replay an old backlink.
   const [entry, setEntry] = useState<
@@ -279,7 +284,7 @@ export function Archive({
           <h1>Archive</h1>
           <p>Conversations and small remembered things, organized for later.</p>
         </div>
-        <div className="archive-heading-tools" hidden={Boolean(activeMod)}>
+        <div className="archive-heading-tools" hidden={Boolean(activeMod) || decisionsOpen}>
           <label className="archive-search">
             <span className="sr-only">Search archive</span>
             <input
@@ -332,32 +337,36 @@ export function Archive({
         <aside className="archive-sidebar" aria-label="Archive navigation">
           <section>
             <span className="archive-sidebar-label">Browse</span>
-            {archiveKinds.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={!activeMod && kind === item.id ? 'active' : ''}
-                onClick={() => {
-                  setModId('');
-                  setKind(item.id);
-                }}
-              >
-                <span>{item.label}</span>
-                <span className="archive-count">
-                  {item.id === 'tasks'
-                    ? (taskCount ?? '—')
-                    : item.id === 'dreams'
-                      ? (dreamCount ?? '—')
-                      : item.id === 'tiddle'
-                        ? (tiddleCount ?? '—')
-                        : item.id === 'proof' || item.id === 'forge'
-                          ? 'Runs'
-                          : item.id === 'workflow-events'
-                            ? 'Events'
-                            : (chatCount ?? '—')}
-                </span>
-              </button>
-            ))}
+            {archiveKinds
+              .filter((item) => item.id !== 'decisions' || decisionsEnabled)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={!activeMod && kind === item.id ? 'active' : ''}
+                  onClick={() => {
+                    setModId('');
+                    setKind(item.id);
+                  }}
+                >
+                  <span>{item.label}</span>
+                  <span className="archive-count">
+                    {item.id === 'decisions'
+                      ? 'Answered'
+                      : item.id === 'tasks'
+                        ? (taskCount ?? '—')
+                        : item.id === 'dreams'
+                          ? (dreamCount ?? '—')
+                          : item.id === 'tiddle'
+                            ? (tiddleCount ?? '—')
+                            : item.id === 'proof' || item.id === 'forge'
+                              ? 'Runs'
+                              : item.id === 'workflow-events'
+                                ? 'Events'
+                                : (chatCount ?? '—')}
+                  </span>
+                </button>
+              ))}
           </section>
           <section>
             <span className="archive-sidebar-label">MODS</span>
@@ -372,80 +381,82 @@ export function Archive({
               </button>
             ))}
           </section>
-          <section className="archive-calendar" aria-label="Archive calendar">
-            <div className="archive-calendar-heading">
-              <span className="archive-sidebar-label">
-                When <small>Local time</small>
-              </span>
-              <button
-                type="button"
-                className="archive-all-dates"
-                onClick={() => setSelectedDate('')}
-              >
-                All dates
-              </button>
-            </div>
-            <div className="sr-only" role="status" aria-live="polite">
-              {activeMod
-                ? 'Date availability is not provided by this mod; all dates remain selectable.'
-                : calendarAvailabilityState === 'loading'
-                  ? 'Loading dates with archived records.'
-                  : calendarAvailabilityState === 'error'
-                    ? 'Could not load archive date availability; all dates remain selectable.'
-                    : `${shownDates.length} dates with archived records in ${calendarMonth}.`}
-            </div>
-            <div className="archive-calendar-nav">
-              <button
-                type="button"
-                aria-label="Previous month"
-                onClick={() => {
-                  const month = dateFromMonthKey(calendarMonth);
-                  setCalendarMonth(
-                    monthKey(new Date(month.getFullYear(), month.getMonth() - 1, 1)),
-                  );
-                }}
-              >
-                ‹
-              </button>
-              <strong>{calendarLabel}</strong>
-              <button
-                type="button"
-                aria-label="Next month"
-                onClick={() => {
-                  const month = dateFromMonthKey(calendarMonth);
-                  setCalendarMonth(
-                    monthKey(new Date(month.getFullYear(), month.getMonth() + 1, 1)),
-                  );
-                }}
-              >
-                ›
-              </button>
-            </div>
-            <div className="archive-calendar-weekdays" aria-hidden="true">
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
-                <span key={`${day}-${index}`}>{day}</span>
-              ))}
-            </div>
-            <div className="archive-calendar-grid">
-              {calendarDays.map((day, index) =>
-                day ? (
-                  <button
-                    key={day.key}
-                    type="button"
-                    className={`${availableDates.has(day.key) ? 'has-data ' : ''}${selectedDate === day.key ? 'active ' : ''}date-selectable`}
-                    onClick={() => setSelectedDate(day.key)}
-                    aria-label={`Select ${day.key}${availableDates.has(day.key) ? ', has archived records' : ''}`}
-                    aria-pressed={selectedDate === day.key}
-                    aria-busy={!activeMod && calendarAvailabilityState === 'loading'}
-                  >
-                    {day.day}
-                  </button>
-                ) : (
-                  <span key={`blank-${index}`} aria-hidden="true" />
-                ),
-              )}
-            </div>
-          </section>
+          {!decisionsOpen && (
+            <section className="archive-calendar" aria-label="Archive calendar">
+              <div className="archive-calendar-heading">
+                <span className="archive-sidebar-label">
+                  When <small>Local time</small>
+                </span>
+                <button
+                  type="button"
+                  className="archive-all-dates"
+                  onClick={() => setSelectedDate('')}
+                >
+                  All dates
+                </button>
+              </div>
+              <div className="sr-only" role="status" aria-live="polite">
+                {activeMod
+                  ? 'Date availability is not provided by this mod; all dates remain selectable.'
+                  : calendarAvailabilityState === 'loading'
+                    ? 'Loading dates with archived records.'
+                    : calendarAvailabilityState === 'error'
+                      ? 'Could not load archive date availability; all dates remain selectable.'
+                      : `${shownDates.length} dates with archived records in ${calendarMonth}.`}
+              </div>
+              <div className="archive-calendar-nav">
+                <button
+                  type="button"
+                  aria-label="Previous month"
+                  onClick={() => {
+                    const month = dateFromMonthKey(calendarMonth);
+                    setCalendarMonth(
+                      monthKey(new Date(month.getFullYear(), month.getMonth() - 1, 1)),
+                    );
+                  }}
+                >
+                  ‹
+                </button>
+                <strong>{calendarLabel}</strong>
+                <button
+                  type="button"
+                  aria-label="Next month"
+                  onClick={() => {
+                    const month = dateFromMonthKey(calendarMonth);
+                    setCalendarMonth(
+                      monthKey(new Date(month.getFullYear(), month.getMonth() + 1, 1)),
+                    );
+                  }}
+                >
+                  ›
+                </button>
+              </div>
+              <div className="archive-calendar-weekdays" aria-hidden="true">
+                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
+                  <span key={`${day}-${index}`}>{day}</span>
+                ))}
+              </div>
+              <div className="archive-calendar-grid">
+                {calendarDays.map((day, index) =>
+                  day ? (
+                    <button
+                      key={day.key}
+                      type="button"
+                      className={`${availableDates.has(day.key) ? 'has-data ' : ''}${selectedDate === day.key ? 'active ' : ''}date-selectable`}
+                      onClick={() => setSelectedDate(day.key)}
+                      aria-label={`Select ${day.key}${availableDates.has(day.key) ? ', has archived records' : ''}`}
+                      aria-pressed={selectedDate === day.key}
+                      aria-busy={!activeMod && calendarAvailabilityState === 'loading'}
+                    >
+                      {day.day}
+                    </button>
+                  ) : (
+                    <span key={`blank-${index}`} aria-hidden="true" />
+                  ),
+                )}
+              </div>
+            </section>
+          )}
         </aside>
         <main className="archive-content">
           {activeMod ? (
@@ -455,6 +466,8 @@ export function Archive({
               date={selectedDate}
               headerRoot={modHeaderRoot}
             />
+          ) : kind === 'decisions' ? (
+            decisionsEnabled && <DecisionHistory agents={agents} />
           ) : kind === 'chat' ? (
             <ChatArchiveShelf
               key={queryKey}

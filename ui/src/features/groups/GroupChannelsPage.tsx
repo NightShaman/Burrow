@@ -1,3 +1,4 @@
+import { JumpToLatest } from '../chat/JumpToLatest';
 import { isAgentEnabled } from '../../app/agentCatalog';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -786,143 +787,144 @@ export function GroupChannelsPage({
             </button>
           </div>
         )}
-        <div
-          className="group-messages"
-          ref={messagesRef}
-          onScroll={updateScrollIntent}
-          aria-busy={Boolean(activeRuns.length)}
-        >
-          {channel.olderCursor && (
-            <button type="button" disabled={loadingOlder} onClick={() => void loadOlder()}>
-              {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
-            </button>
-          )}
-          {channel.turns
-            .filter((turn) => turn.type !== 'activity' && turn.metadata?.visibility !== 'debug')
-            .map((turn) => {
-              const agent = turn.authorId ? agentById.get(turn.authorId) : undefined;
-              const isOperator =
-                !turn.authorId &&
-                ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase());
-              const avatar = isOperator
-                ? operatorIdentity?.avatar || operator?.avatar || 'You'
-                : identityAvatars[turn.authorId || ''] ||
-                  agent?.avatar ||
-                  turn.authorName.slice(0, 1).toUpperCase();
-              const activityRow = turn.runId ? turnRunIndex.activities.get(turn.runId) : undefined;
-              const matchingRun = !isOperator && turn.runId ? runsById.get(turn.runId) : undefined;
-              const displayMetadata = {
-                ...matchingRun?.metadata,
-                ...activityRow?.metadata,
-                ...turn.metadata,
-              };
-              const activity = (displayMetadata.toolActivity ?? matchingRun?.activity) as
-                | ToolActivity
-                | undefined;
-              const replyId = text(turn.metadata?.replyToEntryId);
-              const target = turnsById.get(replyId);
-              const sentReply = record(turn.metadata?.replyTo);
-              const progress = displayMetadata.progress as RunProgress | undefined;
-              return (
+        <div className="group-message-viewport">
+          <div
+            className="group-messages"
+            ref={messagesRef}
+            onScroll={updateScrollIntent}
+            aria-busy={Boolean(activeRuns.length)}
+          >
+            {channel.olderCursor && (
+              <button type="button" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+              </button>
+            )}
+            {channel.turns
+              .filter((turn) => turn.type !== 'activity' && turn.metadata?.visibility !== 'debug')
+              .map((turn) => {
+                const agent = turn.authorId ? agentById.get(turn.authorId) : undefined;
+                const isOperator =
+                  !turn.authorId &&
+                  ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase());
+                const avatar = isOperator
+                  ? operatorIdentity?.avatar || operator?.avatar || 'You'
+                  : identityAvatars[turn.authorId || ''] ||
+                    agent?.avatar ||
+                    turn.authorName.slice(0, 1).toUpperCase();
+                const activityRow = turn.runId
+                  ? turnRunIndex.activities.get(turn.runId)
+                  : undefined;
+                const matchingRun =
+                  !isOperator && turn.runId ? runsById.get(turn.runId) : undefined;
+                const displayMetadata = {
+                  ...matchingRun?.metadata,
+                  ...activityRow?.metadata,
+                  ...turn.metadata,
+                };
+                const activity = (displayMetadata.toolActivity ?? matchingRun?.activity) as
+                  | ToolActivity
+                  | undefined;
+                const replyId = text(turn.metadata?.replyToEntryId);
+                const target = turnsById.get(replyId);
+                const sentReply = record(turn.metadata?.replyTo);
+                const progress = displayMetadata.progress as RunProgress | undefined;
+                return (
+                  <ChatMessage
+                    key={turn.id}
+                    side={isOperator ? 'operator' : 'agent'}
+                    name={
+                      isOperator
+                        ? operatorIdentity?.name || operator?.name || turn.authorName
+                        : turn.authorName
+                    }
+                    avatar={avatar}
+                    time={timeLabel(turn.createdAt)}
+                    text={turn.content}
+                    replyTarget={turn.replyEligible ? replyReference(turn) : undefined}
+                    onReply={setReply}
+                    replyTo={
+                      replyId
+                        ? target
+                          ? replyReference(target)
+                          : { entryId: replyId, excerpt: 'Original message unavailable' }
+                        : sentReply.entryId
+                          ? (sentReply as ChatReplyReference)
+                          : undefined
+                    }
+                    terminal={chatTerminalMetadata({ chatResultVersion: 2, ...displayMetadata })}
+                    followThroughMinions={projectBackgroundMinions(
+                      record(displayMetadata.workflowFollowThrough).subagents as
+                        | ActiveSubagent[]
+                        | undefined,
+                      turn.authorId || '',
+                    )}
+                    actions={
+                      text(displayMetadata.decision) ? (
+                        <span>Decision: {text(displayMetadata.decision)}</span>
+                      ) : undefined
+                    }
+                    activity={activity}
+                    progress={progress}
+                    activityLive={Boolean(activity && !turn.content)}
+                    attachments={
+                      Array.isArray(turn.metadata?.attachments)
+                        ? (turn.metadata.attachments as SessionAttachment[])
+                        : []
+                    }
+                    outputArtifacts={
+                      Array.isArray(turn.metadata?.outputArtifacts)
+                        ? (turn.metadata.outputArtifacts as GeneratedArtifact[])
+                        : []
+                    }
+                    attachmentAgentId={
+                      text(turn.metadata?.attachmentAgentId) || turn.authorId || undefined
+                    }
+                  />
+                );
+              })}
+            {channel.runs
+              .filter((run) => !turnRunIndex.messages.has(run.runId))
+              .map((run) => (
                 <ChatMessage
-                  key={turn.id}
-                  side={isOperator ? 'operator' : 'agent'}
-                  name={
-                    isOperator
-                      ? operatorIdentity?.name || operator?.name || turn.authorName
-                      : turn.authorName
+                  key={run.runId}
+                  side="agent"
+                  name={agentById.get(run.agentId)?.name || run.agentId}
+                  avatar={identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A'}
+                  time="Now"
+                  text={run.answerText}
+                  activity={run.activity}
+                  activityLive={activeRuns.includes(run)}
+                  persistentActivity={
+                    activeRuns.includes(run) &&
+                    run.sessionId &&
+                    isPersistentRun(run.metadata.persistent)
+                      ? {
+                          runId: run.runId,
+                          sessionId: run.sessionId,
+                          agentId: run.agentId,
+                          persistent: run.metadata.persistent,
+                          cancelling: run.status === 'cancelling',
+                        }
+                      : undefined
                   }
-                  avatar={avatar}
-                  time={timeLabel(turn.createdAt)}
-                  text={turn.content}
-                  replyTarget={turn.replyEligible ? replyReference(turn) : undefined}
-                  onReply={setReply}
-                  replyTo={
-                    replyId
-                      ? target
-                        ? replyReference(target)
-                        : { entryId: replyId, excerpt: 'Original message unavailable' }
-                      : sentReply.entryId
-                        ? (sentReply as ChatReplyReference)
-                        : undefined
-                  }
-                  terminal={chatTerminalMetadata({ chatResultVersion: 2, ...displayMetadata })}
+                  progress={run.metadata.progress as RunProgress | undefined}
+                  terminal={chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata })}
                   followThroughMinions={projectBackgroundMinions(
-                    record(displayMetadata.workflowFollowThrough).subagents as
+                    record(run.metadata.workflowFollowThrough).subagents as
                       | ActiveSubagent[]
                       | undefined,
-                    turn.authorId || '',
+                    run.agentId,
                   )}
                   actions={
-                    text(displayMetadata.decision) ? (
-                      <span>Decision: {text(displayMetadata.decision)}</span>
+                    text(run.metadata.decision) ? (
+                      <span>Decision: {text(run.metadata.decision)}</span>
                     ) : undefined
                   }
-                  activity={activity}
-                  progress={progress}
-                  activityLive={Boolean(activity && !turn.content)}
-                  attachments={
-                    Array.isArray(turn.metadata?.attachments)
-                      ? (turn.metadata.attachments as SessionAttachment[])
-                      : []
-                  }
-                  outputArtifacts={
-                    Array.isArray(turn.metadata?.outputArtifacts)
-                      ? (turn.metadata.outputArtifacts as GeneratedArtifact[])
-                      : []
-                  }
-                  attachmentAgentId={
-                    text(turn.metadata?.attachmentAgentId) || turn.authorId || undefined
-                  }
                 />
-              );
-            })}
-          {channel.runs
-            .filter((run) => !turnRunIndex.messages.has(run.runId))
-            .map((run) => (
-              <ChatMessage
-                key={run.runId}
-                side="agent"
-                name={agentById.get(run.agentId)?.name || run.agentId}
-                avatar={identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A'}
-                time="Now"
-                text={run.answerText}
-                activity={run.activity}
-                activityLive={activeRuns.includes(run)}
-                persistentActivity={
-                  activeRuns.includes(run) &&
-                  run.sessionId &&
-                  isPersistentRun(run.metadata.persistent)
-                    ? {
-                        runId: run.runId,
-                        sessionId: run.sessionId,
-                        agentId: run.agentId,
-                        persistent: run.metadata.persistent,
-                        cancelling: run.status === 'cancelling',
-                      }
-                    : undefined
-                }
-                progress={run.metadata.progress as RunProgress | undefined}
-                terminal={chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata })}
-                followThroughMinions={projectBackgroundMinions(
-                  record(run.metadata.workflowFollowThrough).subagents as
-                    | ActiveSubagent[]
-                    | undefined,
-                  run.agentId,
-                )}
-                actions={
-                  text(run.metadata.decision) ? (
-                    <span>Decision: {text(run.metadata.decision)}</span>
-                  ) : undefined
-                }
-              />
-            ))}
+              ))}
+          </div>
+          {showJumpToLatest && <JumpToLatest onClick={jumpToLatest} />}
         </div>
-        {showJumpToLatest && (
-          <button type="button" className="group-jump" onClick={jumpToLatest}>
-            Jump to latest
-          </button>
-        )}
         <div className="group-members" aria-label="Group members">
           {channel.participantAgentIds
             .filter((id) => {

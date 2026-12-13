@@ -1,7 +1,8 @@
+import { Archive } from '../tasks/ArchivePage';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearBasicCredentials, setBasicCredentials } from '../../app/auth';
-import { OperatorDecisions } from './OperatorDecisions';
+import { DecisionHistory, OperatorDecisions } from './OperatorDecisions';
 import type { OperatorDecision } from './operatorDecisionsApi';
 
 const base = '/api/operator-decisions';
@@ -29,7 +30,10 @@ function row(id: string, question: string, options: string[] = []): OperatorDeci
 const renderDecisions = () =>
   render(<OperatorDecisions agents={[{ id: 'quill', name: 'Quill' }]} />);
 const open = () => fireEvent.click(screen.getByRole('button', { name: /^Operator Decisions/ }));
-const history = () => fireEvent.click(screen.getByRole('button', { name: 'History' }));
+const history = () => {
+  fireEvent.keyDown(document, { key: 'Escape' });
+  render(<DecisionHistory agents={[]} />);
+};
 const send = () => fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
 
 function fixture(initial: OperatorDecision[]) {
@@ -70,6 +74,16 @@ function fixture(initial: OperatorDecision[]) {
         nextCursor: matching.length > start + state.pageSize ? 'second+/' : null,
       });
     }
+    if (!url.pathname.startsWith(base))
+      return Response.json({
+        items: [],
+        sessions: [],
+        cards: [],
+        projects: [],
+        tasks: [],
+        dates: [],
+        nextCursor: null,
+      });
     const id = decodeURIComponent(url.pathname.split('/')[3]);
     const target = state.rows.find((item) => item.id === id)!;
     if (state.failAnswer) return Response.json({ ok: false }, { status: 503 });
@@ -134,11 +148,12 @@ describe('Operator Decisions', () => {
       path: `${base}/first%2Fslash/answer`,
       body: { optionIndex: 0 },
     });
+    expect(screen.queryByText('History')).toBeNull();
+    expect(requests.some(({ path }) => path.includes('status=answered'))).toBe(false);
     history();
     await screen.findByRole('heading', { name: 'Recorded answer' });
     expect(screen.getAllByText('Canary')).toHaveLength(2);
     expect(screen.getByText(/operator ·/)).toBeTruthy();
-    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(trigger.getAttribute('aria-label')).toBe('Operator Decisions, 1 pending');
@@ -208,6 +223,44 @@ describe('Operator Decisions', () => {
     expect(requests.filter(({ path }) => path.endsWith('/answer'))).toHaveLength(1);
     history();
     await screen.findByText('Answered in another tab');
+  });
+
+  it('opens read-only Archive history on demand, pages it and refreshes via the inbox stream', async () => {
+    const answered = (id: string): OperatorDecision => ({
+      ...row(id, `Question ${id}`),
+      status: 'answered',
+      answer: {
+        text: `Answer ${id}`,
+        optionIndex: null,
+        answeredAt: createdAt,
+        answeredBy: 'Alex',
+      },
+    });
+    const { state, event, requests } = fixture([answered('A'), answered('B')]);
+    renderDecisions();
+    const view = render(<Archive agents={[]} decisionsEnabled={false} />);
+    expect(screen.queryByRole('button', { name: /^Decisions/ })).toBeNull();
+    view.rerender(<Archive agents={[]} />);
+    expect(requests.some((r) => r.path.includes('status=answered'))).toBe(false);
+    state.failList = true;
+    fireEvent.click(screen.getByRole('button', { name: /^Decisions/ }));
+    await screen.findByText('Could not load decision history.');
+    state.failList = false;
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Decision history' })).getByText('Retry'),
+    );
+    await screen.findByText('Answer A');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByText('All dates')).toBeNull();
+    fireEvent.click(screen.getByText('Load more'));
+    fireEvent.click(await screen.findByRole('button', { name: /Question B/ }));
+    await screen.findByText('Answer B');
+    expect(screen.queryByText('Send answer')).toBeNull();
+    state.rows[1].answer!.text = 'Updated answer';
+    await act(async () => event('data: {}\n\n'));
+    await screen.findByText('Updated answer');
+    expect(requests.filter((r) => r.path === `${base}/events`)).toHaveLength(1);
   });
 
   it('distinguishes an unavailable inbox from a confirmed empty inbox and retries', async () => {

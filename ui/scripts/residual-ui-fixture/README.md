@@ -12,3 +12,12 @@ Chromium uses a disposable profile and 1920×1200 viewport. Override `CHROMIUM_B
 For a before comparison, copy this fixture to a detached baseline checkout, build there and set `EXPECT_BEFORE=1`; the same runner records the known blocked load and misleading send error rather than expecting the corrected behavior. It never contacts a backend.
 
 `serve.py` binds a random LAN-visible port solely to allow the granted remote DevTools browser to inspect the mocked bundle. Stop that process after inspection. Do not run on an untrusted network.
+
+## Decisions and Group Chat visual checks
+
+From the checkout root, run `node scripts/residual-ui-fixture/build.mjs`, then
+`python3 -m http.server 41863 --bind 127.0.0.1 --directory scripts/residual-ui-fixture/bundle`.
+This loopback-only alternative serves static files without the custom CSP; API responses are in memory.
+
+- <http://127.0.0.1:41863/?decisions> — In Archive, choose **Decisions**, then **Load more**. Check recorded answers, source details, and the absence of search, agent and date filters. Open the header **Decisions** inbox, answer the pending request, and close it. The archive should update without a page reload. Reload to reset the example.
+- <http://127.0.0.1:41863/?group-long> — Scroll up inside the group transcript. Check the circular arrow near the bottom center of the messages, then activate it by click or keyboard. It should return to the latest message and disappear without moving the composer.

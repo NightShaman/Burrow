@@ -1028,6 +1028,7 @@ function AppContent() {
             <Brains agents={agents} />
           ) : page === 'archive' ? (
             <Archive
+              decisionsEnabled={!firstRun}
               agents={agents}
               operatorName={operatorProfile.name}
               modArchives={modArchives}

@@ -281,8 +281,19 @@
   }
 }
 
-.group-jump {
-  align-self: center;
+.group-message-viewport {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 600px) {
+  /* The mobile workspace grows with content. Keep long rooms scrollable inside it. */
+  .group-message-viewport {
+    flex: 1 1 auto;
+    max-height: 65dvh;
+  }
 }
 .group-members select {
   max-width: 200px;

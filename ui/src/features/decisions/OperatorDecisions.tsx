@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useId, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AccessibleModal } from '../../app/AccessibleModal';
-import {
-  answerDecision,
-  type DecisionReply,
-  type DecisionStatus,
-  type OperatorDecision,
-} from './operatorDecisionsApi';
+import { answerDecision, type DecisionReply, type OperatorDecision } from './operatorDecisionsApi';
 import { useDecisionEvents, useDecisionPages } from './useOperatorDecisions';
 import './operator-decisions.css';
 
@@ -19,9 +14,8 @@ function timestamp(value: string) {
 
 type AnswerDraft = { choice: number | 'custom' | null; text: string };
 
-function DecisionDetail({
+function AnswerForm({
   decision,
-  agent,
   submitting,
   failure,
   onSubmit,
@@ -29,7 +23,6 @@ function DecisionDetail({
   onDraftChange,
 }: {
   decision: OperatorDecision;
-  agent: string | null;
   submitting: boolean;
   failure?: string;
   onSubmit: (reply: DecisionReply) => void;
@@ -47,6 +40,64 @@ function DecisionDetail({
     event.preventDefault();
     if (reply && !submitting) onSubmit(reply);
   };
+  return (
+    <form onSubmit={submit} className="decisions-answer">
+      <fieldset disabled={submitting}>
+        <legend>{decision.options.length ? 'Choose an answer' : 'Answer'}</legend>
+        {decision.options.map((option, index) => (
+          <label className="decisions-choice" key={index}>
+            <input
+              type="radio"
+              name="decision-choice"
+              checked={choice === index}
+              onChange={() => onDraftChange({ choice: index, text })}
+            />
+            <span>{option}</span>
+          </label>
+        ))}
+        {decision.options.length > 0 && (
+          <label className="decisions-choice">
+            <input
+              type="radio"
+              name="decision-choice"
+              checked={choice === 'custom'}
+              onChange={() => onDraftChange({ choice: 'custom', text })}
+            />
+            <span>Write a custom answer</span>
+          </label>
+        )}
+        {choice === 'custom' && (
+          <textarea
+            aria-label="Custom answer"
+            rows={4}
+            value={text}
+            onChange={(event) => onDraftChange({ choice, text: event.target.value })}
+          />
+        )}
+      </fieldset>
+      {failure && (
+        <p className="decisions-error" role="alert">
+          {failure}
+        </p>
+      )}
+      <button type="submit" className="primary" disabled={!reply || submitting}>
+        {submitting ? 'Sending…' : 'Send answer'}
+      </button>
+    </form>
+  );
+}
+
+type Agents = ReadonlyArray<{ id: string; name: string }>;
+function DecisionDetail({
+  decision,
+  agent,
+  children,
+}: {
+  decision: OperatorDecision;
+  agent: string | null;
+  children?: React.ReactNode;
+}) {
+  const questionId = useId();
   const source = [
     ['Agent', agent],
     ['Mod', decision.modId],
@@ -57,9 +108,9 @@ function DecisionDetail({
     ['Run ID', decision.runId],
   ].filter(([, value]) => value);
   return (
-    <article className="decisions-detail" aria-labelledby="decision-question">
+    <article className="decisions-detail" aria-labelledby={questionId}>
       <div className="decisions-requested">Requested {timestamp(decision.createdAt)}</div>
-      <h3 id="decision-question">{decision.question}</h3>
+      <h3 id={questionId}>{decision.question}</h3>
       {source.length > 0 && (
         <dl className="decisions-source">
           {source.map(([label, value]) => (
@@ -105,61 +156,14 @@ function DecisionDetail({
           )}
         </>
       ) : (
-        <form onSubmit={submit} className="decisions-answer">
-          <fieldset disabled={submitting}>
-            <legend>{decision.options.length ? 'Choose an answer' : 'Answer'}</legend>
-            {decision.options.map((option, index) => (
-              <label className="decisions-choice" key={index}>
-                <input
-                  type="radio"
-                  name="decision-choice"
-                  checked={choice === index}
-                  onChange={() => onDraftChange({ choice: index, text })}
-                />
-                <span>{option}</span>
-              </label>
-            ))}
-            {decision.options.length > 0 && (
-              <label className="decisions-choice">
-                <input
-                  type="radio"
-                  name="decision-choice"
-                  checked={choice === 'custom'}
-                  onChange={() => onDraftChange({ choice: 'custom', text })}
-                />
-                <span>Write a custom answer</span>
-              </label>
-            )}
-            {choice === 'custom' && (
-              <textarea
-                aria-label="Custom answer"
-                rows={4}
-                value={text}
-                onChange={(event) => onDraftChange({ choice, text: event.target.value })}
-              />
-            )}
-          </fieldset>
-          {failure && (
-            <p className="decisions-error" role="alert">
-              {failure}
-            </p>
-          )}
-          <button type="submit" className="primary" disabled={!reply || submitting}>
-            {submitting ? 'Sending…' : 'Send answer'}
-          </button>
-        </form>
+        children
       )}
     </article>
   );
 }
 
-export function OperatorDecisions({
-  agents,
-}: {
-  agents: ReadonlyArray<{ id: string; name: string }>;
-}) {
+export function OperatorDecisions({ agents }: { agents: Agents }) {
   const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState<DecisionStatus>('pending');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState('');
@@ -168,11 +172,15 @@ export function OperatorDecisions({
   const [drafts, setDrafts] = useState(() => new Map<string, AnswerDraft>());
   const [sendingId, setSendingId] = useState<string | null>(null);
   const sending = useRef(false);
-  const inboxButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const refresh = useCallback(() => setRevision((prev) => prev + 1), []);
-  useDecisionEvents(refresh);
+  // The persistent inbox owns the only SSE connection, even while Archive is open.
+  const invalidate = useCallback(() => {
+    refresh();
+    window.dispatchEvent(new Event('burrow:decisions-changed'));
+  }, [refresh]);
+  useDecisionEvents(invalidate);
   const pending = useDecisionPages('pending', true, revision);
-  const history = useDecisionPages('answered', open && status === 'answered', revision);
   const close = () => setOpen(false);
   useEffect(() => {
     if (!open) return;
@@ -181,10 +189,10 @@ export function OperatorDecisions({
     return () => window.removeEventListener('burrow:auth-required', close);
   }, [open]);
 
-  const current = status === 'pending' ? pending : history;
   const rows =
-    current.page?.decisions.filter((row) => status === 'answered' || !settled.includes(row.id)) ??
-    [];
+    pending.page?.decisions.filter(
+      (row) => row.status === 'pending' && !settled.includes(row.id),
+    ) ?? [];
   const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
   const visibleId = selected?.id;
   useEffect(() => {
@@ -198,14 +206,6 @@ export function OperatorDecisions({
           pending.page.decisions.filter((row) => settled.includes(row.id)).length,
       )
     : null;
-  const agentName = (row: OperatorDecision) =>
-    agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId;
-  const show = (next: DecisionStatus) => {
-    if (next === status) return;
-    setStatus(next);
-    setSelectedId(null);
-    setNotice('');
-  };
   async function send(id: string, reply: DecisionReply) {
     if (sending.current) return;
     sending.current = true;
@@ -230,14 +230,14 @@ export function OperatorDecisions({
           document.activeElement === document.body ||
           document.activeElement?.closest('.decisions-answer')
         )
-          inboxButton.current?.focus();
+          closeButton.current?.focus();
         setDrafts((previous) => {
           const next = new Map(previous);
           next.delete(id);
           return next;
         });
         setSettled((ids) => [...ids, id]);
-        refresh();
+        invalidate();
       }
       sending.current = false;
       setSendingId(null);
@@ -252,7 +252,6 @@ export function OperatorDecisions({
         aria-expanded={open}
         aria-label={count === null ? 'Operator Decisions' : `Operator Decisions, ${count} pending`}
         onClick={() => {
-          setStatus('pending');
           setSelectedId(null);
           setNotice('');
           refresh();
@@ -290,6 +289,7 @@ export function OperatorDecisions({
             <h2 id="decisions-title">Operator Decisions</h2>
             <button
               type="button"
+              ref={closeButton}
               className="decisions-close"
               aria-label="Close Operator Decisions"
               onClick={close}
@@ -298,79 +298,33 @@ export function OperatorDecisions({
             </button>
           </header>
           <div className="decisions-toolbar">
-            <div className="decisions-switch" role="group" aria-label="Decision view">
-              <button
-                type="button"
-                ref={inboxButton}
-                aria-pressed={status === 'pending'}
-                onClick={() => show('pending')}
-              >
-                Inbox{' '}
-                {count !== null && (
-                  <span className="decisions-count" data-pending={count > 0}>
-                    {count}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                aria-pressed={status === 'answered'}
-                onClick={() => show('answered')}
-              >
-                History
-              </button>
-            </div>
+            <strong>
+              Inbox{' '}
+              {count !== null && (
+                <span className="decisions-count" data-pending={count > 0}>
+                  {count}
+                </span>
+              )}
+            </strong>
             <p className="decisions-notice" role="status">
               {notice}
             </p>
           </div>
-          {current.failed && (
-            <div className="decisions-load-error">
-              <span role="alert">
-                Could not load {status === 'pending' ? 'the inbox' : 'decision history'}.
-              </span>
-              <button type="button" className="secondary" onClick={refresh}>
-                Retry
-              </button>
-            </div>
-          )}
-          {selected ? (
-            <div className="decisions-body">
-              <div className="decisions-queue">
-                <ul aria-label={status === 'pending' ? 'Pending decisions' : 'Answered decisions'}>
-                  {rows.map((row) => (
-                    <li key={row.id}>
-                      <button
-                        type="button"
-                        aria-current={row.id === selected.id || undefined}
-                        onClick={() => {
-                          setSelectedId(row.id);
-                          setNotice('');
-                        }}
-                      >
-                        <span className="decisions-queue-source">
-                          {agentName(row) ?? row.modId ?? 'Unknown source'}
-                        </span>
-                        <span className="decisions-queue-question">{row.question}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {current.page?.nextCursor !== null && (
-                  <button
-                    type="button"
-                    className="secondary decisions-more"
-                    disabled={current.loading}
-                    onClick={current.loadMore}
-                  >
-                    {current.loading ? 'Loading…' : 'Load more'}
-                  </button>
-                )}
-              </div>
-              <DecisionDetail
-                key={selected.id}
+          <DecisionList
+            inbox
+            agents={agents}
+            rows={rows}
+            selected={selected}
+            current={pending}
+            refresh={refresh}
+            onSelect={(id) => {
+              setSelectedId(id);
+              setNotice('');
+            }}
+          >
+            {selected && (
+              <AnswerForm
                 decision={selected}
-                agent={agentName(selected)}
                 submitting={sendingId !== null}
                 failure={failure?.id === selected.id ? failure.message : undefined}
                 draft={
@@ -384,20 +338,120 @@ export function OperatorDecisions({
                 }
                 onSubmit={(reply) => void send(selected.id, reply)}
               />
-            </div>
-          ) : (
-            <div className="decisions-empty">
-              {current.loading
-                ? 'Loading decisions…'
-                : current.failed
-                  ? null
-                  : status === 'pending'
-                    ? 'No pending decisions.'
-                    : 'No answered decisions yet.'}
-            </div>
-          )}
+            )}
+          </DecisionList>
         </AccessibleModal>
       )}
     </>
+  );
+}
+
+function DecisionList({
+  agents,
+  rows,
+  selected,
+  current,
+  refresh,
+  onSelect,
+  inbox = false,
+  children,
+}: {
+  agents: Agents;
+  rows: OperatorDecision[];
+  selected?: OperatorDecision;
+  current: ReturnType<typeof useDecisionPages>;
+  refresh: () => void;
+  onSelect: (id: string) => void;
+  inbox?: boolean;
+  children?: React.ReactNode;
+}) {
+  const agentName = (row: OperatorDecision) =>
+    agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId;
+  return (
+    <>
+      {current.failed && (
+        <div className="decisions-load-error">
+          <span role="alert">Could not load {inbox ? 'the inbox' : 'decision history'}.</span>
+          <button type="button" className="secondary" onClick={refresh}>
+            Retry
+          </button>
+        </div>
+      )}
+      {selected ? (
+        <div className="decisions-body">
+          <div className="decisions-queue">
+            <ul aria-label={inbox ? 'Pending decisions' : 'Answered decisions'}>
+              {rows.map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    aria-current={row.id === selected.id || undefined}
+                    onClick={() => {
+                      onSelect(row.id);
+                    }}
+                  >
+                    <span className="decisions-queue-source">
+                      {agentName(row) ?? row.modId ?? 'Unknown source'}
+                    </span>
+                    <span className="decisions-queue-question">{row.question}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {current.page?.nextCursor !== null && (
+              <button
+                type="button"
+                className="secondary decisions-more"
+                disabled={current.loading}
+                onClick={current.loadMore}
+              >
+                {current.loading ? 'Loading…' : 'Load more'}
+              </button>
+            )}
+          </div>
+          <DecisionDetail key={selected.id} decision={selected} agent={agentName(selected)}>
+            {children}
+          </DecisionDetail>
+        </div>
+      ) : (
+        <div className="decisions-empty" role="status">
+          {current.loading
+            ? 'Loading decisions…'
+            : current.failed
+              ? null
+              : inbox
+                ? 'No pending decisions.'
+                : 'No answered decisions yet.'}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function DecisionHistory({ agents }: { agents: Agents }) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((prev) => prev + 1), []);
+  useEffect(() => {
+    window.addEventListener('burrow:decisions-changed', refresh);
+    return () => window.removeEventListener('burrow:decisions-changed', refresh);
+  }, [refresh]);
+  const history = useDecisionPages('answered', true, revision);
+  const rows = history.page?.decisions.filter((row) => row.status === 'answered') ?? [];
+  const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+  return (
+    <section className="decisions-history" aria-label="Decision history">
+      <header className="decisions-heading">
+        <h2>Answered decisions</h2>
+      </header>
+      <DecisionList
+        agents={agents}
+        rows={rows}
+        selected={selected}
+        current={history}
+        refresh={refresh}
+        onSelect={setSelectedId}
+      />
+    </section>
   );
 }

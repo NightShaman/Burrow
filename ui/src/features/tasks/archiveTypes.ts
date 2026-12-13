@@ -2,6 +2,7 @@ import type { SessionTurn } from '../../app/api';
 
 export type ArchiveKind =
   | 'chat'
+  | 'decisions'
   | 'dreams'
   | 'tiddle'
   | 'proof'
