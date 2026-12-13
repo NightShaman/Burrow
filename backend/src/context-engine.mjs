@@ -250,7 +250,26 @@ function estimateTokensFromChars(chars = 0) {
   return Math.ceil(Number(chars || 0) / 4);
 }
 
-function contextBudgetPressure(usageRatio = 0) {
+export function requestCapacity(meter) {
+  // Older shared-window prompt receipts stored only the post-reservation
+  // allowance. Recover the original window only when that reduction is evident.
+  const legacyReserved = meter?.outputReservedTokens > 0 && meter.contextWindow > 0
+    && meter.contextTokens === Math.max(0, meter.contextWindow - meter.outputReservedTokens);
+  const capacity = finiteNumber(meter?.capacityTokens ?? (legacyReserved ? meter.contextWindow : meter?.contextTokens ?? meter?.contextWindow));
+  return capacity > 0 ? capacity : null;
+}
+
+// Preflight may reuse the previous size, but not the previous model's limit.
+export function budgetForSelection(budget, modelConfig) {
+  const contextTokens = requestCapacity(modelConfig);
+  if (budget.source !== 'latest-runtime-receipt' || contextTokens === requestCapacity(budget)) return budget;
+  const usageRatio = contextTokens === null ? null : budget.estimatedTokens / contextTokens;
+  return { ...budget, contextTokens, capacityTokens: contextTokens, contextWindow: modelConfig?.contextWindow ?? null, outputReservedTokens: modelConfig?.outputReservedTokens ?? 0, usageRatio,
+    remainingTokens: contextTokens === null ? null : Math.max(0, contextTokens - budget.estimatedTokens),
+    pressure: usageRatio === null ? 'unknown' : contextBudgetPressure(usageRatio) };
+}
+
+export function contextBudgetPressure(usageRatio = 0) {
   if (usageRatio >= 1) return 'blocked';
   if (usageRatio >= 0.9) return 'compress';
   if (usageRatio >= 0.75) return 'watch';
@@ -307,20 +326,20 @@ export function inspectContextEngineResult({ sessionId = 'default', context, tra
   const latestReceipt = latestContextBuildReceiptFromTranscript(measurements.entries);
   const receiptBudget = latestReceipt?.budget;
   const receiptEstimatedTokens = Number(receiptBudget?.estimatedTokens);
-  const receiptUsageRatio = Number(receiptBudget?.usageRatio);
+  const receiptUsageRatio = finiteNumber(receiptBudget?.usageRatio);
   const hasReceiptBudget = receiptBudget && (Number.isFinite(receiptEstimatedTokens) || Number.isFinite(receiptUsageRatio));
   const budget = hasReceiptBudget
     ? (() => {
-      const effectiveTokens = receiptBudget.contextTokens ?? receiptBudget.contextWindow ?? reconstructedBudget.contextTokens;
+      const effectiveTokens = requestCapacity(receiptBudget);
       const estimatedTokens = Number.isFinite(receiptEstimatedTokens) ? receiptEstimatedTokens : reconstructedBudget.estimatedTokens;
-      const usageRatio = Number.isFinite(receiptUsageRatio)
+      const usageRatio = Number.isFinite(receiptUsageRatio) && !(receiptBudget.outputReservedTokens > 0 && Number.isFinite(receiptEstimatedTokens))
         ? receiptUsageRatio
         : effectiveTokens === null ? null : estimatedTokens / effectiveTokens;
       return {
         ...reconstructedBudget,
         ...receiptBudget,
-        contextWindow: receiptBudget.contextWindow ?? reconstructedBudget.contextWindow,
-        contextTokens: receiptBudget.contextTokens ?? receiptBudget.contextWindow ?? reconstructedBudget.contextTokens,
+        contextWindow: receiptBudget.contextWindow ?? null,
+        contextTokens: effectiveTokens,
         estimatedTokens,
         remainingTokens: effectiveTokens === null || !Number.isFinite(receiptEstimatedTokens) ? null : Math.max(0, effectiveTokens - estimatedTokens),
         usageRatio,
@@ -418,9 +437,6 @@ export async function inspectSessionContextStatus({ rootDir, dataRoot = rootDir,
   const budget = inspection.contextBudget || {};
   const summaries = compressionSummariesFromTranscript(transcript);
   const next = planContextCompression({ transcript: transcript.filter((entry) => !entry?.metadata?.compressionSummary), config: contextConfig, contextBudget: budget });
-  const rawCapacityTokens = finiteNumber(contextTokens) ?? finiteNumber(contextWindow)
-    ?? finiteNumber(budget.contextTokens) ?? finiteNumber(budget.contextWindow);
-  const capacityTokens = rawCapacityTokens !== null && rawCapacityTokens > 0 ? rawCapacityTokens : null;
   const measurements = currentContextMeasurements(transcript);
   if (!measurements.acceptsLive(liveContext)) liveContext = null;
   const liveEstimatedTokens = finiteNumber(liveContext?.estimatedTokens);
@@ -438,6 +454,9 @@ export async function inspectSessionContextStatus({ rootDir, dataRoot = rootDir,
     : meterKind === 'receipt' ? { ...receipt.budget, runId: receipt.runId,
       updatedAt: receipt.budget.updatedAt || measurements.entries[receiptIndex]?.ts || null } : budget;
   const projected = contextUsageProjection(meter, { reconstructed: meterKind === 'reconstructed' });
+  // A request and its capacity are one observation. Only a reconstruction
+  // (no current request) can use the model selected for the next turn.
+  const capacityTokens = requestCapacity(meter);
   const displayedTokens = projected.estimatedTokens;
   const displayedRatio = displayedTokens !== null && capacityTokens !== null ? displayedTokens / capacityTokens : null;
   const displayedPressure = displayedRatio === null ? 'unknown' : contextBudgetPressure(displayedRatio);

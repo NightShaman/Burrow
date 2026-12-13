@@ -112,7 +112,7 @@ function providerResponseModel(value) {
   return configuredProviderId(value, 256);
 }
 
-function contextUsageCallback(requestUsage, usage, { stage, requestId, modelCall = null, provider,
+function contextUsageCallback(requestUsage, usage, { stage, requestId, modelCall = null, provider, contextTokens, contextWindow, outputReservedTokens,
   providerName = null, connectionId = null, responseModel = null, responseId = null,
   responseStatus = null, responseOk = null } = {}) {
   return {
@@ -120,6 +120,7 @@ function contextUsageCallback(requestUsage, usage, { stage, requestId, modelCall
     stage,
     requestId,
     modelCall: modelCall === null || modelCall === undefined ? null : modelCall,
+    capacityTokens: contextTokens, contextTokens, contextWindow, outputReservedTokens,
     requestEstimatedTokens: requestUsage.estimatedTokens,
     provider: configuredProviderId(provider),
     providerName: configuredProviderName(providerName),

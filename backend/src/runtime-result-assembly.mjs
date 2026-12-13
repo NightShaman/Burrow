@@ -1,4 +1,4 @@
-import { contextUsageProjection } from './context-engine.mjs';
+import { contextBudgetPressure, contextUsageProjection, requestCapacity } from './context-engine.mjs';
 import { chatResultMetadata } from './chat-result-metadata.mjs';
 import { appendRuntimeSessionContextState } from './runtime-session-writer.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
@@ -161,6 +161,11 @@ export function compactRuntimeReceipt({
   modelFailure = null,
   modelRecovery = null,
 } = {}) {
+  const requestBudget = contextUsage && Object.hasOwn(contextUsage, 'contextTokens')
+    ? contextUsage : prompt?.contextBuildReceipt?.budget;
+  const capacity = requestCapacity(requestBudget);
+  const usage = contextUsageProjection(contextUsage ?? {});
+  const usageRatio = capacity === null ? null : usage.estimatedTokens / capacity;
   return {
     decision,
     ...chatResultMetadata({ ok: outcome?.ok ?? !['model_failed', 'failed', 'incomplete', 'cancelled', 'superseded'].includes(decision), decision, modelFailure, modelRecovery }),
@@ -210,12 +215,18 @@ export function compactRuntimeReceipt({
         ...(Number.isFinite(Number(contextUsage?.estimatedTokens)) ? {
           budget: {
             ...prompt.contextBuildReceipt.budget,
-            estimatedTokens: contextUsageProjection(contextUsage).estimatedTokens,
+            capacityTokens: capacity,
+            contextTokens: capacity,
+            contextWindow: requestBudget?.contextWindow ?? null,
+            outputReservedTokens: requestBudget?.outputReservedTokens ?? 0,
+            capacityKnown: capacity !== null,
+            capacityDiagnostic: capacity === null ? 'model_context_capacity_unknown' : null,
+            remainingTokens: capacity === null ? null : Math.max(0, capacity - usage.estimatedTokens),
+            estimatedTokens: usage.estimatedTokens,
             estimatedChars: Number(contextUsage.estimatedChars) || prompt.contextBuildReceipt.budget?.estimatedChars || null,
-            usageRatio: Number(prompt.contextBuildReceipt.budget?.contextTokens ?? prompt.contextBuildReceipt.budget?.contextWindow) > 0
-              ? contextUsageProjection(contextUsage).estimatedTokens / Number(prompt.contextBuildReceipt.budget.contextTokens || prompt.contextBuildReceipt.budget.contextWindow)
-              : null,
-            source: contextUsageProjection(contextUsage).source,
+            usageRatio,
+            pressure: usageRatio === null ? 'unknown' : contextBudgetPressure(usageRatio),
+            source: usage.source,
             ...Object.fromEntries(['requestId', 'requestEstimatedTokens', 'stage', 'provider', 'providerName', 'connectionId', 'logicalConnectionId', 'model', 'api', 'responseModel', 'responseId', 'responseStatus', 'responseOk'].map(key => [key, contextUsage[key] ?? null])),
             providerInputTokens: contextUsage.providerInputTokens == null ? null : Number.isFinite(Number(contextUsage.providerInputTokens)) ? Number(contextUsage.providerInputTokens) : null,
             modelCall: contextUsage.modelCall == null ? null : Number.isFinite(Number(contextUsage.modelCall)) ? Number(contextUsage.modelCall) : null,

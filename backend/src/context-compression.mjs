@@ -114,7 +114,7 @@ export function planContextCompression({ transcript = [], config = {}, contextBu
     keptChars += separatorChars + chars;
   }
 
-  const effectiveTokens = contextBudget?.contextTokens ?? contextBudget?.effectiveTokens ?? null;
+  const effectiveTokens = contextBudget?.capacityTokens ?? contextBudget?.contextTokens ?? contextBudget?.effectiveTokens ?? null;
   const estimatedPromptTokens = contextBudget?.estimatedTokens ?? null;
   const usageRatio = Number.isFinite(Number(effectiveTokens)) && Number(effectiveTokens) > 0 && Number.isFinite(Number(estimatedPromptTokens))
     ? Number(estimatedPromptTokens) / Number(effectiveTokens)

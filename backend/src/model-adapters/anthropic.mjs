@@ -1,3 +1,4 @@
+import { requestWindow } from '../request-window.mjs';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
 import { providerErrorSecrets, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult, markProviderStreamTruncated } from '../model-failure.mjs';
@@ -612,7 +613,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
     if (recoveryContext?.nextModelCall) modelCall = await recoveryContext.nextModelCall();
     const requestId = idFactory();
     const identity = providerIdentity(config);
-    const callbackIdentity = { requestId, modelCall, provider: 'anthropic', providerName: identity.accountName, connectionId: identity.accountId };
+    const callbackIdentity = { requestId, modelCall, ...requestWindow(config), provider: 'anthropic', providerName: identity.accountName, connectionId: identity.accountId };
     const timing = providerTiming({ identity, traceLogger, requestId, provider: 'anthropic', api: 'anthropic-messages', model, modelCall, contextBudgetTokens: config.contextTokens ?? config.contextWindow, clock });
     return settleProviderDiagnostics(traceLogger, async (recordResult) => {
       const streaming = typeof onTextDelta === 'function' || typeof onThoughtDelta === 'function';

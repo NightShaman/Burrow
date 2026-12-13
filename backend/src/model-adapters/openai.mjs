@@ -1,3 +1,4 @@
+import { requestWindow } from '../request-window.mjs';
 import { applyPersistent } from './persistent-responses.mjs';
 import { createHash } from 'node:crypto';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
@@ -171,7 +172,6 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     if (recoveryContext?.nextModelCall) modelCall = await recoveryContext.nextModelCall();
     const requestId = idFactory();
     const identity = providerIdentity(config);
-    const callbackIdentity = { requestId, modelCall, provider: 'openai-compatible', providerName: identity.accountName, connectionId: identity.accountId };
     const timing = providerTiming({ identity, traceLogger, requestId, provider: 'openai-compatible', api: mode, model, modelCall, contextBudgetTokens: config.contextTokens ?? config.contextWindow, clock });
     const protectedReasoning = (toolContinuation?.preparedMessages || toolContinuation?.baseMessages || messages || [])
       .flatMap(message => isResponsesReasoning(message?.responsesReasoning) ? message.responsesReasoning.items.map(item => item.encrypted_content) : [])
@@ -198,6 +198,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       // turn. Persist only a redacted debugger projection; the raw body is sent to
       // the provider but must not become a durable trace artifact.
       const providerRequestArtifact = await providerDiagnostic(() => traceLogger?.artifact?.(`provider-request-${requestId}.json`, redactStructuredJsonText(serializedBody, { protectedValues: protectedReasoning }))) || null;
+      const callbackIdentity = { requestId, modelCall, ...requestWindow(config, body.max_output_tokens || body.max_completion_tokens || body.max_tokens), provider: 'openai-compatible', providerName: identity.accountName, connectionId: identity.accountId };
       const requestContextUsage = contextUsageFromRequest({
         promptChars: providerPromptChars,
         bodyChars: serializedBody.length,

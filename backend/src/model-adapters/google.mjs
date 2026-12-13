@@ -1,3 +1,4 @@
+import { requestWindow } from '../request-window.mjs';
 import { googleUsageMetadata } from './provider-responsiveness.mjs';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { redactStructuredJsonText } from '../redaction.mjs';
@@ -225,7 +226,7 @@ export function createGoogleNativeModelAdapter({ config = {}, fetchImpl = fetch,
     const requestId = idFactory(), { traceLogger, signal, onTextDelta, onThoughtDelta, onContextUsage, recoveryContext, allowEmptyResponse = false } = options;
     const modelCall = recoveryContext?.nextModelCall ? await recoveryContext.nextModelCall() : options.modelCall;
     const identity = providerIdentity(config);
-    const callbackIdentity = { requestId, modelCall, provider:'google', providerName:identity.accountName, connectionId:identity.accountId };
+    const callbackIdentity = { requestId, modelCall, ...requestWindow(config), provider:'google', providerName:identity.accountName, connectionId:identity.accountId };
     const timing = providerTiming({ identity, traceLogger, requestId, provider:'google', api, model, modelCall, contextBudgetTokens:config.contextTokens ?? config.contextWindow, clock });
     return settleProviderDiagnostics(traceLogger, async (recordResult) => {
       const {body,source} = build(options), requestContext = estimateRequest({ ...options, modelCall });

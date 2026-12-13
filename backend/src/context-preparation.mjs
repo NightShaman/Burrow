@@ -1,4 +1,5 @@
-import { buildTurnContext, conversationContextFromEngine, inspectContextEngineResult } from './context-engine.mjs';
+import { requestWindow } from './request-window.mjs';
+import { budgetForSelection, buildTurnContext, conversationContextFromEngine, inspectContextEngineResult } from './context-engine.mjs';
 import { runSessionCompression, projectSummaryAuthorship } from './session-compression.mjs';
 import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 import { normalizeContextCompressionConfig } from './context-compression.mjs';
@@ -141,9 +142,8 @@ export async function prepareSessionTurnContext({
   // history fits. If shaping displaced uncovered entries, make that coverage
   // boundary actionable even when the old receipt says below threshold.
   const uncoveredEntryIds = (turnContext.conversation?.priorMessages || []).map(entry => entry.id).filter(Boolean);
-  const compressionBudget = uncoveredEntryIds.length
-    ? { ...preCompressionInspection.contextBudget, uncoveredEntryIds }
-    : preCompressionInspection.contextBudget;
+  const selectedBudget = budgetForSelection(preCompressionInspection.contextBudget, requestWindow(modelConfig, modelConfig?.maxTokens));
+  const compressionBudget = uncoveredEntryIds.length ? { ...selectedBudget, uncoveredEntryIds } : selectedBudget;
   let compressionResult = null;
   try {
     compressionResult = await compressionRunner({ rootDir: dataRoot, sessionId, config: contextConfig, conversation, contextBudget: compressionBudget, transcriptSnapshot: resolvedTranscript, logger, stores, agentId, signal });
