@@ -91,3 +91,46 @@ it('focuses a paste field and uploads clipboard image data without a file picker
     ),
   );
 });
+
+it('renames a sheet and selects its settings portrait without changing Forge defaults', async () => {
+  const initial = { ...library(['look', 'colors']), portraitSheetId: null };
+  const renamed = {
+    ...initial,
+    sheets: [
+      ...sheets.slice(0, 2),
+      { ...sheets[2], name: 'Ink placement', role: 'custom', customRole: 'Left side' },
+    ],
+  };
+  vi.mocked(api)
+    .mockReset()
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(renamed)
+    .mockResolvedValueOnce({ ...renamed, portraitSheetId: 'tattoos' });
+  render(
+    <AgentReferenceSheets agentId="quill" name="Quill" disabled={false} onBusyChange={vi.fn()} />,
+  );
+  const element = screen.getByRole('dialog', { hidden: true });
+  element.setAttribute('open', '');
+  const dialog = within(element);
+  fireEvent.click(await dialog.findByText('tattoos.png'));
+  expect(dialog.queryByText('Move earlier')).toBeNull();
+  fireEvent.click(dialog.getByText('Edit details'));
+  fireEvent.change(dialog.getByLabelText('Sheet name'), { target: { value: 'Ink placement' } });
+  fireEvent.change(dialog.getByLabelText('Role (optional)'), { target: { value: 'Left side' } });
+  fireEvent.click(dialog.getByText('Save details'));
+  await dialog.findByText('Ink placement');
+  expect(api).toHaveBeenLastCalledWith(
+    `${base}/tattoos`,
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ name: 'Ink placement', role: 'custom', customRole: 'Left side' }),
+    }),
+  );
+  fireEvent.click(dialog.getByText('Use as Settings portrait'));
+  await dialog.findByText(/Left side · Settings portrait/);
+  expect(api).toHaveBeenLastCalledWith(
+    `${base}/portrait`,
+    expect.objectContaining({ method: 'PUT', body: '{"portraitSheetId":"tattoos"}' }),
+  );
+  expect(screen.getByText('Default references · Look + Colors')).toBeTruthy();
+});

@@ -20,6 +20,7 @@ export async function api(path: string, init: RequestInit = {}) {
       sheets,
       defaultSheetIds: sheetDefaults.get(id) ?? ['look', 'colors'],
       legacyPortrait: null,
+      portraitSheetId: null,
     };
   }
   if (path.endsWith('/reference-image')) {

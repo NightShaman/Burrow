@@ -6,13 +6,17 @@ import './agentReferenceSheets.css';
 const roles = { look: 'Look', colors: 'Colors', tattoos: 'Tattoos' };
 type Role = keyof typeof roles;
 type Image = { id: string; fileName: string; contentUrl: string; mimeType: string };
-type Sheet = Image & { role: Role };
+type Sheet = Image & { role: Role | 'custom'; name?: string; customRole?: string | null };
+const sheetName = (sheet: Sheet) => sheet.name || sheet.fileName;
+const roleLabel = (sheet: Sheet) =>
+  sheet.role === 'custom' ? sheet.customRole || '' : roles[sheet.role];
 type Library = {
   ok: true;
   agentId: string;
   sheets: Sheet[];
   defaultSheetIds: string[];
   legacyPortrait: Image | null;
+  portraitSheetId?: string | null;
 };
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 
@@ -73,6 +77,9 @@ export function AgentReferenceSheets({
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const [uploadRole, setUploadRole] = useState<Role>('look');
+  const [editing, setEditing] = useState(false);
+  const [sheetLabel, setSheetLabel] = useState('');
+  const [sheetRole, setSheetRole] = useState('');
   const [removeId, setRemoveId] = useState('');
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [legacyBusy, setLegacyBusy] = useState(false);
@@ -81,7 +88,11 @@ export function AgentReferenceSheets({
   const defaultSheets = defaults.flatMap(
     (id) => library?.sheets.find((sheet) => sheet.id === id) ?? [],
   );
-  const cover = defaultSheets[0] ?? library?.legacyPortrait;
+  const supportsMetadata = library?.portraitSheetId !== undefined;
+  const portrait = library?.sheets.find((sheet) => sheet.id === library.portraitSheetId);
+  const cover = supportsMetadata
+    ? (portrait ?? library?.legacyPortrait)
+    : (defaultSheets[0] ?? library?.legacyPortrait);
   const locked = disabled || busy || legacyBusy;
   async function load(signal?: AbortSignal) {
     setError('');
@@ -127,6 +138,7 @@ export function AgentReferenceSheets({
           : {}),
       });
       accept(result);
+      if (method === 'PATCH') setEditing(false);
       if (method === 'POST')
         setSelectedId(
           result.sheets.find((sheet) => !library?.sheets.some((old) => old.id === sheet.id))?.id ??
@@ -149,7 +161,15 @@ export function AgentReferenceSheets({
     }
     void mutate('', 'POST', async () => ({
       fileName: file.name,
-      role: uploadRole,
+      ...(supportsMetadata
+        ? {
+            role: 'custom',
+            customRole: null,
+            name: /^pasted-reference\./.test(file.name)
+              ? 'Pasted image'
+              : (file.name || 'Pasted image').slice(0, 120),
+          }
+        : { role: uploadRole }),
       content: await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
@@ -212,7 +232,7 @@ export function AgentReferenceSheets({
           <strong>Reference sheets</strong>
           <div>
             {defaultSheets.length
-              ? `Default references · ${defaultSheets.map((sheet) => roles[sheet.role]).join(' + ')}`
+              ? `Default references · ${defaultSheets.map((sheet) => roleLabel(sheet) || sheetName(sheet)).join(' + ')}`
               : library?.legacyPortrait
                 ? 'Default reference · Saved portrait'
                 : library
@@ -241,6 +261,7 @@ export function AgentReferenceSheets({
         onClose={() => {
           pasteAttempt.current += 1;
           setPasteOpen(false);
+          setEditing(false);
           setRemoveId('');
           setLegacyOpen(false);
         }}
@@ -269,20 +290,22 @@ export function AgentReferenceSheets({
         {library && (
           <>
             <div className="reference-sheets-toolbar">
-              <label>
-                New sheet role{' '}
-                <select
-                  value={uploadRole}
-                  disabled={locked}
-                  onChange={(event) => setUploadRole(event.target.value as Role)}
-                >
-                  {Object.entries(roles).map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {!supportsMetadata && (
+                <label>
+                  New sheet role{' '}
+                  <select
+                    value={uploadRole}
+                    disabled={locked}
+                    onChange={(event) => setUploadRole(event.target.value as Role)}
+                  >
+                    {Object.entries(roles).map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button
                 className="secondary"
                 type="button"
@@ -347,15 +370,19 @@ export function AgentReferenceSheets({
                       aria-pressed={selected?.id === sheet.id}
                       onClick={() => {
                         setSelectedId(sheet.id);
+                        setEditing(false);
                         setRemoveId('');
                       }}
                     >
-                      <span>{sheet.fileName}</span>
+                      <span>{sheetName(sheet)}</span>
                       <small>
-                        {roles[sheet.role]}
-                        {defaults.includes(sheet.id)
-                          ? ` · Default ${defaults.indexOf(sheet.id) + 1}`
-                          : ''}
+                        {[
+                          roleLabel(sheet),
+                          defaults.includes(sheet.id) && 'Default',
+                          portrait?.id === sheet.id && 'Settings portrait',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </small>
                     </button>
                   </li>
@@ -367,24 +394,80 @@ export function AgentReferenceSheets({
                     <Preview key={selected.contentUrl} image={selected} />
                   </div>
                   <div className="reference-sheets-toolbar">
-                    <label>
-                      Role{' '}
-                      <select
-                        value={selected.role}
+                    {supportsMetadata &&
+                      (editing ? (
+                        <div className="field">
+                          <label>
+                            Sheet name
+                            <input
+                              value={sheetLabel}
+                              maxLength={120}
+                              onChange={(event) => setSheetLabel(event.target.value)}
+                            />
+                          </label>
+                          <label>
+                            Role (optional)
+                            <input
+                              value={sheetRole}
+                              maxLength={80}
+                              onChange={(event) => setSheetRole(event.target.value)}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={locked || !sheetLabel.trim()}
+                            onClick={async () => {
+                              const roleChanged = sheetRole.trim() !== roleLabel(selected);
+                              await mutate(`/${encodeURIComponent(selected.id)}`, 'PATCH', {
+                                name: sheetLabel.trim(),
+                                ...(roleChanged
+                                  ? { role: 'custom', customRole: sheetRole.trim() || null }
+                                  : {}),
+                              });
+                            }}
+                          >
+                            Save details
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={locked}
+                            onClick={() => setEditing(false)}
+                          >
+                            Cancel edit
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={locked}
+                          onClick={() => {
+                            setSheetLabel(sheetName(selected));
+                            setSheetRole(roleLabel(selected));
+                            setEditing(true);
+                          }}
+                        >
+                          Edit details
+                        </button>
+                      ))}
+                    {supportsMetadata && (
+                      <button
+                        type="button"
+                        className="secondary"
                         disabled={locked}
-                        onChange={(event) =>
-                          void mutate(`/${encodeURIComponent(selected.id)}`, 'PATCH', {
-                            role: event.target.value,
+                        onClick={() =>
+                          void mutate('/portrait', 'PUT', {
+                            portraitSheetId: portrait?.id === selected.id ? null : selected.id,
                           })
                         }
                       >
-                        {Object.entries(roles).map(([id, label]) => (
-                          <option key={id} value={id}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        {portrait?.id === selected.id
+                          ? 'Clear Settings portrait'
+                          : 'Use as Settings portrait'}
+                      </button>
+                    )}
                     <label>
                       <input
                         type="checkbox"
@@ -400,7 +483,7 @@ export function AgentReferenceSheets({
                       />{' '}
                       Use by default
                     </label>
-                    {selectedIndex >= 0 && (
+                    {!supportsMetadata && selectedIndex >= 0 && (
                       <>
                         <button
                           type="button"
@@ -454,7 +537,7 @@ export function AgentReferenceSheets({
                   </div>
                 </div>
               ) : (
-                <p>No sheets yet. Add an image for Look, Colors, or Tattoos.</p>
+                <p>No sheets yet. Add or paste an image.</p>
               )}
             </div>
             {library.legacyPortrait && (
@@ -466,7 +549,7 @@ export function AgentReferenceSheets({
                   aria-expanded={legacyOpen}
                   onClick={() => setLegacyOpen(!legacyOpen)}
                 >
-                  Manage saved portrait
+                  Manage legacy reference
                 </button>
                 {legacyOpen && (
                   <AgentReferencePhoto
