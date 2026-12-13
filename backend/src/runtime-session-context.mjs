@@ -36,7 +36,9 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
     summary: '',
     metadata: metadata || {},
   };
-  const conversationId = priorSession.metadata?.conversationId || null;
+  // Room execution sessions have no private-chat conversation UUID. Keep the
+  // same identity as the room continuity scope, including the first peer wake.
+  const conversationId = groupChannelContext ? `group-${groupChannelContext.channelId}` : priorSession.metadata?.conversationId || null;
   const isFreshConversation = entries.length === 0;
   if (agentRuntime?.agent?.modAgent) {
     // Native mod agents own their continuity (e.g. notebooks). Do not load

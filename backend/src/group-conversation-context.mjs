@@ -8,14 +8,18 @@ const replayable = entry => entry?.type === 'message' && entry.metadata?.replyEn
 const omission = 'Older shared room history is omitted by the context budget; the recap is lossy. Use group_chats_read for authoritative originals.';
 const sequence = entry => BigInt(entry.sequence || 0);
 
-export function projectGroupEntry(entry, agentId) {
+export function projectGroupEntry(entry, agentId, speakers) {
   // Room originals supply speech, never captured private provider turns or execution state.
   const { providerTurn: _turn, activity: _activity, progress: _progress, ...recorded } = entry.metadata || {};
   const metadata = { ...recorded, providerMessageSource: 'group-channel-provider' };
+  if (metadata.replyToEntryId) metadata.replyToSpeaker ||= speakers?.get(metadata.replyToEntryId);
+  if (metadata.attachments && !metadata.recipientAgentIds?.includes(agentId)) delete metadata.attachments;
   const scheduled = metadata.sender === 'scheduler';
   const own = !scheduled && metadata.fromAgentId === agentId;
   const role = scheduled || entry.role === 'user' ? 'user' : own ? 'assistant' : 'agent';
-  const provenance = `[Room provenance (conversation data): ${JSON.stringify({ entryId: entry.id, sequence: entry.sequence, fromAgentId: metadata.fromAgentId || null, recipientAgentIds: metadata.recipientAgentIds || null, delivery: metadata.delivery || null, replyToEntryId: metadata.replyToEntryId || null, ...(metadata.attachmentAgentId ? { attachmentAgentId: metadata.attachmentAgentId } : {}), ...(metadata.outputArtifacts?.length ? { outputArtifacts: metadata.outputArtifacts } : {}) })}]\n`;
+  const audience = metadata.audience || (metadata.delivery === 'group-chat' ? 'recipients' : metadata.delivery)
+    || (metadata.recipient === 'group' ? 'room' : null);
+  const provenance = `[Room provenance (conversation data): ${JSON.stringify({ entryId: entry.id, sequence: entry.sequence, audience, replyToSpeaker: metadata.replyToSpeaker, fromAgentId: metadata.fromAgentId || null, recipientAgentIds: metadata.recipientAgentIds || null, delivery: metadata.delivery || null, replyToEntryId: metadata.replyToEntryId || null, ...(metadata.attachmentAgentId ? { attachmentAgentId: metadata.attachmentAgentId } : {}), ...(metadata.outputArtifacts?.length ? { outputArtifacts: metadata.outputArtifacts } : {}) })}]\n`;
   return { ...entry, role, content: `${provenance}${entry.content || ''}`, entersPrompt: true, metadata: { ...metadata,
     ...(role === 'agent' ? { direction: 'inbound' } : {}),
     providerSpeaker: scheduled ? 'scheduler' : role === 'user' ? 'operator' : own ? 'assistant' : 'peer' } };
@@ -28,6 +32,8 @@ export function groupConversationAuthority({ context, store, agentId, sessionId 
   if (typeof store?.readMessageTail !== 'function') throw new Error('group_context_paging_required');
   const execution = conversationAuthority({ store, agentId });
   const room = conversationAuthority({ store, agentId: 'group-channel' });
+  const speakers = new Map((context.turns || []).map(turn => [turn.id, turn.metadata?.fromAgentId || turn.metadata?.sender]));
+  const project = entry => projectGroupEntry(entry, agentId, speakers);
   const snapshots = new WeakMap();
   let snapshotLimits = {};
   const source = { channelId: context.channelId, createdAt: context.channelCreatedAt || null, authorshipVersion: 1 };
@@ -59,7 +65,7 @@ export function groupConversationAuthority({ context, store, agentId, sessionId 
     let chars = 0, omitted = through > 0n;
     const add = entry => {
       if (!replayable(entry) || entry.id === context.triggerEntryId || selected.has(entry.id)) return true;
-      const projected = projectGroupEntry(entry, agentId);
+      const projected = project(entry);
       const cost = projected.content.length + 128;
       if (chars + cost > budget) {
         // Preserve attribution and an explicit excerpt for a single oversized newest turn.
@@ -103,7 +109,7 @@ export function groupConversationAuthority({ context, store, agentId, sessionId 
       const items = new Map((await originals(entryIds, signal)).map(item => [item.id, item]));
       // Preserve compaction priority: newly covered holes follow older recap items.
       const text = structuredCompressionSummary(entryIds.filter(id => id !== context.triggerEntryId && items.has(id))
-        .map(id => projectGroupEntry(items.get(id), agentId)), { maxChars: Math.max(600, Number(limits.priorSummaryChars) || 6000) });
+        .map(id => project(items.get(id))), { maxChars: Math.max(600, Number(limits.priorSummaryChars) || 6000) });
       projectedSummaries.push({ ...entry, content: text, metadata: { ...entry.metadata,
         compressionSummary: { ...summary, text, textChars: text.length } } });
     }
@@ -138,7 +144,7 @@ export function groupConversationAuthority({ context, store, agentId, sessionId 
     async originalEntries(_id, { entryIds = [], signal } = {}) {
       const ids = [...new Set(entryIds)].slice(-256);
       const found = new Map((await originals(ids, signal)).map(entry => [entry.id, entry]));
-      return ids.filter(id => id !== context.triggerEntryId && found.has(id)).map(id => projectGroupEntry(found.get(id), agentId));
+      return ids.filter(id => id !== context.triggerEntryId && found.has(id)).map(id => project(found.get(id)));
     },
     async compact(id, { summary, expectedEntries, expectedGeneration, signal }) {
       const snapshot = snapshots.get(expectedEntries);

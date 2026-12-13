@@ -219,7 +219,6 @@ function normalizeAction(action, index, executionContext = null) {
   if (tool === 'session_search' && normalized.sessionScope !== 'agent_sessions') errors.push('session_history_scope_invalid');
   if (tool === 'attachment_view' && !normalized.attachmentId) errors.push('attachmentId_required');
   if (tool === 'memory_working_write') {
-    if (!normalized.project) errors.push('project_required');
     if (!normalized.memoryKind) errors.push('kind_required');
     if (!normalized.title) errors.push('title_required');
     if (normalized.content === null) errors.push('content_required');
@@ -431,11 +430,11 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
       type: 'function',
       function: {
         name: 'memory_working_write',
-        description: 'Record one compact, verified derived operational event for this active agent in an explicit continuity scope. Use only after verification or a durable receipt. Never store ordinary chat, speculation, raw tool output, or transcript text.',
+        description: 'Record one compact, verified derived operational event for this active agent. Omit project to use the current conversation scope; if supplied it must match exactly. Use only after verification or a durable receipt. Never store ordinary chat, speculation, raw tool output, or transcript text.',
         parameters: {
           type: 'object', additionalProperties: false,
           properties: { project: { type: 'string', description: 'Exact continuity scope (legacy field name).' }, kind: { type: 'string', enum: ['decision', 'finding', 'blocker', 'handoff', 'task'] }, state: { type: 'string', enum: ['active', 'resolved', 'superseded'] }, title: { type: 'string' }, content: { type: 'string' }, sourceRefs: { type: 'array', items: { type: 'string' } }, reason: { type: 'string' } },
-          required: ['project', 'kind', 'title', 'content', 'sourceRefs'],
+          required: ['kind', 'title', 'content', 'sourceRefs'],
         },
       },
     },

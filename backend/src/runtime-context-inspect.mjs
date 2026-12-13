@@ -25,6 +25,10 @@ export async function inspectRuntimeContext({ section, cursor = null, limit = 24
   if (section === 'attachments') {
     const agentWorkspaceRoot = executionContext?.agentWorkspaceRoot;
     if (!(agentId && sessionId && agentWorkspaceRoot && conversationStore?.exportTranscript)) return { tool, ok: false, section, error: 'attachment_scope_unavailable' };
+    if (executionContext.groupAttachments) {
+      const page = await executionContext.groupAttachments.page({ agentWorkspaceRoot, sessionId, limit, cursor });
+      return { tool, ok: true, section, references: page.attachments.map(({ artifactPath, ...item }) => item), hasMore: page.hasMore, nextCursor: page.nextCursor };
+    }
     const transcript = await conversationStore.exportTranscript({ agentId, sessionId });
     signal?.throwIfAborted();
     // Match the existing session attachment listing (including compacted, but

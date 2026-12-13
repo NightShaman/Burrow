@@ -319,7 +319,8 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
           const currentRecipientRuntime = await assertFreshA2AParticipant(recipientRuntime, resolveRecipientRuntime);
           const freshRoom = room ? await refreshGroupChannelContext(room, { conversationStore, sender, recipient }) : null;
           const currentRoom = freshRoom ? createGroupChannelContext({ ...freshRoom,
-            triggerEntryId: delivery.receipt.roomEntryId,
+            triggerEntryId: delivery.receipt.roomEntryId, operatorUploads: null,
+            triggerAudience: { delivery: 'targeted', recipientAgentIds: [recipient] },
             peerMessage: { senderAgentId: sender, senderAgentName: senderRuntime.agent?.name || sender,
               sourceSessionId: sourceSessionId || 'default', messageMode: resolvedMode, roomEntryId: delivery.receipt.roomEntryId },
           }) : null;

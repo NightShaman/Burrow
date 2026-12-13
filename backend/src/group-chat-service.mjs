@@ -109,7 +109,9 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
             return createGroupChannelContext({ rootDir, channelId: channel.id, channelName: fresh.name,
               channelCreatedAt: fresh.createdAt, participantAgentIds: fresh.participantAgentIds,
               turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true), peerMessage,
-              triggerEntryId: entry.id, onAdmitted, ...(job ? { scheduledJobId: job.id } : {}) });
+              triggerEntryId: entry.id, onAdmitted,
+              triggerAudience: { recipientAgentIds: entry.metadata?.recipientAgentIds, delivery: entry.metadata?.delivery, audience: entry.metadata?.audience },
+              operatorUploads: entry.metadata?.sender === 'operator' ? entry.metadata.attachments : null, ...(job ? { scheduledJobId: job.id } : {}) });
           });
           controller.signal.throwIfAborted();
           record.phase = 'thinking';
@@ -152,6 +154,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               idempotencyKey: `group-chat-final:${agentId}:${runId}`,
               metadata: { fromAgentId: agentId, fromAgentName: runtime.agent?.name || agentId,
                 recipient: 'group', participantSessionId: sessionId, replyToEntryId: entry.id,
+                replyToSpeaker: entry.metadata?.fromAgentId || entry.metadata?.sender || null,
                 activity: record.activity, progress: record.progress || [], replyEntersPrompt: !failed, terminalStatus: outcome.status, decision: result?.decision || null,
                 ...(failed ? { failed: true } : {}), attachmentAgentId: agentId,
                 outputArtifacts: result?.assistantTurn?.metadata?.outputArtifacts || [],
@@ -226,7 +229,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               const entry = await appendTurn({ conversationStore: transactionStore, role: 'agent', content: message, runId: sourceRunId,
                 idempotencyKey: `group-chat-send:${identity}`, updateChannelMetadata: false,
                 metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
-                  recipientAgentIds: targets, delivery: 'group-chat', wake, deliveryId: identity } });
+                  recipientAgentIds: targets, delivery: 'group-chat', audience: recipientAgentIds === undefined ? 'broadcast' : 'targeted', wake, deliveryId: identity } });
               const wakes = wake ? await wakeStore.enqueue(targets.map(agentId => ({
                 deliveryId: identity, agentId, channelId, channelCreatedAt: channel.createdAt, entryId: entry.id,
                 runId: wakeRunId(identity, agentId),

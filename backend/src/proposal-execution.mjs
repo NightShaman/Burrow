@@ -246,6 +246,8 @@ export async function executeReviewedProposalActions({ conversationStore = null,
           ? await (executionContext?.stores?.referenceImages?.viewShared
             ? executionContext.stores.referenceImages.viewShared(attachmentId)
             : executionContext?.stores?.referenceImages?.view(agentId || executionContext?.agentId, attachmentId))
+          : executionContext?.groupAttachments
+          ? await executionContext.groupAttachments.read(attachmentId)
           : await readAttachmentArtifact({ agentWorkspaceRoot, artifactPath: attachmentId, loadLegacyMetadata });
         result = forgeReference && !forgeReference.ok
           ? { tool: 'attachment_view', ok: false, attachmentId, error: forgeReference.error }
@@ -297,7 +299,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
           : action.tool === 'forge_move_gallery_image' ? { jobId: action.jobId, artifactId: action.artifactId, folderId: action.galleryFolderId }
           : action.tool === 'forge_inspect_job' ? { jobId: action.jobId }
           : action.tool === 'forge_attach_artifact' ? { jobId: action.jobId, artifactId: action.artifactId } : {};
-        result = await executeForgeTool(action.tool, args, { agentId, sessionId: sessionId || executionContext?.sessionId, conversationId: resolvedConversationId, runId: executionContext?.parentRunId || traceLogger?.runId || null, signal: abortSignal });
+        result = await executeForgeTool(action.tool, args, { groupAttachments: executionContext?.groupAttachments, agentId, sessionId: sessionId || executionContext?.sessionId, conversationId: resolvedConversationId, runId: executionContext?.parentRunId || traceLogger?.runId || null, signal: abortSignal });
       } catch (error) { result = forgeFailure(error); }
       toolResults.push({ tool: action.tool, ...result });
       continue;

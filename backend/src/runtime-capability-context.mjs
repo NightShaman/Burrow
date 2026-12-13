@@ -1,3 +1,4 @@
+import { groupAttachments } from './group-attachments.mjs';
 import { groupChatContinuation } from './group-chat-continuation.mjs';
 import { modToolConnections } from './mod-agent-tools.mjs';
 import { nativeToolSchemas } from './action-proposal.mjs';
@@ -84,6 +85,8 @@ export function createRuntimeExecutionContext({ stores = null, runtimeState, res
       recipientAgentId: agentMessageReplyTo.recipientAgentId,
       sessionId: agentMessageReplyTo.sessionId,
     }) : null, enumerable: false },
+    groupAttachments: { value: groupAttachments({ context: groupChannelContext, agentId: runtimeState.agentId,
+      conversationStore: stores?.conversations, resolveAgentRuntime, signal: abortSignal }), enumerable: false },
     groupChannelContext: { value: groupChannelContext, enumerable: false },
     callingThreadEvidenceOrigin: { value: callingThreadEvidenceOrigin && Object.freeze({ ...callingThreadEvidenceOrigin }), enumerable: false },
     groupChatContinuation: { value: groupChatContinuation({ context: groupChannelContext, agentId: runtimeState.agentId,

@@ -25,6 +25,14 @@ function content(value) {
 
 function peerAgentContent(message) {
   const metadata = message.metadata || {};
+  if (metadata.providerMessageSource === 'group-channel-provider') {
+    const speaker = metadata.fromAgentName || metadata.fromAgentId || 'another agent';
+    const recipients = metadata.recipientAgentIds?.join(', ');
+    const audience = metadata.audience === 'broadcast' || metadata.delivery === 'broadcast'
+      ? 'broadcast' : recipients ? `addressed to ${recipients}` : 'room reply';
+    const reply = metadata.replyToSpeaker ? `, replying to ${metadata.replyToSpeaker}` : '';
+    return `[Agent message from ${speaker} in shared room — ${audience}${reply}]: ${String(message.content || '').trim()}`;
+  }
   const attribution = `[Agent message from ${metadata.fromAgentName || metadata.fromAgentId || 'another agent'} to ${metadata.toAgentId || 'this agent'} — ${metadata.messageMode || 'deliver'}]:`;
   // Session IDs describe the recorded exchange, not authority to select a
   // destination for a later reply. Keep them model-visible without changing

@@ -58,14 +58,14 @@ async function resolveRegularFileWithoutSymlinks(root, filePath) {
   return null;
 }
 
-export async function listSessionAttachments({ agentWorkspaceRoot, sessionTurns = [], sessionId = null } = {}) {
+export async function listSessionAttachments({ agentWorkspaceRoot, sessionTurns = [], sessionId = null, rootForAttachment = null } = {}) {
   if (!agentWorkspaceRoot) throw new Error('attachment_workspace_required');
-  const root = path.resolve(agentWorkspaceRoot);
   const seen = new Set();
   const attachments = [];
   for (const turn of sessionTurns) for (const item of turn?.metadata?.attachments || []) {
     const artifactPath = text(item?.artifactPath);
     if (!artifactPath || seen.has(artifactPath)) continue;
+    const root = path.resolve(rootForAttachment ? rootForAttachment(artifactPath) : agentWorkspaceRoot);
     const filePath = path.resolve(root, artifactPath);
     if (!contained(root, filePath) || !filePath.startsWith(`${attachmentRoot(root)}${path.sep}`)) continue;
     seen.add(artifactPath);

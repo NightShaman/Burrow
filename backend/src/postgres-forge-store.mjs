@@ -310,15 +310,19 @@ export class PostgresForgeStore {
     return snapshots;
   }
   // Membership comes from persisted session metadata, never caller-supplied paths/MIME.
-  async attachmentReferenceSnapshot({ agentId, sessionId, attachmentId }) {
+  async sessionAttachmentImage({ agentId, sessionId, attachmentId }) {
     const destination = await this.attachmentDestination({ agentId, sessionId });
     const result = await this.pool.query(`SELECT item FROM conversation_entries e,
       LATERAL jsonb_array_elements(COALESCE(e.entry::jsonb->'metadata'->'attachments','[]'::jsonb)) item
       WHERE e.agent_id=$1 AND e.session_id=$2 AND item->>'artifactPath'=$3 LIMIT 1`, [agentId, sessionId, attachmentId]);
     const metadata = result.rows[0]?.item;
     if (!metadata) fail('forge_reference_attachment_not_found', 404);
-    const image = await readAttachmentArtifact({ agentWorkspaceRoot: destination.agentWorkspaceRoot,
+    return readAttachmentArtifact({ agentWorkspaceRoot: destination.agentWorkspaceRoot,
       artifactPath: metadata.artifactPath, attachment: metadata, maxImageBytes: REFERENCE_IMAGE_MAX_BYTES });
+  }
+  async attachmentReferenceSnapshot({ agentId, sessionId, attachmentId, groupAttachments }) {
+    const image = groupAttachments ? await groupAttachments.read(attachmentId, REFERENCE_IMAGE_MAX_BYTES)
+      : await this.sessionAttachmentImage({ agentId, sessionId, attachmentId });
     if (!image) fail('forge_reference_attachment_not_found', 404);
     let sourceImages;
     try {
@@ -602,7 +606,7 @@ export class PostgresForgeStore {
     try { return await admission; }
     finally { this.admissions.delete(admission); }
   }
-  async admit(body, {agentId = null, sessionId = null, ownerModId = null, referenceImages: privateReferences = null, chatDelivery = null} = {}) {
+  async admit(body, {groupAttachments, agentId = null, sessionId = null, ownerModId = null, referenceImages: privateReferences = null, chatDelivery = null} = {}) {
     if (!body || typeof body !== "object" || Array.isArray(body))
       fail("forge_request_invalid");
     if ("attachments" in body || "sourceAttachments" in body)
@@ -710,7 +714,7 @@ export class PostgresForgeStore {
       if (snapshots.reduce((total, item) => total + item.sourceImages.reduce((n, image) => n + image.bytes.length, 0), 0) > snapshotMaxBytes) fail('reference_images_too_large', 413);
     }
     for (const attachmentId of attachmentIds) {
-      snapshots.push(await this.attachmentReferenceSnapshot({ agentId, sessionId, attachmentId }));
+      snapshots.push(await this.attachmentReferenceSnapshot({ agentId, sessionId, attachmentId, groupAttachments }));
       if (snapshots.reduce((total, item) => total + item.sourceImages.reduce((n, image) => n + image.bytes.length, 0), 0) > snapshotMaxBytes) fail('reference_images_too_large', 413);
     }
     const referenceImage = legacySelf ? snapshots[0].referenceImage : null;
@@ -880,13 +884,13 @@ export class PostgresForgeStore {
   }
   // Native chat calls wait here, not in a model tool loop. The destination is
   // committed with the paid claim, so cancelling the caller cannot lose it.
-  async createAndDeliver(body, { agentId, sessionId, runId = null, signal } = {}) {
+  async createAndDeliver(body, { groupAttachments, agentId, sessionId, runId = null, signal } = {}) {
     if (typeof agentId !== 'string' || !agentId || typeof sessionId !== 'string' || !sessionId) fail('forge_context_unavailable', 409);
     signal?.throwIfAborted();
     await this.attachmentDestination({ agentId, sessionId });
     const metadata = await new PostgresSessionStore({ pool: this.pool }).getMetadata({ agentId, sessionId });
     const resetGeneration = Number(metadata?.resetGeneration || 0);
-    const created = await this.create(body, { agentId, sessionId, chatDelivery: { agentId, sessionId, runId, resetGeneration } });
+    const created = await this.create(body, { groupAttachments, agentId, sessionId, chatDelivery: { agentId, sessionId, runId, resetGeneration } });
     const job = await this.waitForCompletion(created.job.id, { signal });
     if (job.status !== 'succeeded') return { ...created, ok: false, error: job.error || 'generation_interrupted', job: this.public(job) };
     const attachments = await this.deliverChat(job.id);

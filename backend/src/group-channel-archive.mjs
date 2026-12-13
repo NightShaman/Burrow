@@ -83,7 +83,7 @@ export function compactGroupArchiveTurn(turn, compactChatTurn) {
   // Group attachment and output references belong to a participant's workspace,
   // not to the synthetic transcript owner. Preserve the stored descriptors.
   for (const key of ['kind', 'channelId', 'sender', 'fromAgentId', 'fromAgentName', 'attachmentAgentId',
-    'attachments', 'outputArtifacts', 'participantSessionId', 'recipientAgentIds', 'replyToEntryId', 'failed', 'terminalStatus']) {
+    'attachments', 'outputArtifacts', 'participantSessionId', 'recipientAgentIds', 'delivery', 'audience', 'replyToSpeaker', 'replyToEntryId', 'failed', 'terminalStatus']) {
     if (turn.metadata?.[key] !== undefined) metadata[key] = turn.metadata[key];
   }
   return { ...compact, entersPrompt: turn.entersPrompt, metadata };

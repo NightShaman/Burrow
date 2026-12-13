@@ -342,7 +342,12 @@ async function runAskChatUnserialized({
   const sharedModContext = await resolveSharedModContext(agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } }, { sessionId: historySessionId, signal: normalizedArgs.abort_signal,
     addressedParticipants: sharedRoute.participants, includeRecipient: sharedRoute.includeRecipient });
   const attachmentRetention = stores.albdruck ? (await stores.albdruck.readRetention()).attachmentDays : 30;
-  const persistedAttachments = await persistChatAttachments({ retentionDays: attachmentRetention, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot || runtimeState.workspaceRoot, attachments });
+  // The trusted room producer has persisted these bytes once. Do not mint
+  // participant-specific IDs that disagree with the shared transcript.
+  const uploads = groupChannelContext?.operatorUploads;
+  const persistedAttachments = uploads?.length && attachments.length === uploads.length
+    ? attachments.map((item, index) => ({ ...item, ...uploads[index] }))
+    : await persistChatAttachments({ retentionDays: attachmentRetention, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot || runtimeState.workspaceRoot, attachments });
   const turnAttachments = persistedAttachments.length ? persistedAttachments : attachments;
   const promptAttachments = promptTextAttachments(turnAttachments);
   const attachmentManifest = attachmentSummary(turnAttachments);
