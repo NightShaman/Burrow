@@ -1,3 +1,4 @@
+import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
 import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -21,7 +22,7 @@ import { createSubagentRecord, updateSubagentStatus } from './subagent-store.mjs
 import { finishSubagentChildSession, startSubagentChildSession, subagentChildSessionId } from './subagent-session.mjs';
 import { runSpawnSubagentChild } from './subagent-worker-runner.mjs';
 
-const HARNESSES = ['burrow', 'codex', 'claude', 'gemini', 'antigravity'];
+
 const VALIDATORS = { codex: validateCodexModelSelection, claude: validateClaudeModelSelection,
   gemini: validateGeminiModelSelection, antigravity: validateAntigravityModelSelection };
 const DISCOVER = { codex: discoverCodexExecutable, claude: discoverClaudeExecutable, gemini: discoverGeminiExecutable };

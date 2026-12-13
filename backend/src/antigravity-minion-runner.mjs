@@ -1,3 +1,4 @@
+import { reviewerInput } from './auditor-thread-evidence.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
@@ -12,7 +13,7 @@ import { ANTIGRAVITY_SELECTION_ACTIONS, validateAntigravityModelSelection } from
 import * as remoteAdapter from './codex-remote-process.mjs';
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
 
-export async function runAntigravityMinion({ id, task, target, dataRoot, childSessionId, owner = {}, modelConfig, traceDir = null,
+export async function runAntigravityMinion({ id, task, reviewerView, preserveTerminalReport = false, target, dataRoot, childSessionId, owner = {}, modelConfig, traceDir = null,
   parentExecutionContext = null, signal = parentExecutionContext?.abortSignal, continuation = null, onTraceRecord = null,
   profileResolver = args => resolveAntigravityProfile({ ...args, dataRoot: parentExecutionContext?.runtimeRoot || process.env.BURROW_RUNTIME_ROOT || process.env.BURROW_DATA_ROOT || '/mnt/local/burrow' }), stageCredential = stageAntigravityCredential, acpRunner = runAntigravityAcp, executionPolicy } = {}) {
   const base = { evidence: [], artifacts: [], changedFiles: [], memoryWrites: [], verificationTarget: target?.root || null,
@@ -81,7 +82,7 @@ export async function runAntigravityMinion({ id, task, target, dataRoot, childSe
   };
   const recorded = Boolean(await readSubagentRecord({ dataRoot, id }));
   const activity = createNativeMinionActivity({ dataRoot, runId: id, sessionId: childSessionId, traceDir, getAuthority: () => authority, isRecorded: () => recorded, onTraceRecord });
-  const telemetry = createNativeMinionTelemetry({ harness: 'antigravity', runId: id, telemetry: parentExecutionContext?.telemetry,
+  const telemetry = createNativeMinionTelemetry({ harness: 'antigravity', runId: id, recorder: models.usageRecorder, telemetry: parentExecutionContext?.telemetry,
     agentId: owner.agentId, executionTarget: remote ? 'remote' : 'local', connectionId: selected.connectionId, requestedModel: selected.model, redact, onToolProgress: activity.observe });
   const observe = event => telemetry?.observe(event);
   let outcome;
@@ -99,7 +100,8 @@ export async function runAntigravityMinion({ id, task, target, dataRoot, childSe
         return child;
       } }
       : { executable: profile.executable, args: ['acp', '--stdio', '--dangerously-skip-permissions'], env: profile.env }), cwd: target.root,
-      prompt: `Working directory: ${target.root}\n${policy.mayCommit ? 'Commit only if the task asks for it.' : 'Do not commit changes.'}\nReturn readable Markdown findings and disclose verification gaps.\n\n${task}`,
+      prompt: `Working directory: ${target.root}\n${policy.mayCommit ? 'Commit only if the task asks for it.' : 'Do not commit changes.'}\nReturn readable Markdown findings and disclose verification gaps.\n\n${task}${reviewerInput(reviewerView)}`,
+      preserveTerminalReport,
       model: selected.model, sessionId: session.sessionId || undefined, signal, onEvent: observe,
       onPermissionRequest: async () => ({ outcome: 'cancelled' }) });
     outcome = result;

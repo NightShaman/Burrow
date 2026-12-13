@@ -67,7 +67,108 @@ describe('useModelConnectionEditor', () => {
     expect(result.current.availableModels).toEqual([]);
   });
 
-  it('discovers models and saves the selected provider payload', async () => {
+  it('refreshes a dirty Google reconnect without overwriting earlier or in-flight edits', async () => {
+    const account = {
+      id: 'google',
+      provider: 'Work',
+      apiType: 'antigravity',
+      baseUrl: '',
+      apiKeyConfigured: false,
+      authConfigured: true,
+      models: [
+        { id: 'a', selected: true },
+        { id: 'b', selected: false },
+      ],
+    };
+    const catalog = {
+      models: [
+        { id: 'new', selected: true },
+        { id: 'a', selected: true, displayName: 'Refreshed' },
+        { id: 'b', selected: false },
+      ],
+    };
+    let finish!: (value: typeof catalog) => void;
+    const pending = new Promise<typeof catalog>((resolve) => {
+      finish = resolve;
+    });
+    const discover = vi.spyOn(modelConnectionsApi, 'discover').mockReturnValueOnce(pending);
+    const { result } = renderEditor();
+    act(() =>
+      result.current.editProvider({
+        ...savedProvider,
+        ...account,
+        models: ['a'],
+        connectionModels: account.models,
+      }),
+    );
+    act(() => {
+      result.current.setProvider('Pending rename');
+      result.current.toggleModel('a');
+      result.current.setModelContextOverride('a', 8192);
+    });
+    act(() => result.current.acceptAntigravity(account));
+    expect(discover).toHaveBeenCalledOnce();
+    expect(result.current.provider).toBe('Pending rename');
+    act(() => {
+      result.current.toggleModel('b');
+      result.current.toggleModelInput('b', 'image');
+      result.current.setSelectedModelId('b');
+    });
+    await act(async () => finish(catalog));
+    expect(result.current.provider).toBe('Pending rename');
+    expect(result.current.selectedModelId).toBe('b');
+    expect(result.current.availableModels).toMatchObject([
+      { id: 'new' },
+      {
+        id: 'a',
+        displayName: 'Refreshed',
+        selected: false,
+        contextWindowOverride: 8192,
+        contextWindowMode: 'manual',
+      },
+      { id: 'b', selected: true, acceptedInputOverride: ['text', 'image'] },
+    ]);
+  });
+
+  it('recovers from Google discovery failure without losing the saved selection', async () => {
+    const discover = vi
+      .spyOn(modelConnectionsApi, 'discover')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ models: [{ id: 'agy', selected: true }] });
+    const { result } = renderEditor();
+    await act(async () =>
+      result.current.acceptAntigravity({
+        id: 'google',
+        provider: 'Work',
+        apiType: 'antigravity',
+        baseUrl: '',
+        apiKeyConfigured: false,
+        authConfigured: true,
+        models: [{ id: 'agy', selected: false, contextWindowOverride: 8192 }],
+      }),
+    );
+    expect(result.current.requestError).toContain('offline');
+    expect(result.current.requestError).not.toContain('manually');
+    expect(result.current.connectionReady).toBe(true);
+    await act(() => result.current.connect());
+    expect(discover).toHaveBeenCalledTimes(2);
+    expect(result.current.availableModels[0]).toMatchObject({
+      selected: false,
+      contextWindowOverride: 8192,
+    });
+  });
+  it('uses a unique named Google target even on a blank draft', () => {
+    const { result } = renderHook(() =>
+      useModelConnectionEditor({
+        savedProviders: [{ ...savedProvider, provider: 'ANTIGRAVITY' }],
+        onModelConnectionsChanged: vi.fn(),
+      }),
+    );
+    const open = vi.fn();
+    result.current.openAntigravityOAuth(open);
+    expect(open).toHaveBeenCalledWith({ provider: 'Antigravity 2' });
+  });
+  it.each([false, true])('saves discovered models with selected=%s', async (selected) => {
     vi.spyOn(modelConnectionsApi, 'discover').mockResolvedValue({
       models: [{ id: 'model-a', selected: true, acceptedInput: ['text'] }],
     });
@@ -90,9 +191,7 @@ describe('useModelConnectionEditor', () => {
     expect(result.current.availableModels).toEqual([expect.objectContaining({ id: 'model-a' })]);
 
     expect(result.current.availableModels[0].selected).toBe(false);
-    await act(() => result.current.saveProvider());
-    expect(apiMock).not.toHaveBeenCalled();
-    act(() => result.current.toggleModel('model-a'));
+    if (selected) act(() => result.current.toggleModel('model-a'));
     await act(() => result.current.saveProvider());
     expect(apiMock).toHaveBeenCalledWith(
       '/api/settings/model-connections',
@@ -103,7 +202,7 @@ describe('useModelConnectionEditor', () => {
           apiType: 'openai-chat-completions',
           baseUrl: 'https://example.test/v1',
           apiKey: 'secret',
-          models: [{ id: 'model-a', selected: true, acceptedInput: ['text'] }],
+          models: [{ id: 'model-a', selected, acceptedInput: ['text'] }],
         }),
       }),
     );

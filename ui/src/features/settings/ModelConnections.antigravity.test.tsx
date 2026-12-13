@@ -36,7 +36,7 @@ afterEach(() => {
   request.mockReset();
 });
 
-it('enrolls a named connection, discovers and saves real models, reconnects by ID, and disconnects only that account', async () => {
+it('enrolls a named connection, discovers and saves real models, reconnects by ID, and deletes only that account', async () => {
   let connections = [account('existing', 'Google Personal')];
   const plans = new Map<string, { provider?: string; connectionId?: string }>();
   const payloads: Array<[string, string, unknown]> = [];
@@ -118,7 +118,8 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   fireEvent.change(screen.getByLabelText('API type'), { target: { value: 'antigravity' } });
   expect(button('Connect')).toHaveProperty('disabled', true);
   expect(button('Save')).toHaveProperty('disabled', true);
-  expect(google()).toHaveProperty('disabled', true);
+  expect(google()).toHaveProperty('disabled', false);
+  expect(button('OpenAI OAuthSign in with ChatGPT')).toBeTruthy();
   expect(screen.queryByLabelText('URL')).toBeNull();
   expect(screen.queryByLabelText('API key')).toBeNull();
   fireEvent.change(screen.getByLabelText('Provider'), { target: { value: '  Google Work  ' } });
@@ -127,7 +128,6 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   await screen.findByRole('heading', { name: 'Google Work' });
   expect(screen.getByRole('button', { name: /Google Personal.*Antigravity/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: /Google Work.*Antigravity/ })).toBeTruthy();
-  fireEvent.click(button('Connect'));
   const alternate = await screen.findByRole('checkbox', { name: 'Use Discovered Alternate' });
   expect(screen.queryByRole('button', { name: 'Add model' })).toBeNull();
   fireEvent.click(button('Edit connection'));
@@ -139,13 +139,13 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   expect(alternate).toHaveProperty('checked', false);
   fireEvent.click(button('Save'));
   await screen.findByRole('button', { name: /Work Draft.*1 model/ });
-  fireEvent.click(button('Disconnect Work Draft'));
-  const confirm = within(await screen.findByRole('alertdialog', { name: 'Disconnect provider?' }));
+  fireEvent.click(button('Delete Work Draft'));
+  const confirm = within(await screen.findByRole('alertdialog', { name: 'Delete provider?' }));
   fireEvent.click(confirm.getByRole('button', { name: 'Cancel' }));
   expect(payloads.some(([, method]) => method === 'DELETE')).toBe(false);
-  fireEvent.click(button('Disconnect Work Draft'));
+  fireEvent.click(button('Delete Work Draft'));
   fireEvent.click(
-    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Disconnect provider' }),
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete provider' }),
   );
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: /Work Draft.*Antigravity/ })).toBeNull(),
@@ -161,6 +161,16 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
     ],
     [`${oauth}/start`, 'POST', { connectionId: 'work' }],
     [`${oauth}/attempt-2/submit-code`, 'POST', { code: 'fixture-code' }],
+    [
+      `${base}/discover`,
+      'POST',
+      {
+        id: 'work',
+        provider: 'Google Work',
+        apiType: 'antigravity',
+        models: [discovered[0], { ...discovered[1], selected: false }],
+      },
+    ],
     [
       base,
       'POST',

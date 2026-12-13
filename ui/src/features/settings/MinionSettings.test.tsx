@@ -545,7 +545,7 @@ it('saves the global Antigravity toggle without a model or sign-in prerequisite'
   render(<MinionSettings />);
   const toggle = await screen.findByLabelText('Antigravity Enabled');
   expect(toggle).toHaveProperty('checked', false);
-  expect(screen.queryByLabelText(/Antigravity (provider|model|execution host)/)).toBeNull();
+  expect(screen.getByLabelText('Antigravity provider')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
   expect(vi.mocked(api).mock.calls.some(([path]) => path.includes('antigravity-oauth'))).toBe(
     false,
@@ -626,7 +626,7 @@ it('uses eligible saved Antigravity models, saves native IDs and locks, and clea
   expect(body(2)).toEqual({ antigravityModel: null, antigravityModelLocked: false });
 });
 
-it('keeps a saved Antigravity model and lock when disabling the harness hides an incomplete edit', async () => {
+it('keeps incomplete Antigravity edits visible until resolved while disabled', async () => {
   setup(
     true,
     { antigravityEnabled: true, antigravityModel: agPair, antigravityModelLocked: true },
@@ -639,8 +639,10 @@ it('keeps a saved Antigravity model and lock when disabling the harness hides an
   expect(save).toHaveProperty('disabled', true);
 
   fireEvent.click(screen.getByLabelText('Antigravity Enabled'));
-  expect(screen.queryByLabelText('Antigravity model')).toBeNull();
-  expect(screen.queryByLabelText('Lock Antigravity model')).toBeNull();
+  expect(model).toHaveProperty('value', '');
+  expect(save).toHaveProperty('disabled', true);
+  fireEvent.change(model, { target: { value: agPair.model } });
+  fireEvent.click(screen.getByLabelText('Lock Antigravity model'));
   fireEvent.click(save);
   await waitFor(() => expect(save).toHaveProperty('disabled', true));
   expect(body()).toEqual({ antigravityEnabled: false });

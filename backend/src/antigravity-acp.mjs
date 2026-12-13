@@ -36,6 +36,7 @@ export async function runAntigravityAcp({
   cwd,
   env = process.env,
   prompt,
+  preserveTerminalReport = false,
   model,
   sessionId,
   signal,
@@ -131,6 +132,10 @@ export async function runAntigravityAcp({
           if (modelConfirmed && reportedModel !== model) failRun('antigravity_acp_model_pin_unverified');
           if (reportedModel === model) wakeModelCheck?.();
         }
+        // For a Mod terminal report, text before a new tool invocation is
+        // progress, not the final answer. Never fall back to a stale draft.
+        // Status updates can interleave with chunks of the same answer.
+        if (preserveTerminalReport && update?.sessionUpdate === 'tool_call') text = '';
         if (update?.sessionUpdate === 'agent_message_chunk' && typeof update.content?.text === 'string') text += update.content.text;
         emit({ type: 'update', update });
       } else if (message.method === 'session/request_permission' && own(message, 'id')) {

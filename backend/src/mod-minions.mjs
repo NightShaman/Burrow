@@ -4,6 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createBackgroundLifecycle } from './background-lifecycle.mjs';
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
 
+export const MOD_MINION_HARNESSES = Object.freeze(['burrow', 'codex', 'claude', 'gemini', 'antigravity']);
+
 const TERMINAL = new Set(['succeeded', 'failed', 'interrupted', 'cancelled']);
 const EXECUTION_ERRORS = new Set([
   'mod_minion_selection_unavailable', 'mod_minion_execution_host_unavailable',

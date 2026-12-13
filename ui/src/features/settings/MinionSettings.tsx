@@ -313,32 +313,22 @@ export function MinionSettings({
                   const next = e.target.checked;
                   change({
                     [`${h}Enabled`]: next,
-                    // Don't leave a hidden, incomplete selection blocking the enablement save.
-                    ...(h === 'antigravity' && !next && draft?.antigravityModel?.model === ''
-                      ? {
-                          antigravityModel: saved?.antigravityModel,
-                          antigravityModelLocked: saved?.antigravityModelLocked,
-                        }
-                      : {}),
                   });
                 }}
               />
               {label} Enabled
             </label>
-            {(h !== 'antigravity' || harnessEnabled) && (
-              <>
-                <ProviderModelFields
-                  providers={minionProviders(connections, h)}
-                  connectionId={shown?.[`${h}Model`]?.connectionId}
-                  model={shown?.[`${h}Model`]?.model}
-                  providerLabel={`${label} provider`}
-                  modelLabel={`${label} model`}
-                  inheritLabel="No native model configured"
-                  onChange={(connectionId, model) => selectModel(h, connectionId, model)}
-                />
-                {lockControl(h, label)}
-              </>
-            )}
+
+            <ProviderModelFields
+              providers={minionProviders(connections, h)}
+              connectionId={shown?.[`${h}Model`]?.connectionId}
+              model={shown?.[`${h}Model`]?.model}
+              providerLabel={`${label} provider`}
+              modelLabel={`${label} model`}
+              inheritLabel="No native model configured"
+              onChange={(connectionId, model) => selectModel(h, connectionId, model)}
+            />
+            {lockControl(h, label)}
           </div>
         );
       })}

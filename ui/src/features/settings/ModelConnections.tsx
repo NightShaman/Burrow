@@ -184,10 +184,10 @@ export function ModelConnections({
             )}
             {!editor.poolConnection && (
               <div className="oauth-shortcuts">
-                {!editor.antigravity && (
+                {(!editor.editingId || !editor.antigravity) && (
                   <>
                     <button
-                      className={`oauth-trigger${editor.apiType !== 'anthropic-messages' ? ' active' : ''}`}
+                      className={`oauth-trigger${!editor.antigravity && editor.apiType !== 'anthropic-messages' ? ' active' : ''}`}
                       type="button"
                       onClick={editor.openOpenAiOAuth}
                     >
@@ -208,7 +208,7 @@ export function ModelConnections({
                   <button
                     type="button"
                     className={`oauth-trigger${editor.antigravity ? ' active' : ''}`}
-                    disabled={!editor.provider.trim() || editor.requestState !== 'idle'}
+                    disabled={editor.requestState !== 'idle'}
                     onClick={() => void editor.openAntigravityOAuth(setAntigravityTarget)}
                   >
                     <span>Antigravity OAuth</span>
@@ -292,12 +292,7 @@ export function ModelConnections({
             <button
               className="primary"
               onClick={() => void editor.saveProvider()}
-              disabled={
-                !editor.connectionReady ||
-                (!editor.antigravity &&
-                  !editor.availableModels.some((model) => model.selected !== false)) ||
-                editor.requestState !== 'idle'
-              }
+              disabled={!editor.connectionReady || editor.requestState !== 'idle'}
             >
               {editor.requestState === 'saving' ? 'Saving…' : 'Save'}
             </button>

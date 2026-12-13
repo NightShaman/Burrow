@@ -183,14 +183,25 @@ export function useModelConnectionEditor({
     resetOpenAiOAuth();
   };
 
-  const connect = async (connection?: OpenAiOAuthConnection, isCurrent = () => true) => {
+  const connect = async (
+    connection?: OpenAiOAuthConnection,
+    isCurrent = () => true,
+    importingClaude = false,
+  ) => {
     if (writePending.current) return [];
+    const google = connection ? connection.apiType === 'antigravity' : antigravity;
     const discoveryProvider = connection ? (connection.provider ?? 'OpenAI') : provider;
     const discoveryUrl = connection
       ? (connection.baseUrl ?? 'https://chatgpt.com/backend-api')
       : url;
-    if (connection ? !discoveryProvider.trim() || !discoveryUrl.trim() : !connectionReady)
+    if (
+      connection ? !discoveryProvider.trim() || (!google && !discoveryUrl.trim()) : !connectionReady
+    )
       return availableModels;
+    const reconnectingDraft =
+      google && connection && editingId === connection.id && draft !== baseline;
+    const submitted =
+      connection && !reconnectingDraft ? selectedRuntimeModels(connection.models) : availableModels;
     const generation = ++editorGeneration.current;
     const current = () => isEditorCurrent(generation) && isCurrent();
     setRequestState('connecting');
@@ -200,29 +211,75 @@ export function useModelConnectionEditor({
         ...((connection?.id ?? editingId) ? { id: connection?.id ?? editingId! } : {}),
         provider: discoveryProvider.trim(),
         apiType: connection ? (connection.apiType ?? 'openai-responses') : apiType,
-        ...(antigravity && !connection
+        ...(google
           ? {}
           : !connection && poolConnection
             ? { pool }
             : { baseUrl: discoveryUrl.trim(), apiKey: connection ? '' : apiKey }),
-        models: connection ? selectedRuntimeModels(connection.models) : availableModels,
+        models: submitted,
       });
       if (!current()) return [];
       if (result.discovery?.status === 'error' || result.discovery?.error)
         throw new Error(result.discovery.error || 'Discovery failed');
-      // Pools and their account/OAuth workflows retain their existing discovery semantics.
-      // Ordinary API connections require an explicit opt-in for newly discovered IDs.
+      // Discovery supplies defaults for new OAuth IDs, never an override of user choices.
+      const prior = new Map(submitted.map((model) => [model.id, model]));
       const models =
-        connection || poolConnection || loadBalancing || oauthConnection || antigravity
+        poolConnection || loadBalancing
           ? result.models
-          : result.models.map((model) => ({
-              ...model,
-              selected:
-                availableModels.find((existing) => existing.id === model.id)?.selected ??
-                (availableModels.some((existing) => existing.id === model.id) ? true : false),
-            }));
-      setAvailableModels(models);
-      setSelectedModelId(models[0]?.id ?? null);
+          : result.models.map((model) => {
+              const existing = prior.get(model.id);
+              if (existing) return { ...model, selected: existing.selected ?? true };
+              return connection || oauthConnection || google || importingClaude
+                ? model
+                : { ...model, selected: false };
+            });
+      setAvailableModels((current) => {
+        if (!google) return models;
+        // A reconnect can finish while the operator is editing a saved model.
+        const latest = new Map(current.map((model) => [model.id, model]));
+        return models.map((model) => {
+          const edited = latest.get(model.id);
+          const original = prior.get(model.id);
+          if (!edited || !original) return model;
+          return {
+            ...model,
+            selected: edited.selected ?? model.selected,
+            ...(edited.contextWindowMode ||
+            edited.contextWindowOverride !== undefined ||
+            model.contextWindowOverride !== undefined ||
+            edited.contextWindowOverride !== original.contextWindowOverride
+              ? {
+                  contextWindowMode: edited.contextWindowMode,
+                  contextWindowOverride: edited.contextWindowOverride,
+                  contextWindow:
+                    edited.contextWindowMode === 'auto'
+                      ? model.discoveredContextWindow
+                      : edited.contextWindow,
+                }
+              : {}),
+            ...(edited.acceptedInputOverride ||
+            model.acceptedInputOverride ||
+            edited.acceptedInputOverride !== original.acceptedInputOverride
+              ? {
+                  acceptedInputOverride: edited.acceptedInputOverride,
+                  acceptedInput: edited.acceptedInputOverride ?? model.discoveredInput ?? ['text'],
+                }
+              : {}),
+            ...(edited.acceptedOutputOverride ||
+            model.acceptedOutputOverride ||
+            edited.acceptedOutputOverride !== original.acceptedOutputOverride
+              ? {
+                  acceptedOutputOverride: edited.acceptedOutputOverride,
+                  acceptedOutput: edited.acceptedOutputOverride ??
+                    model.discoveredOutput ?? ['text'],
+                }
+              : {}),
+          };
+        });
+      });
+      setSelectedModelId((id) =>
+        google && models.some((model) => model.id === id) ? id : (models[0]?.id ?? null),
+      );
       setConnected(true);
       setConnectionRecoveryRequired(false);
       return models;
@@ -234,10 +291,10 @@ export function useModelConnectionEditor({
       setConnectionRecoveryRequired(true);
       setRequestError(
         error instanceof Error
-          ? `Could not discover models: ${error.message}.${antigravity ? '' : ' Add model IDs manually.'}`
-          : `Could not discover models.${antigravity ? '' : ' Add model IDs manually.'}`,
+          ? `Could not discover models: ${error.message}.${google ? '' : ' Add model IDs manually.'}`
+          : `Could not discover models.${google ? '' : ' Add model IDs manually.'}`,
       );
-      if (connection) throw error;
+      if (importingClaude || (connection && !google)) throw error;
       return availableModels;
     } finally {
       if (current()) setRequestState('idle');
@@ -246,13 +303,7 @@ export function useModelConnectionEditor({
 
   const saveProvider = async (modelsOverride?: RuntimeModel[], onSaved?: () => void) => {
     const models = modelsOverride ?? availableModels;
-    if (
-      writePending.current ||
-      requestState !== 'idle' ||
-      !connectionReady ||
-      (!antigravity && !poolConnection && !models.some((model) => model.selected !== false))
-    )
-      return false;
+    if (writePending.current || requestState !== 'idle' || !connectionReady) return false;
     if (savedFingerprint.current === draft) {
       setRequestError('Provider already saved. Refresh the connection list before editing again.');
       return false;
@@ -370,10 +421,7 @@ export function useModelConnectionEditor({
     setOauthConnection(Boolean(connection.authConfigured));
     setAutoUseExpiringResets(connection.autoUseExpiringResets === true);
     setPreferEarlierReset(false);
-    const models = selectedRuntimeModels(connection.models).map((model) => ({
-      ...model,
-      selected: true,
-    }));
+    const models = selectedRuntimeModels(connection.models);
     setAvailableModels(models);
     setSelectedModelId(models[0]?.id ?? null);
     setConnected(Boolean(connection.authConfigured || connection.apiKeyConfigured));
@@ -413,13 +461,11 @@ export function useModelConnectionEditor({
       await onModelConnectionsChanged();
       if (!isCurrent() || !isEditorCurrent(generation)) return;
       // Discovery advances the editor generation; retain that owner across its await.
-      const discovery = connect(undefined, isCurrent);
+      const discovery = connect(undefined, isCurrent, true);
       const discoveryGeneration = editorGeneration.current;
       const discoveredModels = await discovery;
       if (!isCurrent() || !isEditorCurrent(discoveryGeneration)) return;
-      const selectedModels = discoveredModels.map((model) => ({ ...model, selected: true }));
-      setAvailableModels(selectedModels);
-      await saveProvider(selectedModels, () => setOauthModal(null));
+      await saveProvider(discoveredModels, () => setOauthModal(null));
     },
   });
   const { reset: resetOpenAiOAuth } = openAiFlow;
@@ -618,6 +664,7 @@ export function useModelConnectionEditor({
     } else {
       editProvider(asSavedProvider(connection));
     }
+    void connect(connection);
     const generation = editorGeneration.current;
     void onModelConnectionsChanged().catch(() => {
       if (isEditorCurrent(generation)) {
@@ -632,12 +679,12 @@ export function useModelConnectionEditor({
     const generation = editorGeneration.current;
     if (
       !(await confirm({
-        title: item.apiType === 'antigravity' ? 'Disconnect provider?' : 'Delete provider?',
+        title: 'Delete provider?',
         message:
           item.apiType === 'antigravity'
-            ? `Disconnect ${item.provider}? This removes its saved Google sign-in and connection.`
+            ? `Delete ${item.provider}? This removes its saved Google sign-in and connection.`
             : `Delete ${item.provider}? This removes its saved connection.`,
-        confirmLabel: item.apiType === 'antigravity' ? 'Disconnect provider' : 'Delete provider',
+        confirmLabel: 'Delete provider',
         tone: 'danger',
       }))
     )
@@ -704,13 +751,18 @@ export function useModelConnectionEditor({
   const openAntigravityOAuth = (
     open: (target: { connectionId: string } | { provider: string }) => void,
   ) => {
-    if (!provider.trim() || requestState !== 'idle') return;
+    if (requestState !== 'idle') return;
     if (editingId) {
       if (antigravity) open({ connectionId: editingId });
       return;
     }
     // Enrollment creates a saved connection. Leave the draft intact until authorization succeeds.
-    const start = () => open({ provider: provider.trim() });
+    const start = () => {
+      const taken = new Set(savedProviders.map((item) => item.provider.trim().toLowerCase()));
+      let name = 'Antigravity';
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Antigravity ${n}`;
+      open({ provider: provider.trim() || name });
+    };
     if (
       url ||
       apiKey ||

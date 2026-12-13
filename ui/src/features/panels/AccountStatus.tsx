@@ -13,7 +13,7 @@ import { AccountCard } from './AccountCard';
 import { OpenAiResets } from './OpenAiResets';
 import { AnthropicResets, validFullResets } from './AnthropicResets';
 
-export type AccountVendor = 'Anthropic' | 'OpenAI';
+export type AccountVendor = 'Antigravity' | 'Anthropic' | 'OpenAI';
 export type UsageBar = {
   key: string;
   label: string;
@@ -50,23 +50,16 @@ const oauthConfigured = (provider: SavedProvider) =>
   provider.oauthConfigured === true;
 
 export function accountVendor(provider: SavedProvider): AccountVendor | null {
-  const name = (provider.provider ?? '').toLowerCase();
-  const apiType = (provider.apiType ?? '').toLowerCase();
-  const url = (provider.url ?? '').toLowerCase();
-  if (
-    apiType === 'anthropic-messages' ||
-    name.includes('anthropic') ||
-    name.includes('claude') ||
-    url.includes('anthropic.com')
-  )
-    return 'Anthropic';
-  if (
-    name.includes('openai') ||
-    name.includes('chatgpt') ||
-    url.includes('chatgpt.com') ||
-    url.includes('openai.com')
-  )
-    return 'OpenAI';
+  const identity = provider.auth?.provider?.toLowerCase();
+  if (provider.apiType === 'antigravity' || identity === 'google-antigravity') return 'Antigravity';
+  if (identity === 'anthropic') return 'Anthropic';
+  if (identity === 'openai') return 'OpenAI';
+  if (identity) return null;
+  const source = provider.auth?.source ?? provider.authSource;
+  if (source === 'anthropic-oauth' || source === 'claude-code') return 'Anthropic';
+  if (source === 'openai-oauth') return 'OpenAI';
+  if (provider.apiType === 'anthropic-messages') return 'Anthropic';
+  if (provider.apiType === 'openai-responses') return 'OpenAI';
   return null;
 }
 
@@ -239,7 +232,7 @@ export function useAccountUsage(
       accounts.map(({ provider, vendor }) => ({
         ...(usageCardCache.get(accountCacheKey(provider.id, vendor)) ?? {
           plan: null,
-          state: 'loading' as const,
+          state: vendor === 'Antigravity' ? ('ready' as const) : ('loading' as const),
           bars: [],
         }),
         id: provider.id,
@@ -254,6 +247,7 @@ export function useAccountUsage(
       loading = true;
       await Promise.all(
         accounts.map(async ({ provider, vendor }) => {
+          if (vendor === 'Antigravity') return;
           const key = accountCacheKey(provider.id, vendor);
           let next: AccountUsageCard;
           const base = {
@@ -354,6 +348,7 @@ export function accountUsageStatus(
   card: AccountUsageCard,
   elapsed = performance.now(),
 ): { label: string; tone: 'active' | 'paused' | 'quota-exceeded'; detail?: string } {
+  if (card.vendor === 'Antigravity') return { label: 'Usage unavailable', tone: 'paused' };
   if (card.state === 'loading') return { label: 'Checking', tone: 'paused' };
   // A failed meter refresh is not an account restriction. Use the last reported
   // account evidence; transport errors/cooldowns must not replace its status.
@@ -521,7 +516,7 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
             <AccountCard
               key={card.id}
               name={card.name}
-              subtitle={card.vendor === 'Anthropic' ? card.vendor : undefined}
+              subtitle={card.vendor !== 'OpenAI' ? card.vendor : undefined}
               status={<span title={status.detail}>{status.label}</span>}
               statusTone={status.tone}
               className={`${isDragging ? 'dragging' : ''} ${isDropTarget ? 'drop-target' : ''}`}
@@ -543,7 +538,7 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
               onDragEnd={clearDrag}
             >
               {card.state === 'loading' && <small className="hint">Loading usage</small>}
-              {card.state === 'ready' && !card.bars.length && (
+              {card.vendor !== 'Antigravity' && card.state === 'ready' && !card.bars.length && (
                 <small className="hint">No usage windows reported.</small>
               )}
               {card.bars.length > 0 && (

@@ -460,9 +460,9 @@ export function SavedProviders({
               className="danger"
               type="button"
               onClick={() => onDelete(item)}
-              aria-label={`${item.apiType === 'antigravity' ? 'Disconnect' : 'Delete'} ${item.provider}`}
+              aria-label={`Delete ${item.provider}`}
             >
-              {item.apiType === 'antigravity' ? 'Disconnect' : 'Delete'}
+              Delete
             </button>
           </article>
         ))}

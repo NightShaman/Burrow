@@ -103,3 +103,24 @@ it('keeps last successful percentages on a failed poll and recovers on the next 
   expect(view.result.current.map((card) => card.state)).toEqual(['ready', 'ready']);
   expect(view.result.current.map((card) => card.bars[0].remainingPercent)).toEqual([60, 60]);
 });
+
+it('identifies Google OAuth by connection metadata without requesting a usage meter', () => {
+  vi.mocked(api).mockClear();
+  const { result } = renderHook(() =>
+    useAccountUsage(
+      ['Google Work', 'AGY Claude', 'OpenAI backup'].map((provider, i) => ({
+        ...providers[0],
+        id: `google-${i}`,
+        provider,
+        apiType: 'antigravity',
+        auth: { provider: 'google-antigravity', type: 'oauth' },
+      })),
+    ),
+  );
+  expect(result.current.map((card) => card.vendor)).toEqual([
+    'Antigravity',
+    'Antigravity',
+    'Antigravity',
+  ]);
+  expect(api).not.toHaveBeenCalled();
+});

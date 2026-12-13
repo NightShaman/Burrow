@@ -1,5 +1,6 @@
 import { createModBoardAndGroups } from './mod-board-groups.mjs';
 import { createModOperatorDecisions } from './mod-operator-decisions.mjs';
+import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
 import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
@@ -738,7 +739,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
         'reasoningEffort', 'executionHostId', 'target', 'callingThreadEvidenceRef']);
       const idempotencyKey = bounded(value.idempotencyKey, 256);
       const task = bounded(value.task, 100_000);
-      if (!idempotencyKey.trim() || !task.trim() || !['burrow', 'codex', 'claude', 'gemini', 'antigravity'].includes(value.harness)) invalid();
+      if (!idempotencyKey.trim() || !task.trim() || !HARNESSES.includes(value.harness)) invalid();
       bounded(value.connectionId, 128);
       bounded(value.model, 256);
       if (value.reasoningEffort !== undefined && value.reasoningEffort !== null) bounded(value.reasoningEffort, 32);

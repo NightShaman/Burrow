@@ -231,7 +231,7 @@ function auditorKey(auditId, id) {
 }
 
 export async function authorizeAuditorJob({ ref, ownerModId, key, payload, db, modStore }) {
-  if (ownerModId !== owner || typeof ref !== 'string' || !/^audit-thread-v1:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref) || !['burrow','codex','claude','gemini'].includes(payload.harness)) deny();
+  if (ownerModId !== owner || typeof ref !== 'string' || !/^audit-thread-v1:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref) || !['burrow','codex','claude','gemini','antigravity'].includes(payload.harness)) deny();
   const match = typeof key === 'string' && key.length <= 256 && /^auditor(?:-v2)?:([a-f0-9]{64}):.+$/s.exec(key);
   if (!match || !db?.readThreadView || !modStore?.get) deny();
   const auditId = match[1];
