@@ -377,10 +377,36 @@ export class PostgresSessionStore {
 
   async lastOperatorMessageAt(args = {}) { return this.archiveReads.lastOperatorMessageAt(args); }
 
-  async listSessions({ agentId: rawAgentId, includeArchived = true , signal, deadline } = {}) {
-    const readQuery = (sql, values) => sessionReadQuery(this.pool, sql, values, { signal, deadline });
-    const agentId = required(rawAgentId, 'agentId');
-    const result = await readQuery(`SELECT session_id,metadata || (${liveCountProjection()}) AS metadata,created_at,updated_at,(SELECT head FROM continuity_state c WHERE c.agent_id=s.agent_id AND c.session_id=s.session_id) AS continuity_head FROM conversation_sessions s WHERE agent_id=$1 ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"} ORDER BY updated_at DESC`, [agentId]);
+  async hasSessions({ agentId }) {
+    const result = await this.pool.query('SELECT 1 FROM conversation_sessions WHERE agent_id=$1 LIMIT 1', [required(agentId, 'agentId')]);
+    return result.rows.length > 0;
+  }
+
+  async listSessions({ agentId: rawAgentId, includeArchived = true, updatedSince = null, summaryFields = null, signal, deadline } = {}) {
+    const values = [required(rawAgentId, 'agentId')];
+    const since = updatedSince ? `AND s.updated_at > $${values.push(updatedSince)}` : '';
+    // Keep both forms of the internal-session markers until the UI reader
+    // removes private projections. Preserve explicit nulls and absent keys.
+    let metadata = 's.metadata';
+    let continuity = '(SELECT head FROM continuity_state c WHERE c.agent_id=s.agent_id AND c.session_id=s.session_id)';
+    if (summaryFields) {
+      const markers = ['contextIsolation', 'workflowFollowThroughExecution'];
+      const top = values.push([...summaryFields.top, ...markers, 'metadata']);
+      const nested = values.push([...summaryFields.nested, ...markers]);
+      metadata = `COALESCE((SELECT jsonb_object_agg(f.key,
+          CASE WHEN f.key='metadata' AND jsonb_typeof(f.value)='object' THEN
+            COALESCE((SELECT jsonb_object_agg(n.key,n.value) FROM jsonb_each(f.value) n
+              WHERE n.key=ANY($${nested}::text[])), '{}'::jsonb)
+          ELSE f.value END)
+        FROM jsonb_each(CASE WHEN jsonb_typeof(s.metadata)='object' THEN s.metadata ELSE '{}'::jsonb END) f
+        WHERE f.key=ANY($${top}::text[])), '{}'::jsonb)`;
+      continuity = 'NULL';
+    }
+    const result = await sessionReadQuery(this.pool, `SELECT session_id,
+      ${metadata} || (${liveCountProjection()}) AS metadata, created_at, updated_at, ${continuity} AS continuity_head
+      FROM conversation_sessions s WHERE s.agent_id=$1 ${since}
+      ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"}
+      ORDER BY updated_at DESC`, values, { signal, deadline });
     return result.rows.map((row) => ({ ...row.metadata, ...(row.continuity_head ? {continuityHead:row.continuity_head} : {}), sessionId: row.session_id, createdAt: row.created_at, updatedAt: row.updated_at }));
   }
 

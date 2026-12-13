@@ -7,6 +7,7 @@ const sessionListFields = [
   'createdAt', 'updatedAt', 'archived', 'turnCount', 'chatTurnCount',
   'parentSessionId', 'ownerTaskId', 'completedAt', 'kind', 'retentionDays', 'archivedAt',
 ];
+const nestedListFields = ['kind', 'retentionDays', 'archivedAt'];
 function sessionListSummary(session) {
   const summary = {};
   for (const field of sessionListFields) {
@@ -14,7 +15,7 @@ function sessionListSummary(session) {
   }
   if (session.metadata && typeof session.metadata === 'object') {
     summary.metadata = {};
-    for (const field of ['kind', 'retentionDays', 'archivedAt']) {
+    for (const field of nestedListFields) {
       if (Object.hasOwn(session.metadata, field)) summary.metadata[field] = session.metadata[field];
     }
   }
@@ -223,6 +224,8 @@ export function createSessionRoutes({
     if (req.method === 'GET' && url.pathname === '/api/sessions') {
       const agentId = url.searchParams.get('agentId');
       const options = { includeArchived: url.searchParams.get('archived') === 'true', query: url.searchParams.get('q') || '', updatedSince: url.searchParams.get('updatedSince'), limit: url.searchParams.get('limit') };
+      // Free-text search still needs the complete record, including continuity.
+      if (!options.query) options.summaryFields = { top: sessionListFields, nested: nestedListFields };
       if (agentId) {
         const agent = await resolveAgentRuntime(agentId);
         sendJson(res, 200, { ok: true, sessions: (await listSessions({ rootDir: agent.agentWorkspaceRoot, agentId: agent.agentId, ...options })).map(sessionListSummary) });

@@ -1055,18 +1055,24 @@ function boundedInteger(value, { fallback = 100, min = 1, max = 500 } = {}) {
   return Math.max(min, Math.min(max, Math.floor(number)));
 }
 
-async function listSessions({ rootDir, rootDirs = null, agentId = null, includeArchived = false, query = '', updatedSince = null, limit = null } = {}) {
+async function listSessions({ rootDir, rootDirs = null, agentId = null, includeArchived = false, query = '', updatedSince = null, summaryFields = null, limit = null } = {}) {
   const resolvedLimit = limit == null ? null : Number(limit);
   if (resolvedLimit !== null && (!Number.isSafeInteger(resolvedLimit) || resolvedLimit < 1)) throw new RangeError('session_list_limit_invalid');
   agentId ||= (await resolveAgentRuntime()).agentId;
-  let rows = await postgresApplication.stores.conversations.listSessions({ agentId, includeArchived });
-  if (!rows.length) {
-    await agentsStore().ensureInitialSession(agentId);
-    // A concurrent request may have repaired the scope first; reread even
-    // when this request did not insert it.
-    rows = await postgresApplication.stores.conversations.listSessions({ agentId, includeArchived });
-  }
   const since = updatedSince && !Number.isNaN(Date.parse(updatedSince)) ? String(updatedSince) : null;
+  // Only canonical UTC millisecond cursors have the same ordering in the
+  // original string comparison and the indexed timestamp column. Keep the
+  // final comparison for legacy cursors and sub-millisecond database values.
+  const cursor = since && /^\d{4}-/.test(since) && !since.startsWith('0000-') && new Date(since).toISOString() === since ? since : null;
+  const store = postgresApplication.stores.conversations;
+  const options = { agentId, includeArchived, updatedSince: cursor, summaryFields };
+  let rows = await store.listSessions(options);
+  // No changes is not an empty agent. Avoid the provisioning lock on idle polls.
+  if (!rows.length && (!cursor || !(await store.hasSessions({ agentId })))) {
+    await agentsStore().ensureInitialSession(agentId);
+    // A concurrent request may have repaired the scope first.
+    rows = await store.listSessions(options);
+  }
   return rows.filter((item) => !isInternalContextSession(item)).filter((item) => !query || JSON.stringify(item).toLowerCase().includes(String(query).toLowerCase())).filter((item) => !since || String(item.updatedAt || "") > since).slice(0, resolvedLimit ?? undefined).map((item) => ({ ...item, id: item.sessionId }));
 }
 
