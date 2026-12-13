@@ -9,10 +9,11 @@ export type SelectionDecoration = {
 };
 type SelectionMount = { update: (ids: readonly string[]) => void; unmount: () => void };
 type SelectionModule = {
+  supportsAllProjectsSelection?: boolean;
   mountTaskBoardSelection?: (context: {
     root: HTMLElement;
     api: ReturnType<typeof modPanelApi>;
-    project: BoardProject;
+    project: BoardProject | null;
     setEligibleTaskIds: (ids: readonly string[]) => void;
     setTaskBadge: (ids: readonly string[], label: string) => void;
     clearSelection: () => void;
@@ -27,7 +28,7 @@ export function TaskBoardSelectionHost({
   clear,
 }: {
   panel: ModPanel;
-  project: BoardProject;
+  project: BoardProject | null;
   selected: readonly string[];
   publish: (id: string, projectId: string, decoration?: SelectionDecoration) => void;
   clear: () => void;
@@ -49,7 +50,7 @@ export function TaskBoardSelectionHost({
     const report = (patch: Partial<SelectionDecoration>) => {
       if (signal.aborted) return;
       decoration = { ...decoration, ...patch };
-      publish(panel.modId, project.id, decoration);
+      publish(panel.modId, project?.id ?? '', decoration);
     };
     function release(value?: SelectionMount) {
       try {
@@ -63,7 +64,7 @@ export function TaskBoardSelectionHost({
       lifetime.abort();
       window.clearTimeout(timer);
       update.current = undefined;
-      publish(panel.modId, project.id);
+      publish(panel.modId, project?.id ?? '');
       node.remove();
       release(mounted);
     }
@@ -72,12 +73,20 @@ export function TaskBoardSelectionHost({
     void import(/* @vite-ignore */ url)
       .then(async (module: SelectionModule) => {
         if (signal.aborted) return;
+        if (project === null && module.supportsAllProjectsSelection !== true) return dispose();
         if (!module.mountTaskBoardSelection) return dispose();
         const result = await module.mountTaskBoardSelection({
           root: node,
           api: modPanelApi(panel.modId, signal),
           project,
-          setEligibleTaskIds: (ids) => report({ eligible: [...ids] }),
+          setEligibleTaskIds: (ids) => {
+            if (signal.aborted) return;
+            const changed = latest.current.some(
+              (id) => decoration.eligible.includes(id) !== ids.includes(id),
+            );
+            report({ eligible: [...ids] });
+            if (changed) update.current?.(latest.current);
+          },
           setTaskBadge: (ids, label) => report({ badge: { ids: [...ids], label } }),
           clearSelection: () => {
             if (!signal.aborted) clear();

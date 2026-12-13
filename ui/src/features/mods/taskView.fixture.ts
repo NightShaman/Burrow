@@ -58,7 +58,7 @@ export function mountTaskBoardSelection({
   clearSelection,
 }: {
   root: HTMLElement;
-  project: { id: string };
+  project: { id: string } | null;
   setEligibleTaskIds: (ids: string[]) => void;
   setTaskBadge: (ids: string[], label: string) => void;
   clearSelection: () => void;
@@ -66,8 +66,14 @@ export function mountTaskBoardSelection({
   const action = document.createElement('button');
   action.textContent = 'Queue selection';
   root.append(action);
-  const id = project.id === 'project' ? 'task / details' : 'other-task';
-  setEligibleTaskIds([id]);
+  const id = project?.id === 'project' ? 'task / details' : 'other-task';
+  setEligibleTaskIds(project === null ? ['task / details', 'other-task'] : [id]);
+  if (project === null) {
+    const restrict = document.createElement('button');
+    restrict.textContent = 'Restrict selection';
+    restrict.onclick = () => setEligibleTaskIds(['other-task']);
+    root.append(restrict);
+  }
   let ids: readonly string[] = [];
   action.onclick = () => {
     setTaskBadge([...ids], 'Queued fixture');

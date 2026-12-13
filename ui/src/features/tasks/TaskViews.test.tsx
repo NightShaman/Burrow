@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import type { ModPanel } from '../../app/modPanels';
@@ -253,4 +253,35 @@ it('can select a project from All projects in a Mod and cancels stale card looku
   fireEvent.click(screen.getByRole('button', { name: 'Board' }));
   expect(screen.getByText(task.title)).toBeTruthy();
   expect(screen.getByText('Check other project')).toBeTruthy();
+});
+
+it('mounts only opted-in controls across projects and resets mixed selection on narrowing', async () => {
+  setup();
+  render(
+    renderTasks([
+      { ...plan, taskSelection: true },
+      {
+        modId: 'mixed',
+        name: 'Mixed',
+        controlUrl: './mixedSelection.fixture',
+        taskSelection: true,
+      },
+    ]),
+  );
+  fireEvent.click(await screen.findByLabelText(`Select ${task.title}`));
+  fireEvent.click(screen.getByLabelText('Select Check other project'));
+  fireEvent.click(screen.getByText('Queue selection'));
+  expect(screen.getAllByText('Queued fixture')).toHaveLength(2);
+  fireEvent.click(screen.getByLabelText(`Select ${task.title}`));
+  fireEvent.click(screen.getByText('Restrict selection'));
+  expect(screen.getByText('Queue selection')).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByLabelText('Select Check other project'));
+  const picker = screen.getByRole('combobox', { name: 'Project' });
+  fireEvent.change(picker, { target: { value: 'project' } });
+  await waitFor(() => expect(screen.getAllByText('Queue selection')).toHaveLength(2));
+  expect(screen.getByRole('checkbox')).toHaveProperty('checked', false);
+  expect(screen.queryByText('Queued fixture')).toBeNull();
+  fireEvent.change(picker, { target: { value: '' } });
+  await screen.findByLabelText('Select Check other project');
+  expect(screen.getAllByText('Queue selection')).toHaveLength(1);
 });

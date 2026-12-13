@@ -270,10 +270,10 @@ export function Tasks({
               </div>
             </div>
           </div>
-          {scopedProject &&
+          {(scopedProject || selectedProjectId === '') &&
             selectionViews.map((panel) => (
               <TaskBoardSelectionHost
-                key={`${panel.modId}:${scopedProject.id}`}
+                key={`${panel.modId}:${selectedProjectId}`}
                 panel={panel}
                 project={scopedProject}
                 selected={selectedTaskIds}
