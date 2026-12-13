@@ -110,6 +110,8 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               channelCreatedAt: fresh.createdAt, participantAgentIds: fresh.participantAgentIds,
               turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true), peerMessage,
               triggerEntryId: entry.id, onAdmitted,
+              ...(wake && entry.metadata?.sender === 'mod' && entry.metadata.projectBinding &&
+                entry.metadata.projectBinding.senderId === senderAgentId && entry.metadata.projectBinding.owner === entry.metadata.ownerModId ? {projectBinding:entry.metadata.projectBinding} : {}),
               triggerAudience: { recipientAgentIds: entry.metadata?.recipientAgentIds, delivery: entry.metadata?.delivery, audience: entry.metadata?.audience },
               operatorUploads: entry.metadata?.sender === 'operator' ? entry.metadata.attachments : null, ...(job ? { scheduledJobId: job.id } : {}) });
           });
@@ -182,7 +184,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
     return lifecycle.track(() => admitSend(options), 'send_admission');
   }
   async function admitSend({ channelId, senderAgentId, content, recipientAgentIds, wake = true,
-    sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, assertCallerActive = null } = {}) {
+    sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, projectBinding = null, assertCallerActive = null } = {}) {
     abortSignal?.throwIfAborted();
     lifecycle.signal.throwIfAborted();
     assertCallerActive?.();
@@ -228,7 +230,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               assertCallerActive?.(); abortSignal?.throwIfAborted();
               const entry = await appendTurn({ conversationStore: transactionStore, role: 'agent', content: message, runId: sourceRunId,
                 idempotencyKey: `group-chat-send:${identity}`, updateChannelMetadata: false,
-                metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
+                metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, ...(projectBinding ? {projectBinding} : {}), sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
                   recipientAgentIds: targets, delivery: 'group-chat', audience: recipientAgentIds === undefined ? 'broadcast' : 'targeted', wake, deliveryId: identity } });
               const wakes = wake ? await wakeStore.enqueue(targets.map(agentId => ({
                 deliveryId: identity, agentId, channelId, channelCreatedAt: channel.createdAt, entryId: entry.id,

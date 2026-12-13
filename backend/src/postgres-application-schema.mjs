@@ -566,4 +566,18 @@ CREATE INDEX workflow_follow_through_github_poll_idx ON workflow_follow_through_
  WHERE status='waiting' AND mod_return_id IS NULL AND decision_id IS NULL;
 ` },
   { version: 139, name: 'task-board-project-skills', sql: POSTGRES_TASK_BOARD_PROJECT_SKILLS_SQL + PROJECT_DIRECTIVES_SQL },
+  { version: 140, name: 'project-directive-scopes', sql: `
+-- Keep the scope key stable for existing rows and skill FKs. Only the
+-- aggregate scope lacks a single native project. Never synthesize a board row.
+ALTER TABLE project_directives ADD COLUMN native_project_id TEXT REFERENCES task_board_projects(id) ON DELETE CASCADE;
+UPDATE project_directives SET native_project_id=project_id;
+ALTER TABLE project_directives DROP CONSTRAINT project_directives_project_id_fkey,
+ ADD CONSTRAINT directive_scope_identity CHECK (native_project_id IS NOT DISTINCT FROM NULLIF(project_id,'@all'));
+CREATE TABLE project_directive_members (
+ owner_id TEXT NOT NULL, scope_id TEXT NOT NULL CHECK(scope_id='@all'),
+ project_id TEXT NOT NULL REFERENCES task_board_projects(id) ON DELETE CASCADE,
+ PRIMARY KEY(owner_id,scope_id,project_id),
+ FOREIGN KEY(owner_id,scope_id) REFERENCES project_directives ON DELETE CASCADE
+);
+` },
 ]);
