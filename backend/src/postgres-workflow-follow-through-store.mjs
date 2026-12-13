@@ -173,15 +173,18 @@ export class PostgresWorkflowFollowThroughStore extends PostgresGitHubWorkflowRe
   }
   // Internal lineage join shared by the activity projection and final receipt.
   // Origin-generation predicates apply to every ancestor, not just the leaf.
-  async executionScopes({ id, agentId, sessionId, conversationId, resetIdentity }) {
+  async executionScopes(wait) {
+    return (await this.executionLineage(wait)).map(({sessionId,runId}) => ({sessionId,runId}));
+  }
+  async executionLineage({ id, agentId, sessionId, conversationId, resetIdentity }) {
     const { rows } = await this.pool.query(`WITH RECURSIVE chain AS (
-      SELECT id,source,execution_session_id,execution_run_id FROM workflow_follow_through_waits
+      SELECT id,source,decision_id,execution_session_id,execution_run_id FROM workflow_follow_through_waits
         WHERE id=$1 AND agent_id=$2 AND session_id=$3 AND conversation_id=$4 AND reset_identity=$5
       UNION
-      SELECT p.id,p.source,p.execution_session_id,p.execution_run_id FROM workflow_follow_through_waits p
+      SELECT p.id,p.source,p.decision_id,p.execution_session_id,p.execution_run_id FROM workflow_follow_through_waits p
         JOIN chain c ON p.id::text=c.source->>'handoffId'
         WHERE p.agent_id=$2 AND p.session_id=$3 AND p.conversation_id=$4 AND p.reset_identity=$5
-    ) SELECT execution_session_id AS "sessionId",execution_run_id AS "runId" FROM chain
+    ) SELECT id, source, decision_id AS "decisionId", execution_session_id AS "sessionId",execution_run_id AS "runId" FROM chain
       WHERE execution_session_id IS NOT NULL AND execution_run_id IS NOT NULL`, [id,agentId,sessionId,conversationId,resetIdentity]);
     return rows;
   }

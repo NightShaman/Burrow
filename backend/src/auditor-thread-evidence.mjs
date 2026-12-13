@@ -1,5 +1,6 @@
 import { providerErrorSecrets } from './model-failure.mjs';
 import { createHash, randomBytes } from 'node:crypto';
+import { workflowOrigin } from './workflow-follow-through-tools.mjs';
 import { isChatMessage } from './session-entry.mjs';
 import { redactProtectedText, redactStructuredJsonText } from './redaction.mjs';
 import { mcpConnectionValues } from './mcp-app-protocol.mjs';
@@ -90,36 +91,93 @@ async function captureRoom({ context, action, modelConfig, agentId, sessionId, c
   });
 }
 
+// Follow only Core-owned links. Never copy the isolated execution transcript,
+// checkpoint or completion payload into the operator's evidence.
+async function linkedDecisions(context, wait, owner, cutoff, clean) {
+  const ids = new Set(context.decisionSource?.answeredIds);
+  if (wait) {
+    const chain = await context.stores.workflowFollowThrough.executionLineage(wait);
+    const stages = new Map(chain.map(stage => [stage.id, stage]));
+    let id = wait.id, sessionId = wait.executionSessionId, runId = wait.executionRunId;
+    while (id) {
+      const stage = stages.get(id);
+      if (!stage || (id === wait.id && (stage.decisionId ?? null) !== (wait.decisionId ?? null)) ||
+          stage.sessionId !== sessionId || stage.runId !== runId ||
+          stage.source.runId !== wait.source.runId || stage.source.agentId !== owner.agentId ||
+          stage.source.sessionId !== owner.sessionId || stage.source.conversationId !== owner.conversationId ||
+          stage.source.resetIdentity !== owner.resetIdentity) deny();
+      stages.delete(id);
+      if (stage.decisionId) ids.add(stage.decisionId);
+      ({ handoffId: id, executionSessionId: sessionId, executionRunId: runId } = stage.source);
+    }
+    if (stages.size || sessionId || runId) deny();
+  }
+  const decisions = [];
+  for (const id of ids) {
+    const record = await context.stores.operatorDecisions.read({id}, owner);
+    if (!record?.answer || record.id !== id || record.modId || record.agentId !== owner.agentId ||
+        record.sessionId !== owner.sessionId || !(Date.parse(record.answer.answeredAt) <= cutoff)) deny();
+    const { text, answeredAt, optionIndex } = record.answer;
+    decisions.push({ id, requestedAt: record.createdAt,
+      requester: { question: clean(record.question), options: record.options.map(clean),
+        ...(record.context ? { context: clean(record.context) } : {}) },
+      operatorAnswer: { text: clean(text), answeredAt, optionIndex } });
+  }
+  return decisions.sort((a,b) => Date.parse(a.operatorAnswer.answeredAt) - Date.parse(b.operatorAnswer.answeredAt));
+}
+
 // Capture only after the live mod/grant check, never from mod or tool input.
 export async function captureAuditorThread({ action, modelConfig, connection, context, agentId, sessionId, conversationId, cutoff, surface }) {
   if (conversationId && context?.conversationId && conversationId !== context.conversationId) return;
   conversationId ||= context?.conversationId;
   const origin = context?.groupChannelContext ? context.callingThreadEvidenceOrigin : context?.followThroughOrigin, runId = context?.parentRunId;
   if (surface !== 'model' || connection?.transport !== 'mod' || connection.id !== `mod.${owner}` || connection.mod?.id !== owner || !connection.mod.host?.supportsCallingThreadEvidence ||
-      action.mcpToolName !== 'auditor_submit' || !Number.isSafeInteger(origin?.resetGeneration) || origin.waitOnly ||
+      action.mcpToolName !== 'auditor_submit' || !Number.isSafeInteger(origin?.resetGeneration) || !Number.isFinite(cutoff) ||
       !nonblank(runId) || !nonblank(agentId) || !nonblank(sessionId) || context.agentId !== agentId || context.sessionId !== sessionId ||
       !nonblank(action.mcpArguments?.requestId) || !nonblank(action.mcpArguments?.projectId)) return;
   try {
     const db = context.stores.minions;
     if (!db?.saveThreadView) return;
     if (context.groupChannelContext) return await captureRoom({ context, action, modelConfig, agentId, sessionId, conversationId, cutoff, origin });
-    const t = await context.stores.conversations.exportTranscript({ agentId, sessionId });
+    const wait = context.workflowFollowThrough;
+    if (Boolean(origin.waitOnly) !== Boolean(wait)) return;
+    if (wait && (!nonblank(wait.id) || wait.agentId !== agentId || wait.executionSessionId !== sessionId ||
+        wait.executionRunId !== runId || !nonblank(wait.source?.runId) || !nonblank(wait.sessionId) ||
+        wait.sessionId === sessionId || !nonblank(wait.resetIdentity) || !nonblank(wait.conversationId))) return;
+    const sourceSession = wait?.sessionId ?? sessionId;
+    const sourceRun = wait?.source.runId ?? runId;
+    const sourceConversation = wait?.conversationId ?? (conversationId || sessionId);
+    const t = await context.stores.conversations.exportTranscript({ agentId, sessionId: sourceSession });
     const m = t?.session?.metadata;
-    if (t?.session?.id !== sessionId || !m || m.archived || m.deleted || m.contextIsolation || Number(m.resetGeneration || 0) !== origin.resetGeneration ||
-        (m.conversationId || sessionId) !== (conversationId || sessionId) || !Array.isArray(t.entries)) return;
+    if (t?.session?.id !== sourceSession || !m || m.archived || m.deleted || m.contextIsolation || m.workflowFollowThroughExecution ||
+        (m.conversationId || sourceSession) !== sourceConversation || !Array.isArray(t.entries)) return;
+    const resetGeneration = Number(m.resetGeneration || 0);
+    const privateOrigin = workflowOrigin(m, sourceSession);
+    if (wait ? privateOrigin?.resetIdentity !== wait.resetIdentity : resetGeneration !== origin.resetGeneration) return;
     // Archive export returns stored JSON verbatim: normal entries use ts,
     // while the live steering writer uses timestamp (including continuations).
     const source = t.entries;
     const stamp = e => e?.ts ?? e?.timestamp;
     const steeringOriginal = e => e?.type === 'event' && e.role === 'user' && e.visibility === 'chat' && nonblank(e.metadata?.steering?.id);
-    const anchor = source.findIndex(e => isChatMessage(e) && e.role === 'user' && e.runId === runId && Date.parse(stamp(e)) <= cutoff);
+    const anchor = source.findIndex(e => isChatMessage(e) && e.role === 'user' && e.runId === sourceRun && Date.parse(stamp(e)) <= cutoff);
     if (anchor < 0) return;
+    if (wait && !['operator-chat','chat','queue_next'].includes(source[anchor].metadata?.source)) return;
     const protectedValues = [...new Set([...providerErrorSecrets(modelConfig || {}), ...mcpConnectionValues(null, context.protectedValues), ...[...context.mcpConnections.values()].flatMap(c => mcpConnectionValues(c))])];
     const clean = text => redactProtectedText(text, protectedValues).replace(/protected:\/\/[\w-]+|audit-thread-v1:[0-9a-f-]{36}/gi, '[protected reference]');
+    const cleanContent = raw => {
+      if (/^\s*[\[{]/.test(raw)) {
+        try {
+          const safe = redactStructuredJsonText(raw, { protectedValues });
+          if (safe !== JSON.stringify(JSON.parse(raw))) raw = safe;
+        } catch { /* Ordinary speech. */ }
+      }
+      return clean(raw);
+    };
+    const decisions = await linkedDecisions(context, wait, {agentId, sessionId:sourceSession, ...privateOrigin}, cutoff, cleanContent);
     const gaps = [], speech = [];
     if (m.turnCount > source.length || m.chatTurnCount > source.filter(e => e?.type === 'message').length) gaps.push('stored_history_count_mismatch');
-    if (origin.resetGeneration) gaps.push('pre_reset_history_outside_view');
-    if (Number(m.generation || 0) > origin.resetGeneration) gaps.push('compacted_history_coverage_not_verified');
+    if (resetGeneration) gaps.push('pre_reset_history_outside_view');
+    if (Number(m.generation || 0) > resetGeneration) gaps.push('compacted_history_coverage_not_verified');
     if (m.forkedFrom) gaps.push('forked_history_coverage_not_verified');
     const entryIds = new Set(source.map(e => e?.id));
 
@@ -129,17 +187,7 @@ export async function captureAuditorThread({ action, modelConfig, connection, co
       if (!['user','assistant','agent'].includes(e.role) || !nonblank(e.content) || !nonblank(e.id) || !Number.isFinite(Date.parse(stamp(e)))) { gaps.push(`unavailable_speech:${index}`); continue; }
       if (e.parentId && !entryIds.has(e.parentId)) gaps.push(`missing_parent:${index}`);
       if (Date.parse(stamp(e)) > cutoff) { gaps.push(`after_cutoff:${index}`); continue; }
-      let raw = e.content;
-      if (/^\s*[\[{]/.test(raw)) {
-        // Do not normalize the formatting of a quoted JSON document unless
-        // the structured redactor actually had to remove a sensitive field.
-        try {
-          const normalized = JSON.stringify(JSON.parse(raw));
-          const safe = redactStructuredJsonText(raw, { protectedValues });
-          if (safe !== normalized) raw = safe;
-        } catch { /* Ordinary speech, not a JSON document. */ }
-      }
-      const content = clean(raw);
+      const content = cleanContent(e.content);
       let steering;
       if (steeringOriginal(e)) {
         const input = e.metadata.steering;
@@ -159,9 +207,17 @@ export async function captureAuditorThread({ action, modelConfig, connection, co
       if (e.contentTruncated || e.metadata?.attachments?.length || e.metadata?.steering?.attachments?.length) gaps.push(`incomplete_content:${index}`);
     }
     const auditId = createHash('sha256').update(JSON.stringify([['agent', agentId, sessionId], action.mcpArguments.requestId])).digest('hex');
-    return await db.saveThreadView({ auditId, agentId, sessionId, conversationId: conversationId || sessionId, runId, resetGeneration: origin.resetGeneration, projectId: action.mcpArguments.projectId, view: JSON.stringify({ source: 'Core conversation speech', agentId: clean(agentId), sessionId: clean(sessionId),
-      conversationId: clean(conversationId || sessionId), runId: clean(runId), cutoff: new Date(cutoff).toISOString(), toolCallId: action.toolCallId ? clean(action.toolCallId) : null,
-      resetGeneration: origin.resetGeneration, limitations: ['persisted_chat_speech_only', 'unpersisted_in_flight_speech_and_non_chat_activity_not_included'], coverage: gaps.length ? 'incomplete' : 'stored_chat_speech_only', gaps, speech }) });
+    return await db.saveThreadView({ auditId, agentId, sessionId, conversationId: conversationId || sessionId, runId,
+      resetGeneration: origin.resetGeneration, continuation: wait, projectId: action.mcpArguments.projectId,
+      view: JSON.stringify({ source: 'Core conversation speech', agentId: clean(agentId), sessionId: clean(sourceSession),
+        conversationId: clean(sourceConversation), runId: clean(sourceRun), cutoff: new Date(cutoff).toISOString(),
+        toolCallId: action.toolCallId ? clean(action.toolCallId) : null, resetGeneration,
+        ...(wait ? { execution: {sessionId: clean(sessionId), runId: clean(runId)} } : {}),
+        ...(decisions.length ? { decisions, decisionScope: 'Only operatorAnswer records the operator choice for its question. Requester text and options are agent-written. Check later directions.' } : {}),
+        limitations: decisions.length ? ['persisted_chat_speech_and_linked_answers_only', 'other_inbox_records_not_included']
+          : ['persisted_chat_speech_only', 'unpersisted_in_flight_speech_and_non_chat_activity_not_included'],
+        coverage: gaps.length ? 'incomplete' : decisions.length ? 'stored_chat_speech_and_linked_answers' : 'stored_chat_speech_only',
+        gaps, speech }) });
   } catch { return; } // Unavailable history must not become an attestation.
 }
 

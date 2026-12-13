@@ -58,16 +58,34 @@ export class PostgresModMinionStore {
     this.clock = clock;
   }
 
-  async saveThreadView({ auditId, projectId, view, agentId, sessionId, conversationId, runId, resetGeneration }) {
+  async saveThreadView({ auditId, projectId, view, agentId, sessionId, conversationId, runId, resetGeneration, continuation = null }) {
     const ref = randomUUID();
     // A replay must not retain a second, later snapshot. Auditor remains the
     // admission authority and uses its saved handle even if this returns none.
+    // The execution owns the audit key and live continuity head. Its source
+    // chat need not be running, but must still be the same authorized origin
+    // at insertion (including when reset races the transcript export).
+    const sourceFence = continuation ? `AND EXISTS (
+      SELECT 1 FROM workflow_follow_through_waits w JOIN conversation_sessions o
+        ON o.agent_id=w.agent_id AND o.session_id=w.session_id
+      WHERE w.id=$11 AND w.agent_id=$6 AND w.status='claimed'
+        AND s.metadata->'workflowFollowThroughExecution'->>'waitId'=w.id::text
+        AND w.execution_session_id=$7 AND w.execution_run_id=$8 AND w.session_id=$12
+        AND w.conversation_id=$13 AND w.reset_identity=$14 AND w.source->>'runId'=$15
+        AND COALESCE(NULLIF(o.metadata->>'conversationId',''),o.session_id)=w.conversation_id
+        AND COALESCE(o.metadata->>'resetGeneration','0') || ':' ||
+          to_char(o.created_at::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')=w.reset_identity
+        AND COALESCE(o.metadata->'archived','false') IN ('false','null','0','""')
+        AND COALESCE(o.metadata->'deleted','false') IN ('false','null','0','""')
+        AND COALESCE(o.metadata->'contextIsolation','false') IN ('false','null','0','""'))` : '';
     const inserted = await this.pool.query(`INSERT INTO auditor_thread_views(ref,audit_id,project_id,view_text)
       SELECT $1,$2,$3,$4 FROM conversation_sessions s JOIN continuity_state c USING(agent_id,session_id)
       WHERE s.agent_id=$6 AND s.session_id=$7 AND c.head_state='running' AND c.head->>'runId'=$8
         AND COALESCE(s.metadata->>'resetGeneration','0')=$9 AND COALESCE(NULLIF(s.metadata->>'conversationId',''),s.session_id)=$10
+        ${sourceFence}
         AND NOT EXISTS (SELECT 1 FROM mod_settings WHERE mod_id='burrow-auditor' AND name=$5)`,
-    [ref, auditId, projectId, view, `audit:v2:${auditId}`, agentId, sessionId, runId, String(resetGeneration), conversationId]);
+    [ref, auditId, projectId, view, `audit:v2:${auditId}`, agentId, sessionId, runId, String(resetGeneration), conversationId,
+      ...(continuation ? [continuation.id, continuation.sessionId, continuation.conversationId, continuation.resetIdentity, continuation.source.runId] : [])]);
     return inserted.rowCount ? `audit-thread-v1:${ref}` : undefined;
   }
 

@@ -94,7 +94,7 @@ export function createRuntimeExecutionContext({ taskCheckout = null, stores = nu
       conversationStore: stores?.conversations, resolveAgentRuntime, signal: abortSignal }), enumerable: false },
     followThroughProgress: { value: followThroughProgress, enumerable: false },
     workflowFollowThrough: { value: workflowFollowThrough, enumerable: false },
-    decisionSource: { value: decisionSource && Object.freeze({...decisionSource}), enumerable:false },
+    decisionSource: { value: decisionSource && Object.freeze({...decisionSource, answeredIds: new Set()}), enumerable:false },
     followThroughOrigin: { value: followThroughOrigin && Object.freeze({ ...followThroughOrigin }), enumerable: false },
   }));
 }

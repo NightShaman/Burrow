@@ -84,6 +84,9 @@ export async function executeOperatorDecisionTool({ tool, args, agentId, context
     const decision =
       tool === 'operator_decision_request' ? await store.request(args, owner) : await store.read(args, owner);
     if (!decision) throw new Error('operator_decision_not_found');
+    // Link only individual answers actually retrieved in this turn, never a
+    // list of potentially unrelated Inbox records. Capture rechecks ownership.
+    if (decision.answer) source.answeredIds?.add(decision.id);
     return { tool, ok: true, decision };
   } catch (error) {
     return {
