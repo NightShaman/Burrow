@@ -731,7 +731,19 @@ export function Forge({
       setNotice('Forge job accepted.');
       idempotencyRef.current = null;
     } catch (e) {
-      setError(`Could not start generation: ${(e as Error).message}`);
+      const failure = e as Error & {
+        code?: string;
+        details?: { requestedImages?: number; maxImages?: number };
+      };
+      setError(
+        failure.code === 'reference_image_limit_exceeded' ||
+          failure.message === 'reference_image_limit_exceeded'
+          ? Number.isInteger(failure.details?.requestedImages) &&
+            Number.isInteger(failure.details?.maxImages)
+            ? `This generation uses ${failure.details?.requestedImages} reference images, but the model allows ${failure.details?.maxImages}. Choose a different model or reduce the default reference set.`
+            : 'This generation uses more reference images than the selected model supports. Choose a different model or reduce the default reference set.'
+          : `Could not start generation: ${failure.message}`,
+      );
     } finally {
       setBusy(false);
     }

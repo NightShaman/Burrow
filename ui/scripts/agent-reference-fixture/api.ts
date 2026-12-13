@@ -1,7 +1,27 @@
+const sheetDefaults = new Map<string, string[]>();
 const photos = new Map<string, { metadata: object; content: string }>();
 let revision = 0;
 export async function api(path: string, init: RequestInit = {}) {
   const id = decodeURIComponent(path.split('/')[3] || '');
+  if (path.includes('/reference-sheets')) {
+    if (!location.search.includes('sheets'))
+      throw Object.assign(new Error('Not found'), { status: 404 });
+    const sheets = ['look', 'colors', 'tattoos'].map((role) => ({
+      id: role,
+      role,
+      fileName: `${role}-reference.png`,
+      mimeType: 'image/png',
+      contentUrl: `/api/agents/${encodeURIComponent(id)}/reference-sheets/${role}/content`,
+    }));
+    if (init.method === 'PUT') sheetDefaults.set(id, JSON.parse(String(init.body)).defaultSheetIds);
+    return {
+      ok: true,
+      agentId: id,
+      sheets,
+      defaultSheetIds: sheetDefaults.get(id) ?? ['look', 'colors'],
+      legacyPortrait: null,
+    };
+  }
   if (path.endsWith('/reference-image')) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     if (init.method && document.querySelector<HTMLInputElement>('#fail-writes')?.checked)
@@ -30,6 +50,20 @@ export async function api(path: string, init: RequestInit = {}) {
 }
 export async function fetchApi(path: string, init: RequestInit) {
   const id = decodeURIComponent(path.split('/')[3]);
+  if (path.includes('/reference-sheets/')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 400;
+    canvas.height = 600;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#34264a';
+    ctx.fillRect(0, 0, 400, 600);
+    ctx.fillStyle = '#e193ec';
+    ctx.font = '32px sans-serif';
+    ctx.fillText(path.split('/').at(-2) ?? '', 40, 90);
+    return new Response(
+      await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png')),
+    );
+  }
   const photo = photos.get(id);
   if (!photo) throw new Error('No fixture photo');
   if (init.signal?.aborted) throw new Error('Aborted');

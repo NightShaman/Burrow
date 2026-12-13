@@ -8,7 +8,7 @@ import { AgentSettings } from './AgentSettings';
 import { optimizeAvatar } from '../../app/avatar';
 
 vi.mock('../../app/api', () => ({ api: vi.fn() }));
-vi.mock('./AgentReferencePhoto', () => ({ AgentReferencePhoto: () => null }));
+vi.mock('./AgentReferenceSheets', () => ({ AgentReferenceSheets: () => null }));
 vi.mock('../../app/avatar', () => ({ optimizeAvatar: vi.fn() }));
 vi.mock('./MinionProfiles', () => ({ MinionProfiles: () => null }));
 vi.mock('./MinionTypeSettings', () => ({ MinionTypeSettings: () => null }));

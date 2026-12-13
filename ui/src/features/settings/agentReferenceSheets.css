@@ -1,0 +1,94 @@
+.reference-sheets-summary {
+  flex-wrap: wrap;
+}
+.reference-sheets-summary .operator-profile-details {
+  min-width: 10rem;
+}
+.reference-sheets-dialog {
+  color: inherit;
+  background: var(--panel, #202129);
+  border: 1px solid var(--line, #51515d);
+  border-radius: 12px;
+  width: min(54rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem;
+  overflow: auto;
+}
+.reference-sheets-dialog::backdrop {
+  background: #0009;
+}
+.reference-sheets-dialog header,
+.reference-sheets-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+.reference-sheets-dialog header {
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.reference-sheets-dialog h2 {
+  margin: 0;
+}
+.reference-sheets-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.reference-sheets-grid {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr);
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.reference-sheets-grid ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 24rem;
+  overflow: auto;
+}
+.reference-sheets-grid li + li {
+  margin-top: 0.375rem;
+}
+.reference-sheets-grid li button {
+  display: grid;
+  text-align: start;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.reference-sheets-grid li button[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.reference-sheet-image {
+  display: grid;
+  place-items: center;
+  background: #0003;
+  border-radius: 8px;
+  height: clamp(10rem, 44vh, 26rem);
+  margin-bottom: 0.75rem;
+}
+.reference-sheet-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+@media (max-width: 580px) {
+  .reference-sheets-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reference-sheets-grid ul {
+    max-height: 9rem;
+  }
+}
+.reference-sheets-toolbar select {
+  min-height: 2rem;
+  padding-inline: 0.5rem;
+  color: var(--text);
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

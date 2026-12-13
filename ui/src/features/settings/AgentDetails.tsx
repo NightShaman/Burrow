@@ -5,7 +5,7 @@ import { isAgentEnabled } from '../../app/agentCatalog';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
 import { optimizeAvatar } from '../../app/avatar';
-import { AgentReferencePhoto } from './AgentReferencePhoto';
+import { AgentReferenceSheets } from './AgentReferenceSheets';
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type Details = { name: string; avatar: string; enabled: boolean };
@@ -454,7 +454,7 @@ export function AgentDetails({
           )}
         </div>
       </div>
-      <AgentReferencePhoto
+      <AgentReferenceSheets
         agentId={resourceId}
         name={selected.name}
         disabled={state !== 'idle'}
