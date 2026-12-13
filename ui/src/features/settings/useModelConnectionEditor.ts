@@ -701,6 +701,38 @@ export function useModelConnectionEditor({
     },
   });
 
+  const openAntigravityOAuth = (
+    open: (target: { connectionId: string } | { provider: string }) => void,
+  ) => {
+    if (!provider.trim() || requestState !== 'idle') return;
+    if (editingId) {
+      if (antigravity) open({ connectionId: editingId });
+      return;
+    }
+    // Enrollment creates a saved connection. Leave the draft intact until authorization succeeds.
+    const start = () => open({ provider: provider.trim() });
+    if (
+      url ||
+      apiKey ||
+      availableModels.length ||
+      manualModel ||
+      oauthIdToken ||
+      oauthAccessToken ||
+      oauthRefreshToken
+    ) {
+      const generation = editorGeneration.current;
+      return confirm({
+        title: 'Switch to Antigravity?',
+        message:
+          'Signing in will replace the current unsaved connection details. Canceling sign-in keeps your draft.',
+        confirmLabel: 'Continue',
+      }).then((accepted) => {
+        if (accepted && isEditorCurrent(generation) && latestDraft.current === draft) start();
+      });
+    }
+    start();
+  };
+
   const openOpenAiOAuth = () =>
     navigate(() => {
       if (editingId) resetOpenAiOAuth();
@@ -712,10 +744,26 @@ export function useModelConnectionEditor({
     setOauthModal('anthropic');
   };
 
-  const changeApiType = (next: string) => {
+  const changeApiType = async (next: string) => {
     if (next === apiType || writePending.current) return;
     if (editingId && (antigravity || next === 'antigravity')) return;
     if (antigravity || next === 'antigravity') {
+      if (availableModels.length || manualModel) {
+        const generation = editorGeneration.current;
+        const discard = await confirm({
+          title: 'Discard model selections?',
+          message: 'Changing API type clears this model list and any unsaved model edits.',
+          confirmLabel: 'Discard',
+        });
+        if (
+          !discard ||
+          !isEditorCurrent(generation) ||
+          latestDraft.current !== draft ||
+          writePending.current
+        )
+          return;
+      }
+      setManualModel('');
       editorGeneration.current += 1;
       setRequestState('idle');
       setRequestError('');
@@ -772,7 +820,7 @@ export function useModelConnectionEditor({
     provider,
     setProvider,
     apiType,
-    setApiType: changeApiType,
+    setApiType: (next: string) => void changeApiType(next),
     url,
     setUrl,
     apiKey,
@@ -821,6 +869,7 @@ export function useModelConnectionEditor({
       if (item.id !== editingId) navigate(() => editProvider(item));
     },
     deleteProvider,
+    openAntigravityOAuth,
     openOpenAiOAuth,
     openAnthropicOAuth,
   };

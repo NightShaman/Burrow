@@ -360,11 +360,11 @@ function toolNames(tools = []) {
   return tools.map((tool) => tool?.function?.name || tool?.name).filter(Boolean);
 }
 
-async function notifyStreamDelta(callback, delta, totalChars) {
-  if (!delta || typeof callback !== 'function') return;
+async function notifyStreamDelta(callback, delta, totalChars, thoughtPartial = false) {
+  if ((!delta && !thoughtPartial) || typeof callback !== 'function') return;
   // Delivery is advisory. A client transport failure must not invalidate a
   // provider response or the authoritative final transcript.
-  try { await callback({ delta, totalChars }); } catch {}
+  try { await callback({ delta, totalChars, ...(thoughtPartial ? { thoughtPartial: true } : {}) }); } catch {}
 }
 
 function streamToolCallFailure(calls, fragment = {}) {
@@ -525,12 +525,24 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
     if (terminalSnapshot) { try { await onTextDelta?.({ delta: safe, totalChars: text.length }, true); } catch {} }
     else await notifyStreamDelta(onTextDelta, safe, text.length);
   };
+  // JSON escapes can split a scalar across SSE events. Hold only the high
+  // surrogate, never publish half a pair or resume after dropping a scalar.
+  let pendingHigh = '';
+  let thoughtPartial = false;
   const emitThought = async (delta) => {
-    const remaining = Math.max(0, MAX_MODEL_TEXT_CHARS - thoughtChars);
-    const safe = remaining ? String(delta || '').slice(0, remaining) : '';
-    if (!safe) return;
+    if (!delta || thoughtPartial) return;
+    const input = pendingHigh + delta;
+    const remaining = MAX_MODEL_TEXT_CHARS - thoughtChars;
+    thoughtPartial = input.length > remaining;
+    let safe = input.slice(0, remaining);
+    pendingHigh = '';
+    if (/[\uD800-\uDBFF]$/.test(safe)) {
+      if (!thoughtPartial) pendingHigh = safe.at(-1);
+      safe = safe.slice(0, -1);
+    }
     thoughtChars += safe.length;
-    await notifyStreamDelta(onThoughtDelta, safe, thoughtChars);
+    // A nonempty delta after an exact fit yields a single flag-only update.
+    await notifyStreamDelta(onThoughtDelta, safe.toWellFormed(), thoughtChars, thoughtPartial);
   };
   const consumeEvent = async () => {
     if (!dataLines.length) return;
@@ -759,6 +771,8 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
     if (toolCallFailure) return { ok: false, bytes, error: toolCallFailure, data: null, streamedTextChars: text.length };
   } finally {
     reader.releaseLock?.();
+    // The held unit already fit. An unmatched surrogate is malformed, not overflow.
+    if (pendingHigh) await notifyStreamDelta(onThoughtDelta, pendingHigh.toWellFormed(), thoughtChars + 1);
   }
   if (!streamError && (!terminalSeen || (mode !== 'openai-responses' && !finishReason))) {
     // A malformed explicit terminal is not the same as a truncated transport.

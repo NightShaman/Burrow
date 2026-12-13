@@ -130,6 +130,8 @@ function storeRequest(scope, method, args) {
 function settingsApi() {
   return Object.freeze({
     get: (name, fallback = null) => storeRequest('settings', 'get', [name, fallback]),
+    getVersioned: name => storeRequest('settings', 'getVersioned', [name]),
+    compareAndSet: (name, revision, value) => storeRequest('settings', 'compareAndSet', [name, revision, value]),
     keys: (input = {}) => storeRequest('settings', 'keys', [input]),
     set: (name, value) => storeRequest('settings', 'set', [name, value]),
     delete: (name) => storeRequest('settings', 'delete', [name]),

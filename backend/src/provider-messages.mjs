@@ -323,6 +323,9 @@ export function replaceSharedContextMessages(messages = [], sharedMessages = [])
 export function replaceGroupChannelMessages(messages = [], groupMessages = []) {
   return replaceContextMessages(messages, groupMessages, 'group-channel-provider');
 }
+export function replaceTaskObjective(messages, objective) {
+  return replaceContextMessages(messages, objective, 'task-board-objective');
+}
 function replaceContextMessages(messages, sharedMessages, source) {
   const normalized = normalizeProviderMessages(messages);
   const existing = normalized.findIndex(message => message.metadata?.providerMessageSource === source);

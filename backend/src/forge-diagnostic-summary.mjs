@@ -14,7 +14,8 @@ export function summarizeForgeJob(job) {
   };
 }
 export async function forgeDiagnosticJobs(pool, { limit = 50, cursor } = {}) {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))))
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 ||
+      (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 19 || !/^[1-9]\d*$/.test(cursor) || BigInt(cursor) > 9223372036854775807n)))
     throw Object.assign(new Error('invalid_diagnostics_query'), { statusCode: 400 });
   // Query only records after the cursor; this avoids loading unbounded prompt data.
   const result = await pool.query(`SELECT id, record->>'status' AS status, COALESCE(record->>'mode', CASE WHEN record->>'kind' IN ('image','video') THEN record->>'kind' END) AS mode,

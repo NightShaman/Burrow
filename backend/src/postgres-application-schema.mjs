@@ -1,3 +1,4 @@
+import { POSTGRES_TASK_FOCUS_SQL } from './postgres-task-focus.mjs';
 import { POSTGRES_CONVERSATION_STATISTICS_SQL } from './postgres-conversation-statistics.mjs';
 import { POSTGRES_MOD_CONVERSATION_SCHEMA_SQL, POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL } from './postgres-mod-conversation-store.mjs';
 import { POSTGRES_GROUP_CHANNEL_SCHEMA_SQL } from './postgres-group-channel-store.mjs';
@@ -580,4 +581,17 @@ CREATE TABLE project_directive_members (
  FOREIGN KEY(owner_id,scope_id) REFERENCES project_directives ON DELETE CASCADE
 );
 ` },
+  { version: 141, name: 'mod-settings-revisions', sql: `
+ALTER TABLE mod_settings ADD COLUMN revision UUID NOT NULL DEFAULT gen_random_uuid();
+-- Rotate on all updates, including unconditional writes by older hosts.
+CREATE FUNCTION rotate_mod_setting_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ NEW.revision := gen_random_uuid();
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER rotate_mod_setting_revision BEFORE UPDATE ON mod_settings
+ FOR EACH ROW EXECUTE FUNCTION rotate_mod_setting_revision();
+` },
+  { version: 142, name: 'task-board-focus', sql: POSTGRES_TASK_FOCUS_SQL },
 ]);

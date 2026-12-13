@@ -64,6 +64,14 @@ const missing = () => { throw new Error('mod_conversation_not_found'); };
 const canonicalInput = value => ({ ...value, attachments: value.attachments.map(({ id, artifactPath, storedAt, size, ...rest }) => rest) });
 const same = (a, b) => { if (!isDeepStrictEqual(a, b)) throw new Error('mod_conversation_idempotency_conflict'); };
 
+// Only internal table names. No BIGINT value can stand above every legal sequence.
+function reversePage(pool, table, id, cursor, limit) {
+  const query = `SELECT * FROM ${table} WHERE conversation_id=$1`;
+  return cursor === undefined
+    ? pool.query(`${query} ORDER BY sequence DESC LIMIT $2`, [id, limit + 1])
+    : pool.query(`${query} AND sequence<$2::bigint ORDER BY sequence DESC LIMIT $3`, [id, cursor, limit + 1]);
+}
+
 export class PostgresModConversationStore {
   constructor({ pool, clock = () => new Date().toISOString() }) { this.pool = normalizePostgresPool(pool); this.clock = clock; }
   // Read only public streamed deltas, never provider replay/private reasoning.
@@ -225,7 +233,9 @@ export class PostgresModConversationStore {
     await this.owned(owner,id);
     const reverse=direction==='reverse';
     const table=operation==='inputs'?'mod_conversation_inputs':'mod_conversation_import_entries';
-    const result=await this.pool.query(`SELECT * FROM ${table} WHERE conversation_id=$1 AND sequence${reverse?'<':'>'}$2::bigint ORDER BY sequence ${reverse?'DESC':'ASC'} LIMIT $3`,[id,cursor || (reverse?'9223372036854775807':'0'),limit+1]);
+    const result = reverse
+      ? await reversePage(this.pool, table, id, cursor, limit)
+      : await this.pool.query(`SELECT * FROM ${table} WHERE conversation_id=$1 AND sequence>$2::bigint ORDER BY sequence ASC LIMIT $3`, [id, cursor || '0', limit + 1]);
     const rows=result.rows.slice(0,limit),hasMore=result.rows.length>limit;
     return {items:rows.map(row=>operation==='inputs'?{id:row.id,conversationId:id,...row.input,createdAt:row.created_at}:row.entry),hasMore,
       nextCursor:reverse?(hasMore?String(rows.at(-1).sequence):null):String(rows.at(-1)?.sequence || cursor || '0')};
@@ -421,7 +431,7 @@ export class PostgresModConversationStore {
     await this.owned(owner, id);
     if (turnId) await this.status(owner, id, turnId);
     if (operation === 'history') {
-      const result = await this.pool.query('SELECT * FROM mod_conversation_turns WHERE conversation_id=$1 AND sequence<$2::bigint ORDER BY sequence DESC LIMIT $3',[id,cursor || '9223372036854775807',limit+1]);
+      const result = await reversePage(this.pool, 'mod_conversation_turns', id, cursor, limit);
       const rows=result.rows.slice(0,limit),hasMore=result.rows.length>limit;
       return {items:await this.projectTurns(rows),nextCursor:hasMore?String(rows.at(-1).sequence):null,hasMore};
     }

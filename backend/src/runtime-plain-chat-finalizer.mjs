@@ -313,6 +313,7 @@ export async function finalizePlainChatRuntimeResult({
   const finalAnswerText = terminalIntegrity.answerText;
   const compactLoop = compactChatToolLoop(chatToolLoop);
   await appendChatToolLoopEntries({ stores, agentId, sessionRoot, dataRoot, sessionId, logger, loop: chatToolLoop });
+  const thoughtStatus = modelTurn?.thoughtPartial === true ? { thoughtPartial: true } : {};
   let assistantTurn = null;
   if (finalAnswerText !== null && model?.ok) {
     const originalTranscript = model.api === 'openai-responses' && model.nativeTranscript;
@@ -331,7 +332,7 @@ export async function finalizePlainChatRuntimeResult({
       ...(decision === 'incomplete' ? { entersPrompt: false } : {}),
       runId: logger.runId,
       traceDir: logger.traceDir,
-      metadata: { ...assistantTurnMetadata({ subjectScope, decision, proposal, outputArtifacts, compactLoop, acceptanceChecklist, integrityViolation: terminalIntegrity.integrityViolation, ...recoveryMetadata }), ...(model?.providerPool ? { providerPool: model.providerPool } : {}) },
+      metadata: { ...thoughtStatus, ...assistantTurnMetadata({ subjectScope, decision, proposal, outputArtifacts, compactLoop, acceptanceChecklist, integrityViolation: terminalIntegrity.integrityViolation, ...recoveryMetadata }), ...(model?.providerPool ? { providerPool: model.providerPool } : {}) },
     });
   }
   if (model && !model.ok) {
@@ -343,7 +344,7 @@ export async function finalizePlainChatRuntimeResult({
       entersPrompt: false,
       runId: logger.runId,
       traceDir: logger.traceDir,
-      metadata: { ...(subjectScope ? { subjectScope } : {}), decision, ...(modelTurn?.budgetExhausted ? {reason:'time_budget_exhausted'} : {}), ...chatResultMetadata({ ok: false, decision, ...recoveryMetadata }) },
+      metadata: { ...thoughtStatus, ...(subjectScope ? { subjectScope } : {}), decision, ...(modelTurn?.budgetExhausted ? {reason:'time_budget_exhausted'} : {}), ...chatResultMetadata({ ok: false, decision, ...recoveryMetadata }) },
     });
   }
   const outcome = buildOutcome({

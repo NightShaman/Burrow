@@ -27,6 +27,7 @@ export function chatTurnResultProjection(turn = {}) {
     return { content: turn.content, metadata: {
       ...(Number.isSafeInteger(source.chatResultVersion) && source.chatResultVersion >= 2 ? { chatResultVersion: source.chatResultVersion } : {}),
       ...(source.chatResultVersion === CHAT_RESULT_VERSION && TERMINAL_STATUSES.has(source.terminalStatus) ? { terminalStatus: source.terminalStatus } : {}),
+      ...(source.thoughtPartial === true ? { thoughtPartial: true } : {}),
       ...projectModelRecoveryMetadata(source),
     } };
   }

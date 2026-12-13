@@ -94,7 +94,7 @@ export async function prepareRuntimePromptContext({ externalOwner, rootDir, sess
     promptSkills,
     supportContext: modAgentContext ? { temporalContext, ...groupSupport, projectDirection: directive?.direction } : { subagents: structuredSubagents, extraEyesReview, workingContext: directive ? { ...ambientWorkingContext, activeProject: project } : ambientWorkingContext, projectDirection: directive?.direction, runtimeHost: hostContext, temporalContext, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, ...groupSupport },
     modelProfile: null,
-    task: modelTask,
+    task: modelTask, taskObjective: executionContext.taskCheckout?.initial,
     attachments: promptAttachments,
     attachmentManifest,
     attachmentArtifactRoot: runtimeState.agentWorkspaceRoot,

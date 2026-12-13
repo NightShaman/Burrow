@@ -40,17 +40,18 @@ export function publicThoughtModelCall(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-type PublicThoughtSegment = { modelCall: number | null; text: string };
+type PublicThoughtSegment = { thoughtPartial?: boolean; modelCall: number | null; text: string };
 
 export function fictionThoughtEntries(
   segments: PublicThoughtSegment[],
   turn: FictionAttempt,
 ): ProgressEntry[] {
-  return segments.flatMap(({ text, modelCall }, index) =>
-    text
+  return segments.flatMap(({ text, modelCall, thoughtPartial }, index) =>
+    text || thoughtPartial === true
       ? [
           {
             id: `${turn.id}:thought:${index}`,
+            ...(thoughtPartial === true ? { thoughtPartial: true } : {}),
             text,
             ts: turn.createdAt,
             status: 'streaming' as const,
@@ -468,7 +469,10 @@ export class FictionConversation {
         segments: [],
       };
       const page = await this.call<{
-        items: { sequence: string; event: { type: string; delta?: string; modelCall?: unknown } }[];
+        items: {
+          sequence: string;
+          event: { type: string; delta?: string; thoughtPartial?: boolean; modelCall?: unknown };
+        }[];
         nextCursor: string;
       }>('deltas', { turnId: attempt.id, cursor: live.cursor });
       for (const { event } of page.items) {
@@ -482,6 +486,7 @@ export class FictionConversation {
           if (live.segments.at(-1)?.modelCall !== modelCall)
             live.segments.push({ modelCall, text: '' });
           live.segments.at(-1)!.text += event.delta;
+          if (event.thoughtPartial === true) live.segments.at(-1)!.thoughtPartial = true;
         }
       }
       live.cursor = page.nextCursor;

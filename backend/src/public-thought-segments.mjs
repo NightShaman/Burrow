@@ -13,5 +13,6 @@ export function retainPublicThoughtDelta(state, event) {
   const modelCall = Number.isSafeInteger(state.modelCall) && state.modelCall >= 0 ? state.modelCall : null;
   if (state.segments.at(-1)?.modelCall !== modelCall) state.segments.push({ modelCall, text: '' });
   state.segments.at(-1).text += event.delta;
+  if (event.thoughtPartial === true) state.segments.at(-1).thoughtPartial = true;
   return state;
 }

@@ -337,6 +337,7 @@ export type SessionToolActivity = {
   }>;
 };
 export type ProgressEntry = {
+  thoughtPartial?: boolean;
   id: string;
   text: string;
   ts: string;
@@ -421,6 +422,7 @@ export type PersistentRun = {
 };
 
 export type ActiveChatRun = MinionAncestry & {
+  thoughtPartial?: boolean;
   persistent?: PersistentRun | null;
   lane?: 'main' | 'side_question';
   inputId?: string | null;
@@ -518,6 +520,7 @@ export type SessionTurn = {
   ts?: string;
   runId?: string | null;
   metadata?: {
+    thoughtPartial?: boolean;
     replyTo?: ChatReplyReference;
     source?: 'workflow-event';
     completionEvent?: WorkflowCompletionEvent | null;

@@ -1,3 +1,4 @@
+import { checkoutRoute, openTaskCheckout } from './task-checkout.mjs';
 import { startPersistent } from './persistent-turn.mjs';
 import { conversationRuntimeArgs } from './conversation-settings.mjs';
 import { groupConversationAuthority } from './group-conversation-context.mjs';
@@ -605,7 +606,13 @@ async function runAskChatUnserialized({
     agentRuntime: agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } },
     sessionId: historySessionId, route: sharedRoute, resolveAgentRuntime, signal: normalizedArgs.abort_signal, ownerContext,
   });
-  const executionContext = createRuntimeExecutionContext({
+  const taskCheckout = await openTaskCheckout(stores.tasks, checkoutRoute({
+    agentId: runtimeState.agentId, sessionId: resolvedSessionId, conversationId, generation: Number(priorSession.metadata?.resetGeneration || 0),
+    room: groupChannelContext, operatorTurn, decisionTask, runId: resolvedRunId, message,
+    excluded: modAgent || minionDepth.depth !== 0 || contextBoundary || followThrough || workflowFollowThrough || recoveryTurn || externalTurnMetadata ||
+      (!decisionTask && (completionEvent || turnSourceName === 'scheduled' || (incomingAgentMessage && !groupChannelContext))),
+  }));
+  const executionContext = createRuntimeExecutionContext({ taskCheckout,
     decisionSource: !modAgent && minionDepth.depth === 0 ? {resetGeneration:Number(priorSession.metadata?.resetGeneration || 0),
       taskId:decisionTask?.id, projectId:decisionTask?.projectId ?? ambientWorkingContext?.activeProject?.id,
       projectName:decisionTask?.projectName ?? ambientWorkingContext?.activeProject?.name} : null,
@@ -753,7 +760,7 @@ async function runAskChatUnserialized({
           fromAgentName: groupPeerMessage.senderAgentName, kind: 'group-chat' } : {}),
         ...(groupChannelContext ? { groupChannelId: groupChannelContext.channelId, groupEntryId: groupChannelContext.triggerEntryId } : {}),
         ...(chatReply ? { replyTo: chatReply.reference } : {}),
-        providerSpeaker: groupPeerMessage || incomingAgentMessage ? 'peer' : turnSourceName === 'scheduled' ? 'scheduler' : operatorTurn ? 'operator' : 'runtime',
+        providerSpeaker: groupPeerMessage || incomingAgentMessage ? 'peer' : turnSourceName === 'scheduled' ? 'scheduler' : decisionTask ? 'runtime' : operatorTurn ? 'operator' : 'runtime',
         ...(turnSource ? { source: turnSource } : {}),
         ...(completionEvent ? { completionEvent } : {}),
         ...(taskWorkflowWait ? { taskWorkflowWait } : {}),
@@ -773,7 +780,7 @@ async function runAskChatUnserialized({
   const modelTask = message;
   let promptContext;
   try {
-    promptContext = await prepareRuntimePromptContext({ externalOwner: externalTurnMetadata?.ownerModId, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
+    promptContext = await prepareRuntimePromptContext({ externalOwner: externalTurnMetadata?.ownerModId, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn: operatorTurn && !decisionTask, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
   } catch (error) {
     // Context preparation can reject before returning its final inspection.
     // Route that exact budget failure through the same durable blocked owner,

@@ -307,6 +307,38 @@ class ApiResponse extends Writable {
   }
 }
 
+// Compare decimal values across the JSON wire, not spellings (1.20e1 == 12).
+// Never expand powers of ten: the exponent itself can be arbitrarily long.
+function decimalKey(token) {
+  const [mantissa, exponent = '0'] = token.split(/[eE]/);
+  const point = mantissa.indexOf('.');
+  const fraction = point < 0 ? 0 : mantissa.length - point - 1;
+  const digits = mantissa.replace(/^-/, '').replace('.', '').replace(/^0+/, '');
+  if (!digits) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  return `${digits.slice(0, end)}e${Number(exponent) - fraction + (digits.length - end)}`;
+}
+
+// Only scan already validated JSON. Skip quoted strings and escapes without
+// a recursive reviver or a second source tree for large responses.
+function numbersRoundTrip(text) {
+  const tokens = /["\\]|-?[0-9][0-9.eE+-]*/g;
+  let quoted = false;
+  for (let match; (match = tokens.exec(text));) {
+    const token = match[0];
+    if (token === '"') quoted = !quoted;
+    else if (token === '\\') tokens.lastIndex++;
+    else if (!quoted) {
+      const number = Number(token);
+      if (!Number.isFinite(number) || Object.is(number, -0)) return false;
+      const wire = String(number);
+      if (wire !== token && decimalKey(wire) !== decimalKey(token)) return false;
+    }
+  }
+  return true;
+}
+
 function responseResult(res) {
   const bytes = res.takeBody();
   const headers = Object.fromEntries(Object.entries(res.sentHeaders).map(([name, value]) =>
@@ -323,9 +355,10 @@ function responseResult(res) {
       if (json) {
         try {
           const parsed = JSON.parse(body);
-          assertJson(parsed); // JSON.parse('1e999') is Infinity, not JSON-safe.
-          body = parsed;
-          encoding = 'json';
+          if (numbersRoundTrip(body)) {
+            body = parsed;
+            encoding = 'json';
+          }
         } catch { /* Invalid/unsafe JSON stays the complete original UTF-8 text. */ }
       }
     } else { body = bytes.toString('base64'); encoding = 'base64'; }

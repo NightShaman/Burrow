@@ -1,3 +1,4 @@
+import { replaceTaskObjective } from './provider-messages.mjs';
 import { buildTurnContext, conversationContextFromEngine } from './context-engine.mjs';
 import { assemblePrompt, normalizeModAgentContext, normalizeSharedModContext } from './prompt-assembler.mjs';
 import { compressContextForPromptPressure, prepareSessionTurnContext } from './context-preparation.mjs';
@@ -143,6 +144,7 @@ export async function buildContextForTurn({
   modAgentContext = null,
   sharedModContext = null,
   supportContext = null,
+  taskObjective = null,
   task = '',
   attachments = [],
   attachmentManifest = [],
@@ -176,35 +178,39 @@ export async function buildContextForTurn({
     ...(modContext ? { includeProfileFiles: false } : {}),
   });
 
-  const assemble = async (context, workingContextChars = 0) => assemblePrompt({
-    rootDir,
-    kernel,
-    incomingAgentMessage,
-    operatorTurn,
-    currentSpeaker,
-    chatReply,
-    recoveryManifest,
-    selectedSkills,
-    promptSkills,
-    conversationContext: conversationContextFromEngine(context),
-    modelProfile,
-    modelConfig,
-    profileFiles: context.support?.profileFiles || null,
-    modAgentContext: modContext,
-    sharedModContext: sharedContext,
-    supportContext: effectiveSupportContext,
-    task,
-    attachments,
-    // Only current uploads render; retained references remain in diagnostics
-    // and are separately available through the on-demand tool.
-    retainedAttachmentManifest: Array.isArray(turnContext?.conversation?.attachmentManifest) ? turnContext.conversation.attachmentManifest : [],
-    currentAttachmentManifest: Array.isArray(attachmentManifest) ? attachmentManifest : [],
-    attachmentArtifactRoot,
-    limits: { ...limits, workingContextChars },
-    traceLogger,
-    persistBuildTrace: false,
-    outputMode,
-  });
+  const assemble = async (context, workingContextChars = 0) => {
+    const assembled = await assemblePrompt({
+      rootDir,
+      kernel,
+      incomingAgentMessage,
+      operatorTurn,
+      currentSpeaker,
+      chatReply,
+      recoveryManifest,
+      selectedSkills,
+      promptSkills,
+      conversationContext: conversationContextFromEngine(context),
+      modelProfile,
+      modelConfig,
+      profileFiles: context.support?.profileFiles || null,
+      modAgentContext: modContext,
+      sharedModContext: sharedContext,
+      supportContext: effectiveSupportContext,
+      task,
+      attachments,
+      // Only current uploads render; retained references remain in diagnostics
+      // and are separately available through the on-demand tool.
+      retainedAttachmentManifest: Array.isArray(turnContext?.conversation?.attachmentManifest) ? turnContext.conversation.attachmentManifest : [],
+      currentAttachmentManifest: Array.isArray(attachmentManifest) ? attachmentManifest : [],
+      attachmentArtifactRoot,
+      limits: { ...limits, workingContextChars },
+      traceLogger,
+      persistBuildTrace: false,
+      outputMode,
+    });
+    if (taskObjective?.length) assembled.modelMessages = replaceTaskObjective(assembled.modelMessages, taskObjective);
+    return assembled;
+  };
 
   const contextConfig = normalizeContextCompressionConfig(promptPressure?.contextConfig || contextOptions.contextConfig || {});
   const contextEvents = [];
@@ -260,6 +266,7 @@ export async function buildContextForTurn({
   }));
   assertPromptFitsProviderBudget({ budget, promptPressureCompression });
   const providers = {
+    ...(taskObjective?.length ? { taskCheckout: { included: true, chars: taskObjective[0].content.length } } : {}),
     compression: {
       initial: compactCompressionOutcome(normalizedPreparedContext?.compressionResult, {
         attempted: normalizedPreparedContext?.prepared === true,

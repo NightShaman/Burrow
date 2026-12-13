@@ -165,17 +165,32 @@ export async function captureAuditorThread({ action, modelConfig, connection, co
   } catch { return; } // Unavailable history must not become an attestation.
 }
 
+// Match Auditor's persisted retry identity. A digest is never a runner ID,
+// and a short ID cannot acquire a second (hashed) key for the same review.
+function auditorKey(auditId, id) {
+  if (!nonblank(id)) return null;
+  const legacy = `auditor:${auditId}:${id}`;
+  return legacy.length <= 256 ? legacy
+    : `auditor-v2:${auditId}:${createHash('sha256').update(JSON.stringify(id)).digest('hex')}`;
+}
+
 export async function authorizeAuditorJob({ ref, ownerModId, key, payload, db, modStore }) {
   if (ownerModId !== owner || typeof ref !== 'string' || !/^audit-thread-v1:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref) || !['burrow','codex','claude','gemini'].includes(payload.harness)) deny();
-  const match = /^auditor:([a-f0-9]{64}):(.+)$/s.exec(key);
+  const match = typeof key === 'string' && key.length <= 256 && /^auditor(?:-v2)?:([a-f0-9]{64}):.+$/s.exec(key);
   if (!match || !db?.readThreadView || !modStore?.get) deny();
-  const row = await db.readThreadView(ref, match[1]);
+  const auditId = match[1];
+  const row = await db.readThreadView(ref, auditId);
   if (!row) deny();
-  const a = await modStore.get(`audit:v2:${match[1]}`);
-  const runner = a?.project?.runners?.find(r => r.id === match[2]);
-  if (!runner || a.callingThreadEvidenceRef !== ref || a.projectId !== row.project_id || a.id !== match[1] ||
-      !a.runs.some(r => r.id === runner.id) || a.project.executionHostId !== payload.executionHostId || a.project.targetRoot !== payload.target.root ||
+  const a = await modStore.get(`audit:v2:${auditId}`);
+  if (a?.id !== auditId || a.callingThreadEvidenceRef !== ref || a.projectId !== row.project_id ||
+      !Array.isArray(a.project?.runners) || !Array.isArray(a.runs)) deny();
+  const matches = a.project.runners.filter(r => auditorKey(a.id, r?.id) === key);
+  if (matches.length !== 1) deny();
+  const [runner] = matches;
+  if (a.runs.filter(r => r?.id === runner.id).length !== 1 ||
+      a.project.executionHostId !== payload.executionHostId || a.project.targetRoot !== payload.target.root ||
       ['harness','model','connectionId','reasoningEffort'].some(k => (runner[k] ?? null) !== payload[k])) deny();
+  return row.view_text;
 }
 
 export function reviewerInput(view) {

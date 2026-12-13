@@ -1,6 +1,6 @@
 import { attestPreparation } from './pool-replay-attestation.mjs';
 export { isPreparedPoolReplay } from './pool-replay-attestation.mjs';
-import { normalizeProviderMessages, replaceSharedContextMessages } from './provider-messages.mjs';
+import { normalizeProviderMessages, replaceSharedContextMessages, replaceTaskObjective } from './provider-messages.mjs';
 import { compactSearchMatch } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { createHash } from 'node:crypto';
@@ -133,6 +133,7 @@ function continuationMessages(options) {
   if (Array.isArray(options.sharedContextMessages)) {
     baseMessages = replaceSharedContextMessages(baseMessages, options.sharedContextMessages);
   }
+  if (options.taskObjective?.length) baseMessages = replaceTaskObjective(baseMessages, options.taskObjective);
   return [...chatToolContinuationMessages({ ...options, baseMessages }), ...(options.pendingSteering || [])];
 }
 
@@ -273,7 +274,7 @@ export async function prepareNativeToolContinuationAsync(options = {}, { adapter
   // even replacing this entire batch with a minimal recap cannot make it fit.
   requireContinuationFit(projectRecap(complete, targetTokens, options, { recapText: `…${disclosure}`, sources: selected }), options);
   signal?.throwIfAborted();
-  const result = await adapter.complete({ messages, tools: [], toolChoice: 'none', maxTokens, signal, traceLogger });
+  const result = await adapter.complete({ internalSummary: true, messages, tools: [], toolChoice: 'none', maxTokens, signal, traceLogger });
   signal?.throwIfAborted();
   const text = result?.choice?.text ?? result?.choice?.message?.content ?? result?.choice?.content ?? result?.text;
   if (result?.ok === false || typeof text !== 'string' || !text.trim() || result?.choice?.toolCalls?.length) throw new Error('continuation_summary_invalid');

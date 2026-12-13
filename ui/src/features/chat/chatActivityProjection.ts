@@ -63,7 +63,10 @@ export type RuntimeRunForSelection = {
 };
 
 function runtimeRunProgress(run: ActiveChatRun): ProgressEntry[] {
-  return thoughtProgressFromEvents(run.progress ?? [], run.runId);
+  const items = thoughtProgressFromEvents(run.progress ?? [], run.runId);
+  if (run.thoughtPartial === true && !items.some((item) => item.thoughtPartial))
+    items.unshift({ id: `${run.runId}:partial`, text: '', ts: '', thoughtPartial: true });
+  return items;
 }
 
 function runtimeToolActivity({

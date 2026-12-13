@@ -83,3 +83,15 @@ describe('chat thought progress', () => {
     });
   });
 });
+it('uses explicit overflow even after an exact fit and keeps the public prefix', () => {
+  const text = 'a'.repeat(8388606) + '🐉';
+  const fit = appendThoughtDelta([], { type: 'assistant.thought', data: { delta: text } }, 'fit');
+  expect(fit[0].thoughtPartial).toBeUndefined();
+  const clipped = appendThoughtDelta(
+    fit,
+    { type: 'assistant.thought', data: { delta: '', thoughtPartial: true } },
+    'fit',
+  );
+  expect(clipped[0].text === text).toBe(true);
+  expect(clipped[0].thoughtPartial).toBe(true);
+});

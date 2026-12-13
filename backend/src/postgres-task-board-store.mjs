@@ -1,3 +1,4 @@
+import { autoFocusTask, readTaskFocus, setTaskFocus } from './postgres-task-focus.mjs';
 import { waitRow, waitId } from './task-workflow-wait.mjs';
 import { continuityOwner } from './postgres-continuity-owner.mjs';
 import { taskArchiveState } from './task-archive-state.mjs';
@@ -29,6 +30,7 @@ const parseJson = (v) => {
   }
 };
 const json = (v) => JSON.stringify(v ?? {});
+const objectiveEditor = audit => ['operator','agent','system'].includes(audit?.actor?.type) ? audit.actor.type : 'unknown';
 const actorId = (v) => {
   const s = text(v);
   return s ? id(s, "task_actor_agent_id") : null;
@@ -466,6 +468,8 @@ export class PostgresTaskBoardStore {
     ]);
     return taskRow(r.rows[0], this.clock());
   }
+  async readTaskFocus(options = {}) { return readTaskFocus(this.pool, options); }
+  async setTaskFocus(options = {}) { return setTaskFocus(this.pool, options); }
   async createTask(input = {}, audit = {}) {
     const t = taskInput(input),
       stamp = this.clock(),
@@ -484,7 +488,7 @@ export class PostgresTaskBoardStore {
       );
       if (["done", "cancelled"].includes(t.status)) metadata.terminalAt = stamp;
       await c.query(
-        "INSERT INTO task_board_tasks(id,project_id,title,description,status,priority,assigned_agent_id,metadata_json,execution_json,created_at,updated_at,prerequisite_task_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$10,$11)",
+        "INSERT INTO task_board_tasks(id,project_id,title,description,status,priority,assigned_agent_id,metadata_json,execution_json,created_at,updated_at,prerequisite_task_id,objective_editor) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$10,$11,$12)",
         [
           taskId,
           t.projectId,
@@ -496,9 +500,10 @@ export class PostgresTaskBoardStore {
           json(metadata),
           json({}),
           stamp,
-          t.prerequisiteTaskId ?? null,
+          t.prerequisiteTaskId ?? null, objectiveEditor(audit),
         ],
       );
+      await autoFocusTask(c, taskId, t, null, audit);
       await this.audit.append(c, taskId, 'created', { ...audit, at: stamp, details: { projectId: t.projectId, prerequisiteTaskId: t.prerequisiteTaskId ?? null, title: t.title, status: t.status || 'backlog', priority: t.priority || 'normal', assignedAgentId: t.assignedAgentId || null } });
       return this.getTask(taskId, c);
     });
@@ -562,12 +567,22 @@ export class PostgresTaskBoardStore {
       };
       assertActive?.();
       await c.query(
-        "UPDATE task_board_tasks SET project_id=$1,title=$2,description=$3,status=$4,priority=$5,assigned_agent_id=$6,metadata_json=$7::jsonb,updated_at=$8,prerequisite_task_id=$10 WHERE id=$9",
-        [values.projectId, values.title, values.description, values.status, values.priority, values.assignedAgentId, json(values.metadata), stamp, current.id, prerequisiteTaskId],
+        "UPDATE task_board_tasks SET project_id=$1,title=$2,description=$3,status=$4,priority=$5,assigned_agent_id=$6,metadata_json=$7::jsonb,updated_at=$8,prerequisite_task_id=$10,objective_editor=CASE WHEN (title,description) IS DISTINCT FROM ($2,$3) THEN $11 ELSE objective_editor END WHERE id=$9",
+        [values.projectId, values.title, values.description, values.status, values.priority, values.assignedAgentId, json(values.metadata), stamp, current.id, prerequisiteTaskId, objectiveEditor(audit)],
       );
+      await autoFocusTask(c, current.id, values, current.status, audit);
       if (fields.length) {
         const changes = Object.fromEntries(fields.map((field) => [field, { before: field === 'metadata' ? current.metadata : current[field], after: values[field] }]));
-        await this.audit.append(c, current.id, 'updated', { ...audit, at: stamp, changes });
+        const event = await this.audit.append(c, current.id, 'updated', { ...audit, at: stamp, changes });
+        if (event.actor.type === 'operator' && (changes.title || changes.description)) {
+          await c.query(
+            `INSERT INTO task_board_operator_edits(task_id,revision,event_id)
+             SELECT t.id,t.focus_revision,$2 FROM task_board_tasks t
+             JOIN task_board_originals o ON o.task_id=t.id
+             WHERE t.id=$1 AND t.focus_revision > o.initial_revision`,
+            [current.id, event.id],
+          );
+        }
       }
       return this.getTask(current.id, c);
     }, { signal, beforeCommit });

@@ -233,7 +233,7 @@ function projectModLog(args, protectedValues) {
 }
 
 const STORE_METHODS = Object.freeze({
-  settings: Object.freeze({ get: 'get', set: 'set', delete: 'delete', keys: 'listKeys' }),
+  settings: Object.freeze({ get: 'get', set: 'set', delete: 'delete', keys: 'listKeys', getVersioned: 'getVersioned', compareAndSet: 'compareAndSet' }),
   secrets: Object.freeze({ get: 'getSecret', set: 'setSecret', clear: 'clearSecret', has: 'hasSecret' }),
 });
 

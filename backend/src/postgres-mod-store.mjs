@@ -49,6 +49,25 @@ export class PostgresModSettingsStore {
     if (!result.rows[0]) return fallback;
     return parseStoredJson(result.rows[0].value_json, 'mod_settings_corrupt');
   }
+  async getVersioned(name) {
+    const { rows: [row] } = await this.pool.query(
+      'SELECT value_json::text AS value_json, revision FROM mod_settings WHERE mod_id=$1 AND name=$2',
+      [this.modId, String(name)]);
+    return row ? { revision: row.revision, value: parseStoredJson(row.value_json, 'mod_settings_corrupt') } : null;
+  }
+  // Explicit null creates only. A missing argument must never imply creation.
+  async compareAndSet(name, revision, value) {
+    if (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(revision))) {
+      throw new Error('mod_settings_revision_invalid');
+    }
+    const args = [this.modId, String(name), JSON.stringify(value), this.clock()];
+    const result = revision === null
+      ? await this.pool.query(`INSERT INTO mod_settings(mod_id,name,value_json,created_at,updated_at)
+          VALUES($1,$2,$3,$4,$4) ON CONFLICT(mod_id,name) DO NOTHING RETURNING revision`, args)
+      : await this.pool.query(`UPDATE mod_settings SET value_json=$3, updated_at=$4
+          WHERE mod_id=$1 AND name=$2 AND revision=$5 RETURNING revision`, [...args, revision]);
+    return result.rows[0]?.revision ?? null;
+  }
   async listKeys(input = {}) {
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['prefix','cursor','limit'].includes(key))) throw new Error('mod_settings_keys_invalid');
     const { prefix = '', cursor = null, limit = 100 } = input;

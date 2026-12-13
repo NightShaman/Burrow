@@ -34,7 +34,7 @@ export async function loadRuntimeMcpCapabilities({ agentId, stores, agentRuntime
   return { mcpTools, mcpConnections };
 }
 
-export function createRuntimeExecutionContext({ stores = null, runtimeState, resolvedSessionId, conversationId, continuityScope, agentRuntime, resolveAgentRuntime, runAgentReply, agentMessageReplyTo = null, groupChannelContext = null, resolvedWorkingRoot, resolvedTarget, dataRoot, executionBoundaries, mcpTools, mcpConnections, parentRunId = null, traceContext = null, telemetry = null, abortSignal = null, skillOverrides = {}, minionDepth = null, minionProfiles = [], sharedContextContinuation = null, callingThreadEvidenceOrigin = null, decisionSource = null, followThroughOrigin = null, workflowFollowThrough = null, followThroughProgress = null } = {}) {
+export function createRuntimeExecutionContext({ taskCheckout = null, stores = null, runtimeState, resolvedSessionId, conversationId, continuityScope, agentRuntime, resolveAgentRuntime, runAgentReply, agentMessageReplyTo = null, groupChannelContext = null, resolvedWorkingRoot, resolvedTarget, dataRoot, executionBoundaries, mcpTools, mcpConnections, parentRunId = null, traceContext = null, telemetry = null, abortSignal = null, skillOverrides = {}, minionDepth = null, minionProfiles = [], sharedContextContinuation = null, callingThreadEvidenceOrigin = null, decisionSource = null, followThroughOrigin = null, workflowFollowThrough = null, followThroughProgress = null } = {}) {
   const includeAgentChat = Boolean(agentRuntime && typeof resolveAgentRuntime === 'function');
   const includeTaskBoard = Boolean(runtimeState.agentId);
   const context = createExecutionContext({
@@ -89,6 +89,7 @@ export function createRuntimeExecutionContext({ stores = null, runtimeState, res
       conversationStore: stores?.conversations, resolveAgentRuntime, signal: abortSignal }), enumerable: false },
     groupChannelContext: { value: groupChannelContext, enumerable: false },
     callingThreadEvidenceOrigin: { value: callingThreadEvidenceOrigin && Object.freeze({ ...callingThreadEvidenceOrigin }), enumerable: false },
+    taskCheckout: { value: taskCheckout, enumerable: false },
     groupChatContinuation: { value: groupChatContinuation({ context: groupChannelContext, agentId: runtimeState.agentId,
       conversationStore: stores?.conversations, resolveAgentRuntime, signal: abortSignal }), enumerable: false },
     followThroughProgress: { value: followThroughProgress, enumerable: false },

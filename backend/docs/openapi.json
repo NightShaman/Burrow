@@ -28829,7 +28829,7 @@
           },
           "thoughtText": {
             "type": "string",
-            "description": "Public streamed thought event.delta text from durable deltas in sequence order. A different defined modelCall on any delta resets the text; only the last call remains. Empty when absent. Excludes private/encrypted provider reasoning; no truncation."
+            "description": "Public streamed thought event.delta text from durable deltas in sequence order. A different defined modelCall on any delta resets the text; only the last call remains. Empty when absent. Excludes private/encrypted provider reasoning; check thoughtSegments for public stream clipping."
           },
           "thoughtModelCall": {
             "type": [
@@ -28856,6 +28856,10 @@
                     "null"
                   ],
                   "minimum": 0
+                },
+                "thoughtPartial": {
+                  "type": "boolean",
+                  "description": "True only when the public thought stream lost content. Does not describe answer completeness."
                 },
                 "text": {
                   "type": "string"

@@ -105,22 +105,35 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
     fireEvent.click(dialog.getByRole('button', { name: 'Submit code' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   };
+  const google = () => button('Antigravity OAuthSign in with Google');
+  expect(google().closest('.oauth-shortcuts')).toBe(
+    button('OpenAI OAuthSign in with ChatGPT').closest('.oauth-shortcuts'),
+  );
+  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'Draft' } });
+  fireEvent.click(google());
+  fireEvent.click(button('Close OAuth dialog'));
+  expect(screen.getByLabelText('Provider')).toHaveProperty('value', 'Draft');
+  expect(screen.getByLabelText('API key')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: '  ' } });
   fireEvent.change(screen.getByLabelText('API type'), { target: { value: 'antigravity' } });
-  expect(button('Sign in with Google')).toHaveProperty('disabled', true);
+  expect(button('Connect')).toHaveProperty('disabled', true);
+  expect(button('Save')).toHaveProperty('disabled', true);
+  expect(google()).toHaveProperty('disabled', true);
   expect(screen.queryByLabelText('URL')).toBeNull();
   expect(screen.queryByLabelText('API key')).toBeNull();
   fireEvent.change(screen.getByLabelText('Provider'), { target: { value: '  Google Work  ' } });
-  fireEvent.click(button('Sign in with Google'));
+  fireEvent.click(google());
   await authorize();
   await screen.findByRole('heading', { name: 'Google Work' });
   expect(screen.getByRole('button', { name: /Google Personal.*Antigravity/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: /Google Work.*Antigravity/ })).toBeTruthy();
-  fireEvent.click(button('Discover models'));
+  fireEvent.click(button('Connect'));
   const alternate = await screen.findByRole('checkbox', { name: 'Use Discovered Alternate' });
   expect(screen.queryByRole('button', { name: 'Add model' })).toBeNull();
+  fireEvent.click(button('Edit connection'));
   fireEvent.click(alternate);
   fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'Work Draft' } });
-  fireEvent.click(button('Reconnect'));
+  fireEvent.click(button('Antigravity OAuthReconnect'));
   await authorize();
   expect(screen.getByLabelText('Provider')).toHaveProperty('value', 'Work Draft');
   expect(alternate).toHaveProperty('checked', false);
@@ -217,4 +230,38 @@ it('blocks a retained Antigravity chat choice and offers only eligible chat conn
   expect(update).toHaveBeenLastCalledWith(
     expect.objectContaining({ modelConnectionId: 'chat', model: 'chat-model' }),
   );
+});
+
+it('keeps unsaved model choices until explicit discard across the Antigravity boundary', async () => {
+  request.mockResolvedValue({ models: discovered });
+  render(
+    <ConfirmProvider>
+      <UnsavedChangesProvider>
+        <ModelConnections
+          mcpConnections={null}
+          savedProviders={[]}
+          onModelConnectionsChanged={async () => {}}
+        />
+      </UnsavedChangesProvider>
+    </ConfirmProvider>,
+  );
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  change('Provider', 'Draft');
+  change('URL', 'https://fixture.invalid');
+  change('API key', 'fixture');
+  click('Connect');
+  const choice = await screen.findByLabelText('Use Discovered Chat');
+  fireEvent.click(choice);
+  expect(choice).toHaveProperty('checked', true);
+  change('API type', 'antigravity');
+  click('Cancel');
+  expect(screen.getByLabelText('Use Discovered Chat')).toHaveProperty('checked', true);
+  change('API type', 'antigravity');
+  click('Discard');
+  await waitFor(() => expect(screen.queryByLabelText('API key')).toBeNull());
+  change('API type', 'openai-chat-completions');
+  click('Connect');
+  expect(await screen.findByLabelText('Use Discovered Chat')).toHaveProperty('checked', false);
 });

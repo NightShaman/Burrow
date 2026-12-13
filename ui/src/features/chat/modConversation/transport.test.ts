@@ -347,6 +347,15 @@ it('projects durable thought text and call identity onto terminal turns in a fre
     if (input.operation === 'turns')
       return {
         items: [
+          ...[false, true].map((thoughtPartial) =>
+            turn({
+              id: `duplicate-${thoughtPartial}`,
+              runId: `run-${thoughtPartial}`,
+              status: 'succeeded',
+              answerText: 'Only once',
+              thoughtSegments: [{ text: 'Only once', modelCall: 1, thoughtPartial }],
+            }),
+          ),
           turn({
             id: 'done',
             runId: 'run-done',
@@ -381,6 +390,14 @@ it('projects durable thought text and call identity onto terminal turns in a fre
   await conversation.load();
   await conversation.sync();
   const projected = new Map(conversation.projected().map((item) => [item.id, item]));
+  expect(projected.get('duplicate-false')?.metadata?.progress).toBeUndefined();
+  expect(projected.get('duplicate-true')?.metadata?.progress?.items).toMatchObject([
+    { text: '', thoughtPartial: true },
+  ]);
+  for (const partial of [false, true])
+    expect(JSON.stringify(projected.get(`duplicate-${partial}`)).match(/Only once/g)).toHaveLength(
+      1,
+    );
   expect(projected.get('done')?.metadata?.progress).toEqual({
     status: 'complete',
     items: [

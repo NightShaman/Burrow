@@ -192,6 +192,10 @@ function markdownText(value: unknown) {
   return '';
 }
 
+function PartialNotice() {
+  return <div role="status">Partial reasoning · Display limit reached</div>;
+}
+
 function ProgressCard({
   items,
   live = false,
@@ -201,6 +205,8 @@ function ProgressCard({
   live?: boolean;
   status?: RunProgress['status'];
 }) {
+  items = items.filter((item) => !item.thoughtPartial || item.text);
+  if (!items.length) return null;
   const terminalLabel = status && status !== 'complete' ? ` · ${status}` : '';
   return (
     <details className={`run-progress${live ? ' live' : ''}`} open={live || status !== undefined}>
@@ -278,6 +284,7 @@ export function LiveAssistantTurn({
         <small>{name.toUpperCase()} · NOW</small>
         {persistentActivity && <PersistentRunActivity run={persistentActivity} />}
         {activity && <ToolActivityCard activity={activity} live />}
+        {progress.some((item) => item.thoughtPartial === true) && <PartialNotice />}
         {progress.length > 0 && <ProgressCard items={progress} live />}
         {stage?.startsWith('compact') && (
           <div className="live-waiting" role="status">
@@ -607,6 +614,7 @@ export const ChatMessage = memo(function ChatMessage({
   activity,
   followThroughMinions,
   onOpenBackgroundMinion,
+  thoughtPartial,
   progress,
   streamedAnswer,
   report,
@@ -647,6 +655,7 @@ export const ChatMessage = memo(function ChatMessage({
   activity?: ToolActivity;
   followThroughMinions?: BackgroundMinion[];
   onOpenBackgroundMinion?: (child: BackgroundMinion) => void;
+  thoughtPartial?: boolean;
   progress?: RunProgress;
   streamedAnswer?: string;
   report?: ContextReport;
@@ -750,6 +759,9 @@ export const ChatMessage = memo(function ChatMessage({
               />
             ) : null}
           </ToolActivityCard>
+        )}
+        {(thoughtPartial || progress?.items.some((item) => item.thoughtPartial === true)) && (
+          <PartialNotice />
         )}
         {progress?.items?.length ? (
           <ProgressCard items={progress.items} status={progress.status} />

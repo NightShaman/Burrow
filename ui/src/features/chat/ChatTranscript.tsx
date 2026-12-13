@@ -421,6 +421,9 @@ export const ChatTranscript = memo(function ChatTranscript({
                   onOpenBackgroundMinion={
                     followThroughMinions?.length ? onOpenBackgroundMinion : undefined
                   }
+                  thoughtPartial={
+                    turn.role === 'assistant' && turn.metadata?.thoughtPartial === true
+                  }
                   progress={turn.role === 'assistant' ? turn.metadata?.progress : undefined}
                   terminal={
                     turn.role === 'assistant' ? chatTerminalMetadata(turn.metadata) : undefined

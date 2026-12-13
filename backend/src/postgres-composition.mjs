@@ -90,6 +90,7 @@ export async function createPostgresApplication({
     await configureGroupChannelStore({ rootDir: metadataRoot, store: new PostgresGroupChannelStore({ pool: sharedPool }) });
     const workingMemoryRetention = new PostgresWorkingMemoryRetentionSettingsStore({ ...common, ...(clock ? { clock } : {}) });
     const referenceImages = new PostgresAgentReferenceImageStore({ pool: sharedPool, runtimeRoot, logger });
+    const modStoreFactory = postgresModStoreFactory({ pool: sharedPool, key: encryptionKey });
     const stores = {
     referenceImages,
     agentRuns: new PostgresAgentRunFeed(common),
@@ -104,6 +105,9 @@ export async function createPostgresApplication({
     tasks: new PostgresTaskBoardStore({ ...common, ...(clock ? { clock } : {}) }),
     modConversations: new PostgresModConversationStore(common),
     generations: new PostgresModGenerationStore({ ...common, ...(clock ? { clock } : {}) }),
+    // Workers must recheck the persisted Auditor binding even after a restart.
+    // Expose only the namespaced read, never the settings key or write surface.
+    auditorSettings: { get: name => /^audit:v2:[a-f0-9]{64}$/.test(name) ? modStoreFactory('burrow-auditor').get(name) : null },
     minions: new PostgresModMinionStore({ ...common, ...(clock ? { clock } : {}) }),
     followThrough: new PostgresModFollowThroughStore(common),
     externalTurns: new PostgresModExternalTurnStore({ ...common, ...(clock ? { clock } : {}) }),
@@ -152,7 +156,7 @@ export async function createPostgresApplication({
     let closePromise = null;
     return Object.freeze({
     modDistributionRepositoryFactory: () => createPostgresModDistributionRepository({ pool: sharedPool }),
-    modStoreFactory: postgresModStoreFactory({ pool: sharedPool, key: encryptionKey }),
+    modStoreFactory,
     enabledModIds: () => enabledPostgresMods(sharedPool),
     modCatalogWriter: mod => publishPostgresModCatalog(sharedPool, mod),
     pool: sharedPool,

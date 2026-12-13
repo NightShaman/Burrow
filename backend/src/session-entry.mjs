@@ -28,6 +28,7 @@ function retainedChatMetadata(metadata = {}) {
   for (const key of ['source', 'providerSpeaker', 'sender', 'groupChannelId', 'groupEntryId', 'kind', 'completionEvent', 'taskWorkflowWait', 'attachments', 'decision', 'canonicalExecution', 'executionDigest', 'toolResultCount', 'iteration', 'tool', 'callId', 'ok', 'toolCalls', 'normalizedResult', 'subjectScope', 'fromAgentId', 'fromAgentName', 'toAgentId', 'direction', 'messageMode', 'sourceSessionId', 'targetSessionId', 'contextState', 'chatInput', 'lane', 'chatResultVersion', 'terminalStatus', 'modelFailure', 'modelRecovery', 'replyTo']) {
     if (metadata?.[key] !== undefined) projected[key] = metadata[key];
   }
+  if (metadata?.thoughtPartial === true) projected.thoughtPartial = true;
   return redactedMetadata(projected);
 }
 export function normalizeTranscriptEntry(entry = {}, { sessionId = null } = {}) {

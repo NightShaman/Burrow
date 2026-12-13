@@ -1,3 +1,4 @@
+import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { MODEL_REASONING_EFFORT_VALUES, resolveModelConfig } from './config.mjs';
@@ -169,9 +170,8 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     validate(payload, await catalog({ executionHostIds: [payload.executionHostId] }));
     let reviewerView;
     if (payload.callingThreadEvidenceRef) {
-      const match = /^auditor:([a-f0-9]{64}):.+$/s.exec(idempotencyKey);
-      if (ownerModId !== 'burrow-auditor' || !match) throw new Error('mod_calling_thread_evidence_unavailable');
-      reviewerView = (await stores.minions.readThreadView(payload.callingThreadEvidenceRef, match[1]))?.view_text;
+      reviewerView = await authorizeAuditorJob({ ref: payload.callingThreadEvidenceRef,
+        ownerModId, key: idempotencyKey, payload, db: stores.minions, modStore: stores.auditorSettings });
       if (!reviewerView) throw new Error('mod_calling_thread_evidence_unavailable');
     }
     const selection = { connectionId: payload.connectionId, model: payload.model };

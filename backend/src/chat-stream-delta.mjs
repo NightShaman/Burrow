@@ -1,6 +1,6 @@
 // Shared by the HTTP transport and composed provider/runtime contract tests.
 export function createChatStreamDelta({ record, type, runId, sessionId, write, clock = () => new Date().toISOString() }) {
-  return ({ delta, totalChars, modelCall }) => {
+  return ({ delta, totalChars, modelCall, thoughtPartial }) => {
     if (record.controller?.signal?.aborted || record.cancelled || record.phase === 'cancelling') return;
     record.phase = 'streaming';
     // Reconnection uses the same active-run snapshot as externally dispatched
@@ -12,6 +12,8 @@ export function createChatStreamDelta({ record, type, runId, sessionId, write, c
       }
       record.answerText = (record.answerText || '') + String(delta || '');
     }
-    write({ type, runId, sessionId, ts: clock(), data: { delta, totalChars, modelCall } });
+    const partial = type === 'assistant.thought' && thoughtPartial === true;
+    if (partial) record.thoughtPartial = true;
+    write({ type, runId, sessionId, ts: clock(), data: { delta, totalChars, modelCall, ...(partial ? { thoughtPartial: true } : {}) } });
   };
 }

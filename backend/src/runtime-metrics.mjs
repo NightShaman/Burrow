@@ -46,16 +46,18 @@ async function filesystemMetric(root, statfs = fs.statfs) {
 
 export function createRuntimeMetricsCollector({ runtimeRoot, cacheMs = METRICS_CACHE_MS, clock = () => Date.now(), memoryUsage = process.memoryUsage, uptime = () => process.uptime(), cpuSampler = createProcessCpuSampler({ clock }), loadavg = () => os.loadavg(), statfs = fs.statfs } = {}) {
   let cached = null;
+  function snapshot(at) {
+    return { ...cached.value, cache: { ageMs: Math.max(0, at - cached.at), ttlMs: cacheMs } };
+  }
   return async function collect() {
     const now = Number(clock());
-    if (cached && now - cached.at < cacheMs) return cached.value;
+    if (cached && now - cached.at < cacheMs) return snapshot(now);
     const filesystem = await filesystemMetric(runtimeRoot, statfs);
     const memory = memoryUsage() || {};
     const cpu = cpuSampler();
     const loads = loadavg() || [];
     const value = {
       ok: true,
-      cache: { ageMs: 0, ttlMs: cacheMs },
       filesystem,
       process: {
         rssBytes: finite(memory.rss),
@@ -68,7 +70,7 @@ export function createRuntimeMetricsCollector({ runtimeRoot, cacheMs = METRICS_C
       load: { oneMinute: finite(loads[0]), fiveMinutes: finite(loads[1]), fifteenMinutes: finite(loads[2]) },
     };
     cached = { at: now, value };
-    return value;
+    return snapshot(Number(clock()));
   };
 }
 

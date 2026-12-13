@@ -39,6 +39,7 @@ export function activeChatRunSummary(record = {}) {
     startedAt: record.startedAt || null,
     latestUserMessage: record.latestUserMessage || null,
     answerText: record.answerText || null,
+    ...(record.thoughtPartial === true ? { thoughtPartial: true } : {}),
     progress: [...(Array.isArray(record.progress) ? record.progress.slice(-50) : []), ...(record.nativeToolProgress?.values() || [])],
     contextUsage: record.contextUsage || null,
     detached: record.detached === true,
@@ -123,7 +124,9 @@ export function registerActiveAgentRun(activeChatRuns, { agentId, sessionId = 'd
       record.answerText = (record.answerText || '') + String(delta || '');
       record.phase = 'streaming'; updateActivity({ status: 'streaming' });
     },
-    onModelThoughtDelta() { record.phase = record.controller.signal.aborted || record.cancelled === true || record.phase === 'cancelling' ? 'cancelling' : 'streaming'; updateActivity({ status: record.phase }); },
+    onModelThoughtDelta(event) {
+      if (event?.thoughtPartial === true) record.thoughtPartial = true;
+      record.phase = record.controller.signal.aborted || record.cancelled === true || record.phase === 'cancelling' ? 'cancelling' : 'streaming'; updateActivity({ status: record.phase }); },
     onModelContextUsage(usage) { if (usage && typeof usage === 'object') record.contextUsage = { ...usage, runId: record.runId }; },
     onSteeringReady() { record.steeringReady = !record.controller.signal.aborted && record.cancelled !== true && record.phase !== 'cancelling'; },
     finish() { controller.signal.removeEventListener('abort', onAbort); inheritedSignal?.removeEventListener('abort', abortFromParent); updateActivity({ status: record.controller.signal.aborted ? 'cancelled' : 'replied', completedAt: new Date().toISOString() }); if (activeChatRuns.get(key) === record) activeChatRuns.delete(key); },
