@@ -92,6 +92,7 @@ export async function prepareRuntimePromptContext({ externalOwner, rootDir, sess
     kernel: plainChatKernel({ agentName: agentRuntime?.agent?.name || agentRuntime?.agentId || runtimeState.agentId }),
     selectedSkills: route.promptPlan.selectedSkills,
     promptSkills,
+    availableSkills: allowSkills ? route.skills?.catalog : [],
     supportContext: modAgentContext ? { temporalContext, ...groupSupport, projectDirection: directive?.direction } : { subagents: structuredSubagents, extraEyesReview, workingContext: directive ? { ...ambientWorkingContext, activeProject: project } : ambientWorkingContext, projectDirection: directive?.direction, runtimeHost: hostContext, temporalContext, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, ...groupSupport },
     modelProfile: null,
     task: modelTask, taskObjective: executionContext.taskCheckout?.initial,

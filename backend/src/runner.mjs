@@ -230,6 +230,7 @@ export async function runBurrow({
     kernel: plainChatKernel(),
     selectedSkills: route.promptPlan.selectedSkills,
     promptSkills: route.promptPlan.promptSkills,
+    availableSkills: route.skills.catalog,
     modelProfile: null,
     supportContext: { workingContext },
     task: message,
