@@ -32,7 +32,12 @@ export function createForgeRoutes({ store, readJsonBody, sendJson }) {
         else if (req.method === 'GET' && action === 'artifacts' && artifactId) { const { artifact, resolved } = await forge.artifact(id, artifactId); const bytes = await fs.readFile(resolved.filePath); res.writeHead(200, { 'content-type': artifact.mimeType, 'content-length': bytes.length, ...artifactResponseHeaders({ name: artifact.name, mimeType: artifact.mimeType, download: url.searchParams.get('download') === '1' }) }); res.end(bytes); }
         else sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
       }
-    } catch (error) { sendJson(res, error.statusCode || 500, { ok: false, error: error.statusCode ? classifyModelFailure(error).message : 'forge_unavailable', message: classifyModelFailure(error).message }); }
+    } catch (error) {
+      if (error.message === 'reference_image_limit_exceeded' && Number.isInteger(error.requestedImages) && Number.isInteger(error.maxImages)) {
+        sendJson(res, 400, { ok: false, error: error.message, requestedImages: error.requestedImages, maxImages: error.maxImages });
+        return true;
+      }
+      sendJson(res, error.statusCode || 500, { ok: false, error: error.statusCode ? classifyModelFailure(error).message : 'forge_unavailable', message: classifyModelFailure(error).message }); }
     return true;
   };
 }

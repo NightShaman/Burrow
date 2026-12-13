@@ -5,6 +5,32 @@ import { normalizePostgresPool, withPostgresTransaction } from './postgres-found
 import { persistGeneratedArtifact, resolveGeneratedArtifact, deleteGeneratedArtifact } from './generated-artifact-store.mjs';
 import { REFERENCE_IMAGE_MAX_BYTES } from './model-adapters/reference-image-capability.mjs';
 
+// As with legacy portraits, SQL owns metadata; Core-managed artifacts own bytes.
+export const POSTGRES_AGENT_REFERENCE_SHEET_SQL = `
+CREATE TABLE agent_reference_sheets (
+ agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+ id TEXT PRIMARY KEY,
+ role TEXT NOT NULL CHECK (role IN ('look','colors','tattoos')),
+ default_position INTEGER CHECK (default_position > 0),
+ file_name TEXT NOT NULL,
+ mime_type TEXT NOT NULL CHECK (mime_type IN ('image/png','image/jpeg','image/webp')),
+ size_bytes INTEGER NOT NULL CHECK (size_bytes BETWEEN 1 AND 20971520),
+ storage_reference TEXT NOT NULL UNIQUE,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ UNIQUE(agent_id,default_position)
+);
+ALTER TABLE identity_deletion_events ADD COLUMN additional_storage_references TEXT[] NOT NULL DEFAULT '{}';`;
+export const SHEET_PREFIX = 'agent-reference-sheet:';
+const sheetColumns = 's.agent_id,s.id,s.role,s.default_position,s.file_name,s.mime_type,s.size_bytes,s.updated_at';
+function sheetMetadata(row) {
+  return { ...metadata(row), role: row.role, attachmentId: SHEET_PREFIX + row.id,
+    contentUrl: `/api/agents/${encodeURIComponent(row.agent_id)}/reference-sheets/${row.id}/content` };
+}
+function checkRole(role) {
+  if (!['look','colors','tattoos'].includes(role)) fail('reference_sheet_role_invalid');
+}
+
 export const POSTGRES_AGENT_REFERENCE_IMAGE_SQL = `
 CREATE TABLE agent_reference_images (
  agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
@@ -111,6 +137,98 @@ export class PostgresAgentReferenceImageStore {
     const result = await client.query(`SELECT id FROM agents WHERE id=$1${lock}`, [agentId]);
     if (!result.rowCount) fail('agent_not_found', 404);
   }
+  async library(agentId, change = null) {
+    return withPostgresTransaction(this.pool, async client => {
+      await this.requireAgent(agentId, client, change ? ' FOR UPDATE' : ' FOR SHARE');
+      if (change) await change(client);
+      const { rows } = await client.query(`SELECT ${sheetColumns} FROM agent_reference_sheets s WHERE agent_id=$1 ORDER BY created_at,id`, [agentId]);
+      const legacy = await client.query('SELECT * FROM agent_reference_images WHERE agent_id=$1', [agentId]);
+      return { sheets: rows.map(sheetMetadata), legacyPortrait: metadata(legacy.rows[0]),
+        defaultSheetIds: rows.filter(r => r.default_position !== null).sort((a,b) => a.default_position-b.default_position).map(r => r.id) };
+    });
+  }
+  async addSheet(agentId, body) {
+    const { role, ...upload } = body ?? {};
+    checkRole(role);
+    const { bytes, mimeType, fileName } = validateReferenceImageUpload(upload);
+    let created;
+    try {
+      return await this.library(agentId, async client => {
+        created = await persistGeneratedArtifact({ agentWorkspaceRoot: this.runtimeRoot, metadata: { kind: 'image', name: fileName, mimeType }, bytes });
+        await client.query(`INSERT INTO agent_reference_sheets
+          (agent_id,id,role,file_name,mime_type,size_bytes,storage_reference) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [agentId, randomUUID(), role, fileName, mimeType, bytes.length, created.storageReference]);
+      });
+    } catch (error) {
+      // Reconcile ambiguous COMMIT acknowledgements before unlinking any file.
+      if (created) {
+        try {
+          const retained = await this.pool.query('SELECT 1 FROM agent_reference_sheets WHERE storage_reference=$1', [created.storageReference]);
+          if (!retained.rowCount) await this.discard(created.storageReference);
+        } catch { this.logger.warn?.('Reference sheet commit outcome could not be reconciled'); }
+      }
+      throw error;
+    }
+  }
+  async editSheet(agentId, id, body) {
+    checkRole(body?.role);
+    if (Object.keys(body).length !== 1) fail('reference_sheet_invalid');
+    return this.library(agentId, async client => {
+      const result = await client.query('UPDATE agent_reference_sheets SET role=$3,updated_at=now() WHERE agent_id=$1 AND id=$2', [agentId,id,body.role]);
+      if (!result.rowCount) fail('reference_sheet_not_found',404);
+    });
+  }
+  async removeSheet(agentId, id) {
+    let removed;
+    const library = await this.library(agentId, async client => {
+      const result = await client.query('DELETE FROM agent_reference_sheets WHERE agent_id=$1 AND id=$2 RETURNING storage_reference', [agentId,id]);
+      if (!result.rowCount) fail('reference_sheet_not_found',404);
+      removed = result.rows[0].storage_reference;
+    });
+    await this.discard(removed);
+    return library;
+  }
+  async setSheetDefaults(agentId, body) {
+    const ids = body?.defaultSheetIds;
+    if (!Array.isArray(ids) || Object.keys(body).length !== 1 || ids.some(id => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length)
+      fail('reference_sheet_defaults_invalid');
+    return this.library(agentId, async client => {
+      await client.query('UPDATE agent_reference_sheets SET default_position=NULL WHERE agent_id=$1 AND default_position IS NOT NULL', [agentId]);
+      const result = await client.query(`UPDATE agent_reference_sheets s SET default_position=d.pos
+        FROM unnest($2::text[]) WITH ORDINALITY d(id,pos) WHERE s.agent_id=$1 AND s.id=d.id`, [agentId,ids]);
+      if (result.rowCount !== ids.length) fail('reference_sheet_defaults_invalid');
+    });
+  }
+  async readSheet(agentId, id, client = null) {
+    if (!client) return withPostgresTransaction(this.pool, async connection => {
+      await this.requireAgent(agentId, connection, ' FOR SHARE');
+      return this.readSheet(agentId, id, connection);
+    });
+    const { rows } = await client.query(`SELECT ${sheetColumns},s.storage_reference FROM agent_reference_sheets s WHERE agent_id=$1 AND id=$2`, [agentId,id]);
+    if (!rows.length) fail('reference_sheet_not_found',404);
+    return this.readStored(rows[0], sheetMetadata(rows[0]));
+  }
+  async listDefaults() {
+    const { rows } = await this.pool.query(`SELECT ${sheetColumns},a.name AS agent_name FROM agent_reference_sheets s
+      JOIN agents a ON a.id=s.agent_id WHERE default_position IS NOT NULL ORDER BY agent_id,default_position`);
+    return rows.map(row => ({ agentId: row.agent_id, agentName: row.agent_name, ...sheetMetadata(row) }));
+  }
+  async readDefaults(agentId, maxBytes) {
+    return withPostgresTransaction(this.pool, async client => {
+      await this.requireAgent(agentId, client, ' FOR SHARE');
+      const { rows } = await client.query(`SELECT id,size_bytes FROM agent_reference_sheets
+        WHERE agent_id=$1 AND default_position IS NOT NULL ORDER BY default_position`, [agentId]);
+      if (!rows.length) {
+        const legacy = (await client.query('SELECT * FROM agent_reference_images WHERE agent_id=$1', [agentId])).rows[0];
+        if (!legacy) fail('agent_reference_image_not_found',404);
+        return [await this.readStored(legacy, metadata(legacy))];
+      }
+      if (rows.reduce((sum,row) => sum + row.size_bytes, 0) > maxBytes) fail('reference_images_too_large',413);
+      const saved = [];
+      for (const row of rows) saved.push(await this.readSheet(agentId,row.id,client));
+      return saved;
+    });
+  }
   async get(agentId) {
     await this.requireAgent(agentId);
     const result = await this.pool.query('SELECT * FROM agent_reference_images WHERE agent_id=$1', [agentId]);
@@ -121,6 +239,13 @@ export class PostgresAgentReferenceImageStore {
     return result.rows.map(row => ({ agentId: row.agent_id, agentName: row.agent_name, ...metadata(row) }));
   }
   async viewShared(attachmentId) {
+    if (typeof attachmentId === 'string' && attachmentId.startsWith(SHEET_PREFIX)) {
+      const id = attachmentId.slice(SHEET_PREFIX.length);
+      const { rows } = await this.pool.query('SELECT agent_id FROM agent_reference_sheets WHERE id=$1', [id]);
+      if (!rows.length) fail('reference_sheet_not_found',404);
+      const { image, bytes } = await this.readSheet(rows[0].agent_id,id);
+      return { id: image.attachmentId, name: image.fileName, type: image.mimeType, size: image.sizeBytes, storedAt: image.updatedAt, kind: 'image', dataUrl: `data:${image.mimeType};base64,${bytes.toString('base64')}` };
+    }
     if (typeof attachmentId !== 'string' || !attachmentId.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX)) fail('agent_reference_image_not_found', 404);
     const id = attachmentId.slice(REFERENCE_IMAGE_ATTACHMENT_PREFIX.length);
     const result = await this.pool.query('SELECT agent_id FROM agent_reference_images WHERE id=$1', [id]);

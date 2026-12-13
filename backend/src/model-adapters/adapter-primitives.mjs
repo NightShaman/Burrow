@@ -260,7 +260,7 @@ function nativeToolReceipt(result = {}) {
   // durable receipt summary. Provider-budget preparation owns any projection.
   const forgeFields = {
     forge_catalog: ['models', 'music', 'video', 'sourceAttachments', 'defaults', 'agentReferenceImage', 'agentReferenceImages', 'operatorReferenceImage'],
-    forge_create_job: ['job', 'replayed', 'attachments'],
+    forge_create_job: ['job', 'replayed', 'attachments', 'requestedImages', 'maxImages'],
     forge_list_jobs: ['jobs'],
     forge_inspect_job: ['job'],
     forge_attach_artifact: ['attachment'],

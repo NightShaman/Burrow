@@ -436,7 +436,7 @@ function compactPromptEvidenceResult(result = {}) {
     runtime_context_inspect: ['environment', 'references'],
     mcp_call: ['output', 'protectedValues'], session_read_handoff: ['handoff'],
     forge_catalog: ['models', 'music', 'video', 'sourceAttachments', 'defaults'],
-    forge_create_job: ['job', 'replayed', 'attachments'], forge_list_jobs: ['jobs'],
+    forge_create_job: ['job', 'replayed', 'attachments', 'requestedImages', 'maxImages'], forge_list_jobs: ['jobs'],
     forge_inspect_job: ['job'], forge_attach_artifact: ['attachment'],
     forge_list_gallery_folders: ['folders'], forge_list_gallery_images: ['folderId', 'images'],
     forge_move_gallery_image: ['jobId', 'artifactId', 'folderId'],

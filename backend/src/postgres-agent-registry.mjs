@@ -355,7 +355,7 @@ export class PostgresAgentRegistryStore {
     return this.deleteIdentity(id, ownerModId, activeAgentRuns);
   }
   async deleteIdentity(id, ownerModId = null, activeAgentRuns = null, sessionContinuityHeads = null) {
-    let storageReference;
+    let storageReference, additionalReferences = [];
     let deletionEventId;
     const deleted = await withPostgresTransaction(this.pool, async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [text(id)]);
@@ -391,14 +391,14 @@ export class PostgresAgentRegistryStore {
       const continuity = await c.query("SELECT 1 FROM continuity_state WHERE agent_id=$1 AND (head_state IN ('running','finalizing') OR queue_status='running') LIMIT 1", [current.id]);
       if (continuity.rowCount) throw Object.assign(new Error('agent_has_active_work'), {statusCode:409});
       if (this.referenceImages) {
-        const image = await c.query('SELECT storage_reference FROM agent_reference_images WHERE agent_id=$1', [text(id)]);
-        storageReference = image.rows[0]?.storage_reference;
+        const image = await c.query('SELECT storage_reference FROM agent_reference_images WHERE agent_id=$1 UNION ALL SELECT storage_reference FROM agent_reference_sheets WHERE agent_id=$1', [text(id)]);
+        [storageReference, ...additionalReferences] = image.rows.map(row => row.storage_reference);
       }
       // The deletion receipt commits with identity removal. Reuse is fenced while
       // this event is pending so delayed mod cleanup cannot hit a successor.
       const eventId = (await c.query('SELECT gen_random_uuid() AS id')).rows[0].id;
       deletionEventId = eventId;
-      await c.query('INSERT INTO identity_deletion_events(event_id,agent_id,owner_mod_id,storage_reference) VALUES($1,$2,$3,$4)', [eventId,current.id,current.modAgent?.ownerModId || null,storageReference || null]);
+      await c.query('INSERT INTO identity_deletion_events(event_id,agent_id,owner_mod_id,storage_reference,additional_storage_references) VALUES($1,$2,$3,$4,$5)', [eventId,current.id,current.modAgent?.ownerModId || null,storageReference || null,additionalReferences]);
       await c.query('INSERT INTO identity_deletion_reconciliation(agent_id,event_id) VALUES($1,$2) ON CONFLICT(agent_id) DO UPDATE SET event_id=EXCLUDED.event_id,recorded_at=now()', [current.id,eventId]);
       await c.query(`INSERT INTO identity_deletion_recipients(event_id,mod_id)
         SELECT $1,h.mod_id FROM identity_deletion_handlers h JOIN mod_installations i USING(mod_id) ON CONFLICT DO NOTHING`,[eventId]);
@@ -483,15 +483,17 @@ export class PostgresAgentRegistryStore {
       WHERE storage_reference IS NOT NULL AND retry_at<=now() ORDER BY deleted_at,event_id LIMIT $1`,[Math.min(100,Math.max(1,limit))])).rows;
   }
   async clearIdentityDeletionArtifact(eventId) {
-    await this.pool.query(`UPDATE identity_deletion_events SET storage_reference=NULL,
+    await this.pool.query(`UPDATE identity_deletion_events SET storage_reference=NULL,additional_storage_references=ARRAY[]::text[],
       state=CASE WHEN NOT EXISTS(SELECT 1 FROM identity_deletion_recipients WHERE event_id=$1 AND acknowledged_at IS NULL) THEN 'complete' ELSE 'pending' END
       WHERE event_id=$1`,[eventId]);
   }
   async cleanupIdentityDeletionArtifact(eventId) {
     if (!this.referenceImages) return false;
-    const row=(await this.pool.query('SELECT storage_reference FROM identity_deletion_events WHERE event_id=$1',[eventId])).rows[0];
+    const row=(await this.pool.query('SELECT storage_reference,additional_storage_references FROM identity_deletion_events WHERE event_id=$1',[eventId])).rows[0];
     if (!row?.storage_reference) return true;
-    await this.referenceImages.discard(row.storage_reference, { throwOnError: true });
+    for (const reference of [row.storage_reference, ...row.additional_storage_references]) {
+      await this.referenceImages.discard(reference, { throwOnError: true });
+    }
     await this.clearIdentityDeletionArtifact(eventId);
     return true;
   }

@@ -5,15 +5,27 @@ import { REFERENCE_IMAGE_MAX_BYTES } from '../../src/model-adapters/reference-im
 export function createAgentReferenceImageRoutes({ store, readJsonBody, sendJson }) {
   return async ({ req, res, url }) => {
     const match = /^\/api\/agents\/([^/]+)\/reference-image(\/content)?$/.exec(url.pathname);
-    if (!match) return false;
+    const sheets = /^\/api\/agents\/([^/]+)\/reference-sheets(?:\/([^/]+)(\/content)?)?$/.exec(url.pathname);
+    if (!match && !sheets) return false;
     try {
-      const agentId = decodeURIComponent(match[1]);
+      const agentId = decodeURIComponent((match ?? sheets)[1]);
       const images = store();
-      if (match[2] && req.method === 'GET') {
-        const { image, bytes } = await images.read(agentId, url.searchParams.get('id'));
+      if ((match?.[2] || sheets?.[3]) && req.method === 'GET') {
+        const { image, bytes } = sheets ? await images.readSheet(agentId, sheets[2]) : await images.read(agentId, url.searchParams.get('id'));
         res.writeHead(200, { 'content-type': image.mimeType, 'content-length': bytes.length,
           ...artifactResponseHeaders({ name: image.fileName, mimeType: image.mimeType }) });
         res.end(bytes);
+      } else if (sheets) {
+        const [, , id, content] = sheets;
+        let library;
+        if (!id && req.method === 'GET') library = await images.library(agentId);
+        else if (!id && req.method === 'POST') library = await images.addSheet(agentId,
+          await readJsonBody(req, { maxBytes: Math.ceil(REFERENCE_IMAGE_MAX_BYTES / 3) * 4 + 2048 }));
+        else if (id === 'defaults' && !content && req.method === 'PUT') library = await images.setSheetDefaults(agentId, await readJsonBody(req));
+        else if (id && !content && req.method === 'PATCH') library = await images.editSheet(agentId, id, await readJsonBody(req) ?? null);
+        else if (id && !content && req.method === 'DELETE') library = await images.removeSheet(agentId, id);
+        if (library) sendJson(res, 200, { ok: true, agentId, ...library });
+        else sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
       } else if (!match[2] && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
         const referenceImage = req.method === 'GET' ? await images.get(agentId)
           : req.method === 'DELETE' ? await images.remove(agentId)

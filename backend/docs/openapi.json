@@ -9237,6 +9237,261 @@
         }
       }
     },
+    "/api/agents/{agentId}/reference-sheets": {
+      "get": {
+        "operationId": "listAgentReferenceSheets",
+        "summary": "list Agent Reference Sheets",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current reference library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReferenceLibrary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addAgentReferenceSheet",
+        "summary": "add Agent Reference Sheet",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentReferenceSheetUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current reference library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReferenceLibrary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/agents/{agentId}/reference-sheets/defaults": {
+      "put": {
+        "operationId": "setAgentReferenceSheetDefaults",
+        "summary": "set Agent Reference Sheet Defaults",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentReferenceSheetDefaults"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current reference library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReferenceLibrary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/agents/{agentId}/reference-sheets/{sheetId}": {
+      "patch": {
+        "operationId": "editAgentReferenceSheet",
+        "summary": "edit Agent Reference Sheet",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          },
+          {
+            "name": "sheetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentReferenceSheetEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current reference library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReferenceLibrary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAgentReferenceSheet",
+        "summary": "delete Agent Reference Sheet",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          },
+          {
+            "name": "sheetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current reference library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReferenceLibrary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/agents/{agentId}/reference-sheets/{sheetId}/content": {
+      "get": {
+        "operationId": "getAgentReferenceSheetContent",
+        "summary": "get Agent Reference Sheet Content",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          },
+          {
+            "name": "sheetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original image bytes",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
     "/api/agents/{agentId}/reference-image": {
       "get": {
         "operationId": "getAgentReferenceImage",
@@ -19587,7 +19842,7 @@
           },
           "agentReferenceImages": {
             "type": "array",
-            "description": "All registered agents with saved portraits, with agent name and portrait metadata only; attachmentId may be reopened with attachment_view.",
+            "description": "Ordered default sheets per agent or their legacy fallback; attachmentId may be reopened with attachment_view.",
             "items": {
               "$ref": "#/components/schemas/ForgeAgentReferenceImage"
             }
@@ -24277,9 +24532,173 @@
         },
         "additionalProperties": true
       },
+      "AgentReferenceSheet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "attachmentId": {
+            "type": "string"
+          },
+          "contentUrl": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ]
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20971520
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "look",
+              "colors",
+              "tattoos"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "attachmentId",
+          "contentUrl",
+          "mimeType",
+          "fileName",
+          "sizeBytes",
+          "updatedAt",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "AgentReferenceLibrary": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "sheets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentReferenceSheet"
+            }
+          },
+          "defaultSheetIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "legacyPortrait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentReferenceImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "agentId",
+          "sheets",
+          "defaultSheetIds",
+          "legacyPortrait"
+        ],
+        "additionalProperties": false
+      },
+      "AgentReferenceSheetUpload": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "type": "string",
+            "description": "Original PNG, JPEG or WebP as a base64 data URL; decoded limit 20 MiB. No downsampling."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "look",
+              "colors",
+              "tattoos"
+            ]
+          }
+        },
+        "required": [
+          "fileName",
+          "content",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "AgentReferenceSheetEdit": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "look",
+              "colors",
+              "tattoos"
+            ]
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "AgentReferenceSheetDefaults": {
+        "type": "object",
+        "properties": {
+          "defaultSheetIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "defaultSheetIds"
+        ],
+        "additionalProperties": false
+      },
       "AgentReferenceImage": {
         "type": "object",
         "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "look",
+              "colors",
+              "tattoos"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -24415,6 +24834,14 @@
       "ForgeAgentReferenceImage": {
         "type": "object",
         "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "look",
+              "colors",
+              "tattoos"
+            ]
+          },
           "agentId": {
             "type": "string"
           },

@@ -5,7 +5,7 @@ import { executeWorkflowFollowThroughTool, WORKFLOW_FOLLOW_THROUGH_TOOLS } from 
 import { executeTaskWorkflowWaitTool } from './task-workflow-wait-tools.mjs';
 import { createCompletionEventSettings } from './completion-event-settings.mjs';
 import { createNativeToolExecutor } from './native-tool-executor.mjs';
-import { REFERENCE_IMAGE_ATTACHMENT_PREFIX, OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX } from './postgres-agent-reference-image-store.mjs';
+import { SHEET_PREFIX, REFERENCE_IMAGE_ATTACHMENT_PREFIX, OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX } from './postgres-agent-reference-image-store.mjs';
 import { searchAgentRunEvidence } from './run-evidence.mjs';
 import { executeOutcomeTool } from './outcome-tools.mjs';
 import { PROJECT_TOOLS, executeProjectTool } from './project-tools.mjs';
@@ -229,7 +229,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
         let loadLegacyMetadata = null;
         const attachmentSessionId = sessionId || executionContext?.sessionId;
         const attachmentConversationStore = executionContext?.conversationStore || executionContext?.stores?.conversations || conversationStore;
-        if (!forgeReference && !attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX) && !attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX)
+        if (!forgeReference && !attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX) && !(attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX) || attachmentId?.startsWith(SHEET_PREFIX))
           && agentId && attachmentSessionId && attachmentConversationStore?.exportTranscript) {
           // Legacy byte artifacts predate MIME companions. Recover only saved
           // metadata in this admitted agent/session, never tool-supplied MIME.
@@ -242,7 +242,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
         const attachment = forgeReference ? forgeReference.attachment
           : attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX)
           ? await executionContext?.stores?.referenceImages?.viewOperator(attachmentId)
-          : attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX)
+          : (attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX) || attachmentId?.startsWith(SHEET_PREFIX))
           ? await (executionContext?.stores?.referenceImages?.viewShared
             ? executionContext.stores.referenceImages.viewShared(attachmentId)
             : executionContext?.stores?.referenceImages?.view(agentId || executionContext?.agentId, attachmentId))
@@ -257,7 +257,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       } catch (error) {
         result = { tool: 'attachment_view', ok: false, attachmentId, error: attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX)
           ? error?.statusCode === 404 ? 'operator_reference_image_not_found' : 'operator_reference_image_unavailable'
-          : attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX)
+          : (attachmentId?.startsWith(REFERENCE_IMAGE_ATTACHMENT_PREFIX) || attachmentId?.startsWith(SHEET_PREFIX))
           ? error?.statusCode === 404 ? 'agent_reference_image_not_found' : 'agent_reference_image_unavailable'
           : String(error?.message || error) };
       }

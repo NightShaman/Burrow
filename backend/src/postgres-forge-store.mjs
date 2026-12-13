@@ -112,8 +112,13 @@ CREATE TABLE IF NOT EXISTS forge_selections (
 
 // The injected managed-image store owns storage references. Keep this strict
 // projection safe even if that implementation gains private fields later.
+const sheetGuidance = {
+  look: 'Look: preserve face, species, build, proportions and distinctive features.',
+  colors: 'Colors: use this palette and its placement, not the pose or composition.',
+  tattoos: 'Tattoos: match the designs, scale, orientation and anatomical placement.',
+};
 function portraitMetadata(image) {
-  return image ? Object.fromEntries(['id', 'contentUrl', 'mimeType', 'fileName', 'sizeBytes', 'updatedAt', 'attachmentId']
+  return image ? Object.fromEntries(['id', 'contentUrl', 'mimeType', 'fileName', 'sizeBytes', 'updatedAt', 'attachmentId', 'role']
     .filter(key => image[key] !== undefined).map(key => [key, image[key]])) : null;
 }
 
@@ -226,13 +231,16 @@ export class PostgresForgeStore {
   async catalog({agentId = null, includeSavedPortraits = true, includeOwnPortrait = true, includeOperatorPortrait = true} = {}) {
     const catalog = forgeCatalog(await this.connectionList(agentId));
     const savedPortraits = includeSavedPortraits ? await this.referenceImages?.list?.() ?? [] : [];
+    const sheets = includeSavedPortraits ? await this.referenceImages?.listDefaults?.() ?? [] : [];
+    const sheetAgents = new Set(sheets.map(sheet => sheet.agentId));
+    const effective = [...savedPortraits.filter(image => !sheetAgents.has(image.agentId)), ...sheets];
     return { ...catalog, defaults: await this.selections(),
       ...(includeOperatorPortrait ? { operatorReferenceImage: portraitMetadata(await this.referenceImages?.getOperator?.() ?? null) } : {}),
-      agentReferenceImages: savedPortraits.map(({ agentId: id, agentName, portraitMetadata: metadata, ...image }) => ({
+      agentReferenceImages: effective.map(({ agentId: id, agentName, portraitMetadata: metadata, ...image }) => ({
         agentId: id, agentName, ...portraitMetadata(metadata ?? image),
       })),
       ...(includeOwnPortrait && typeof agentId === 'string' && agentId.trim()
-        ? { agentReferenceImage: portraitMetadata(await this.referenceImages?.get?.(agentId) ?? null) }
+        ? { agentReferenceImage: portraitMetadata(sheets.find(sheet => sheet.agentId === agentId) ?? await this.referenceImages?.get?.(agentId) ?? null) }
         : {}),
     };
   }
@@ -249,18 +257,21 @@ export class PostgresForgeStore {
     if (typeof referenceImage.id !== 'string' || !referenceImage.id) fail('agent_reference_image_invalid', 409);
     return { referenceImage: Object.freeze(referenceImage), sourceImages };
   }
-  async referenceImageSnapshot(agentId) {
+  async agentSnapshots(agentId, maxBytes) {
     if (typeof agentId !== 'string' || !agentId.trim()) fail('forge_context_unavailable', 409);
     if (!this.referenceImages?.read) fail('agent_reference_image_missing', 409);
     let saved;
-    try { saved = await this.referenceImages.read(agentId); }
+    try {
+      saved = this.referenceImages.readDefaults ? await this.referenceImages.readDefaults(agentId, maxBytes)
+        : [await this.referenceImages.read(agentId)];
+    }
     catch (error) {
       if (error?.statusCode === 404 || error?.message === 'agent_not_found') fail('agent_reference_image_missing', 409);
       throw error;
     }
-    return this.snapshotSavedImage(saved, { agentId });
+    return saved.map(item => this.snapshotSavedImage(item, { agentId }));
   }
-  async referenceSnapshots({ agentId, referenceAgentIds, useAgentReferenceImage, useOperatorReferenceImage, catalog, ownerModId, privateReferences, maxBytes }) {
+  async referenceSnapshots({ selfOnly, agentId, referenceAgentIds, useAgentReferenceImage, useOperatorReferenceImage, catalog, ownerModId, privateReferences, maxBytes }) {
     const snapshots = [];
     let totalBytes = 0;
     const add = snapshot => {
@@ -292,9 +303,11 @@ export class PostgresForgeStore {
         if (typeof id !== 'string' || !id.trim()) fail('forge_context_unavailable', 409);
         // Explicitly requested agents must still have a registered, saved photo.
         if (!known.has(id) && !(id === agentId && useAgentReferenceImage)) fail('agent_reference_image_missing', 409);
-        const snapshot = await this.referenceImageSnapshot(id);
-        add({ ...snapshot, referenceImage: Object.freeze({ ...snapshot.referenceImage,
-          name: known.get(id)?.agentName || id }) });
+        for (const snapshot of await this.agentSnapshots(id, maxBytes - totalBytes)) {
+          if (selfOnly && !snapshot.referenceImage.role) add(snapshot);
+          else add({ ...snapshot, referenceImage: Object.freeze({ ...snapshot.referenceImage,
+            name: known.get(id)?.agentName || id }) });
+        }
       }
       if (useOperatorReferenceImage) {
         if (!this.referenceImages?.readOperator) fail('operator_reference_image_missing', 409);
@@ -704,10 +717,13 @@ export class PostgresForgeStore {
     }
     // Preserve the self-only identity/prompt for existing callers. New explicit
     // lists (even one other agent), and Theater-owned refs use ordered snapshots.
-    const legacySelf = useAgentReferenceImage && !useOperatorReferenceImage && !referenceAgentIds.length && !privateReferences && !artifactReferences.length && !attachmentIds.length;
-    const snapshots = legacySelf ? [await this.referenceImageSnapshot(agentId)] : hasReferences
-      ? await this.referenceSnapshots({ agentId, referenceAgentIds, useAgentReferenceImage, useOperatorReferenceImage, catalog, ownerModId, privateReferences, maxBytes: snapshotMaxBytes }) : [];
-    if (model?.kind === 'video' && model.referenceArtifacts?.maxImages && snapshots.length + artifactReferences.length + attachmentIds.length > model.referenceArtifacts.maxImages) fail(model.videoOptions ? 'generation_options_unsupported' : 'forge_video_reference_image_limit_exceeded');
+    const selfOnly = useAgentReferenceImage && !useOperatorReferenceImage && !referenceAgentIds.length && !privateReferences && !artifactReferences.length && !attachmentIds.length;
+    const snapshots = hasReferences
+      ? await this.referenceSnapshots({ selfOnly, agentId, referenceAgentIds, useAgentReferenceImage, useOperatorReferenceImage, catalog, ownerModId, privateReferences, maxBytes: snapshotMaxBytes }) : [];
+    const hasSheets = snapshots.some(s => s.referenceImage.role);
+    const legacySelf = selfOnly && !hasSheets;
+    const requestedImages = snapshots.length + artifactReferences.length + attachmentIds.length;
+    if (!hasSheets && model?.kind === 'video' && model.referenceArtifacts?.maxImages && requestedImages > model.referenceArtifacts.maxImages) fail(model.videoOptions ? 'generation_options_unsupported' : 'forge_video_reference_image_limit_exceeded');
     for (const ref of artifactReferences) {
       const snapshot = await this.artifactReferenceSnapshot(ref);
       snapshots.push(snapshot);
@@ -726,7 +742,8 @@ export class PostgresForgeStore {
       // Keep the selected identities aligned with the adapter's image order.
       // Only the provider prompt gets this mapping; the job's caller prompt
       // stays unchanged and no single-self exact prompt changes.
-      dispatch.prompt = `${body.prompt}\n\nUse the supplied portrait reference images as canonical character identities: preserve each character's face, species, build and distinctive features. Do not blend identities; depict only the characters called for by the scene.\nReference images (in the order supplied):\n${multiReferences.map((ref, index) =>
+      dispatch.prompt = `${body.prompt}\n\n${hasSheets ? 'Multiple sheets for the same agent describe one character; follow the assigned role of each sheet. ' : ''}Use the supplied portrait reference images as canonical character identities: preserve each character's face, species, build and distinctive features. Do not blend identities; depict only the characters called for by the scene.\nReference images (in the order supplied):\n${multiReferences.map((ref, index) =>
+        ref.role ? `${index + 1}. Image ${index + 1} for ${JSON.stringify(ref.name)} (agent ${JSON.stringify(ref.agentId)}): ${sheetGuidance[ref.role]}` :
         (ref.jobId || (ref.attachmentId && ref.sessionId)) ? `${index + 1}. Image ${index + 1} is the Forge source image ${JSON.stringify(ref.name)}; follow the scene instructions for this image.` : `${index + 1}. Image ${index + 1} depicts ${JSON.stringify(ref.name)}${ref.agentId ? ` (agent ${JSON.stringify(ref.agentId)})` : ref.operatorId ? ' (operator)' : ''}.`).join('\n')}`;
     }
     // Config resolution may borrow this same pool. Resolve before holding the
@@ -794,6 +811,14 @@ export class PostgresForgeStore {
           if (model.kind !== 'image' || !model.imageOptions?.outputFormats.includes(imageOptions.outputFormat)) fail('generation_options_unsupported');
           // Shape/bounds were normalized before claiming; support comes from
           // the same configured-output catalog exposed to UI and agents.
+        }
+        if (hasSheets) {
+          const workflow = videoOptions?.workflow ?? model.videoOptions?.defaultReferenceWorkflow;
+          const workflowLimit = model.videoOptions?.workflows?.find(item => item.id === workflow)?.maxImages;
+          const maxImages = workflowLimit ?? forgeMediaContract(dispatch.config)?.referenceImageLimit ?? model.referenceArtifacts?.maxImages;
+          if (Number.isInteger(maxImages) && requestedImages > maxImages) {
+            throw Object.assign(new Error('reference_image_limit_exceeded'), { statusCode: 400, requestedImages, maxImages });
+          }
         }
         if (videoOptions && model.kind !== 'video') fail('generation_options_unsupported');
         if (model.kind === 'video') {
