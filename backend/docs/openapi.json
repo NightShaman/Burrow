@@ -12515,6 +12515,48 @@
           }
         }
       }
+    },
+    "/api/agents/{agentId}/reference-sheets/portrait": {
+      "put": {
+        "operationId": "setAgentReferenceSheetPortrait",
+        "summary": "set Agent Reference Sheet Portrait",
+        "tags": [
+          "Settings"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentReferenceSheetPortrait"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current reference library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReferenceLibrary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24569,8 +24611,21 @@
             "enum": [
               "look",
               "colors",
-              "tattoos"
+              "tattoos",
+              "custom"
             ]
+          },
+          "customRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
           }
         },
         "required": [
@@ -24581,7 +24636,9 @@
           "fileName",
           "sizeBytes",
           "updatedAt",
-          "role"
+          "role",
+          "name",
+          "customRole"
         ],
         "additionalProperties": false
       },
@@ -24617,6 +24674,12 @@
                 "type": "null"
               }
             ]
+          },
+          "portraitSheetId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -24624,7 +24687,8 @@
           "agentId",
           "sheets",
           "defaultSheetIds",
-          "legacyPortrait"
+          "legacyPortrait",
+          "portraitSheetId"
         ],
         "additionalProperties": false
       },
@@ -24644,14 +24708,26 @@
             "enum": [
               "look",
               "colors",
-              "tattoos"
+              "tattoos",
+              "custom"
             ]
+          },
+          "customRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
           }
         },
         "required": [
           "fileName",
-          "content",
-          "role"
+          "content"
         ],
         "additionalProperties": false
       },
@@ -24663,14 +24739,25 @@
             "enum": [
               "look",
               "colors",
-              "tattoos"
+              "tattoos",
+              "custom"
             ]
+          },
+          "customRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
           }
         },
-        "required": [
-          "role"
-        ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "minProperties": 1
       },
       "AgentReferenceSheetDefaults": {
         "type": "object",
@@ -24696,7 +24783,8 @@
             "enum": [
               "look",
               "colors",
-              "tattoos"
+              "tattoos",
+              "custom"
             ]
           },
           "id": {
@@ -24728,6 +24816,13 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "customRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
           }
         },
         "required": [
@@ -24839,7 +24934,8 @@
             "enum": [
               "look",
               "colors",
-              "tattoos"
+              "tattoos",
+              "custom"
             ]
           },
           "agentId": {
@@ -24877,6 +24973,13 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "customRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
           }
         },
         "required": [
@@ -30110,6 +30213,21 @@
           },
           "decision": {
             "$ref": "#/components/schemas/OperatorDecision"
+          }
+        }
+      },
+      "AgentReferenceSheetPortrait": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "portraitSheetId"
+        ],
+        "properties": {
+          "portraitSheetId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }

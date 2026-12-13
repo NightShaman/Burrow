@@ -13,7 +13,7 @@ import { POSTGRES_SESSION_RECALL_RELEVANCE_SQL } from './postgres-session-recall
 import { POSTGRES_CONVERSATION_EMBEDDINGS_SQL } from './postgres-conversation-embeddings.mjs';
 import { POSTGRES_RESET_PROJECTIONS_SQL } from './postgres-reset-projections.mjs';
 import { POSTGRES_CHAT_RESULT_PROJECTION_SQL } from './postgres-chat-result-projection.mjs';
-import { POSTGRES_AGENT_REFERENCE_SHEET_SQL, POSTGRES_AGENT_REFERENCE_IMAGE_SQL, POSTGRES_MOD_REFERENCE_IMAGE_SQL, POSTGRES_OPERATOR_REFERENCE_IMAGE_SQL } from './postgres-agent-reference-image-store.mjs';
+import { POSTGRES_SHEET_DETAILS_SQL, POSTGRES_AGENT_REFERENCE_SHEET_SQL, POSTGRES_AGENT_REFERENCE_IMAGE_SQL, POSTGRES_MOD_REFERENCE_IMAGE_SQL, POSTGRES_OPERATOR_REFERENCE_IMAGE_SQL } from './postgres-agent-reference-image-store.mjs';
 import { POSTGRES_ANTHROPIC_THINKING_SQL } from './postgres-anthropic-thinking.mjs';
 import { POSTGRES_ARCHIVE_DISCOVERY_INDEX_SQL } from './postgres-archive-discovery-indexes.mjs';
 import { POSTGRES_ARCHIVE_CHAT_PROJECTION_SQL } from './postgres-archive-chat-projection.mjs';
@@ -595,4 +595,5 @@ CREATE TRIGGER rotate_mod_setting_revision BEFORE UPDATE ON mod_settings
 ` },
   { version: 142, name: 'task-board-focus', sql: POSTGRES_TASK_FOCUS_SQL },
   { version: 143, name: 'agent-reference-sheets', sql: POSTGRES_AGENT_REFERENCE_SHEET_SQL },
+  { version: 144, name: 'sheet-details', sql: POSTGRES_SHEET_DETAILS_SQL },
 ]);

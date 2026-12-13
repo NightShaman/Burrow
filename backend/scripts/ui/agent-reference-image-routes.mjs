@@ -21,6 +21,7 @@ export function createAgentReferenceImageRoutes({ store, readJsonBody, sendJson 
         if (!id && req.method === 'GET') library = await images.library(agentId);
         else if (!id && req.method === 'POST') library = await images.addSheet(agentId,
           await readJsonBody(req, { maxBytes: Math.ceil(REFERENCE_IMAGE_MAX_BYTES / 3) * 4 + 2048 }));
+        else if (id === 'portrait' && !content && req.method === 'PUT') library = await images.setSheetPortrait(agentId, await readJsonBody(req));
         else if (id === 'defaults' && !content && req.method === 'PUT') library = await images.setSheetDefaults(agentId, await readJsonBody(req));
         else if (id && !content && req.method === 'PATCH') library = await images.editSheet(agentId, id, await readJsonBody(req) ?? null);
         else if (id && !content && req.method === 'DELETE') library = await images.removeSheet(agentId, id);
