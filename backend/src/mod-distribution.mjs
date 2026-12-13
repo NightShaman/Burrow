@@ -43,6 +43,38 @@ export function validateModSourceRefreshConfig(value, { partial = false, base = 
 
 function now() { return new Date().toISOString(); }
 function sourceId(url) { return crypto.createHash('sha256').update(url).digest('hex').slice(0, 24); }
+// Source claims are discovery hints, not ownership. Only a successful install
+// establishes provenance. An existing package without provenance is never
+// adopted just because one of its claimants is currently the only one left.
+const SOURCE_CONFLICT = 'mod_source_conflict';
+const SOURCE_UNBOUND = 'mod_source_unbound';
+const SOURCE_BINDING_UNAVAILABLE = 'mod_source_binding_unavailable';
+function resolveModSource(id, record, claims, sourcesById, hasPackage = false) {
+  const bound = record?.source_id ? sourcesById.get(record.source_id) : null;
+  const competing = bound ? claims.some(row => row.id !== bound.id) : claims.length > 1;
+  const sourceConflict = competing
+    ? { code: SOURCE_CONFLICT, sourceIds: claims.map(row => row.id).sort() } : undefined;
+  if (record?.source_id) {
+    return bound?.mod_id === id ? { source: bound, sourceConflict }
+      : { sourceConflict, reason: SOURCE_BINDING_UNAVAILABLE };
+  }
+  if (sourceConflict) return { sourceConflict, reason: SOURCE_CONFLICT };
+  if (record || (hasPackage && claims.length)) return { reason: SOURCE_UNBOUND };
+  return { source: claims[0] };
+}
+function sourceLookup(sources) {
+  const byId = new Map(); const claims = new Map();
+  for (const row of sources) {
+    byId.set(row.id, row);
+    if (!row.mod_id) continue;
+    if (!claims.has(row.mod_id)) claims.set(row.mod_id, []);
+    claims.get(row.mod_id).push(row);
+  }
+  return { byId, claims };
+}
+function modSourceError(reason) {
+  return Object.assign(new Error(reason), { statusCode: 409 });
+}
 function normalizeVersion(value) { const text = String(value || '').trim(); return text.startsWith('v') ? text.slice(1) : text; }
 function versionParts(value) {
   const text = normalizeVersion(value);
@@ -328,7 +360,7 @@ async function removeDurably(filePath) {
   try { await directory.sync(); } finally { await directory.close(); }
 }
 
-export function createModDistribution({ runtimeRoot, restart = null, onLifecycleChange = null, isLifecycleReady = () => true, logger = console, settingsKey = null, archiveResources = {}, removePath = fs.rm, renamePath = fs.rename, copyPath = fs.cp, cleanupPath = fs.rm, repositoryPreparation = prepareRepository, repositoryFactory = null, resolveSecretReference = null } = {}) {
+export function createModDistribution({ runtimeRoot, restart = null, onLifecycleChange = null, isLifecycleReady = () => true, logger = console, settingsKey = null, archiveResources = {}, removePath = fs.rm, renamePath = fs.rename, copyPath = fs.cp, cleanupPath = fs.rm, repositoryPreparation = prepareRepository, repositoryFactory = null, resolveSecretReference = null, autoStartPolling = true } = {}) {
   if (!runtimeRoot || typeof repositoryFactory !== 'function') throw new Error('mod_distribution_configuration_required');
   const modsRoot = path.join(runtimeRoot, 'mods');
   const archivePolicy = {
@@ -459,7 +491,7 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
     try {
       const config = validateModSourceRefreshConfig(value, { base: await refreshSettings(db) });
       await db.saveRefreshSettings(config, now());
-      await schedulePoll();
+      if (pollingReady) await schedulePoll();
       return { ok: true, sourceRefresh: config };
     } finally { await db.close(); }
   }
@@ -494,22 +526,31 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       const installed = new Map((await db.installationRows()).map((row) => [row.mod_id, row]));
       const lifecycle = new Map((await db.lifecycleRows()).map((row) => [row.mod_id, row]));
       const sources = await db.sourceRows();
-      const sourceByMod = new Map(sources.filter((row) => row.mod_id).map((row) => [row.mod_id, row]));
-      const mods = discovered.map((mod) => {
-        const record = installed.get(mod.id); const boundSource = record?.source_id ? sources.find((item) => item.id === record.source_id) : null;
-        const source = record?.source_id ? boundSource : sourceByMod.get(mod.id);
-        const version = record?.version || normalizeVersion(mod.manifest?.version || '') || undefined;
+      const { byId, claims } = sourceLookup(sources);
+      const packages = new Map(discovered.map(mod => [mod.id, mod]));
+      const mods = [];
+      for (const id of new Set([...packages.keys(), ...claims.keys(), ...installed.keys()])) {
+        const mod = packages.get(id); const record = installed.get(id);
+        const { source, sourceConflict, reason } = resolveModSource(id, record, claims.get(id) || [], byId, Boolean(mod));
+        const version = record?.version || normalizeVersion(mod?.manifest?.version || '') || undefined;
         const latestVersion = source?.latest_version || undefined;
-        const enabled = [true, 1].includes(lifecycle.get(mod.id)?.enabled);
-        const autoUpdateAvailable = Boolean(record?.source_id && boundSource?.mod_id === mod.id && boundSource.status === 'ready');
+        const canInstall = source?.status === 'ready';
+        const autoUpdateAvailable = Boolean(mod && record?.source_id && canInstall);
         const autoUpdateReason = record?.auto_update_reason || (record?.auto_update_enabled && !autoUpdateAvailable ? 'mod_auto_update_source_unavailable' : null);
-        return { id: mod.id, name: mod.name, version, status: mod.status === 'failed' ? 'failed' : 'installed', enabled, system: mod.manifest?.system === true, systemCapabilities: [...(mod.systemCapabilities || [])], source: source?.url, latestVersion, updateAvailable: newerVersion(latestVersion, version), autoUpdateEnabled: [true, 1].includes(record?.auto_update_enabled), autoUpdateAvailable, ...(autoUpdateReason ? { autoUpdateReason } : {}), canInstall: source?.status === 'ready', ...(source?.error ? { reason: source.error } : {}) };
-      });
-      for (const source of sources) if (source.mod_id && !mods.some((mod) => mod.id === source.mod_id)) mods.push({ id: source.mod_id, name: source.mod_name || source.mod_id, status: 'available', source: source.url, latestVersion: source.latest_version || undefined, autoUpdateEnabled: false, autoUpdateAvailable: false, canInstall: source.status === 'ready', ...(source.error ? { reason: source.error } : {}) });
+        mods.push({ id, name: mod?.name || source?.mod_name || id, version,
+          status: mod ? (mod.status === 'failed' ? 'failed' : 'installed') : 'available',
+          ...(mod ? { enabled: [true, 1].includes(lifecycle.get(id)?.enabled), system: mod.manifest?.system === true, systemCapabilities: [...(mod.systemCapabilities || [])] } : {}),
+          ...(record?.source_id ? { boundSourceId: record.source_id } : {}),
+          source: source?.url ?? byId.get(record?.source_id)?.url, latestVersion,
+          updateAvailable: canInstall && newerVersion(latestVersion, version),
+          autoUpdateEnabled: [true, 1].includes(record?.auto_update_enabled), autoUpdateAvailable,
+          ...(autoUpdateReason ? { autoUpdateReason } : {}),
+          canInstall, ...(sourceConflict ? { sourceConflict } : {}), ...((reason || source?.error) ? { reason: reason || source.error } : {}) });
+      }
       const refreshConfig = await refreshSettings(db);
       const stale = sources.some((row) => !row.last_checked_at || Date.now() - Date.parse(row.last_checked_at) >= refreshConfig.staleMs);
-      if (refreshStale && refreshConfig.enabled && stale && !refreshPromise) queueMicrotask(() => { void refresh().catch(() => {}); });
-      return { ok: true, restartRequired: false, sourceRefresh: { enabled: Boolean(refreshConfig.enabled), intervalMs: refreshConfig.intervalMs, staleMs: refreshConfig.staleMs, concurrency: refreshConfig.concurrency, maxBackoffMs: refreshConfig.maxBackoffMs, refreshing: Boolean(refreshPromise), failures: failureCount }, mods, sources: sources.map((row) => ({ id: row.id, url: row.url, status: row.status, credential: { configured: [true, 1].includes(row.credential_configured) }, ...(row.error ? { error: row.error } : {}), ...(row.last_checked_at ? { lastCheckedAt: row.last_checked_at } : {}) })) };
+      if (pollingReady && refreshStale && refreshConfig.enabled && stale && !refreshPromise) queueMicrotask(() => { void refresh().catch(() => {}); });
+      return { ok: true, restartRequired: false, sourceRefresh: { enabled: Boolean(refreshConfig.enabled), intervalMs: refreshConfig.intervalMs, staleMs: refreshConfig.staleMs, concurrency: refreshConfig.concurrency, maxBackoffMs: refreshConfig.maxBackoffMs, refreshing: Boolean(refreshPromise), failures: failureCount }, mods, sources: sources.map((row) => ({ id: row.id, url: row.url, modId: row.mod_id || undefined, status: row.status, credential: { configured: [true, 1].includes(row.credential_configured) }, ...(row.error ? { error: row.error } : {}), ...(row.last_checked_at ? { lastCheckedAt: row.last_checked_at } : {}) })) };
     } finally { await db.close(); }
   }
   async function addSource(urlValue, authValue = null) {
@@ -523,7 +564,11 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       }
 
       const refreshed = await refreshSource(db, row);
-      return { ok: refreshed.status === 'ready', source: refreshed, ...(refreshed.error ? { error: refreshed.error } : {}) };
+      if (refreshed.status !== 'ready' || !refreshed.modId) return { ok: refreshed.status === 'ready', source: refreshed, ...(refreshed.error ? { error: refreshed.error } : {}) };
+      const record = (await db.installationRows()).find(row => row.mod_id === refreshed.modId);
+      const { byId, claims } = sourceLookup(await db.sourceRows());
+      const { sourceConflict } = resolveModSource(refreshed.modId, record, claims.get(refreshed.modId) || [], byId);
+      return { ok: true, source: refreshed, ...(sourceConflict ? { sourceConflict } : {}) };
     } finally { await db.close(); }
   }
   async function refresh() {
@@ -606,11 +651,13 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
     locks.add(id); let db = null; let scratch;
     try {
       db = await repositoryFactory();
-      const boundInstallation = typeof db.installation === 'function' ? await db.installation(id) : null;
-      let source = autoSourceId ? await db.sourceById(autoSourceId)
-        : boundInstallation?.source_id ? await db.sourceById(boundInstallation.source_id) : await db.sourceByMod(id);
+      const target = path.join(modsRoot, id);
+      const record = (await db.installationRows()).find(row => row.mod_id === id);
+      const { byId, claims } = sourceLookup(await db.sourceRows());
+      const hadTarget = await fs.lstat(target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+      const { source, reason } = resolveModSource(id, record, claims.get(id) || [], byId, hadTarget);
+      if (reason) throw modSourceError(reason);
       if (!source) throw new Error('mod_source_not_resolved');
-      if (boundInstallation?.source_id && source.mod_id !== id) throw new Error('mod_source_not_resolved');
       if (autoSourceId) {
         const current = await db.installation(id);
         if (!current?.auto_update_enabled || current.source_id !== autoSourceId || source.id !== autoSourceId || source.status !== 'ready' || !newerVersion(requestedVersion, current.version)) throw new Error('mod_auto_update_source_changed');
@@ -626,7 +673,7 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       if (archiveInfo.expandedBytes > budget) throw new Error('mod_archive_resources_exceeded');
       await extractArchiveWithBudget(archive, extract, budget, archivePolicy);
       const prepared = await findPreparedMod(extract);
-      if (prepared.id !== id && source.mod_id) throw new Error('mod_manifest_id_mismatch');
+      if (prepared.id !== id) throw new Error('mod_manifest_id_mismatch');
       if (prepared.manifest.minCoreVersion !== undefined && !coreVersionSatisfied(prepared.manifest.minCoreVersion)) throw new Error(autoSourceId ? 'mod_auto_update_core_incompatible' : 'mod_core_incompatible');
       if (autoSourceId) {
         const current = await db.installation(id);
@@ -642,15 +689,16 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
           if (newCapabilities.some(capability => !authority?.grants?.includes(capability))) throw new Error('mod_auto_update_approval_required');
         }
       }
-      const target = path.join(modsRoot, prepared.id); const digest = await archiveSha256(archive);
-      const wasInstalled = Boolean(await db.installationExists(prepared.id));
+      const digest = await archiveSha256(archive);
+      const wasInstalled = Boolean(record);
       const enabled = [true, 1].includes((await db.lifecycle(prepared.id))?.enabled);
       // Reject already-active work before touching the files used by the live
       // registry. transitionMod checks again after candidate activation to close
       // the race with work that starts during staging.
       if (wasInstalled && enabled) await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update-preflight' });
       const backup = `${target}.backup-${crypto.randomUUID()}`;
-      const hadTarget = await fs.stat(target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+      const targetPresent = await fs.lstat(target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+      if (targetPresent !== hadTarget) throw Object.assign(new Error('mod_install_in_progress'), { statusCode: 409 });
       const operationId = crypto.randomUUID();
       const journalPath = path.join(recoveryRoot, `install-${id}-${operationId}.json`);
       const previousInstallation = await db.installationSnapshot?.(id, source.id);
@@ -826,13 +874,21 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       return { ok: true, modId: id, uninstalled: true, settingsPreserved: true, restartRequired: Boolean(restart) };
     } finally { try { await db?.close(); } finally { locks.delete(id); } }
   }
-  const pollingReady = ready.then(() => schedulePoll());
-  void pollingReady.catch(error => backgroundFailure('polling', error));
-  return { ready, list, readInventory: () => list({ refreshStale: false }), sourceRefreshConfig, saveSourceRefreshConfig, addSource, refresh, removeSource, removeSourceCredential, setAutoUpdate, install, enable: (id, options) => setEnabled(id, true, options), disable: (id) => setEnabled(id, false), uninstall, async close() { closed = true; clearPoll(); try { await ready; await pollingReady; await refreshPromise; } catch {} } };
+  let pollingReady = null;
+  function startPolling() {
+    if (closed || pollingReady) return;
+    pollingReady = ready.then(() => schedulePoll());
+    void pollingReady.catch(error => backgroundFailure('polling', error));
+  }
+  if (autoStartPolling) startPolling();
+  return { ready, startPolling, list, readInventory: () => list({ refreshStale: false }), sourceRefreshConfig, saveSourceRefreshConfig, addSource, refresh, removeSource, removeSourceCredential, setAutoUpdate, install, enable: (id, options) => setEnabled(id, true, options), disable: (id) => setEnabled(id, false), uninstall, async close() { closed = true; clearPoll(); try { await ready; await pollingReady; await refreshPromise; } catch {} } };
 }
 
-export function createModManagementRoute({ distribution, readJsonBody, sendJson } = {}) {
+export function createModManagementRoute({ getDistribution = () => null, distribution: fixedDistribution, startupStatus = () => null, readJsonBody, sendJson } = {}) {
   return async ({ req, res, url, internal } = {}) => {
+    if (url.pathname !== '/api/mod-management' && !url.pathname.startsWith('/api/mod-management/')) return false;
+    const distribution = fixedDistribution || getDistribution();
+    if (!distribution) { sendJson(res, 503, { ok: false, error: 'mod_runtime_unavailable', startup: startupStatus() }); return true; }
     if (url.pathname === '/api/mod-management/secret-reference-pages' && req.method === 'GET') {
       res.setHeader('cache-control', 'private, no-store');
       const scope = internal ? ['internal', internal.ownerModId, internal.caller.agentId] : req.referenceScope;
@@ -875,7 +931,13 @@ export function createModManagementRoute({ distribution, readJsonBody, sendJson 
       let result;
       if (match[2] === 'install') {
         const body = await readJsonBody(req);
-        result = await distribution.install(id, body.version || body.targetVersion, { operatorInitiated: isOperatorModAction(req) });
+        try {
+          result = await distribution.install(id, body.version || body.targetVersion, { operatorInitiated: isOperatorModAction(req) });
+        } catch (error) {
+          if (error?.statusCode !== 409 || ![SOURCE_CONFLICT, SOURCE_UNBOUND, SOURCE_BINDING_UNAVAILABLE].includes(error.message)) throw error;
+          sendJson(res, 409, { ok: false, error: error.message });
+          return true;
+        }
       } else {
         result = match[2] === 'enable'
           ? await distribution.enable(id, { operatorInitiated: isOperatorModAction(req) })

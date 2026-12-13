@@ -80,11 +80,13 @@ export function createModAuthority({ repositoryFactory }) {
 // Mounted before mod-owned routes. It follows Core's operator-action contract:
 // authenticated UI requests when auth is enabled, or direct UI requests when
 // authMode=none. API tokens never gain this operator-only authority.
-export function createModAuthorityRoute({ authority, getMods, readJsonBody, sendJson }) {
+export function createModAuthorityRoute({ authority: fixedAuthority, getAuthority = () => null, startupStatus = () => null, getMods, readJsonBody, sendJson }) {
   return async ({ req, res, url }) => {
     const match = /^\/api\/operator\/mods\/([a-z0-9]+(?:-[a-z0-9]+)*)\/access$/.exec(url.pathname);
     if (!match) return false;
     if (!isOperatorModAction(req)) { sendJson(res, 403, { ok: false, error: 'operator_authentication_required' }); return true; }
+    const authority = fixedAuthority || getAuthority();
+    if (!authority) { sendJson(res, 503, { ok: false, error: 'mod_runtime_unavailable', startup: startupStatus() }); return true; }
     const mod = getMods().find(mod => mod.id === match[1]);
     if (!mod) { sendJson(res, 404, { ok: false, error: 'mod_not_found' }); return true; }
     if (!['GET','PUT'].includes(req.method)) { sendJson(res, 405, { ok: false, error: 'method_not_allowed' }); return true; }

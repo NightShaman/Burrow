@@ -5,7 +5,7 @@ import { isOperatorRuntimeSource } from './runtime-provenance.mjs';
 // Build the identity list for shared context from Core-owned route provenance.
 // Message content and serialized request fields are deliberately absent.
 export async function addressedParticipantsForSharedContext({ agentRuntime = null, incomingAgentMessage = null,
-  groupChannelContext = null, runSource = null, turnSource = null, command = null, resolveAgentRuntime = null } = {}) {
+  groupChannelContext = null, runSource = null, turnSource = null, command = null, signal, resolveAgentRuntime = null } = {}) {
   const source = runSource || turnSource || command;
   // app-runtime treats an omitted source as a direct `chat` turn. Keep the
   // routing projection aligned with that default so ordinary native runs are
@@ -16,7 +16,7 @@ export async function addressedParticipantsForSharedContext({ agentRuntime = nul
   const includeRecipient = directOperator || group || a2a;
   const participants = includeRecipient ? [agentRuntime].filter(Boolean) : [];
   const addResolved = async id => {
-    if (typeof id !== 'string' || typeof resolveAgentRuntime !== 'function') return;
+    if (signal?.aborted || typeof id !== 'string' || typeof resolveAgentRuntime !== 'function') return;
     try {
       const runtime = await resolveAgentRuntime(id);
       if (runtime?.agentId === id && runtime?.agent?.id === id) participants.push(runtime);
@@ -53,16 +53,19 @@ export function sharedContextContinuation({ agentRuntime, sessionId, route, reso
     },
     async refresh() {
       if (!dirty) return null;
-      const participants = new Map(route.participants.map(runtime => [runtime.agentId, runtime]));
-      for (const id of peerIds) {
-        try {
-          const runtime = await resolveAgentRuntime(id);
-          if (runtime?.agentId === id && runtime.agent?.id === id) participants.set(id, runtime);
-        } catch { /* A removed peer contributes no current tags. */ }
-      }
-      participants.set(agentRuntime.agentId, agentRuntime);
       const shared = await resolveSharedModContext(agentRuntime, { sessionId, signal,
-        addressedParticipants: [...participants.values()], outgoingRecipientIds: [...peerIds], includeRecipient: true });
+        outgoingRecipientIds: [...peerIds], resolveParticipants: async budget => {
+          const participants = new Map(route.participants.map(runtime => [runtime.agentId, runtime]));
+          for (const id of peerIds) {
+            if (budget.aborted) break;
+            try {
+              const runtime = await resolveAgentRuntime(id);
+              if (runtime?.agentId === id && runtime.agent?.id === id) participants.set(id, runtime);
+            } catch { /* A removed peer contributes no current tags. */ }
+          }
+          participants.set(agentRuntime.agentId, agentRuntime);
+          return { participants: [...participants.values()], includeRecipient: true };
+        } });
       dirty = false;
       return sharedModContextMessages(await admit(shared));
     },

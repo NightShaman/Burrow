@@ -3,6 +3,18 @@ import { loadModDiscovery } from './modPanels';
 
 describe('mod archive destinations', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('treats a non-array catalog as empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(Response.json({ ok: true, mods: { id: 'not-a-list' } })),
+    );
+    await expect(loadModDiscovery()).resolves.toEqual({
+      modPanels: [],
+      taskViews: [],
+      modArchives: [],
+    });
+  });
   it('only exposes active same-mod archive assets', async () => {
     vi.stubGlobal(
       'fetch',
@@ -11,6 +23,9 @@ describe('mod archive destinations', () => {
           JSON.stringify({
             ok: true,
             mods: [
+              null,
+              false,
+              {},
               {
                 id: 'lore-master',
                 name: 'LoreMaster',
@@ -29,6 +44,13 @@ describe('mod archive destinations', () => {
                 ui: { archiveUrl: '/api/mods/failed/ui/archive.js' },
               },
               { id: 'unsafe', ui: { archiveUrl: '/api/mods/other/ui/archive.js' } },
+              { id: 'escape', ui: { archiveUrl: '/api/mods/escape/../other/ui/archive.js' } },
+              { id: 'normalized', ui: { archiveUrl: '/api/mods/normalized/u\ti/archive.js' } },
+              { id: 'lore-master', ui: { archiveUrl: '/api/mods/lore-master/ui/duplicate.js' } },
+              {
+                id: 'new-archive',
+                ui: { archiveUrl: '/api/mods/new-archive/ui/gen-a1/sub/entry.js' },
+              },
             ],
           }),
           { headers: { 'content-type': 'application/json' } },
@@ -41,6 +63,11 @@ describe('mod archive destinations', () => {
         name: 'LoreMaster',
         version: '1.0',
         archiveUrl: '/api/mods/lore-master/ui/archive.js',
+      },
+      {
+        modId: 'new-archive',
+        name: 'new-archive',
+        archiveUrl: '/api/mods/new-archive/ui/gen-a1/sub/entry.js',
       },
     ]);
   });

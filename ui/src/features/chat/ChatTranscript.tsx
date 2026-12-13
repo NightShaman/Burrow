@@ -141,6 +141,7 @@ export const ChatTranscript = memo(function ChatTranscript({
       turn.metadata?.kind !== 'subagent-runtime-context' &&
       turn.metadata?.kind !== 'subagent-task' &&
       (turn.content ||
+        (turn.role === 'assistant' && turn.metadata?.progress?.items?.length) ||
         (turn.role === 'assistant' &&
           turn.metadata?.toolActivity?.items?.some((item) => mcpAppDescriptor(item.mcpApp))) ||
         (turn.role === 'assistant' &&

@@ -1,8 +1,11 @@
 import { boundaryFailure } from './diagnostic-boundary.mjs';
+import { isParticipantTag } from './mod-shared-subscriptions.mjs';
+
+export const DEFAULT_SHARED_CONTEXT_DEADLINE_MS = 1_000;
+
 // Live mod-agent provider publication is independent of tool catalogs and MCP.
 // Only Core publishes an activated host, keyed by its trusted installed identity.
 const providers = new Map();
-
 // Only successful recall during a Core-owned context invocation attaches a
 // guard. Keep host lifetimes out of the payload returned by the mod.
 const continuityGuards = new WeakMap();
@@ -79,49 +82,108 @@ function validateSharedRecords(value) {
     return { name: entry.name, content: entry.content };
   });
 }
-export async function resolveSharedModContext(agentRuntime, { sessionId, signal, addressedParticipants = [], outgoingRecipientIds = [], includeRecipient = true } = {}) {
+function reportSharedContextFailure(mod, reason) {
+  try { mod.host.reportSharedContextFailure?.(reason); }
+  catch { /* Diagnostics cannot block a native turn. */ }
+}
+
+export async function resolveSharedModContext(agentRuntime, { sessionId, signal, addressedParticipants = [], outgoingRecipientIds = [], includeRecipient = true,
+  resolveParticipants = null, deadlineMs = DEFAULT_SHARED_CONTEXT_DEADLINE_MS } = {}) {
   const agent = agentRuntime?.agent;
-  if (!agent?.id || agentRuntime.agentId !== agent.id || typeof sessionId !== 'string' || !sessionId || signal?.aborted) throw unavailable();
-  // The caller supplies participants only from authenticated runtime routing.
-  // Rebuild a closed projection here so request prose/metadata cannot be passed
-  // through as participant authority.
-  if (!Array.isArray(addressedParticipants)) throw unavailable();
-  const participantMap = new Map();
-  for (const participant of addressedParticipants) {
-    const id = participant?.agent?.id;
-    if (!id || participant.agentId !== id || typeof id !== 'string' || id.length > 96) throw unavailable();
-    const tags = participant.agent?.modAgent?.participantTags ?? [];
-    if (!Array.isArray(tags) || tags.length > 32 || tags.some(tag => typeof tag !== 'string' || !/^[a-z0-9][a-z0-9._:-]{0,63}$/.test(tag))) throw unavailable();
-    participantMap.set(id, { agentId: id, tags: [...new Set(tags)] });
-  }
-  if (includeRecipient && !participantMap.has(agent.id)) participantMap.set(agent.id, { agentId: agent.id, tags: [...(agent.modAgent?.participantTags || [])] });
-  const participants = [...participantMap.values()].sort((a, b) => a.agentId.localeCompare(b.agentId));
-  const outgoing = participants.filter(({ agentId }) => outgoingRecipientIds.includes(agentId)).map(({ agentId }) => agentId);
-  const contributions = [];
-  for (const id of [...providers.keys()].sort()) {
-    if (signal?.aborted) throw unavailable();
-    const mod = activeSharedProvider(id);
-    if (!mod) continue;
-    let context;
-    const guards = new Map();
-    try {
-      const result = await mod.host.invoke('shared-context', { agentId: agent.id, sessionId, participants, ...(outgoing.length ? { outgoingRecipientIds: outgoing } : {}) }, {
-        abortSignal: signal, onContinuityRecall: (handle, guard) => guards.set(handle, guard),
-      });
-      if (signal?.aborted) throw unavailable();
-      // Revoked/replaced/paused/crashed hosts cannot leak stale results.
-      if (activeSharedProvider(id) !== mod) continue;
-      context = validateSharedRecords(result);
-    } catch (error) { throw boundaryFailure('mod_agent_unavailable', error, 'context_invoke'); }
-    if (context.length) contributions.push({ ownerModId: id, context, mod, guards });
-  }
   if (signal?.aborted) throw unavailable();
-  return contributions.filter(entry => activeSharedProvider(entry.ownerModId) === entry.mod)
-    .map(({ ownerModId, context, guards }) => {
-      const contribution = { ownerModId, context };
-      if (guards.size) continuityGuards.set(contribution, [...guards.values()]);
-      return contribution;
-    });
+  if (typeof sessionId !== 'string' || !sessionId) throw unavailable();
+  if (!agent?.id || agentRuntime.agentId !== agent.id) return [];
+  const budgetMs = Number.isFinite(deadlineMs) && deadlineMs > 0 ? Math.min(deadlineMs, DEFAULT_SHARED_CONTEXT_DEADLINE_MS) : DEFAULT_SHARED_CONTEXT_DEADLINE_MS;
+  const deadline = performance.now() + budgetMs;
+  const budget = new AbortController();
+  const abortSignal = signal ? AbortSignal.any([signal, budget.signal]) : budget.signal;
+  const expired = () => abortSignal.aborted || performance.now() >= deadline;
+  let onAbort;
+  const interrupted = new Promise(resolve => {
+    onAbort = () => resolve();
+    abortSignal.addEventListener('abort', onAbort, { once: true });
+  });
+  const timer = setTimeout(() => budget.abort(), budgetMs);
+  const contributions = new Map();
+  const pending = new Map();
+  try {
+    // Participant lookup and provider invocations share this pass's deadline.
+    // An unresponsive lookup is no more authoritative than a removed peer.
+    if (resolveParticipants) {
+      let route;
+      try { route = await Promise.race([resolveParticipants(abortSignal), interrupted]); }
+      catch { /* Do not admit a provider with an unverified projection. */ }
+      if (signal?.aborted) throw unavailable();
+      if (!route || expired()) return [];
+      ({ participants: addressedParticipants, includeRecipient } = route);
+    }
+    // Rebuild a closed projection from authenticated runtime routing only.
+    if (!Array.isArray(addressedParticipants) || !Array.isArray(outgoingRecipientIds)) throw unavailable();
+    const participantMap = new Map();
+    const addParticipant = participant => {
+      const id = participant?.agent?.id;
+      if (!id || participant.agentId !== id || typeof id !== 'string' || id.length > 96) return false;
+      const tags = participant.agent?.modAgent?.participantTags ?? [];
+      if (!Array.isArray(tags) || tags.length > 32 || ![...tags].every(isParticipantTag)) return false;
+      participantMap.set(id, { agentId: id, tags: [...new Set(tags)] });
+      return true;
+    };
+    for (const participant of addressedParticipants) if (!addParticipant(participant)) throw unavailable();
+    if (includeRecipient && !participantMap.has(agent.id) && !addParticipant(agentRuntime)) throw unavailable();
+    const participants = [...participantMap.values()].sort((a, b) => a.agentId.localeCompare(b.agentId));
+    const tags = new Set(participants.flatMap(p => p.tags));
+    const outgoing = participants.filter(({ agentId }) => outgoingRecipientIds.includes(agentId)).map(({ agentId }) => agentId);
+    const request = { agentId: agent.id, sessionId, participants, ...(outgoing.length ? { outgoingRecipientIds: outgoing } : {}) };
+    const work = [];
+    for (const id of [...providers.keys()].sort()) {
+      if (expired()) break;
+      const mod = activeSharedProvider(id);
+      // A declaration gates admission, not the projection passed to providers.
+      // Legacy providers still get the identical projection, including no tags.
+      if (!mod || (mod.sharedContextParticipantTags && !mod.sharedContextParticipantTags.some(tag => tags.has(tag)))) continue;
+      if (typeof id !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) continue;
+      pending.set(id, mod);
+      work.push((async () => {
+        try {
+          let result;
+          const guards = new Map();
+          try {
+            result = await mod.host.invoke('shared-context', request, {
+              abortSignal, onContinuityRecall: (handle, guard) => guards.set(handle, guard),
+            });
+          }
+          catch {
+            if (!expired()) reportSharedContextFailure(mod, 'invoke_failed');
+            return;
+          }
+          // Revoked/replaced/paused/crashed hosts cannot leak stale results.
+          if (expired() || activeSharedProvider(id) !== mod) return;
+          let context;
+          try { context = validateSharedRecords(result); }
+          catch { reportSharedContextFailure(mod, 'invalid_result'); return; }
+          if (!expired() && context.length) contributions.set(id, { mod, context, guards });
+        } finally {
+          // Leave deadline misses in the map for a diagnostic even when the
+          // abort is honored by the host before the aggregate race resumes.
+          if (!expired()) pending.delete(id);
+        }
+      })());
+    }
+    await Promise.race([Promise.all(work), interrupted]);
+    if (signal?.aborted) throw unavailable();
+    for (const mod of pending.values()) reportSharedContextFailure(mod, 'deadline_exceeded');
+    return [...contributions.keys()].sort().filter(id => activeSharedProvider(id) === contributions.get(id).mod)
+      .map(ownerModId => {
+        const { context, guards } = contributions.get(ownerModId);
+        const contribution = { ownerModId, context };
+        if (guards.size) continuityGuards.set(contribution, [...guards.values()]);
+        return contribution;
+      });
+  } finally {
+    clearTimeout(timer);
+    abortSignal.removeEventListener('abort', onAbort);
+    budget.abort();
+  }
 }
 
 export async function resolveModAgentContext(agentRuntime, { sessionId, signal } = {}) {

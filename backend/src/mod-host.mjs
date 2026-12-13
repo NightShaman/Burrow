@@ -3,6 +3,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { redactProtectedText } from './redaction.mjs';
+import { validSharedParticipantTags } from './mod-shared-subscriptions.mjs';
 import { remoteTelemetryConfiguration } from './remote-telemetry-configuration.mjs';
 
 const CHILD_PATH = fileURLToPath(new URL('./mod-host-child.mjs', import.meta.url));
@@ -677,6 +678,10 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       // Older hosts without shared registration remain compatible.
       if (message.sharedContext !== undefined && typeof message.sharedContext !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }
       routes.sharedContextSupported = message.sharedContext === true;
+      if (message.sharedContextParticipantTags !== undefined) {
+        if (!routes.sharedContextSupported || !validSharedParticipantTags(message.sharedContextParticipantTags)) { rejectActivation(hostError('mod_activation_failed')); return; }
+        routes.sharedContextParticipantTags = Object.freeze([...message.sharedContextParticipantTags]);
+      }
       routes.tools = message.tools;
       activationSucceeded = true;
       resolveActivation(routes);
@@ -1049,6 +1054,10 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     });
   }
 
+  function reportSharedContextFailure(reason) {
+    emitModEvent(logger, 'mod_shared_context_skipped', { modId, reason }, 'warn');
+  }
+
   function invokeTool(name, argumentsValue, caller, options = {}) {
     return invoke(`tool:${name}`, { arguments: argumentsValue, caller }, options);
   }
@@ -1106,5 +1115,5 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     return closePromise;
   }
 
-  return { child, activated, commitActivation, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, get hasOperatorDecisionHandler() { return operatorDecisionHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
+  return { child, activated, commitActivation, reportSharedContextFailure, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, get hasOperatorDecisionHandler() { return operatorDecisionHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
 }

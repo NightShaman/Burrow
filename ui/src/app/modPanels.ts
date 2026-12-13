@@ -11,28 +11,39 @@ export type ModPanel = {
 export const modsChangedEvent = 'burrow:mods-changed';
 
 type ModCatalog = {
-  mods?: Array<{
-    id?: unknown;
-    name?: unknown;
-    status?: unknown;
-    version?: unknown;
-    contributions?: { taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown } };
-    ui?: { controlUrl?: unknown; archiveUrl?: unknown };
-  }>;
+  mods?: unknown;
 };
+
+type CatalogMod = {
+  id?: unknown;
+  name?: unknown;
+  status?: unknown;
+  version?: unknown;
+  contributions?: { taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown } };
+  ui?: { controlUrl?: unknown; archiveUrl?: unknown };
+};
+
+function catalogMods(catalog: ModCatalog): CatalogMod[] {
+  return Array.isArray(catalog?.mods)
+    ? catalog.mods.filter(
+        (mod): mod is CatalogMod => !!mod && typeof mod === 'object' && !Array.isArray(mod),
+      )
+    : [];
+}
 
 export async function loadModDiscovery(signal?: AbortSignal) {
   const catalog = await apiLocal<ModCatalog>('/api/mods', { signal });
-  const destinations = controlDestinations(catalog);
+  const mods = catalogMods(catalog);
+  const destinations = controlDestinations(mods);
   return {
     modPanels: destinations.filter(({ inTasks }) => !inTasks).map(({ panel }) => panel),
     taskViews: destinations.filter(({ inTasks }) => inTasks).map(({ panel }) => panel),
-    modArchives: modArchivesFromCatalog(catalog),
+    modArchives: modArchivesFromCatalog(mods),
   };
 }
 
-function controlDestinations(catalog: ModCatalog): Array<{ panel: ModPanel; inTasks: boolean }> {
-  return (catalog.mods ?? []).flatMap((mod) => {
+function controlDestinations(mods: CatalogMod[]): Array<{ panel: ModPanel; inTasks: boolean }> {
+  return mods.flatMap((mod) => {
     if (
       typeof mod.id !== 'string' ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(mod.id) ||
@@ -70,26 +81,28 @@ function controlDestinations(catalog: ModCatalog): Array<{ panel: ModPanel; inTa
   });
 }
 
-function modArchivesFromCatalog(catalog: ModCatalog): ModArchive[] {
-  return (catalog.mods ?? []).flatMap((mod) => {
+function modArchivesFromCatalog(mods: CatalogMod[]): ModArchive[] {
+  const seen = new Set<string>();
+  return mods.flatMap((mod) => {
     if (
       typeof mod.id !== 'string' ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(mod.id) ||
       mod.status === 'disabled' ||
-      mod.status === 'failed'
+      mod.status === 'failed' ||
+      seen.has(mod.id)
     )
       return [];
     const url = mod.ui?.archiveUrl;
     if (
       typeof url !== 'string' ||
       !url.startsWith(`/api/mods/${mod.id}/`) ||
-      url.includes('?') ||
-      url.includes('#') ||
-      url.split('/').includes('..') ||
-      /%2e|%2f|%5c/i.test(url) ||
-      url.includes('\\')
+      !url.slice(`/api/mods/${mod.id}/`.length) ||
+      /[?#\\\s\x00-\x1f\x7f]/.test(url) ||
+      url.split('/').some((segment) => segment === '.' || segment === '..') ||
+      /%2e|%2f|%5c/i.test(url)
     )
       return [];
+    seen.add(mod.id);
     return [
       {
         modId: mod.id,

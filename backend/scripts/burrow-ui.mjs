@@ -135,7 +135,7 @@ import { backgroundSchedulersEnabled } from '../src/background-scheduler-policy.
 import { configureMcpProviderStateStore, hydrateMcpProviderStates } from '../src/mcporter-adapter.mjs';
 import { createRuntimeMetricsCollector } from '../src/runtime-metrics.mjs';
 import { createRuntimeServerLogger, safeOperationalError } from '../src/runtime-server-log.mjs';
-import { operationalEvent } from '../src/operational-log.mjs';
+import { infrastructureErrorCode, operationalEvent } from '../src/operational-log.mjs';
 import { instrumentHttpResponse, correlateHttpRun, recordHttpFailure, observeHttpResult, observeHttpRunEvent, observeModelRecovery, createCatalogRefreshDiagnostics } from '../src/http-operational-log.mjs';
 import { BASIC_SESSION_COOKIE, basicCredentials, parseCookieHeader, setBasicSessionCookie, verifyBasicSessionCookie, verifyScryptPassword, createUiAuthService } from '../src/ui-auth-service.mjs';
 import { logAuthFailure, startAuthLoginTelemetry, observeAuthEnvironmentOverride } from '../src/ui-auth-diagnostics.mjs';
@@ -411,7 +411,7 @@ function scheduler() {
       executeGroupTurn: input => groupChatService.runScheduledTurn(input),
       closeStore: async () => {},
       resolveAgentRuntime, rootDir: projectRoot, stores: postgresApplication.stores, telemetry: otelRuntime,
-      activeOwnerModIds: () => modLifecycle.getMods().filter((mod) => mod.status === 'loaded').map((mod) => mod.id),
+      activeOwnerModIds: () => modSchedulesReady ? activeModOwnerIds() : [],
     });
   }
   return scheduledJobScheduler;
@@ -529,6 +529,7 @@ const versionRefreshProducer = {
   close() { this.stop(); return versionRefreshLifecycle.close(); },
 };
 const startupLifecycle = createBackgroundLifecycle({ name: 'runtime_startup', logger: serverLogger });
+const modStartupLifecycle = createBackgroundLifecycle({ name: 'mod_runtime_startup', logger: serverLogger });
 
 let metadataStoreFactory = () => postgresApplication.stores.metadata;
 let uiAuthSecretStoreFactory = () => postgresApplication.stores.uiAuthSecrets;
@@ -1692,8 +1693,19 @@ const authRoute = createAuthRoutes({ serverLogger, runtimeConfig, oidcLoginUrl, 
 const reportingRoute = createReportingRoutes({ reporting: createPostgresReporting(postgresApplication.pool), sendJson, authorizeRequest, bearerToken, serverLogger });
 const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs });
 const modsRuntimeRoot = process.env.BURROW_RUNTIME_ROOT || process.env.BURROW_DATA_ROOT || '/mnt/local/burrow';
-const modAuthority = createModAuthority({ repositoryFactory: postgresApplication.modDistributionRepositoryFactory });
-await modAuthority.ready;
+const coreOnly = process.env.BURROW_CORE_ONLY === '1';
+let modStartupStatus = coreOnly ? { status: 'disabled', reason: 'core_only' } : { status: 'starting', phase: 'journal_recovery' };
+let modAuthority = null;
+let modDistribution = null;
+let modRoutesReady = false;
+let modSchedulesReady = !backgroundSchedulersEnabled();
+const activeModOwnerIds = () => modLifecycle.getMods().filter(mod => mod.status === 'loaded').map(mod => mod.id);
+async function modInventoryCounts() {
+  if (!modRoutesReady) return { installed: null, enabled: null, startup: modStartupStatus };
+  const inventory = await modDistribution.readInventory();
+  const installed = inventory.mods.filter(mod => mod.status === 'installed');
+  return { installed: installed.length, enabled: installed.filter(mod => mod.enabled === true).length, startup: modStartupStatus };
+}
 const runtimeDiagnostics = Object.freeze({
   async read(input = {}, { caller, global = false } = {}) {
     const operation = String(input.operation || '');
@@ -1715,9 +1727,7 @@ const runtimeDiagnostics = Object.freeze({
     }
     if (operation === 'metrics') return runtimeMetrics();
     if (operation === 'inventory') {
-      const modInventory = await modDistribution.readInventory();
-      const installed = modInventory.mods.filter((mod) => mod.status === 'installed');
-      return { ok: true, inventory: { mcp: { configured: (await mcpStore().list()).length }, mods: { installed: installed.length, enabled: installed.filter((mod) => mod.enabled === true).length } } };
+      return { ok: true, inventory: { mcp: { configured: (await mcpStore().list()).length }, mods: await modInventoryCounts() } };
     }
     if (operation === 'postgres-status') return postgresDiagnostic(postgresApplication.pool);
     if (operation === 'brains-status') return brainDiagnosticSummary(postgresApplication.pool, { agentId: targetAgentId(input.agentId) });
@@ -1725,7 +1735,7 @@ const runtimeDiagnostics = Object.freeze({
     if (operation === 'brain-embedding-jobs') return brainDiagnosticEmbeddingJobs(postgresApplication.pool, { agentId: targetAgentId(input.agentId), limit: input.limit, cursor: input.cursor });
     if (operation === 'forge-jobs') { requireGlobal(); return forgeDiagnosticJobs(postgresApplication.pool, { limit: input.limit, cursor: input.cursor }); }
     if (operation === 'forge-job') { requireGlobal(); return forgeDiagnosticJob(postgresApplication.pool, input.jobId); }
-    if (operation === 'mods') return { ok: true, mods: diagnosticMods(modLifecycle.getMods()) };
+    if (operation === 'mods') return { ok: true, startup: modStartupStatus, mods: diagnosticMods(modLifecycle.getMods()) };
     if (operation === 'mod-jobs') { requireGlobal(); return { ok: true, ...await modJobs(modLifecycle.getMods(), input.modId, { limit: input.limit, cursor: input.cursor }) }; }
     if (operation === 'mod-job') { requireGlobal(); return { ok: true, ...await modJobs(modLifecycle.getMods(), input.modId, { jobId: input.jobId }) }; }
     if (operation === 'mod-pending') { requireGlobal(); return { ok: true, ...pendingModOperations(modLifecycle.getMods(), input.modId) }; }
@@ -1787,7 +1797,7 @@ const coreApi = createCoreApiDispatcher({
     sessionId: actor?.caller.sessionId, runId: actor?.caller.runId,
   }, { component: 'api' }),
 });
-const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, modAuthority, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
+const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, get modAuthority() { return modAuthority; }, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
   const agent = await agentsStore().get(id);
   if (!agent) throw new Error('agent_not_found');
   return agentRuntimeContext({ runtimeState: (await runtimeConfig()).runtimeState, agent }).agentWorkspaceRoot;
@@ -1799,35 +1809,91 @@ modLifecycle = createModLifecycleService({
 });
 const managedSkillSynchronizer = modLifecycle.managedSkillSynchronizer;
 const modRoute = createModRoute({ board: postgresApplication.stores.tasks, getMods: modLifecycle.getMods, readJsonBody, sendJson, conversationService });
-const modDistribution = createModDistribution({
-  logger: serverLogger,
-  runtimeRoot: modsRuntimeRoot,
-  repositoryFactory: postgresApplication.modDistributionRepositoryFactory,
-  onLifecycleChange: modLifecycle.transition,
-  isLifecycleReady: modLifecycle.isReady,
-  resolveSecretReference: reference => resolveSecretReference(modLifecycle.getMods(), reference),
-});
-// Complete durable uninstall reconciliation before accepting requests. The
-// callback above is self-contained and does not call back into the distribution,
-// so this readiness barrier cannot form a lifecycle/distribution cycle.
-await modDistribution.ready;
-await migrateLegacyExecutionProviderApproval({
-  repositoryFactory: postgresApplication.modDistributionRepositoryFactory,
-  mods: await discoverMods({ runtimeRoot: modsRuntimeRoot, logger: serverLogger }),
-  agents: await agentsStore().list({ includeDisabled: true }),
-});
-await modLifecycle.initialize();
 const decisionDispatch = createOperatorDecisionDispatch({ decisions: postgresApplication.stores.operatorDecisions, getMods: () => modLifecycle.getMods() });
 completionDispatch = createAgentRunCompletionDispatch({ feed: postgresApplication.stores.agentRuns,
   activeRuns: activeChatRuns, getHosts: () => modLifecycle.getMods().filter(mod => mod.status === 'loaded').map(mod => mod.host) });
-await managedSkillSynchronizer.tick();
-await applyOtelConfigurationToNodeGoblins();
-modLifecycle.markReady();
-coreModManagement = createModManagement({ logger: serverLogger, modAuthority, distribution: modDistribution, repositoryFactory: postgresApplication.modDistributionRepositoryFactory });
-await coreModManagement.ready;
-const modAuthorityRoute = createModAuthorityRoute({ authority: modAuthority, getMods: () => modLifecycle.getMods(), readJsonBody, sendJson });
+
+async function startOptionalMods(startedAt) {
+  if (coreOnly || modStartupLifecycle.stopped) return;
+  const signal = modStartupLifecycle.signal;
+  const repositoryFactory = postgresApplication.modDistributionRepositoryFactory;
+  let phase = 'journal_recovery';
+  const setPhase = next => { phase = next; modStartupStatus = { status: 'starting', phase }; };
+  try {
+    modDistribution = createModDistribution({
+      logger: serverLogger, runtimeRoot: modsRuntimeRoot, repositoryFactory, autoStartPolling: false,
+      onLifecycleChange: modLifecycle.transition, isLifecycleReady: modLifecycle.isReady,
+      resolveSecretReference: reference => resolveSecretReference(modLifecycle.getMods(), reference),
+    });
+    // Journal callbacks are non-operative until markReady. If any journal is
+    // unresolved, all activation stays fenced: a malformed record may not
+    // identify which package is uncertain. Leave the journal for recovery.
+    await modDistribution.ready;
+    if (signal.aborted) return;
+    setPhase('discovery');
+    const discoveredMods = await discoverMods({ runtimeRoot: modsRuntimeRoot, logger: serverLogger });
+    if (signal.aborted) return;
+    setPhase('authority');
+    modAuthority = createModAuthority({ repositoryFactory });
+    await modAuthority.ready;
+    if (signal.aborted) return;
+    const agents = await agentsStore().list({ includeDisabled: true });
+    if (signal.aborted) return;
+    await migrateLegacyExecutionProviderApproval({ repositoryFactory, mods: discoveredMods, agents });
+    if (signal.aborted) return;
+    setPhase('activation');
+    await modLifecycle.initialize({ discoveredMods, signal });
+    if (signal.aborted) return;
+    modLifecycle.markReady();
+    modRoutesReady = true;
+    modStartupStatus = { status: 'ready', management: 'starting' };
+    const mods = modLifecycle.getMods();
+    operationalEvent(serverLogger, 'mod_runtime_ready', {
+      total: mods.length, loaded: activeModOwnerIds().length,
+      disabled: mods.filter(mod => mod.status === 'disabled').length, failed: mods.filter(mod => mod.status === 'failed').length,
+    }, { level: 'info', component: 'mods' });
+  } catch (error) {
+    if (signal.aborted) return;
+    const errorCode = infrastructureErrorCode(error, `mod_startup_${phase}_failed`);
+    modStartupStatus = { status: 'degraded', phase, errorCode };
+    operationalEvent(serverLogger, 'mod_runtime_degraded', { phase, errorCode }, { component: 'mods' });
+    return;
+  }
+
+  // Core continuation recovery may already be running. Do not consume a
+  // mod-dependent continuation while its provider is still unavailable.
+  if (recoveryContinuationScheduler) {
+    void modStartupLifecycle.track(async () => {
+      await recoveryContinuationScheduler.wake();
+      if (!signal.aborted) await recoveryContinuationScheduler.wake();
+    }, 'mod_recovery').catch(() => {});
+  }
+  modDistribution.startPolling();
+  // Reconcile again once the mod inventory is known, even if a Core-only
+  // refresh is already in flight. Neither refresh gates startup.
+  void managedSkillSynchronizer.tick({ waitForFresh: true }).catch(() => {});
+  void modStartupLifecycle.track(() => applyOtelConfigurationToNodeGoblins(), 'provider_telemetry').catch(() => {});
+  if (backgroundSchedulersEnabled()) {
+    void modStartupLifecycle.track(async () => {
+      if (signal.aborted) return;
+      // Reconcile only occurrences missed before Core started listening. An
+      // occurrence that became due while its owner was starting is still due.
+      await postgresApplication.stores.scheduledJobs.markMissedSchedules({ at: startedAt, includeCore: false, activeOwnerModIds: activeModOwnerIds() });
+      if (!signal.aborted) modSchedulesReady = true;
+    }, 'mod_schedules').catch(() => {});
+  }
+  coreModManagement = createModManagement({ logger: serverLogger, modAuthority, distribution: modDistribution, repositoryFactory });
+  try {
+    await coreModManagement.ready;
+    modStartupStatus = { status: 'ready', management: 'ready' };
+  } catch {
+    // The manager logs its own startup error. Already reconciled packages and
+    // operator HTTP management do not depend on the optional tool worker.
+    modStartupStatus = { status: 'ready', management: 'degraded' };
+  }
+}
+const modAuthorityRoute = createModAuthorityRoute({ getAuthority: () => modRoutesReady ? modAuthority : null, startupStatus: () => modStartupStatus, getMods: modLifecycle.getMods, readJsonBody, sendJson });
 const modManagementDistribution = {
-  ...modDistribution,
   referencePage: createReferencePager(() => modLifecycle.getMods()),
   listSecretReferences: scheme => listSecretReferences(modLifecycle.getMods(), { scheme }),
   async list() {
@@ -1840,14 +1906,17 @@ const modManagementDistribution = {
       mods: await Promise.all(result.mods.map(async mod => {
         const declarations = loadedById.get(mod.id)?.managedSkills || [];
         if (!declarations.length) return mod;
-        const installed = await inspectManagedSkills({ root: managedRoot, declarations });
+        const installed = await inspectManagedSkills({
+          root: managedRoot,
+          declarations: declarations.map(skill => ({ ...skill, owner: mod.id, ownerType: 'mod' })),
+        });
         const managedSkillVersion = installed.length === 1 ? installed[0].version : null;
         return managedSkillVersion ? { ...mod, managedSkillVersion } : mod;
       })),
     };
   },
 };
-const modManagementRoute = createModManagementRoute({ distribution: modManagementDistribution, readJsonBody, sendJson });
+const modManagementRoute = createModManagementRoute({ getDistribution: () => modRoutesReady ? { ...modDistribution, ...modManagementDistribution } : null, startupStatus: () => modStartupStatus, readJsonBody, sendJson });
 
 const server = createServer((req, res) => {
   instrumentHttpResponse({ req, res, logger: serverLogger });
@@ -1926,7 +1995,7 @@ async function handleRequest(req, res) {
       try { return sendJson(res, 200, await forgeDiagnosticJob(postgresApplication.pool, url.pathname.slice('/api/diagnostics/forge/jobs/'.length))); }
       catch (error) { return sendJson(res, error.statusCode || 500, { ok: false, error: error.statusCode ? classifyModelFailure(error).message : 'forge_diagnostics_unavailable', message: classifyModelFailure(error).message }); }
     }
-    if (req.method === 'GET' && url.pathname === '/api/diagnostics/mods') return sendJson(res, 200, { ok: true, mods: diagnosticMods(modLifecycle.getMods()) });
+    if (req.method === 'GET' && url.pathname === '/api/diagnostics/mods') return sendJson(res, 200, { ok: true, startup: modStartupStatus, mods: diagnosticMods(modLifecycle.getMods()) });
     if (req.method === 'GET' && /^\/api\/diagnostics\/mods\/[a-z0-9-]+\/pending$/.test(url.pathname)) {
       try { return sendJson(res, 200, { ok: true, ...pendingModOperations(modLifecycle.getMods(), url.pathname.split('/')[4]) }); }
       catch (error) { return sendJson(res, error.statusCode || 500, { ok: false, error: error.statusCode ? classifyModelFailure(error).message : 'mod_diagnostics_unavailable', message: classifyModelFailure(error).message }); }
@@ -1941,14 +2010,9 @@ async function handleRequest(req, res) {
     }
     if (req.method === 'GET' && url.pathname === '/api/diagnostics/inventory') {
       const mcpConfigured = (await mcpStore().list()).length;
-      const modInventory = await modDistribution.readInventory();
-      const installedMods = modInventory.mods.filter((mod) => mod.status === 'installed');
       return sendJson(res, 200, {
         ok: true,
-        inventory: {
-          mcp: { configured: mcpConfigured },
-          mods: { installed: installedMods.length, enabled: installedMods.filter((mod) => mod.enabled === true).length },
-        },
+        inventory: { mcp: { configured: mcpConfigured }, mods: await modInventoryCounts() },
       });
     }
     if (req.method === 'GET' && url.pathname === '/api/settings/api-tokens') {
@@ -2079,8 +2143,14 @@ const forgeProducer = postgresApplication.stores.forge;
 const modDistributionProducer = closeOnlyProducer({ async close() {
   // Drain durable work while hosts and PostgreSQL remain alive. Host teardown
   // must not cancel a submitted operation, including manager self-updates.
-  try { await coreModManagement.close(); }
-  finally { await modDistribution.close(); }
+  try {
+    if (coreModManagement) {
+      const ready = coreModManagement.ready.then(() => true, () => false);
+      // Fence admissions immediately, but do not report the same already
+      // logged initialization error again as a shutdown failure.
+      await coreModManagement.close().catch(async error => { if (await ready) throw error; });
+    }
+  } finally { await modDistribution?.close(); }
 } });
 const closeRuntimeResources = createCoordinatedShutdown({
   drainMs: SHUTDOWN_DRAIN_MS,
@@ -2091,7 +2161,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
     httpClosePromise = Promise.all([new Promise(resolve => server.close(() => resolve())), mcpAppListener?.close()]);
     server.closeIdleConnections?.();
   },
-  producers: () => [groupChatService, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, requestLifecycle, startupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
+  producers: () => [groupChatService, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, requestLifecycle, startupLifecycle, modStartupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
   beforeDrain: async () => {
     try {
       await recordActiveRunInterruptions({ stores: postgresApplication.stores, activeRuns: activeChatRuns, resolveAgentRuntime, reason: shutdownReason });
@@ -2145,11 +2215,14 @@ server.on('connection', (socket) => { socket.once('error', (error) => { void ser
 const bundledSkillRuntime = await runtimeConfig();
 await ensureDefaultGlobalWorkspace({ installDir: projectRoot, workspaceRoot: bundledSkillRuntime.runtimeState.workspaceRoot, skillStore: postgresApplication.stores.skills });
 
-// Recover only durable, not-yet-started room wakes after Mod/agent startup.
+// Core owns durable, not-yet-started room wakes independently of optional Mods.
 // Running wakes are recorded interrupted, never blindly replayed.
 await groupChatService.start();
 
 server.listen(port, host, () => {
+  const startedAt = new Date().toISOString();
+  void (backgroundSchedulersEnabled() ? managedSkillSynchronizer.start() : managedSkillSynchronizer.tick()).catch(() => {});
+  void modStartupLifecycle.track(() => startOptionalMods(startedAt), 'initialize').catch(() => {});
   mcpAppListener = createMcpAppListener({ service: mcpAppService, metadata: postgresApplication.stores.metadata, host,
     corePort: server.address().port, authorityConfig });
   void mcpAppListener.start();
@@ -2161,8 +2234,7 @@ server.listen(port, host, () => {
     version: releaseVersion, authMode: bundledSkillRuntime.ui.authMode, authSource: bundledSkillRuntime.ui.authSource,
     environmentOverride: Object.keys(process.env).some(key => key.startsWith('BURROW_UI_AUTH_') && Boolean(process.env[key])),
     database: 'ready', schedulers: backgroundSchedulersEnabled() ? 'enabled' : 'disabled',
-    mods: { total: modLifecycle.getMods().length, loaded: modLifecycle.getMods().filter(mod => mod.status === 'loaded').length,
-      disabled: modLifecycle.getMods().filter(mod => mod.status === 'disabled').length, failed: modLifecycle.getMods().filter(mod => mod.status === 'failed').length },
+    mods: modStartupStatus,
   });
   await serverLogger.event('listener_started', { host, port, pid: process.pid, version: releaseVersion });
   forgeProducer.startArtifactCleanup({ onError: () => {
@@ -2173,9 +2245,8 @@ server.listen(port, host, () => {
   await postgresApplication.stores.dreamCycles.reconcileInterrupted();
   if (shuttingDown) return;
   if (backgroundSchedulersEnabled()) {
-    void managedSkillSynchronizer.start().catch(() => {}); // Synchronizer owns failure/recovery diagnostics.
     void skillGitSync.start().catch(error => serverLogger.event('skill_sync_startup_failed',{ error }, { level: 'warn', component: 'skills' }));
-    await postgresApplication.stores.scheduledJobs.markMissedSchedules({ activeOwnerModIds: modLifecycle.getMods().filter((mod) => mod.status === 'loaded').map((mod) => mod.id) });
+    await postgresApplication.stores.scheduledJobs.markMissedSchedules({ at: startedAt });
     if (shuttingDown) return;
     await completionEventRunner.start();
     await chatInputRunner.start();
@@ -2202,7 +2273,14 @@ server.listen(port, host, () => {
   if (shuttingDown) return;
   recoveryContinuationScheduler = createRecoveryContinuationScheduler({ resolveOptions: async () => ({
     stores:postgresApplication.stores,
-    agentRuntimes: (await Promise.allSettled((await agentsStore().list({ includeDisabled: false })).map((agent) => resolveAgentRuntime(agent.id)))).filter(result => result.status === 'fulfilled').map(result => result.value),
+    agentRuntimes: (await Promise.allSettled((await agentsStore().list({ includeDisabled: false })).map((agent) => resolveAgentRuntime(agent.id))))
+      .flatMap(result => {
+        if (result.status !== 'fulfilled') return [];
+        const runtime = result.value;
+        if (runtime.executionEnvironment.kind === 'remote' && !runtime.processExecutionController) return [];
+        if (runtime.agent?.modAgent && !modRoutesReady) return [];
+        return [runtime];
+      }),
     createRunId: createChatTurnRunId,
     cancellationGraceMs: Math.min(RUN_CANCELLATION_GRACE_MS, Math.max(0, SHUTDOWN_DRAIN_MS - 1_000)),
     runContinuation: async ({ runtime, sessionId, runId, manifest, continuation, signal }) => {

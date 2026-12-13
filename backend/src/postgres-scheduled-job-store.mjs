@@ -551,6 +551,7 @@ export class PostgresScheduledJobStore {
   async markMissedSchedules({
     at: when = this.clock(),
     activeOwnerModIds = [],
+    includeCore = true,
   } = {}) {
     const owners = [
       ...new Set(
@@ -559,9 +560,10 @@ export class PostgresScheduledJobStore {
         ),
       ),
     ];
+    if (!includeCore && !owners.length) return 0;
     const ownerClause = owners.length
-      ? `AND (owner_mod_id IS NULL OR owner_mod_id = ANY($2::text[]))`
-      : "AND owner_mod_id IS NULL";
+      ? (includeCore ? 'AND (owner_mod_id IS NULL OR owner_mod_id = ANY($2::text[]))' : 'AND owner_mod_id = ANY($2::text[])')
+      : 'AND owner_mod_id IS NULL';
     const result = await withPostgresTransaction(this.pool, async (client) => {
       await this.reconcileInherited(client, when);
       const jobs = await client.query(

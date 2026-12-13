@@ -297,8 +297,8 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
   req.on('close', () => {
     if (!res.writableEnded && !controller.signal.aborted) record.detached = true;
   });
-  const emitTextDelta = streaming ? createChatStreamDelta({ record, type: 'assistant.delta', runId, sessionId, write: (event) => writeNdjson(res, event) }) : null;
-  const emitThoughtDelta = streaming ? createChatStreamDelta({ record, type: 'assistant.thought', runId, sessionId, write: (event) => writeNdjson(res, event) }) : null;
+  const emitTextDelta = streaming ? createChatStreamDelta({ record, type: 'assistant.delta', runId, sessionId, write: (event) => writeNdjson(res, event), chatVisible: true }) : null;
+  const emitThoughtDelta = streaming ? createChatStreamDelta({ record, type: 'assistant.thought', runId, sessionId, write: (event) => writeNdjson(res, event), chatVisible: true }) : null;
   try {
     const chatBody = await resolveModelConnectionChatBody(body);
     const result = await runChatTurnFromBody({
@@ -332,8 +332,8 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
           if (streaming) writeNdjson(res, event);
         }
       },
-      onModelTextDelta: streaming ? (delta) => { if (controller.signal.aborted || record.phase === 'cancelling') { record.phase = 'cancelling'; return; } emitTextDelta(delta); } : null,
-      onModelThoughtDelta: streaming ? (delta) => { if (controller.signal.aborted || record.phase === 'cancelling') { record.phase = 'cancelling'; return; } emitThoughtDelta(delta); } : null,
+      onModelTextDelta: streaming ? (delta) => { if (controller.signal.aborted || record.phase === 'cancelling') { record.phase = 'cancelling'; return; } return emitTextDelta(delta); } : null,
+      onModelThoughtDelta: streaming ? (delta) => { if (controller.signal.aborted || record.phase === 'cancelling') { record.phase = 'cancelling'; return; } return emitThoughtDelta(delta); } : null,
       onSteeringReady: () => { record.steeringReady = !controller.signal.aborted && record.phase !== 'cancelling'; },
       onModelContextUsage: async (usage) => {
         if (!usage || typeof usage !== 'object') return;

@@ -1,5 +1,5 @@
 // Shared by the HTTP transport and composed provider/runtime contract tests.
-export function createChatStreamDelta({ record, type, runId, sessionId, write, clock = () => new Date().toISOString() }) {
+export function createChatStreamDelta({ record, type, runId, sessionId, write, chatVisible = false, clock = () => new Date().toISOString() }) {
   return ({ delta, totalChars, modelCall, thoughtPartial }) => {
     if (record.controller?.signal?.aborted || record.cancelled || record.phase === 'cancelling') return;
     record.phase = 'streaming';
@@ -15,5 +15,6 @@ export function createChatStreamDelta({ record, type, runId, sessionId, write, c
     const partial = type === 'assistant.thought' && thoughtPartial === true;
     if (partial) record.thoughtPartial = true;
     write({ type, runId, sessionId, ts: clock(), data: { delta, totalChars, modelCall, ...(partial ? { thoughtPartial: true } : {}) } });
+    if (chatVisible) return { chatVisible: true };
   };
 }

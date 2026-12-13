@@ -28,7 +28,7 @@ function adminLifecycle(skill, overrides = {}) {
   return 'available';
 }
 
-async function findSkillBodies(skillsRoot) {
+async function findSkillBodies(skillsRoot, { managed = false } = {}) {
   const found = [];
   async function walk(dir) {
     let entries = [];
@@ -41,8 +41,13 @@ async function findSkillBodies(skillsRoot) {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const absolutePath = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(absolutePath);
-      else if (entry.isFile() && entry.name === 'SKILL.md') found.push(absolutePath);
+      // Only the declared top-level directory can register a managed skill.
+      // Nested SKILL.md assets must not claim other IDs (including Core IDs).
+      if (entry.isDirectory()) {
+        if (!managed || dir === skillsRoot) await walk(absolutePath);
+      } else if (entry.isFile() && entry.name === 'SKILL.md' && (!managed || dir !== skillsRoot)) {
+        found.push(absolutePath);
+      }
     }
   }
   await walk(skillsRoot);
@@ -53,7 +58,7 @@ async function findSkillBodies(skillsRoot) {
 
 async function loadOwnedSkillRoot({ skillsRoot, owner, overrides = {} } = {}) {
   const root = path.resolve(skillsRoot);
-  const bodies = await findSkillBodies(root);
+  const bodies = await findSkillBodies(root, { managed: owner.scope === 'managed' });
   const skills = [];
   for (const absolutePath of bodies) {
     // The directory name is the skill ID. No registry or routing metadata exists.

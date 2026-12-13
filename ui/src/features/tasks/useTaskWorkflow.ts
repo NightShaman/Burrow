@@ -208,8 +208,20 @@ export function useTaskWorkflow(
           },
         );
         savedTask = result.task;
+        const projectChanged = result.task.projectId !== editingTask.projectId;
         setTasks((current) =>
-          current.map((task) => (task.id === result.task.id ? result.task : task)),
+          current.map((task) => {
+            if (task.id === result.task.id) return result.task;
+            // A successful transfer atomically clears incoming cross-project links.
+            if (
+              projectChanged &&
+              task.prerequisiteTaskId === result.task.id &&
+              task.projectId !== result.task.projectId
+            ) {
+              return { ...task, prerequisiteTaskId: null };
+            }
+            return task;
+          }),
         );
       } else {
         const result = await api<{ task: BoardTask }>('/api/task-board/tasks', {

@@ -293,3 +293,110 @@ it('accepts literal search punctuation without relaxing scoped API path checks',
     await expect(context.api(path)).rejects.toThrow('Invalid mod API path');
   expect(apiLocal).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { categories: [{ id: 'bad', label: { text: 'Not a string' } }] },
+  { participantsStatus: { text: 'Not a string' } },
+  {
+    participants: [
+      { id: 'a', label: 'A' },
+      { id: 'a', label: 'Duplicate' },
+    ],
+  },
+  { searchMaxLength: -1 },
+])('contains invalid late header registration ($%#)', async (invalid) => {
+  const headerRoot = document.createElement('div');
+  document.body.append(headerRoot);
+  const unmount = vi.fn();
+  const valid = { categories: [{ id: 'one', label: 'One' }], participants: [] };
+  let register!: (value: unknown) => void;
+  mountArchive.mockImplementation(({ root, configureHeader }) => {
+    register = configureHeader;
+    root.textContent = 'Mod content';
+    register(valid);
+    return { unmount, update: vi.fn() };
+  });
+  const view = render(
+    <>
+      <button>Native Archive navigation</button>
+      <ModArchiveHost panel={panel} date="" headerRoot={headerRoot} />
+    </>,
+  );
+  await within(headerRoot).findByRole('button', { name: 'One' });
+  await act(async () => register({ ...valid, ...invalid }));
+  expect(screen.getByRole('alert').textContent).toBe('Invalid archive header configuration.');
+  expect(screen.queryByText('Mod content')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Native Archive navigation' })).toBeTruthy();
+  expect(headerRoot.textContent).toBe('');
+  expect(unmount).toHaveBeenCalledTimes(1);
+  await act(async () => register(valid));
+  expect(headerRoot.textContent).toBe('');
+  view.unmount();
+  expect(unmount).toHaveBeenCalledTimes(1);
+  headerRoot.remove();
+});
+
+it('contains a rejected async update and keeps unrelated UI mounted', async () => {
+  const unmount = vi.fn();
+  mountArchive.mockImplementation(({ root }) => {
+    root.textContent = 'Mod content';
+    return {
+      unmount,
+      update: async () => {
+        throw new Error('Update unavailable');
+      },
+    };
+  });
+  const tree = (date: string) => (
+    <>
+      <button>Native Archive navigation</button>
+      <ModArchiveHost panel={panel} date={date} />
+    </>
+  );
+  const view = render(tree(''));
+  await screen.findByText('Mod content');
+  const nav = screen.getByRole('button', { name: 'Native Archive navigation' });
+  view.rerender(tree('2026-11-20'));
+  expect((await screen.findByRole('alert')).textContent).toBe('Update unavailable');
+  expect(screen.queryByText('Mod content')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Native Archive navigation' })).toBe(nav);
+  expect(unmount).toHaveBeenCalledTimes(1);
+});
+
+it('contains an invalid mount lifecycle and releases its valid cleanup', async () => {
+  const unmount = vi.fn();
+  mountArchive.mockImplementation(({ root }) => {
+    root.textContent = 'Mod content';
+    return { unmount, update: 'not a function' };
+  });
+  render(<ModArchiveHost panel={panel} date="" />);
+  await screen.findByRole('alert');
+  expect(unmount).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Mod content')).toBeNull();
+});
+
+it('contains a React portal render failure and recovers on archive replacement', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const unmount = vi.fn();
+  mountArchive.mockImplementation(({ root, configureHeader }) => {
+    root.textContent = 'Mod content';
+    configureHeader({ categories: [], participants: [] });
+    return { unmount, update: vi.fn() };
+  });
+  const tree = (modId: string, headerRoot: HTMLElement) => (
+    <>
+      <button>Native Archive navigation</button>
+      <ModArchiveHost panel={{ ...panel, modId }} date="" headerRoot={headerRoot} />
+    </>
+  );
+  // Force createPortal itself to throw, independently of header validation.
+  const view = render(tree('broken', {} as HTMLElement));
+  const nav = screen.getByRole('button', { name: 'Native Archive navigation' });
+  expect((await screen.findByRole('alert')).textContent).toBe('Could not render mod panel.');
+  expect(log).toHaveBeenCalledWith('Burrow UI render error', expect.any(Error), expect.any(String));
+  expect(unmount).toHaveBeenCalledTimes(1);
+  view.rerender(tree('healthy', document.createElement('div')));
+  await screen.findByText('Mod content');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Native Archive navigation' })).toBe(nav);
+});

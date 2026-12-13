@@ -23,6 +23,8 @@ function compactAttachmentMetadata(attachment = {}, index = 0) {
 export function compactChatTurn(turn = {}) {
   const result = chatTurnResultProjection(turn);
   const metadata = { ...compactDelegationMetadata(turn.metadata), ...result.metadata };
+  if (typeof turn.metadata?.streamedAnswer === 'string') metadata.streamedAnswer = turn.metadata.streamedAnswer;
+  if (turn.metadata?.progress && typeof turn.metadata.progress === 'object' && !Array.isArray(turn.metadata.progress)) metadata.progress = turn.metadata.progress;
   if (turn.metadata?.toolActivity) metadata.toolActivity = turn.metadata.toolActivity;
   const followThrough = turn.metadata?.workflowFollowThrough;
   if (followThrough && typeof followThrough === 'object' && !Array.isArray(followThrough)) {

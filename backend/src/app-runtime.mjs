@@ -338,10 +338,16 @@ async function runAskChatUnserialized({
   const ownerContext = modAgent ? await resolveModAgentContext(agentRuntime, { sessionId: historySessionId, signal: normalizedArgs.abort_signal }) : null;
   const modAgentContext = ownerContext ? { ownerModId: modAgent.ownerModId, ...ownerContext } : null;
   if (modAgent) assertOwnerStillCurrent();
-  const sharedRoute = await addressedParticipantsForSharedContext({ agentRuntime, incomingAgentMessage, groupChannelContext,
-    runSource, turnSource, command, resolveAgentRuntime });
-  const sharedModContext = await resolveSharedModContext(agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } }, { sessionId: historySessionId, signal: normalizedArgs.abort_signal,
-    addressedParticipants: sharedRoute.participants, includeRecipient: sharedRoute.includeRecipient });
+  let sharedRoute = { participants: [], includeRecipient: false };
+  const sharedModContext = await resolveSharedModContext(agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } }, {
+    sessionId: historySessionId, signal: normalizedArgs.abort_signal,
+    resolveParticipants: async signal => {
+      const route = await addressedParticipantsForSharedContext({ agentRuntime, incomingAgentMessage, groupChannelContext,
+        runSource, turnSource, command, resolveAgentRuntime, signal });
+      if (!signal.aborted) sharedRoute = route;
+      return route;
+    },
+  });
   const attachmentRetention = stores.albdruck ? (await stores.albdruck.readRetention()).attachmentDays : 30;
   // The trusted room producer has persisted these bytes once. Do not mint
   // participant-specific IDs that disagree with the shared transcript.

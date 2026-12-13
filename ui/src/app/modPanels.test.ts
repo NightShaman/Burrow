@@ -11,6 +11,9 @@ describe('mod control destinations', () => {
           JSON.stringify({
             ok: true,
             mods: [
+              null,
+              false,
+              [],
               {
                 id: 'lore-master',
                 name: 'LoreMaster',

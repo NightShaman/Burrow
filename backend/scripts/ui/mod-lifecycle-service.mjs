@@ -44,11 +44,13 @@ export function createModLifecycleService({
   let managedSkillCoreDeclarations = [...coreManagedSkills];
 
   async function reconcileRuntimeManagedSkills(mods = loadedMods) {
+    const preserveUnclaimed = starting;
     const root = await getManagedSkillRoot();
     return reconcileManagedSkillFiles({
       root,
       declarations: activeManagedSkillDeclarations(mods, managedSkillCoreDeclarations),
       fetchSkill: managedSkillFetcher,
+      preserveUnclaimed,
     });
   }
 
@@ -68,10 +70,10 @@ export function createModLifecycleService({
     }
   }
 
-  async function initialize() {
+  async function initialize({ discoveredMods, signal } = {}) {
     if (!starting || initialized) throw new Error('mod_lifecycle_already_initialized');
     initialized = true;
-    loadedMods = await loadMods({ ...modLoadOptions, deletionDispatch });
+    loadedMods = await loadMods({ ...modLoadOptions, deletionDispatch, discoveredMods, signal });
     reconcileMinionCompletions(loadedMods);
     void deletionDispatch?.wake().catch(() => {});
     return getMods();
@@ -115,7 +117,7 @@ export function createModLifecycleService({
           ? { ...entry, host: null, routes: [], store: null, lifecycleCleanup: null, status: 'disabled' }
           : entry)
         : loadedMods.filter((entry) => entry.id !== modId);
-      await managedSkillSynchronizer.tick();
+      await managedSkillSynchronizer.tick({ waitForFresh: true });
       return;
     }
 
@@ -171,7 +173,7 @@ export function createModLifecycleService({
         : [...loadedMods, next];
       published = true;
       // Skill synchronization owns its fetch failure diagnostics and retries.
-      await managedSkillSynchronizer.tick();
+      await managedSkillSynchronizer.tick({ waitForFresh: true });
       await modLoadOptions.onExecutionProviderActivated?.(modId);
       assertCandidateAvailable();
       // Distribution supplies persistence inside the same admission barrier.
@@ -199,7 +201,6 @@ export function createModLifecycleService({
     }
     reconcileMinionCompletions([next]);
     void deletionDispatch?.wake().catch(() => {});
-
   }
 
   return Object.freeze({

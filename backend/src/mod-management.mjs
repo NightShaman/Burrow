@@ -6,7 +6,7 @@ const MOD_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const VERSION = /^v?(\d{4}\.\d{2}\.\d{2}(?:\.\d+)?|\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/;
 const ACTIONS = new Set(['install', 'update', 'enable', 'disable', 'uninstall', 'refresh']);
 const STATUSES = new Set(['queued', 'running', 'succeeded', 'failed', 'interrupted']);
-const ERRORS = new Set(['mod_not_found', 'mod_id_invalid', 'mod_source_not_resolved', 'mod_version_unavailable', 'mod_install_in_progress', 'mod_archive_resources_exceeded', 'mod_archive_resources_unavailable', 'mod_source_authentication_failed', 'mod_source_timeout', 'mod_source_git_failed', 'mod_management_failed', 'mod_management_interrupted', 'mod_authority_forbidden']);
+const ERRORS = new Set(['mod_not_found', 'mod_id_invalid', 'mod_source_not_resolved', 'mod_source_conflict', 'mod_source_unbound', 'mod_source_binding_unavailable', 'mod_version_unavailable', 'mod_install_in_progress', 'mod_archive_resources_exceeded', 'mod_archive_resources_unavailable', 'mod_source_authentication_failed', 'mod_source_timeout', 'mod_source_git_failed', 'mod_management_failed', 'mod_management_interrupted', 'mod_authority_forbidden']);
 const invalid = () => Object.assign(new Error('mod_management_input_invalid'), { statusCode: 400 });
 const unavailable = () => Object.assign(new Error('mod_management_unavailable'), { statusCode: 503 });
 function object(value, keys) {
@@ -150,6 +150,8 @@ export function createModManagement({ distribution, repositoryFactory, modAuthor
         id: text(row.id, 128), name: text(row.name), version: version(row.version), latestVersion: version(row.latestVersion),
         status: ['installed', 'available', 'failed'].includes(row.status) ? row.status : 'unknown',
         enabled: row.enabled === true, system: row.system === true, updateAvailable: row.updateAvailable === true, canInstall: row.canInstall === true,
+        ...(row.sourceConflict?.code === 'mod_source_conflict' ? { sourceConflict: true } : {}),
+        ...(['mod_source_conflict', 'mod_source_unbound', 'mod_source_binding_unavailable'].includes(row.reason) ? { reason: row.reason } : {}),
       })),
       sources: sources.slice(offset, offset + limit).map(row => ({ id: text(row.id, 128), status: ['pending', 'ready', 'failed'].includes(row.status) ? row.status : 'unknown', lastCheckedAt: timestamp(row.lastCheckedAt) })),
       pagination: { offset, limit, totalMods: mods.length, totalSources: sources.length, nextOffset: offset + limit < Math.max(mods.length, sources.length) ? offset + limit : null },

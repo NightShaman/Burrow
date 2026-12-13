@@ -522,9 +522,13 @@ export class PostgresTaskBoardStore {
       const t = taskInput(input, true, current.metadata);
       if (t.projectId && !(await this.getProject(t.projectId, c)))
         throw new Error("task_project_not_found");
-      const prerequisiteTaskId = t.prerequisiteTaskId === undefined ? current.prerequisiteTaskId : t.prerequisiteTaskId;
+      const projectId = t.projectId ?? current.projectId;
+      const projectChanged = projectId !== current.projectId;
+      const prerequisiteTaskId = t.prerequisiteTaskId === undefined
+        ? (projectChanged ? null : current.prerequisiteTaskId)
+        : t.prerequisiteTaskId;
       if (prerequisiteTaskId && (t.prerequisiteTaskId !== undefined || t.projectId !== undefined))
-        await validatePrerequisite(c, current.id, t.projectId ?? current.projectId, prerequisiteTaskId);
+        await validatePrerequisite(c, current.id, projectId, prerequisiteTaskId);
       const stamp = this.clock(),
         status = t.status ?? current.status,
         metadata = { ...(t.metadata ?? current.metadata) };
@@ -544,11 +548,10 @@ export class PostgresTaskBoardStore {
         "status",
         "priority",
         "assignedAgentId",
-      ].filter(
-        (f) =>
-          t[f] !== undefined &&
-          (f === "status" ? status !== current.status : t[f] !== current[f]),
-      );
+      ].filter((field) => {
+        const value = field === "prerequisiteTaskId" ? prerequisiteTaskId : t[field];
+        return value !== undefined && value !== current[field];
+      });
       if (t.metadata !== undefined) fields.push("metadata");
       const next = editedMetadata(current.metadata || {}, metadata, {
         actorAgentId: audit.actor?.type === 'agent' ? audit.actor.id : null,
@@ -557,7 +560,7 @@ export class PostgresTaskBoardStore {
       });
       const values = {
         prerequisiteTaskId,
-        projectId: t.projectId ?? current.projectId,
+        projectId,
         title: t.title ?? current.title,
         description: t.description ?? current.description,
         status,
@@ -566,6 +569,13 @@ export class PostgresTaskBoardStore {
         metadata: next,
       };
       assertActive?.();
+      if (projectChanged) {
+        // Release incoming references before changing the composite foreign key target.
+        await c.query(
+          "UPDATE task_board_tasks SET prerequisite_task_id=NULL WHERE project_id=$1 AND prerequisite_task_id=$2",
+          [current.projectId, current.id],
+        );
+      }
       await c.query(
         "UPDATE task_board_tasks SET project_id=$1,title=$2,description=$3,status=$4,priority=$5,assigned_agent_id=$6,metadata_json=$7::jsonb,updated_at=$8,prerequisite_task_id=$10,objective_editor=CASE WHEN (title,description) IS DISTINCT FROM ($2,$3) THEN $11 ELSE objective_editor END WHERE id=$9",
         [values.projectId, values.title, values.description, values.status, values.priority, values.assignedAgentId, json(values.metadata), stamp, current.id, prerequisiteTaskId, objectiveEditor(audit)],

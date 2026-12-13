@@ -2135,3 +2135,62 @@ it('keeps saved follow-through outcomes visible without an answer or a tool rece
   expect(screen.queryByText('Not a recorded outcome')).toBeNull();
   expect(screen.queryByText('Other agent')).toBeNull();
 });
+
+it.each(['finishedByWorkflowWait', 'finishedByGroupReply'])(
+  'renders retained progress for %s without inventing an empty final-answer bubble',
+  (runId) => {
+    const { container } = show(
+      [
+        {
+          type: 'message',
+          role: 'assistant',
+          content: '',
+          runId,
+          metadata: {
+            chatResultVersion: 2,
+            terminalStatus: 'completed',
+            progress: {
+              status: 'complete',
+              items: [
+                {
+                  id: `${runId}:thought:2`,
+                  text: 'Visible completed progress',
+                  ts: '2026-12-07T03:00:02Z',
+                  modelCall: 2,
+                  status: 'complete',
+                },
+              ],
+            },
+          },
+        },
+      ],
+      parent,
+    );
+    expect(screen.getByText('Visible completed progress')).toBeTruthy();
+    expect(screen.getByText('Model call 2')).toBeTruthy();
+    expect(container.querySelectorAll('.run-progress')).toHaveLength(1);
+    expect(container.querySelector('.final-answer')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  },
+);
+
+it('keeps completed empty assistant rows hidden when there is no renderable progress', () => {
+  const { container } = show(
+    [
+      {
+        type: 'message',
+        role: 'assistant',
+        content: '',
+        metadata: {
+          chatResultVersion: 2,
+          terminalStatus: 'completed',
+          progress: { status: 'complete', items: [] },
+        },
+      },
+    ],
+    parent,
+  );
+  expect(container.querySelector('.run-progress')).toBeNull();
+  expect(container.querySelector('.final-answer')).toBeNull();
+  expect(screen.queryByLabelText('Hatchet avatar')).toBeNull();
+});

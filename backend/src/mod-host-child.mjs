@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
+import { validSharedParticipantTags } from './mod-shared-subscriptions.mjs';
 import { remoteTelemetryConfiguration } from './remote-telemetry-configuration.mjs';
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
 
@@ -26,6 +27,7 @@ const cancelledInvocations = new Set();
 let diagnosticHandlers = null;
 let agentContextProvider = null;
 let sharedContextProvider = null;
+let sharedContextParticipantTags;
 let runCompletionHandler = null;
 let minionCompletionHandler = null;
 let agentDeletedHandler = null;
@@ -167,8 +169,12 @@ function registrar(modId) {
     agentContext: Object.freeze({ register(provider) {
       if (!registrationOpen || agentContextProvider || typeof provider !== 'function') throw new Error('mod_agent_context_registration_invalid');
       agentContextProvider = provider;
-    }, registerShared(provider) {
-      if (!registrationOpen || sharedContextProvider || typeof provider !== 'function') throw new Error('mod_shared_context_registration_invalid');
+    }, registerShared(provider, options) {
+      if (!registrationOpen || sharedContextProvider || typeof provider !== 'function'
+        || (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options)
+          || !Object.hasOwn(options, 'participantTags') || Object.keys(options).some(key => key !== 'participantTags')
+          || !validSharedParticipantTags(options.participantTags)))) throw new Error('mod_shared_context_registration_invalid');
+      sharedContextParticipantTags = options && [...options.participantTags];
       sharedContextProvider = provider;
     } }),
     toolsApi: Object.freeze({ register({ name, description, inputSchema, handler, resolveProtectedReference, availability = 'grant-required' }) {
@@ -306,7 +312,7 @@ async function activate(message) {
   scheduledRegistrationOpen = false;
   cleanup = typeof result === 'function' ? result : result && typeof result.close === 'function' ? () => result.close() : null;
   const secretReferencePageSchemes = [...secretReferenceProviders].filter(([, provider]) => provider.listPage).map(([scheme]) => scheme);
-  send({ type: 'activated', secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), operatorDecisionHandler: Boolean(operatorDecisionHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider) });
+  send({ type: 'activated', secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), operatorDecisionHandler: Boolean(operatorDecisionHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider), sharedContextParticipantTags });
 }
 
 async function invoke(message) {

@@ -3,7 +3,7 @@ import { attributedConversationText } from './conversation-speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { isStructuredAssistantTurn } from './chat-result-metadata.mjs';
 import { isResponsesReasoning } from './model-adapters/openai-reasoning.mjs';
-import { redactStructuredJsonText, boundedRedactedValue, redactAndTruncateText, truncateText } from './redaction.mjs';
+import { redactText, redactStructuredJsonText, boundedRedactedValue, redactAndTruncateText, truncateText } from './redaction.mjs';
 function safeId(value) {
   return String(value || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) || randomUUID();
 }
@@ -17,19 +17,39 @@ function defaultVisibility({ type, role }) {
 function defaultEntersPrompt({ type, role, visibility }) {
   return type === 'message' && ['user', 'assistant', 'agent'].includes(String(role || '')) && visibility === 'chat';
 }
-function redactedMetadata(metadata) {
-  return boundedRedactedValue(metadata || {});
+function redactedMetadata(metadata, retainStream = false) {
+  if (!retainStream) return boundedRedactedValue(metadata || {});
+  // Visible conversation is not a diagnostic receipt. Preserve only the typed
+  // stream contract outside diagnostic budgets, still applying explicit secret
+  // redaction. Never exempt arbitrary nested metadata or widen global limits.
+  const { streamedAnswer, progress, ...diagnostic } = metadata || {};
+  const projected = boundedRedactedValue(diagnostic);
+  if (typeof streamedAnswer === 'string') projected.streamedAnswer = redactText(streamedAnswer);
+  if (progress && typeof progress === 'object' && Array.isArray(progress.items)) {
+    projected.progress = {
+      ...(typeof progress.status === 'string' ? { status: redactText(progress.status) } : {}),
+      items: progress.items.filter(item => item && typeof item === 'object' && typeof item.text === 'string').map(item => {
+        const retained = { text: redactText(item.text) };
+        for (const key of ['id', 'ts', 'status']) {
+          if (typeof item[key] === 'string') retained[key] = redactText(item[key]);
+        }
+        if (Number.isFinite(item.modelCall)) retained.modelCall = item.modelCall;
+        return retained;
+      }),
+    };
+  }
+  return projected;
 }
 
 function retainedChatMetadata(metadata = {}) {
   // Successor transcripts preserve conversational provenance, not bulky
   // finalizer/debug receipts from the archived generation.
   const projected = {};
-  for (const key of ['source', 'providerSpeaker', 'sender', 'groupChannelId', 'groupEntryId', 'kind', 'completionEvent', 'taskWorkflowWait', 'attachments', 'decision', 'canonicalExecution', 'executionDigest', 'toolResultCount', 'iteration', 'tool', 'callId', 'ok', 'toolCalls', 'normalizedResult', 'subjectScope', 'fromAgentId', 'fromAgentName', 'toAgentId', 'direction', 'messageMode', 'sourceSessionId', 'targetSessionId', 'contextState', 'chatInput', 'lane', 'chatResultVersion', 'terminalStatus', 'modelFailure', 'modelRecovery', 'replyTo']) {
+  for (const key of ['streamedAnswer', 'progress', 'source', 'providerSpeaker', 'sender', 'groupChannelId', 'groupEntryId', 'kind', 'completionEvent', 'taskWorkflowWait', 'attachments', 'decision', 'canonicalExecution', 'executionDigest', 'toolResultCount', 'iteration', 'tool', 'callId', 'ok', 'toolCalls', 'normalizedResult', 'subjectScope', 'fromAgentId', 'fromAgentName', 'toAgentId', 'direction', 'messageMode', 'sourceSessionId', 'targetSessionId', 'contextState', 'chatInput', 'lane', 'chatResultVersion', 'terminalStatus', 'modelFailure', 'modelRecovery', 'replyTo']) {
     if (metadata?.[key] !== undefined) projected[key] = metadata[key];
   }
   if (metadata?.thoughtPartial === true) projected.thoughtPartial = true;
-  return redactedMetadata(projected);
+  return redactedMetadata(projected, true);
 }
 export function normalizeTranscriptEntry(entry = {}, { sessionId = null } = {}) {
   const type = entry.type || 'message';
@@ -40,7 +60,7 @@ export function normalizeTranscriptEntry(entry = {}, { sessionId = null } = {}) 
     sessionId: safeId(entry.sessionId || sessionId), type, role, content: entry.content ?? '',
     contentTruncated: Boolean(entry.contentTruncated), runId: entry.runId ?? null, traceDir: entry.traceDir ?? null,
     visibility, entersPrompt: entry.entersPrompt ?? defaultEntersPrompt({ type, role, visibility }),
-    metadata: redactedMetadata(entry.metadata || {}),
+    metadata: redactedMetadata(entry.metadata || {}, type === 'message' && role === 'assistant' && visibility === 'chat'),
   };
 }
 function isChatMessage(entry) {

@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiLocal as api } from '../../app/api';
+import { ErrorBoundary } from '../../app/ErrorBoundary';
 import type { ModArchive } from '../../app/modPanels';
+import { normalizeArchiveHeader, type ArchiveHeader } from './archiveHeader';
 
-type HeaderOption = { id: string; label: string };
-export type ArchiveHeader = {
-  searchPlaceholder?: string;
-  searchMaxLength?: number;
-  participantLabel?: string;
-  participants: HeaderOption[];
-  participantsStatus?: string;
-  participantsDisabled?: boolean;
-  categories: HeaderOption[];
-};
+export type { ArchiveHeader } from './archiveHeader';
+
 type ArchiveFilters = { search: string; participantId: string; category: string };
 const emptyFilters = (): ArchiveFilters => ({ search: '', participantId: '', category: '' });
 type ArchiveContext = {
@@ -28,20 +22,43 @@ type ArchiveContext = {
 type Cleanup =
   | void
   | (() => void)
-  | { unmount?: () => void; update?: (context: ArchiveContext) => void };
+  | { unmount?: () => void; update?: (context: ArchiveContext) => void | Promise<void> };
 type ArchiveModule = { mountArchive?: (context: ArchiveContext) => Cleanup | Promise<Cleanup> };
 
-export function ModArchiveHost({
-  panel,
-  date,
-  headerRoot,
-  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-}: {
+type Props = {
   headerRoot?: HTMLElement | null;
   panel: ModArchive;
   date: string;
   timeZone?: string;
-}) {
+};
+
+function ArchiveSlotError({ name, message }: { name: string; message: string }) {
+  return (
+    <section className="setting-section">
+      <h2>{name} unavailable</h2>
+      <p role="alert">{message}</p>
+    </section>
+  );
+}
+
+export function ModArchiveHost(props: Props) {
+  const { modId, archiveUrl, version, name } = props.panel;
+  return (
+    <ErrorBoundary
+      key={JSON.stringify([modId, archiveUrl, version])}
+      fallback={<ArchiveSlotError name={name} message="Could not render mod panel." />}
+    >
+      <ArchiveSlot {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function ArchiveSlot({
+  panel,
+  date,
+  headerRoot,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+}: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -55,31 +72,42 @@ export function ModArchiveHost({
   timeZoneRef.current = timeZone;
   const updateRef = useRef<(() => void) | undefined>(undefined);
   const [revision, setRevision] = useState(0);
-  const filterOwnerRef = useRef('');
   useEffect(() => {
     let disposed = false;
     setHeader(null);
-    const filterOwner = JSON.stringify([panel.modId, panel.archiveUrl, panel.version]);
-    if (filterOwnerRef.current !== filterOwner) {
-      filterOwnerRef.current = filterOwner;
-      filtersRef.current = emptyFilters();
-      setFilters(filtersRef.current);
-    }
     let cleanup: (() => void) | undefined;
     const host = root.current;
     if (!host) return;
     // A late async mount must never clear a newer mount's DOM.
     const node = document.createElement('div');
     host.replaceChildren(node);
-    const timer = window.setTimeout(() => {
-      if (!disposed) {
-        disposed = true;
-        node.remove();
-        setLoading(false);
-        setHeader(null);
-        setError('The mod panel took too long to load.');
+    const release = (candidate?: () => void) => {
+      try {
+        void Promise.resolve(candidate?.()).catch(() => {
+          /* Isolate rejected mod cleanup too. */
+        });
+      } catch {
+        /* A mod cleanup must not break Archive navigation. */
+      } finally {
+        node.replaceChildren();
       }
-    }, 15000);
+    };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      updateRef.current = undefined;
+      window.clearTimeout(timer);
+      node.remove();
+      release(cleanup);
+    };
+    const fail = (message: string) => {
+      if (disposed) return;
+      dispose();
+      setLoading(false);
+      setHeader(null);
+      setError(message);
+    };
+    const timer = window.setTimeout(() => fail('The mod panel took too long to load.'), 15000);
     setError('');
     setLoading(true);
     const url = panel.archiveUrl + (panel.version ? `?v=${encodeURIComponent(panel.version)}` : '');
@@ -94,12 +122,13 @@ export function ModArchiveHost({
             ? {
                 configureHeader: (value: ArchiveHeader) => {
                   if (disposed) return;
-                  // Copy data: a mod cannot mutate rendered host controls after registration.
-                  const next = {
-                    ...value,
-                    categories: value.categories.map((option) => ({ ...option })),
-                    participants: value.participants.map((option) => ({ ...option })),
-                  };
+                  let next: ArchiveHeader;
+                  try {
+                    next = normalizeArchiveHeader(value);
+                  } catch {
+                    fail('Invalid archive header configuration.');
+                    return;
+                  }
                   setHeader(next);
                   setFilters((current) => ({
                     ...current,
@@ -134,18 +163,19 @@ export function ModArchiveHost({
           },
         };
         const result = await module.mountArchive(context);
-        const dispose = typeof result === 'function' ? result : result ? result.unmount : undefined;
+        if (
+          result != null &&
+          typeof result !== 'function' &&
+          (typeof result !== 'object' || Array.isArray(result))
+        )
+          throw new Error('Invalid archive mount lifecycle.');
+        const unmount = typeof result === 'function' ? result : result?.unmount?.bind(result);
         if (disposed) {
-          try {
-            dispose?.();
-          } catch {
-            /* Isolate late cleanup. */
-          } finally {
-            node.remove();
-            node.replaceChildren();
-          }
+          release(unmount);
         } else {
-          cleanup = dispose;
+          cleanup = unmount;
+          const update =
+            result && typeof result !== 'function' ? result.update?.bind(result) : undefined;
           updateRef.current = () => {
             if (
               disposed ||
@@ -159,11 +189,17 @@ export function ModArchiveHost({
             context.filters = { ...filtersRef.current };
             context.date = dateRef.current;
             context.timeZone = timeZoneRef.current;
-            if (result && typeof result !== 'function' && result.update) {
+            if (update) {
+              const failUpdate = (cause: unknown) => {
+                if (!disposed)
+                  fail((cause instanceof Error && cause.message) || 'Could not update mod panel.');
+              };
               try {
-                result.update({ ...context });
+                void Promise.resolve(update({ ...context, filters: { ...context.filters } })).catch(
+                  failUpdate,
+                );
               } catch (cause) {
-                setError(cause instanceof Error ? cause.message : 'Could not update mod panel.');
+                failUpdate(cause);
               }
             } else setRevision((value) => value + 1); // Legacy mounts still receive fresh date context.
           };
@@ -173,28 +209,11 @@ export function ModArchiveHost({
         }
       })
       .catch((cause) => {
-        if (!disposed) {
-          disposed = true;
-          window.clearTimeout(timer);
-          setLoading(false);
-          node.replaceChildren();
-          setHeader(null);
-          setError(cause instanceof Error ? cause.message : 'Could not load mod panel.');
-        }
-      });
-    return () => {
-      disposed = true;
-      updateRef.current = undefined;
-      window.clearTimeout(timer);
-      node.remove();
-      try {
-        cleanup?.();
-      } catch {
-        /* A mod cleanup must not break Archive navigation. */
-      } finally {
         node.replaceChildren();
-      }
-    };
+        if (!disposed)
+          fail((cause instanceof Error && cause.message) || 'Could not load mod panel.');
+      });
+    return dispose;
   }, [panel.modId, panel.archiveUrl, panel.version, revision, headerRoot]);
   useEffect(() => {
     updateRef.current?.();
@@ -258,12 +277,7 @@ export function ModArchiveHost({
           headerRoot,
         )}
       {loading && !error && <p role="status">Loading {panel.name}…</p>}
-      {error && (
-        <section className="setting-section">
-          <h2>{panel.name} unavailable</h2>
-          <p role="alert">{error}</p>
-        </section>
-      )}
+      {error && <ArchiveSlotError name={panel.name} message={error} />}
       <div ref={root} className={header ? 'archive-mod-mount' : undefined} />
     </div>
   );

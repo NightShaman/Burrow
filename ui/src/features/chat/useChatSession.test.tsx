@@ -1879,3 +1879,53 @@ it('keeps the new-session state when an older conversation accepts its send', as
   expect(result.current.sessionId).toBe('new-owner');
   expect(result.current.isNewSession).toBe(true);
 });
+
+it('restores retained stream metadata from server history after navigation and a cache-free remount', async () => {
+  const saved = {
+    id: 'retained-message',
+    type: 'message',
+    role: 'assistant',
+    content: 'The filament inventory is ready.',
+    runId: 'retained-run',
+    metadata: {
+      chatResultVersion: 2,
+      terminalStatus: 'completed',
+      streamedAnswer: 'Checking the inventory against the saved spool weights.\n',
+      progress: {
+        status: 'complete',
+        items: [
+          {
+            id: 'retained-run:thought:1',
+            text: 'Inventory check finished.',
+            status: 'complete',
+            modelCall: 1,
+          },
+        ],
+      },
+    },
+  };
+  apiMock.mockImplementation(async (path) => {
+    if (path === sessionListPath) return { sessions: [{ id: sessionId }, { id: 'other' }] };
+    if (path === conversationPath) return { session: { id: sessionId, turns: [saved] } };
+    if (path === `/api/sessions/other?agentId=${agentId}`)
+      return { session: { id: 'other', turns: [] } };
+    if (path.startsWith('/api/chat/runs/active?')) return { runs: [] };
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  const first = renderHook(() => useChatSession(agentId));
+  await waitFor(() => expect(first.result.current.turns).toEqual([saved]));
+  act(() => first.result.current.selectSession('other'));
+  await waitFor(() => expect(first.result.current.turns).toEqual([]));
+  act(() => first.result.current.selectSession(sessionId));
+  await waitFor(() => expect(first.result.current.turns).toEqual([saved]));
+  first.unmount();
+  // Browser cache is not the source of truth. A fresh browser must work too.
+  localStorage.clear();
+  const second = renderHook(() => useChatSession(agentId));
+  await waitFor(() => expect(second.result.current.turns).toEqual([saved]));
+  await act(async () => {
+    await second.result.current.refreshConversation();
+  });
+  expect(second.result.current.turns).toEqual([saved]);
+  second.unmount();
+});

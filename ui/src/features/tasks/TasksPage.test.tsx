@@ -480,6 +480,58 @@ it('creates, edits and clears a project prerequisite without changing workflow s
   expect(writes[3]).toEqual(expect.objectContaining({ prerequisiteTaskId: null, status: 'todo' }));
 });
 
+it('clears the transferred task’s incoming badges immediately without clearing unrelated links', async () => {
+  const moving = { ...a, prerequisiteTaskId: 'source' };
+  const dependent = { ...b, prerequisiteTaskId: 'a' };
+  const second = { ...b, id: 'second', title: 'Second dependent', prerequisiteTaskId: 'a' };
+  const indirect = { ...b, id: 'indirect', title: 'Indirect dependent', prerequisiteTaskId: 'b' };
+  const source = { ...b, id: 'source', title: 'Source prerequisite' };
+  const moved = { ...moving, projectId: 'other', prerequisiteTaskId: null };
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/projects'))
+        return response({
+          projects: [
+            { id: 'p', name: 'Project' },
+            { id: 'other', name: 'Other' },
+          ],
+        });
+      if (url.endsWith('/tasks/a') && init?.method === 'PATCH') {
+        writes.push(JSON.parse(String(init.body)));
+        return response({ task: moved });
+      }
+      if (url.endsWith('/tasks'))
+        return response({ tasks: [moving, dependent, second, indirect, source] });
+      return response({ activities: [], attachments: [], waits: [] });
+    }),
+  );
+  render(
+    <ConfirmProvider>
+      <Tasks agents={[]} />
+    </ConfirmProvider>,
+  );
+  const waiting = (title: string) =>
+    screen.queryAllByRole('button', { name: `Waiting on: ${title}` });
+  const card = await screen.findByRole('button', { name: /Task A.*Project/ });
+  expect(waiting('Task A')).toHaveLength(2);
+  fireEvent.click(card);
+  const project = screen.getByRole('dialog').querySelector('select[name="projectId"]')!;
+  fireEvent.change(project, { target: { value: 'other' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes).toEqual([expect.objectContaining({ projectId: 'other' })]);
+  expect(writes[0]).not.toHaveProperty('prerequisiteTaskId');
+  expect(screen.getByRole('button', { name: /Task A.*Other/ })).toBeTruthy();
+  expect(waiting('Task A')).toHaveLength(0);
+  expect(waiting('Source prerequisite')).toHaveLength(0);
+  expect(waiting('Task B')).toHaveLength(1);
+  fireEvent.click(screen.getByText('Second dependent'));
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Depends on' }).value).toBe('');
+});
+
 it('shows backend prerequisite validation in the editor without discarding the draft', async () => {
   vi.stubGlobal(
     'fetch',
