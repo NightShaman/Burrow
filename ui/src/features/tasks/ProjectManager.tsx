@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { AccessibleModal } from '../../app/AccessibleModal';
 import { api } from '../../app/api';
+import { ProjectSkillFields } from './ProjectSkillFields';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { newProjectDraft, type Project, type ProjectDraft } from './taskDomain';
 
@@ -67,6 +68,7 @@ export function ProjectManager({
       name: projectDraft.name,
       description: projectDraft.description,
       notes: projectDraft.notes,
+      ...(projectDraft.skillsChanged && { skillIds: projectDraft.skillIds }),
       pathEntries: projectDraft.pathEntries.map((entry, index) => ({ ...entry, sortOrder: index })),
     };
     setSaving(owner, true);
@@ -291,6 +293,15 @@ export function ProjectManager({
                   ＋ Add path
                 </button>
               </fieldset>
+              <ProjectSkillFields
+                ids={projectDraft.skillIds}
+                disabled={saving}
+                onChange={(skillIds) =>
+                  setProjectDraft((current) =>
+                    current ? { ...current, skillIds, skillsChanged: true } : null,
+                  )
+                }
+              />
               <footer>
                 <button type="button" onClick={() => setProjectDraft(null)}>
                   Cancel

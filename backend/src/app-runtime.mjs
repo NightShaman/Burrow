@@ -461,6 +461,7 @@ async function runAskChatUnserialized({
   }
   const sessionContext = await prepareRuntimeSessionContext({
     settingsSessionId: historySessionId,
+    taskProjectId: decisionTask?.projectId,
     groupChannelContext,
     sessionRoot,
     resolvedSessionId,
@@ -772,7 +773,7 @@ async function runAskChatUnserialized({
   const modelTask = message;
   let promptContext;
   try {
-    promptContext = await prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
+    promptContext = await prepareRuntimePromptContext({ externalOwner: externalTurnMetadata?.ownerModId, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
   } catch (error) {
     // Context preparation can reject before returning its final inspection.
     // Route that exact budget failure through the same durable blocked owner,

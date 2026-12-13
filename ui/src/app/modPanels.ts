@@ -6,6 +6,7 @@ export type ModPanel = {
   controlUrl: string;
   version?: string;
   taskEditor?: true;
+  taskSelection?: true;
 };
 export const modsChangedEvent = 'burrow:mods-changed';
 
@@ -15,7 +16,7 @@ type ModCatalog = {
     name?: unknown;
     status?: unknown;
     version?: unknown;
-    contributions?: { taskBoard?: { title?: unknown; editor?: unknown } };
+    contributions?: { taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown } };
     ui?: { controlUrl?: unknown; archiveUrl?: unknown };
   }>;
 };
@@ -60,6 +61,7 @@ function controlDestinations(catalog: ModCatalog): Array<{ panel: ModPanel; inTa
           name:
             title || (typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id),
           controlUrl: url,
+          ...(contribution?.selection === true ? { taskSelection: true as const } : {}),
           ...(contribution?.editor === true ? { taskEditor: true as const } : {}),
           ...(typeof mod.version === 'string' ? { version: mod.version } : {}),
         },

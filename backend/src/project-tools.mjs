@@ -39,7 +39,7 @@ const validators = new Map(projectToolSchemas.map(tool => [tool.function.name, a
 
 function publicProject(project) {
   if (!project) return null;
-  return Object.fromEntries(['id', 'name', 'description', 'notes', 'pathEntries', 'createdAt', 'updatedAt'].filter(key => project[key] !== undefined).map(key => [key, project[key]]));
+  return Object.fromEntries(['id', 'name', 'description', 'notes', 'pathEntries', 'skillIds', 'createdAt', 'updatedAt'].filter(key => project[key] !== undefined).map(key => [key, project[key]]));
 }
 
 export async function executeProjectTool({ tool, arguments: args = {}, store } = {}) {

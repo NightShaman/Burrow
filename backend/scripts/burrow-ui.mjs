@@ -1792,7 +1792,7 @@ modLifecycle = createModLifecycleService({
   managedSkillSyncIntervalMs: Math.max(60_000, Number(process.env.BURROW_MANAGED_SKILL_SYNC_INTERVAL_MS || 6 * 60 * 60 * 1000)),
 });
 const managedSkillSynchronizer = modLifecycle.managedSkillSynchronizer;
-const modRoute = createModRoute({ getMods: modLifecycle.getMods, readJsonBody, sendJson, conversationService });
+const modRoute = createModRoute({ board: postgresApplication.stores.tasks, getMods: modLifecycle.getMods, readJsonBody, sendJson, conversationService });
 const modDistribution = createModDistribution({
   logger: serverLogger,
   runtimeRoot: modsRuntimeRoot,

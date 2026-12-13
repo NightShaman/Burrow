@@ -13,7 +13,7 @@ export async function resolvePromptSkillPlan({ rootDir, workspaceContext = {}, s
     })).skills;
 
   // A planner does not select skills. It may observe a catalog, but only an
-  // explicit agent load can put a skill body into a prompt.
+  // explicit load or operator project binding includes a body at rendering.
   const selected = [];
   const promptSkills = promptEligibleSkills({ catalog, selected });
   const skills = {

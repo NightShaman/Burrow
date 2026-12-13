@@ -66,7 +66,7 @@ function editedMetadata(current, next, { actorAgentId, at, fields }) {
     ],
   };
 }
-function projectRow(r, paths = []) {
+function projectRow(r, paths = [], skillIds = []) {
   return (
     r && {
       id: r.id,
@@ -74,6 +74,7 @@ function projectRow(r, paths = []) {
       description: r.description || "",
       notes: r.notes || "",
       pathEntries: paths,
+      skillIds,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }
@@ -186,6 +187,22 @@ async function validatePrerequisite(client, taskId, projectId, prerequisiteId) {
   if (!rows.length) throw new Error('task_prerequisite_not_in_project');
   if (rows.some(row => row.id === taskId)) throw new Error('task_prerequisite_cycle');
 }
+// Settings skill identities, not task-board identities: match the Settings
+// skill store's published ID contract so a valid skill is never unlinkable.
+const SKILL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const boundary = (code) => Object.assign(new Error(code), { statusCode: 400 });
+function skillIdList(value) {
+  if (!Array.isArray(value))
+    throw boundary("project_skill_ids_invalid");
+  const ids = value.map((entry) => {
+    const skillId = text(entry);
+    if (typeof entry !== "string" || !SKILL_ID.test(skillId))
+      throw boundary("project_skill_ids_invalid");
+    return skillId;
+  });
+  // A repeated skill is one association, not a rejected submission.
+  return [...new Set(ids)];
+}
 function projectInput(input = {}, current = null) {
   const name = input.name === undefined ? current?.name : text(input.name);
   const description =
@@ -204,10 +221,16 @@ function projectInput(input = {}, current = null) {
       : input.pathEntries;
   if (!Array.isArray(entries) || entries.length > 100)
     throw new Error("project_paths_invalid");
+  // Omission preserves the stored associations; [] clears them. Unlike the
+  // other fields this never falls back to the current list, so an update can
+  // not re-insert a link to a skill deleted since the operator loaded the form.
+  const skillIds =
+    input.skillIds === undefined ? undefined : skillIdList(input.skillIds);
   return {
     name,
     description,
     notes,
+    skillIds,
     pathEntries: entries.map((e, i) => {
       const label = text(e?.label),
         path = text(e?.path),
@@ -241,6 +264,19 @@ CREATE INDEX IF NOT EXISTS task_board_tasks_priority_idx ON task_board_tasks(pri
 CREATE TABLE IF NOT EXISTS conversation_project_bindings (agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, session_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES task_board_projects(id) ON DELETE CASCADE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(agent_id,session_id));`;
 export const TASK_BOARD_SCHEMA_SQL = POSTGRES_TASK_BOARD_SCHEMA_SQL;
 
+// Operator-owned association between a project and existing Settings skills.
+// The skill reference cascades: deleting a skill removes its project links
+// instead of leaving an identifier that later resolves to a different skill.
+export const POSTGRES_TASK_BOARD_PROJECT_SKILLS_SQL = `
+CREATE TABLE task_board_project_skills (
+ project_id TEXT NOT NULL REFERENCES task_board_projects(id) ON DELETE CASCADE,
+ skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+ created_at TIMESTAMPTZ NOT NULL,
+ PRIMARY KEY(project_id,skill_id)
+);
+CREATE INDEX task_board_project_skills_skill_idx ON task_board_project_skills(skill_id,project_id);
+`;
+
 export class PostgresTaskBoardStore {
   constructor({ pool, ownsPool = false, clock = now } = {}) {
     if (!pool?.query || !pool?.connect)
@@ -260,8 +296,21 @@ export class PostgresTaskBoardStore {
     );
     return r.rows.map(pathRow);
   }
+  async skillIds(client, projectId) {
+    const r = await client.query(
+      "SELECT skill_id FROM task_board_project_skills WHERE project_id=$1 ORDER BY skill_id",
+      [projectId],
+    );
+    return r.rows.map((row) => row.skill_id);
+  }
   async hydrate(client, row) {
-    return row ? projectRow(row, await this.paths(client, row.id)) : null;
+    return row
+      ? projectRow(
+          row,
+          await this.paths(client, row.id),
+          await this.skillIds(client, row.id),
+        )
+      : null;
   }
   async getProject(projectId, client = this.pool) {
     const r = await client.query(
@@ -287,6 +336,30 @@ export class PostgresTaskBoardStore {
         [e.id, projectId, e.label, e.path, e.note, e.sortOrder, stamp],
       );
   }
+  // Callers pass skillIds only when the operator submitted the field.
+  async replaceSkills(client, projectId, skillIds, stamp) {
+    await client.query(
+      "DELETE FROM task_board_project_skills WHERE project_id=$1",
+      [projectId],
+    );
+    if (!skillIds.length) return;
+    // Hold the referenced skill rows for the rest of this transaction: a
+    // concurrent Settings deletion cannot land between this existence check
+    // and the insert, so a link never resurrects a skill that is gone.
+    const r = await client.query(
+      "SELECT id FROM skills WHERE id=ANY($1::text[]) ORDER BY id FOR KEY SHARE",
+      [skillIds],
+    );
+    const known = new Set(r.rows.map((row) => row.id));
+    const missing = skillIds.filter((skillId) => !known.has(skillId));
+    if (missing.length)
+      throw Object.assign(boundary("project_skill_not_found"), { missing });
+    for (const skillId of skillIds)
+      await client.query(
+        "INSERT INTO task_board_project_skills(project_id,skill_id,created_at) VALUES($1,$2,$3)",
+        [projectId, skillId, stamp],
+      );
+  }
   async createProject(input = {}) {
     const p = projectInput(input),
       stamp = this.clock(),
@@ -297,6 +370,8 @@ export class PostgresTaskBoardStore {
         [projectId, p.name, p.description, p.notes, stamp],
       );
       await this.replacePaths(c, projectId, p.pathEntries, stamp);
+      if (p.skillIds !== undefined)
+        await this.replaceSkills(c, projectId, p.skillIds, stamp);
       return this.getProject(projectId, c);
     });
   }
@@ -315,6 +390,8 @@ export class PostgresTaskBoardStore {
         [p.name, p.description, p.notes, stamp, current.id],
       );
       await this.replacePaths(c, current.id, p.pathEntries, stamp);
+      if (p.skillIds !== undefined)
+        await this.replaceSkills(c, current.id, p.skillIds, stamp);
       return this.getProject(current.id, c);
     });
   }

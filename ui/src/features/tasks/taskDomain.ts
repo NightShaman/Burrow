@@ -5,6 +5,7 @@ export type Project = {
   description?: string;
   notes?: string;
   pathEntries?: ProjectPathEntry[];
+  skillIds?: string[];
 };
 
 export function normalizePathEntries(project: Project): ProjectPathEntry[] {
@@ -91,6 +92,8 @@ export type ProjectDraft = {
   description: string;
   notes: string;
   pathEntries: ProjectPathEntry[];
+  skillIds: string[];
+  skillsChanged?: boolean;
 };
 
 export const newProjectDraft = (project?: Project): ProjectDraft => ({
@@ -98,5 +101,6 @@ export const newProjectDraft = (project?: Project): ProjectDraft => ({
   name: project?.name ?? '',
   description: project?.description ?? '',
   notes: project?.notes ?? '',
+  skillIds: project?.skillIds ?? [],
   pathEntries: normalizePathEntries(project ?? { id: '', name: '' }),
 });

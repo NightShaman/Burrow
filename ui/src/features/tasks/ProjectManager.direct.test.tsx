@@ -54,7 +54,11 @@ it.each([false, true])(
   'old save cannot affect reopened editor (unmount=%s)',
   async (unmountOnClose) => {
     const request = deferred<{ project: Project }>();
-    vi.mocked(api).mockReturnValueOnce(request.promise);
+    vi.mocked(api).mockImplementation((path) =>
+      path === '/api/settings/skills'
+        ? (Promise.resolve({ skills: [] }) as never)
+        : (request.promise as never),
+    );
     render(<Harness unmountOnClose={unmountOnClose} />);
     edit();
     name('Submitted');
@@ -73,7 +77,11 @@ it.each([false, true])(
 );
 it('preserves edits made while the current save is pending', async () => {
   const request = deferred<{ project: Project }>();
-  vi.mocked(api).mockReturnValueOnce(request.promise);
+  vi.mocked(api).mockImplementation((path) =>
+    path === '/api/settings/skills'
+      ? (Promise.resolve({ skills: [] }) as never)
+      : (request.promise as never),
+  );
   render(<Harness />);
   edit();
   name('Submitted');
@@ -85,4 +93,24 @@ it('preserves edits made while the current save is pending', async () => {
   });
   expect((screen.getByLabelText('Project name *') as HTMLInputElement).value).toBe('Later edit');
   expect(screen.getByTestId('board').textContent).toBe('Submitted');
+});
+
+it('loads the native skill catalog and PATCHes only this project association when changed', async () => {
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path === '/api/settings/skills')
+      return { skills: [{ id: 'render', name: 'Browser rendering' }] } as never;
+    if (init?.method === 'PATCH') return { project: { ...project, skillIds: ['render'] } } as never;
+    throw new Error(`Unexpected ${path}`);
+  });
+  render(<Harness />);
+  edit();
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Browser rendering' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save project' })));
+  expect(vi.mocked(api)).toHaveBeenCalledWith(
+    '/api/task-board/projects/p1',
+    expect.objectContaining({
+      method: 'PATCH',
+      body: expect.stringContaining('"skillIds":["render"]'),
+    }),
+  );
 });

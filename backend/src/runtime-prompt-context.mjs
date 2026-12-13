@@ -3,6 +3,8 @@ import { appendRuntimeProviderTurn } from './runtime-session-writer.mjs';
 import { buildContextForTurn, prepareContextForTurn } from './context-builder.mjs';
 import { plainChatKernel } from './plain-chat-kernel.mjs';
 import os from 'node:os';
+import { resolveProjectDirective } from './project-directives.mjs';
+import { projectPromptSkills } from './project-prompt-skills.mjs';
 import { isIP } from 'node:net';
 
 // Provider-reported metadata is untrusted descriptive data, not routing authority.
@@ -52,11 +54,21 @@ export async function runtimeHostContext(executionContext = {}) {
   return context;
 }
 
-export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
+export async function prepareRuntimePromptContext({ externalOwner, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
   signal?.throwIfAborted();
   const groupSupport = groupChannelContext?.channelId && Array.isArray(groupChannelContext.turns) ? { groupChannel: groupChannelContext } : {};
   const hostContext = modAgentContext ? null : runtimeHostReference(executionContext);
   signal?.throwIfAborted();
+  const directive = await resolveProjectDirective({ board: stores?.tasks,
+    project: ambientWorkingContext?.activeProject, agentId: runtimeState.agentId, channelId: groupChannelContext?.channelId,
+    externalOwner, sessionId: resolvedSessionId });
+  const project = directive?.project ?? ambientWorkingContext?.activeProject;
+  // Match the Mod identity’s existing Settings skill capability; project
+  // membership does not grant capabilities or expose native working memory.
+  const allowSkills = !modAgentContext || agentRuntime?.agent?.modAgent?.capabilities?.skills === true;
+  const promptSkills = !allowSkills ? [] : await projectPromptSkills({
+    stores, project, existing: route.promptPlan.promptSkills, managementSkillIds: directive?.managementSkillIds,
+  });
   const contextBuild = await buildContextForTurn({
     rootDir,
     dataRoot: sessionRoot,
@@ -72,8 +84,8 @@ export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolv
     recoveryManifest,
     kernel: plainChatKernel({ agentName: agentRuntime?.agent?.name || agentRuntime?.agentId || runtimeState.agentId }),
     selectedSkills: route.promptPlan.selectedSkills,
-    promptSkills: route.promptPlan.promptSkills,
-    supportContext: modAgentContext ? { temporalContext, ...groupSupport } : { subagents: structuredSubagents, extraEyesReview, workingContext: ambientWorkingContext, runtimeHost: hostContext, temporalContext, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, ...groupSupport },
+    promptSkills,
+    supportContext: modAgentContext ? { temporalContext, ...groupSupport, projectDirection: directive?.direction } : { subagents: structuredSubagents, extraEyesReview, workingContext: directive ? { ...ambientWorkingContext, activeProject: project } : ambientWorkingContext, projectDirection: directive?.direction, runtimeHost: hostContext, temporalContext, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, ...groupSupport },
     modelProfile: null,
     task: modelTask,
     attachments: promptAttachments,
@@ -84,7 +96,7 @@ export async function prepareRuntimePromptContext({ rootDir, sessionRoot, resolv
     limits: { rawRecentChars: preparedContext.turnContext?.limits?.rawRecentChars, recentDialogueChars: preparedContext.turnContext?.limits?.rawRecentChars, priorSummaryChars: preparedContext.turnContext?.limits?.priorSummaryChars },
     modelConfig,
     tools: executionContext.toolSchemas,
-    promptPressure: { signal, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: route.promptPlan.promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
+    promptPressure: { signal, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
   });
   signal?.throwIfAborted();
   executionContext?.groupChatContinuation?.configure(async (fresh) => {

@@ -28,8 +28,12 @@ function unavailable() {
 export function publishModAgentProvider(mod) {
   if (mod?.status !== 'loaded' || !mod.host?.isAvailable?.()) throw unavailable();
   // Publishing a replacement without a provider must revoke the previous one.
-  if (mod.agentContextSupported === true || mod.sharedContextSupported === true) providers.set(mod.id, mod);
+  if (mod.agentContextSupported === true || mod.sharedContextSupported === true || mod.contributions?.taskBoard?.projectContext === true) providers.set(mod.id, mod);
   else providers.delete(mod.id);
+}
+export function activeProjectContextProviders() {
+  return [...providers.values()].filter(mod => mod.status === 'loaded' && mod.host?.isAvailable?.() &&
+    mod.contributions?.taskBoard?.projectContext === true).map(mod => mod.id);
 }
 export function revokeModAgentProvider(ownerModId) { providers.delete(ownerModId); }
 export function unpublishModAgentProvider(mod) {

@@ -395,7 +395,7 @@ function renderWorkingContext(context = null, maxChars = 0) {
     'Profile records and the latest user turn outrank Working Context. Absence of handoff, rolling continuity, or memory search results is never evidence that profile identity, role, persona, or current-task context is absent.',
   ];
   if (activeProject) {
-    lines.push('', 'Conversation active project. Explicitly selected by the operator through the project context control; refreshed from TaskBoard for this turn. These references orient work but do not authorize changes or prove that a path still exists.', `Project: ${activeProject.name || 'unknown'} (${activeProject.id || 'unknown'})`);
+    lines.push('', 'Conversation active project. Resolved from a Board task or the selected conversation project; refreshed from TaskBoard for this turn. These references orient work but do not authorize changes or prove that a path still exists.', `Project: ${activeProject.name || 'unknown'} (${activeProject.id || 'unknown'})`);
     if (activeProject.description) lines.push(`Description: ${activeProject.description}`);
     if (activeProject.notes) lines.push('Project notes:', activeProject.notes);
     if (Array.isArray(activeProject.pathEntries) && activeProject.pathEntries.length) {
@@ -575,7 +575,7 @@ export async function assemblePrompt({
   if (modContext && outputMode === 'proposal') throw new Error('mod_agent_native_output_mode_required');
 
   const logger = traceLogger || (persistBuildTrace ? createTraceLogger({ rootDir: await resolveRuntimeTraceRoot(rootDir), runId }) : null);
-  // Skill instructions are loaded only by an explicit agent choice. The compact
+  // Skill bodies require explicit agent or operator project selection. The compact
   // capability catalog is always visible; no router silently judges relevance.
   // Selected instructions and current attachments are atomic by default. The
   // assembled provider request guard owns capacity; explicit excerpt policies
@@ -697,6 +697,7 @@ export async function assemblePrompt({
     section('support-extra-eyes', clampText(renderExtraEyesReview(supportContext?.extraEyesReview || null), limits.extraEyesChars ?? 6_000)),
     section('attachment-manifest', renderedAttachmentManifest, { items: selectedCurrentManifest.map((item) => ({ name: item?.name || 'attachment', type: item?.type || item?.mimeType || 'application/octet-stream', artifactPath: item?.artifactPath || null })) }),
     ...renderedAttachments.sections,
+    section('operator-project-direction', supportContext?.projectDirection || ''),
     section('skills', skillTexts.join('\n\n---\n\n'), {
       items: loadedSkillIds,
       omittedItems: omittedSkillIds,
@@ -710,7 +711,7 @@ export async function assemblePrompt({
   const text = sections.map((item) => `# ${item.name}\n\n${item.text}`).join('\n\n---\n\n');
   // Retain the legacy flattened prompt for receipts and older callers, but
   // expose a provider-ready split whose first message is stable across turns.
-  const staticSectionNames = new Set(['kernel', 'prompt-boundary', 'profile-files', 'mod-profile-files', 'profile', 'skills']);
+  const staticSectionNames = new Set(['kernel', 'prompt-boundary', 'profile-files', 'mod-profile-files', 'profile', 'skills', 'operator-project-direction']);
   const staticSections = sections.filter((item) => staticSectionNames.has(item.name));
   const volatileSections = sections.filter((item) => !staticSectionNames.has(item.name));
   const renderSections = (items) => items.map((item) => `# ${item.name}\n\n${item.text}`).join('\n\n---\n\n');

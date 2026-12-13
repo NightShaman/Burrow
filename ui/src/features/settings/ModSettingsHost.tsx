@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import type { Agent } from '../../app/types';
+import type { projectSkillsBridge } from '../tasks/projectSkills';
 import { apiLocal } from '../../app/api';
 import { modApi, modAccessApi, mountImperativeSettings } from './ModSettingsImperative';
 import {
@@ -46,6 +47,7 @@ export type ModSettingsContext = {
   setEntitySelector: (selector: ModEntitySelector | null) => void;
   selectedAgentId?: string;
   modId: string;
+  projectSkills: ReturnType<typeof projectSkillsBridge>;
   runtimeScope: 'local';
   section: string;
   agents: readonly Agent[];

@@ -36,7 +36,13 @@ function setup(loadTasks = async () => response({ task })) {
           { id: 'other', name: 'Other' },
         ],
       });
-    if (url.endsWith('/tasks')) return response({ tasks: [task] });
+    if (url.endsWith('/tasks'))
+      return response({
+        tasks: [
+          task,
+          { ...task, id: 'other-task', projectId: 'other', title: 'Check other project' },
+        ],
+      });
     if (url.endsWith(`/tasks/${encodeURIComponent(id)}`)) return loadTasks();
     return response({ events: [], attachments: [], waits: [] });
   });
@@ -193,4 +199,30 @@ it('requires explicit recovery after a Mod load failure, and preserves other fie
   expect(JSON.parse(String(patches[0][1]?.body)).metadataPatch).toEqual({
     plan: { answer: 'new' },
   });
+});
+
+it('scopes contribution controls, selection, and badges to the Board project and cleans up on tab changes', async () => {
+  setup();
+  const { rerender } = render(renderTasks([{ ...plan, taskSelection: true }]));
+  const project = await screen.findByRole('combobox', { name: 'Project' });
+  await screen.findByText(task.title);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.change(project, { target: { value: 'project' } });
+  fireEvent.click(await screen.findByRole('checkbox', { name: `Select ${task.title}` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Queue selection' }));
+  expect(await screen.findByText('Queued fixture')).toBeTruthy();
+  expect(screen.getByRole('checkbox')).toHaveProperty('checked', false);
+  fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
+  expect(await screen.findByText('Inherited: Release')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Queue selection' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), {
+    target: { value: 'other' },
+  });
+  expect(
+    await screen.findByRole('checkbox', { name: 'Select Check other project' }),
+  ).toHaveProperty('checked', false);
+  expect(screen.queryByText('Queued fixture')).toBeNull();
+  rerender(renderTasks([plan]));
+  expect(screen.queryByRole('checkbox')).toBeNull();
 });

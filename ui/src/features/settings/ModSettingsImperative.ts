@@ -1,3 +1,4 @@
+import { projectSkillsBridge } from '../tasks/projectSkills';
 import { optimizeAvatar } from '../../app/avatar';
 import { apiLocal, fetchApi } from '../../app/api';
 import type { Agent } from '../../app/types';
@@ -89,7 +90,9 @@ export function mountImperativeSettings({
   let cleanup: (() => void) | undefined;
   const draft = createDraft();
   const navigationCancellations = new Set<() => void>();
+  const lifetime = new AbortController();
   const context: ModSettingsContext = {
+    projectSkills: projectSkillsBridge(lifetime.signal),
     setEntitySelector: (selector) => {
       if (disposed) return;
       // Wrap callbacks in this mount's lifetime; a retired async mount must
@@ -189,6 +192,7 @@ export function mountImperativeSettings({
     });
   return () => {
     disposed = true;
+    lifetime.abort();
     // Retired callbacks are already guarded by `disposed`. Do not remove the
     // header between same-owner sections while their data loads.
     navigationCancellations.forEach((cancel) => cancel());

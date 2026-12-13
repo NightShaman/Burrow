@@ -3,7 +3,11 @@ export function mountControl({
   taskBoard,
 }: {
   root: HTMLElement;
-  taskBoard: { taskHref: (taskId: string) => string; openTask: (taskId: string) => void };
+  taskBoard: {
+    taskHref: (taskId: string) => string;
+    openTask: (taskId: string) => void;
+    project?: { name: string } | null;
+  };
 }) {
   const link = document.createElement('a');
   link.href = taskBoard.taskHref('task / details');
@@ -13,6 +17,7 @@ export function mountControl({
     taskBoard.openTask('task / details');
   };
   root.append(link);
+  if (taskBoard.project) root.append(`Inherited: ${taskBoard.project.name}`);
 }
 
 export function mountTaskEditor({
@@ -42,5 +47,39 @@ export function mountTaskEditor({
       return { plan: { answer: input.value === 'clear' ? null : input.value } };
     },
     unmount: () => label.remove(),
+  };
+}
+
+export function mountTaskBoardSelection({
+  root,
+  project,
+  setEligibleTaskIds,
+  setTaskBadge,
+  clearSelection,
+}: {
+  root: HTMLElement;
+  project: { id: string };
+  setEligibleTaskIds: (ids: string[]) => void;
+  setTaskBadge: (ids: string[], label: string) => void;
+  clearSelection: () => void;
+}) {
+  const action = document.createElement('button');
+  action.textContent = 'Queue selection';
+  root.append(action);
+  const id = project.id === 'project' ? 'task / details' : 'other-task';
+  setEligibleTaskIds([id]);
+  let ids: readonly string[] = [];
+  action.onclick = () => {
+    setTaskBadge([...ids], 'Queued fixture');
+    clearSelection();
+  };
+  return {
+    update(selected: readonly string[]) {
+      ids = selected;
+      action.disabled = !ids.length;
+    },
+    unmount() {
+      action.remove();
+    },
   };
 }

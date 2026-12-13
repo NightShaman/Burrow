@@ -11,7 +11,7 @@ export function agentExecutionWorkspaceRoot(agentRuntime) {
   return agentRuntime?.executionEnvironment?.workspaceRoot || agentRuntime?.agentWorkspaceRoot || null;
 }
 
-export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessionId, settingsSessionId = resolvedSessionId, runtimeState, normalizedArgs, workspaceRoot, resolvedTarget, agentRuntime = null, message, explicitWorkspaceFiles = [], interruptedRun = null, stores = null, groupChannelContext = null } = {}) {
+export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessionId, settingsSessionId = resolvedSessionId, taskProjectId = null, runtimeState, normalizedArgs, workspaceRoot, resolvedTarget, agentRuntime = null, message, explicitWorkspaceFiles = [], interruptedRun = null, stores = null, groupChannelContext = null } = {}) {
   if (!stores?.conversations || !stores?.continuity || !stores?.workingMemory || !stores?.tasks) throw new Error('runtime_stores_required');
   const agentId = runtimeState?.agentId;
   if (typeof agentId !== 'string' || !agentId.trim()) throw new Error('agent_id_required');
@@ -107,9 +107,11 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   });
   let activeProject = null;
   try {
-    activeProject = await conversationRuntimeProject({ stores, agentId: runtimeState.agentId, sessionId: settingsSessionId, groupChannelContext });
+    // Execute and scheduled card turns may borrow a conversation associated
+    // with another project. Use the trusted executor, never card text or args.
+    activeProject = taskProjectId ? await stores.tasks.getProject(taskProjectId) : await conversationRuntimeProject({ stores, agentId: runtimeState.agentId, sessionId: settingsSessionId, groupChannelContext });
   } catch { activeProject = null; }
-  const ambientWorkingContext = { ...initialWorkingContext, ...(interruptedRun ? { interruptedRun } : {}), ...(activeProject ? { activeProject } : {}), continuity: workingContinuity, continuityScopeSource: generatedContinuityScope ? 'runtime_generated' : 'session_persisted' };
+  const ambientWorkingContext = { ...initialWorkingContext, ...(interruptedRun ? { interruptedRun } : {}), activeProject, continuity: workingContinuity, continuityScopeSource: generatedContinuityScope ? 'runtime_generated' : 'session_persisted' };
   // Legacy Dream preloads remain persisted for compatibility but are no longer
   // injected into every turn. Dreaming publishes durable, searchable Brains.
   const dreamPreload = null;

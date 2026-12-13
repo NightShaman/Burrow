@@ -4,9 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import type { ModPanel } from '../../app/modPanels';
 
+import type { BoardProject } from './TaskBoardSelectionHost';
 import { controlModuleUrl, modPanelApi } from './controlModule';
 
-type TaskBoardBridge = { taskHref: (taskId: string) => string; openTask: (taskId: string) => void };
+type TaskBoardBridge = {
+  taskHref: (taskId: string) => string;
+  openTask: (taskId: string) => void;
+  project?: BoardProject | null;
+  showBoard?: () => void;
+};
 
 type Cleanup = void | (() => void) | { unmount: () => void };
 type ControlModule = {
@@ -101,6 +107,12 @@ export function ModPanelHost({
           ...(taskBoard && {
             taskBoard: {
               taskHref: taskBoard.taskHref,
+              ...(panel.taskSelection && {
+                project: taskBoard.project ?? null,
+                showBoard: () => {
+                  if (!disposed) taskBoard.showBoard?.();
+                },
+              }),
               openTask: (taskId) => {
                 if (!disposed) taskBoard.openTask(taskId);
               },
@@ -125,7 +137,7 @@ export function ModPanelHost({
         fail(cause instanceof Error ? cause.message : 'Could not load mod panel.');
       });
     return dispose;
-  }, [panel.modId, panel.controlUrl, panel.version, taskBoard]);
+  }, [panel.modId, panel.controlUrl, panel.version, panel.taskSelection, taskBoard]);
   return (
     <div className="page-view mod-panel-page" data-mod-id={panel.modId}>
       {loading && !error && <p role="status">Loading {panel.name}…</p>}

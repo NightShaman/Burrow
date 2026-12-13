@@ -1,4 +1,5 @@
 import type { ModPanel } from '../../app/modPanels';
+import { TaskBoardSelectionHost, type SelectionDecoration } from '../mods/TaskBoardSelectionHost';
 import { ModPanelHost } from '../mods/ModPanelHost';
 import { collectTaskMetadata, TaskEditorFields } from '../mods/TaskEditorFields';
 import { clearTaskLink, taskHref, taskIdFromLocation } from './taskLinks';
@@ -6,7 +7,7 @@ import { ProjectManager } from './ProjectManager';
 import { enabledAgents } from '../../app/agentCatalog';
 import { TaskActivity } from './TaskActivity';
 import { AccessibleModal } from '../../app/AccessibleModal';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Agent } from '../../app/types';
 import { useTaskWorkflow } from './useTaskWorkflow';
 
@@ -65,7 +66,44 @@ export function Tasks({
   } = useTaskWorkflow(onDispatch, collectModFields);
   const [viewId, setViewId] = useState<string | null>(null);
   const activeView = taskViews.find((view) => view.modId === viewId);
-  const taskBoard = useMemo(() => ({ taskHref, openTask }), [openTask]);
+  const selectionViews = taskViews.filter((view) => view.taskSelection);
+  const projectName = projects.find((project) => project.id === selectedProjectId)?.name;
+  const scopedProject = useMemo(
+    () => (projectName ? { id: selectedProjectId, name: projectName } : null),
+    [projectName, selectedProjectId],
+  );
+  const showBoard = useCallback(() => {
+    cancelTaskLookup();
+    setError('');
+    setViewId(null);
+  }, [cancelTaskLookup, setError]);
+  const taskBoard = useMemo(
+    () => ({ taskHref, openTask, project: scopedProject, showBoard }),
+    [openTask, scopedProject, showBoard],
+  );
+  const [selection, setSelection] = useState<string[]>([]);
+  const clearSelection = useCallback(() => setSelection([]), []);
+  const [decorations, setDecorations] = useState<
+    Record<string, { projectId: string; value: SelectionDecoration }>
+  >({});
+  const publishDecoration = useCallback(
+    (id: string, projectId: string, value?: SelectionDecoration) => {
+      setDecorations((current) => {
+        if (value) return { ...current, [id]: { projectId, value } };
+        if (current[id]?.projectId !== projectId) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+    },
+    [],
+  );
+  const projectDecorations = selectionViews.flatMap(({ modId }) => {
+    const entry = decorations[modId];
+    return entry?.projectId === selectedProjectId ? [{ modId, ...entry.value }] : [];
+  });
+  const eligible = new Set(projectDecorations.flatMap(({ eligible }) => eligible));
+  useEffect(clearSelection, [clearSelection, selectedProjectId, viewId]);
   const [linkedTaskId] = useState(taskIdFromLocation);
 
   useEffect(() => {
@@ -106,6 +144,13 @@ export function Tasks({
       );
     });
   }, [tasks, selectedProjectId, search]);
+
+  const selectedTaskIds = useMemo(() => {
+    const visible = new Set(
+      visibleTasks.filter((task) => task.status !== 'parked' || showParked).map((task) => task.id),
+    );
+    return selection.filter((id) => visible.has(id));
+  }, [selection, visibleTasks, showParked]);
 
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const prerequisiteOptions = editor
@@ -174,7 +219,10 @@ export function Tasks({
                 <span>Project</span>
                 <select
                   value={selectedProjectId}
-                  onChange={(event) => setSelectedProjectId(event.target.value)}
+                  onChange={(event) => {
+                    clearSelection();
+                    setSelectedProjectId(event.target.value);
+                  }}
                 >
                   <option value="">All projects</option>
                   {projects.map((project) => (
@@ -215,6 +263,17 @@ export function Tasks({
               </div>
             </div>
           </div>
+          {scopedProject &&
+            selectionViews.map((panel) => (
+              <TaskBoardSelectionHost
+                key={`${panel.modId}:${scopedProject.id}`}
+                panel={panel}
+                project={scopedProject}
+                selected={selectedTaskIds}
+                publish={publishDecoration}
+                clear={clearSelection}
+              />
+            ))}
           {error && !editor && (
             <p className="task-board-error" role="alert">
               {error}
@@ -281,6 +340,32 @@ export function Tasks({
                                     Owner · {agentFor(task.assignedAgentId)?.name ?? 'Unassigned'}
                                   </small>
                                 </button>
+                                {projectDecorations.map(
+                                  ({ modId, badge }) =>
+                                    badge?.ids.includes(task.id) && (
+                                      <small className="task-card-badge" key={modId}>
+                                        {badge.label}
+                                      </small>
+                                    ),
+                                )}
+                                {eligible.has(task.id) && (
+                                  <label className="task-card-selection">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Select ${task.title}`}
+                                      checked={selection.includes(task.id)}
+                                      onChange={(event) => {
+                                        const checked = event.target.checked;
+                                        setSelection((ids) =>
+                                          checked
+                                            ? [...ids, task.id]
+                                            : ids.filter((id) => id !== task.id),
+                                        );
+                                      }}
+                                    />
+                                    Select
+                                  </label>
+                                )}
                                 {task.prerequisiteTaskId && prerequisite?.status !== 'done' && (
                                   <small className="task-card-wait">
                                     Waiting on{' '}

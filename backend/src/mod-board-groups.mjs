@@ -27,7 +27,7 @@ export function createModBoardAndGroups({ stores, ownerModId, groupChannelRoot, 
   return {
     async listBoardProjects(value = {}) {
       input(value, []);
-      return bounded({ projects: (await board().listProjects()).map(({ id, name }) => ({ id, name })) });
+      return bounded({ projects: (await board().listProjects()).map(({ id, name, skillIds }) => ({ id, name, ...(Array.isArray(skillIds) ? { skillIds } : {}) })) });
     },
     async listBoardTasks(value = {}) {
       input(value, ['projectId','assignedAgentId','cursor']);

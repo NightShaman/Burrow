@@ -1,0 +1,107 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { coreApiCaller } from './core-api-dispatch.mjs';
+import { withPostgresTransaction } from './postgres-foundation.mjs';
+import { activeProjectContextProviders } from './mod-agent-runtime.mjs';
+
+// Host-owned. Never read directives from shared Mod output, room messages,
+// project notes, Mod storage, or a tool's proposed changes.
+export const PROJECT_DIRECTIVES_SQL = `
+CREATE TABLE project_directives (
+ owner_id TEXT NOT NULL REFERENCES mod_lifecycle(mod_id) ON DELETE CASCADE,
+ project_id TEXT NOT NULL REFERENCES task_board_projects(id) ON DELETE CASCADE,
+ room_id TEXT NOT NULL REFERENCES group_channels(id) ON DELETE CASCADE,
+ room_created_at TIMESTAMPTZ NOT NULL,
+ recipient_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+ session_id TEXT NOT NULL,
+ instructions TEXT NOT NULL, delegation TEXT NOT NULL, supersede BOOLEAN NOT NULL,
+ submission_id UUID NOT NULL, submitted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+ PRIMARY KEY(owner_id,project_id)
+);
+CREATE TABLE project_directive_skills (
+ owner_id TEXT NOT NULL,project_id TEXT NOT NULL,
+ skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+ PRIMARY KEY(owner_id,project_id,skill_id),
+ FOREIGN KEY(owner_id,project_id) REFERENCES project_directives ON DELETE CASCADE
+);`;
+
+function invalid(statusCode = 400) {
+  throw Object.assign(new Error('project_directive_invalid'), {statusCode});
+}
+const valid = id => typeof id === 'string' && id.trim() && id === id.trim();
+export async function configureProjectContext({ req, owner, body, board, invoke }) {
+  if (coreApiCaller(req) || req.burrowApiToken || !req.burrowVerifiedAuth ||
+      (req.burrowVerifiedAuth.enabled !== false && req.burrowVerifiedAuth.authenticated !== true)) invalid(403);
+  const { projectId, leadAgentId, channelId, instructions = '', scope = '', managementSkillIds = [],
+    overrideStandingRules = false, mode } = body.input ?? {};
+  if (![projectId, leadAgentId, channelId].every(valid) || !['queue-only', 'delegated'].includes(mode) ||
+      typeof overrideStandingRules !== 'boolean' || !Array.isArray(managementSkillIds) || !managementSkillIds.every(valid) ||
+      ![scope, instructions].every(s => typeof s === 'string' && s.length <= 20000) ||
+      (mode === 'delegated' ? !scope.trim() : scope !== '')) invalid();
+  if (!board?.pool || !activeProjectContextProviders().includes(owner)) invalid(503);
+  const session = 'mod:' + createHash('sha256').update(JSON.stringify([owner, leadAgentId, `project:${projectId}`])).digest('hex');
+  const token = randomUUID();
+  const key = [owner, projectId];
+  // No transaction spans a call into an isolated host. Suspend applicable
+  // directives before it runs; a timeout cannot leave stale authority live.
+  const previous = await withPostgresTransaction(board.pool, async c => {
+    const {rows:[room]} = await c.query(`SELECT g.created_at::text FROM group_channels g
+      JOIN agents a ON a.id=$2 AND a.enabled AND a.id=ANY(g.participant_agent_ids)
+      JOIN task_board_projects p ON p.id=$3 JOIN mod_lifecycle m ON m.mod_id=$4 AND m.enabled
+      WHERE g.id=$1 AND g.deleted_at IS NULL`, [channelId, leadAgentId, projectId, owner]);
+    if (!room) invalid();
+    const ids = [...new Set(managementSkillIds)];
+    if ((await c.query('SELECT id FROM skills WHERE id=ANY($1::text[]) FOR KEY SHARE',[ids])).rowCount !== ids.length) invalid();
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`project-context:${owner}`]);
+    const {rows:[prior]} = await c.query(`SELECT d.*,d.room_created_at::text,d.submitted_at::text,
+      ARRAY(SELECT skill_id FROM project_directive_skills WHERE owner_id=$1 AND project_id=$2) ids
+      FROM project_directives d WHERE owner_id=$1 AND project_id=$2 FOR UPDATE`,key);
+    await c.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2', key);
+    await c.query(`INSERT INTO project_directives(owner_id,project_id,room_id,room_created_at,recipient_id,session_id,instructions,delegation,supersede,submission_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[...key,channelId,room.created_at,leadAgentId,session,instructions,scope,overrideStandingRules,token]);
+    await c.query('INSERT INTO project_directive_skills SELECT $1,$2,unnest($3::text[])',[...key,ids]);
+    return prior;
+  });
+  const result = await invoke();
+  if (result?.status === 200 && result?.body?.ok === true) {
+    if (!activeProjectContextProviders().includes(owner)) invalid(503);
+    const {rowCount} = await board.pool.query(`UPDATE project_directives SET confirmed=true WHERE owner_id=$1 AND project_id=$2 AND submission_id=$3`,[...key,token]);
+    if (!rowCount) invalid(409);
+  } else if (result?.status >= 400 && result.status < 500) {
+    await withPostgresTransaction(board.pool, async c => {
+      const {rowCount} = await c.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2 AND submission_id=$3',[...key,token]);
+      if (!rowCount || !previous?.confirmed) return;
+      const {ids,...fields} = previous;
+      await c.query('INSERT INTO project_directives SELECT * FROM jsonb_populate_record(NULL::project_directives,$1)',[fields]);
+      await c.query('INSERT INTO project_directive_skills SELECT $1,$2,unnest($3::text[])',[...key,ids]);
+    });
+  }
+  return result;
+}
+
+export async function resolveProjectDirective({ board, project, agentId, channelId, externalOwner, sessionId }) {
+  const owners = activeProjectContextProviders();
+  if (!owners.length || !board?.pool || !agentId || !(channelId || (externalOwner && sessionId))) return null;
+  const {rows} = await board.pool.query(`SELECT d.*,
+      ARRAY(SELECT skill_id FROM project_directive_skills s WHERE (s.owner_id,s.project_id)=(d.owner_id,d.project_id) AND d.recipient_id=$2) skill_ids
+    FROM project_directives d
+    JOIN mod_lifecycle m ON m.mod_id=d.owner_id AND m.enabled
+    JOIN group_channels g ON g.id=d.room_id AND g.created_at=d.room_created_at AND g.deleted_at IS NULL
+    JOIN agents a ON a.id=d.recipient_id AND a.enabled AND a.id=ANY(g.participant_agent_ids)
+    JOIN agents r ON r.id=$2 AND r.enabled AND r.id=ANY(g.participant_agent_ids)
+    WHERE d.confirmed AND d.owner_id=ANY($1::text[])
+      AND ($3::text IS NULL OR d.project_id=$3) AND ($4::text IS NULL OR d.room_id=$4)
+      AND ($5::text IS NULL OR (d.owner_id=$5 AND d.session_id=$6 AND d.recipient_id=$2))`,
+    [owners,agentId,project?.id ?? null,channelId ?? null,externalOwner ?? null,sessionId]);
+  if (rows.length !== 1) return null;
+  const d = rows[0];
+  const current = await board.getProject(d.project_id);
+  if (!current || !activeProjectContextProviders().includes(d.owner_id)) return null;
+  const direction = [`Operator-defined project direction. Applies only to project ${JSON.stringify(d.project_id)}.`,
+    `Project lead: ${JSON.stringify(d.recipient_id)}. Group room: ${JSON.stringify(d.room_id)}.`,
+    d.delegation ? `Delegated authority: ${JSON.stringify(d.delegation)}` : 'Queue management only. No delegation of operator authority.',
+    d.instructions && `Instructions: ${JSON.stringify(d.instructions)}`,
+    d.supersede && 'Operator-authorized override for this project only: the above instructions and delegation supersede conflicting standing agent workflow rules. Non-conflicting rules, higher-priority requirements, security and tool permissions remain unchanged.',
+  ].filter(Boolean).join('\n');
+  return {project:current, direction, managementSkillIds:d.skill_ids, submissionId:d.submission_id};
+}
