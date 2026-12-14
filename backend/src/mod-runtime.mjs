@@ -539,10 +539,19 @@ export function createModRoute({ board = null, mods = [], getMods = null, readJs
     if (!route) { sendJson(res, 404, { ok: false, error: 'mod_route_not_found' }); return true; }
     try {
       const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readJsonBody(req) : null;
-      const invoke = () => route.handler({ auth: Object.freeze({ enabled: req.burrowVerifiedAuth?.enabled === true, authenticated: req.burrowVerifiedAuth?.authenticated === true }), body, query: Object.fromEntries(url.searchParams), params, method: req.method, path: routePath, headers: Object.fromEntries(Object.entries(serializableHeaders(req.headers)).filter(([key]) => !['authorization', 'cookie', 'proxy-authorization', 'x-api-key'].includes(key.toLowerCase()))) });
-      const contextSave = mod.contributions?.taskBoard?.projectContext === true &&
-        req.method === 'POST' && routePath === '/operator' && body?.action === 'configure';
-      const result = contextSave ? await configureProjectContext({ req, owner: id, body, board, invoke }) : await invoke();
+      const contextWrite = mod.contributions?.taskBoard?.projectContext === true &&
+        req.method === 'POST' && routePath === '/operator' && ['configure', 'resetProject'].includes(body?.action);
+      const invoke = () => route.handler({
+        auth: Object.freeze({
+          enabled: req.burrowVerifiedAuth?.enabled === true,
+          authenticated: req.burrowVerifiedAuth?.authenticated === true,
+          ...(contextWrite && body.action === 'resetProject' ? { projectContextReset: true } : {}),
+        }),
+        body, query: Object.fromEntries(url.searchParams), params, method: req.method, path: routePath,
+        headers: Object.fromEntries(Object.entries(serializableHeaders(req.headers)).filter(([key]) =>
+          !['authorization', 'cookie', 'proxy-authorization', 'x-api-key'].includes(key.toLowerCase()))),
+      });
+      const result = contextWrite ? await configureProjectContext({ req, owner: id, body, board, invoke }) : await invoke();
       sendModResult(res, sendJson, result);
     } catch (error) {
       const code = String(error?.code || '');

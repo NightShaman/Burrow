@@ -29,16 +29,56 @@ function invalid(statusCode = 400) {
   throw Object.assign(new Error('project_directive_invalid'), {statusCode});
 }
 const valid = id => typeof id === 'string' && id.trim() && id === id.trim();
-export async function configureProjectContext({ req, owner, body, board, invoke }) {
+// A configure and a reset of the same scope must not interleave their
+// suspend/invoke/confirm steps. Do not hold a DB connection across Mod IPC.
+const contextWrites = new Set();
+export async function configureProjectContext(options) {
+  const { req, owner, body, board } = options;
   if (coreApiCaller(req) || req.burrowApiToken || !req.burrowVerifiedAuth ||
       (req.burrowVerifiedAuth.enabled !== false && req.burrowVerifiedAuth.authenticated !== true)) invalid(403);
+  const projectId = body.input?.projectId;
+  if (!valid(projectId)) invalid();
+  if (!board?.pool || !activeProjectContextProviders().includes(owner)) invalid(503);
+  const key = JSON.stringify([owner, projectId]);
+  if (contextWrites.has(key)) invalid(409);
+  contextWrites.add(key);
+  try {
+    return await (body.action === 'resetProject' ? resetContext(options) : saveContext(options));
+  } finally {
+    contextWrites.delete(key);
+  }
+}
+
+async function resetContext({ owner, body, board, invoke }) {
+  // Suspend first, even for a missing lead/room. Only a definitive rejection
+  // can restore the original submission (including existing room bindings).
+  // A timeout or uncertain write must never leave stale authority live.
+  const key = [owner, body.input.projectId];
+  const token = randomUUID();
+  const prior = await withPostgresTransaction(board.pool, async c => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`project-context:${owner}`]);
+    const { rows: [row] } = await c.query('SELECT confirmed, submission_id FROM project_directives WHERE owner_id=$1 AND project_id=$2 FOR UPDATE', key);
+    if (row) await c.query('UPDATE project_directives SET confirmed=false, submission_id=$3 WHERE owner_id=$1 AND project_id=$2', [...key, token]);
+    return row;
+  });
+  const result = await invoke();
+  if (!prior) return result; // Legacy configuration without a Core directive.
+  if (result?.status === 200 && result.body?.ok === true) {
+    await board.pool.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2 AND submission_id=$3', [...key, token]);
+  } else if (result?.status >= 400 && result.status < 500) {
+    await board.pool.query('UPDATE project_directives SET confirmed=$4, submission_id=$5 WHERE owner_id=$1 AND project_id=$2 AND submission_id=$3',
+      [...key, token, prior.confirmed, prior.submission_id]);
+  }
+  return result;
+}
+
+async function saveContext({ owner, body, board, invoke }) {
   const { projectId, leadAgentId, channelId, instructions = '', scope = '', managementSkillIds = [],
     overrideStandingRules = false, mode } = body.input ?? {};
   if (![projectId, leadAgentId, channelId].every(valid) || !['queue-only', 'delegated'].includes(mode) ||
       typeof overrideStandingRules !== 'boolean' || !Array.isArray(managementSkillIds) || !managementSkillIds.every(valid) ||
       ![scope, instructions].every(s => typeof s === 'string' && s.length <= 20000) ||
       (mode === 'delegated' ? !scope.trim() : scope !== '')) invalid();
-  if (!board?.pool || !activeProjectContextProviders().includes(owner)) invalid(503);
   const all = projectId === '@all';
   const members = all ? body.input.projectIds : [];
   if (all && (!Array.isArray(members) || !members.length || !members.every(valid) ||
