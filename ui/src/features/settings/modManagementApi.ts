@@ -34,6 +34,7 @@ export type SecretReference = {
   username?: string;
   url?: string;
   service?: string;
+  unavailableMetadata?: Partial<Record<'username' | 'url' | 'service', 'over_budget'>>;
 };
 export type SourceRefreshState = {
   enabled: boolean;
@@ -183,15 +184,16 @@ export async function loadSecretReferencePage(cursor: string | null, signal: Abo
     ) {
       throw new Error('Invalid credential page');
     }
-    const { reference, label, type, url, service, username } = item;
-    return {
-      reference,
-      label,
-      type,
-      ...(typeof url === 'string' ? { url } : {}),
-      ...(typeof service === 'string' ? { service } : {}),
-      ...(typeof username === 'string' ? { username } : {}),
-    };
+    const { reference, label, type } = item;
+    const result: SecretReference = { reference, label, type };
+    for (const key of ['username', 'url', 'service'] as const) {
+      if (item.unavailableMetadata?.[key] === 'over_budget') {
+        (result.unavailableMetadata ??= {})[key] = 'over_budget';
+      } else if (typeof item[key] === 'string') {
+        result[key] = item[key];
+      }
+    }
+    return result;
   });
   return { references, nextCursor: page.nextCursor as string | null };
 }

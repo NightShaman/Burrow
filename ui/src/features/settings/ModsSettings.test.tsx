@@ -828,6 +828,94 @@ describe('Git mod sources', () => {
     );
   });
 
+  it('shows unavailable fields in the picker and selection without reusing a previous username', async () => {
+    const reference = '{{gss:second/token}}';
+    const url = 'https://git.example.com/private.git';
+    const full = 'fixture'.repeat(200);
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    loadSecretReferencePageMock.mockResolvedValue({
+      nextCursor: null,
+      references: [
+        { reference: '{{gss:first/token}}', type: 'token', label: 'First', username: full },
+        {
+          reference,
+          type: 'token',
+          label: 'Second',
+          unavailableMetadata: {
+            username: 'over_budget',
+            url: 'over_budget',
+            service: 'over_budget',
+          },
+        },
+      ],
+    });
+    vi.mocked(management.modManagementAction).mockResolvedValue({ ok: true });
+    render(<ModsSettings section="sources" />);
+    const browse = await screen.findByRole('button', { name: 'Browse stored credentials' });
+    const username = screen.getByLabelText(
+      'Private repository username (optional)',
+    ) as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: url } });
+    fireEvent.click(browse);
+    const notice = 'Unavailable (size limit): username, URL, service';
+    expect((await screen.findByRole('option', { name: /Second/ })).textContent).toContain(notice);
+    fireEvent.click(screen.getByRole('option', { name: /First/ }));
+    expect(username.value).toBe(full);
+    expect(screen.queryByText(notice)).toBeNull();
+    fireEvent.click(browse);
+    fireEvent.click(screen.getByRole('option', { name: /Second/ }));
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(username.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    await waitFor(() =>
+      expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
+        method: 'POST',
+        body: JSON.stringify({ url, auth: { token: reference } }),
+      }),
+    );
+  });
+
+  it('does not restore an explicitly cleared username on reselection or submission', async () => {
+    const reference = '{{gss:fixture/token}}';
+    const url = 'https://git.example.com/private.git';
+    loadMock.mockResolvedValue({
+      restartRequired: false,
+      mods: [],
+      sources: [],
+      secretReferencePages: 1,
+    });
+    loadSecretReferencePageMock.mockResolvedValue({
+      nextCursor: null,
+      references: [{ reference, type: 'token', label: 'Fixture', username: 'suggested' }],
+    });
+    vi.mocked(management.modManagementAction).mockResolvedValue({ ok: true });
+    render(<ModsSettings section="sources" />);
+    const browse = await screen.findByRole('button', { name: 'Browse stored credentials' });
+    const username = screen.getByLabelText(
+      'Private repository username (optional)',
+    ) as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: url } });
+    fireEvent.click(browse);
+    fireEvent.click(await screen.findByRole('option'));
+    expect(username.value).toBe('suggested');
+    fireEvent.change(username, { target: { value: '' } });
+    fireEvent.click(browse);
+    fireEvent.click(screen.getByRole('option'));
+    expect(username.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    await waitFor(() =>
+      expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
+        method: 'POST',
+        body: JSON.stringify({ url, auth: { token: reference } }),
+      }),
+    );
+  });
+
   it('opens discovery when typing a reference prefix and supports keyboard navigation at scale', async () => {
     loadMock.mockResolvedValue({
       restartRequired: false,

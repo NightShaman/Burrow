@@ -2,7 +2,17 @@ import type { useModsManagement } from './useModsManagement';
 import { createPortal } from 'react-dom';
 import { Field } from './SettingsPrimitives';
 import { formatDuration } from './useAutomaticChecks';
-import type { ModRecord, ModSource } from './modManagementApi';
+import type { ModRecord, ModSource, SecretReference } from './modManagementApi';
+
+function UnavailableMetadata({ item }: { item: SecretReference }) {
+  const fields = (['username', 'url', 'service'] as const)
+    .filter((field) => item.unavailableMetadata?.[field] === 'over_budget')
+    .map((field) => (field === 'url' ? 'URL' : field));
+  return fields.length ? (
+    <small className="credential-unavailable">Unavailable (size limit): {fields.join(', ')}</small>
+  ) : null;
+}
+
 function formatCheckedTime(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
@@ -144,7 +154,8 @@ export function SourcesCredentialsView({
                       if (source.id === selectedSourceId) {
                         setSelectedSourceId(null);
                         setSourceUrl('');
-                        setSourceUsername('');
+                        setSourceUsername(undefined);
+                        setSelectedSecretReference(null);
                         if (sourceSecretRef.current) sourceSecretRef.current.value = '';
                       }
                     },
@@ -272,6 +283,7 @@ export function SourcesCredentialsView({
             <span aria-hidden="true">🔒</span>
             <span>
               <strong>{selectedSecretReference.label}</strong>
+              <UnavailableMetadata item={selectedSecretReference} />
               <small>
                 {[selectedSecretReference.service, selectedSecretReference.username]
                   .filter(Boolean)
@@ -336,6 +348,7 @@ export function SourcesCredentialsView({
                   <span aria-hidden="true">🔒</span>
                   <span>
                     <strong>{item.label}</strong>
+                    <UnavailableMetadata item={item} />
                     <small>
                       {[item.service, item.username, item.type].filter(Boolean).join(' · ')}
                     </small>

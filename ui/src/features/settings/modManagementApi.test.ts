@@ -204,6 +204,50 @@ describe('protected reference pages', () => {
     );
   });
 
+  it('projects only supported omissions, never a marked preview, and keeps explicit empty metadata', async () => {
+    const second = {
+      ...row,
+      reference: '{{gss:second/token}}',
+      username: '',
+      service: '',
+      url: '',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          references: [
+            {
+              ...row,
+              username: 'preview',
+              service: 'Example',
+              unavailableMetadata: {
+                username: 'over_budget',
+                url: 'over_budget',
+                service: 'unknown',
+                other: 'over_budget',
+              },
+            },
+            second,
+          ],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      ),
+    );
+    await expect(loadSecretReferencePage(null, signal)).resolves.toEqual({
+      references: [
+        {
+          ...row,
+          service: 'Example',
+          unavailableMetadata: { username: 'over_budget', url: 'over_budget' },
+        },
+        second,
+      ],
+      nextCursor: null,
+    });
+  });
+
   it.each([
     [{ references: [], hasMore: true, nextCursor: 'next' }, null],
     [{ references: [], hasMore: false, nextCursor: null }, 'cursor'],

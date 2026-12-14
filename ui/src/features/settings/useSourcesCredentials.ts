@@ -65,11 +65,13 @@ export function useSourcesCredentials(
 ) {
   const [sourceUrl, setSourceUrl] = useState('');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
-  const [sourceUsername, setSourceUsername] = useState('');
+  const [usernameOverride, setSourceUsername] = useState<string>();
   const [secretReferences, setSecretReferences] = useState<SecretReference[]>([]);
   const [selectedSecretReference, setSelectedSecretReference] = useState<SecretReference | null>(
     null,
   );
+  // Only an untouched field follows the selection. Clearing it is an explicit override.
+  const sourceUsername = usernameOverride ?? selectedSecretReference?.username ?? '';
   const [credentialPage, setCredentialPage] = useState({
     loaded: false,
     nextCursor: null as string | null,
@@ -186,7 +188,6 @@ export function useSourcesCredentials(
 
   const chooseSecretReference = (item: SecretReference) => {
     setSelectedSecretReference(item);
-    if (!sourceUsername && item.username) setSourceUsername(item.username);
     if (sourceSecretRef.current) sourceSecretRef.current.value = '';
     setCredentialPickerOpen(false);
     setCredentialQuery('');
@@ -234,7 +235,7 @@ export function useSourcesCredentials(
         { method: 'DELETE' },
       );
       setSelectedSecretReference(null);
-      setSourceUsername('');
+      setSourceUsername(undefined);
       if (sourceSecretRef.current) sourceSecretRef.current.value = '';
       setState(await loadModManagement());
     } catch (cause) {
@@ -247,10 +248,10 @@ export function useSourcesCredentials(
   const addSource = async () => {
     const url = selectedSource?.url ?? sourceUrl.trim();
     if (!url) return;
-    const username = sourceUsername.trim();
+    const resolvedUsername =
+      usernameOverride === undefined ? sourceUsername : usernameOverride.trim();
     const secret = sourceSecretRef.current?.value ?? '';
     const credential = secret || selectedSecretReference?.reference || '';
-    const resolvedUsername = username || selectedSecretReference?.username || '';
     if (resolvedUsername || credential) {
       if (!/^https:\/\/[^/]+/i.test(url)) {
         setError(
@@ -288,7 +289,7 @@ export function useSourcesCredentials(
     }
     if (submitted) {
       if (!selectedSource) setSourceUrl('');
-      setSourceUsername('');
+      setSourceUsername(undefined);
       setSelectedSecretReference(null);
       if (sourceSecretRef.current) sourceSecretRef.current.value = '';
     }
@@ -318,7 +319,7 @@ export function useSourcesCredentials(
     const selecting = selectedSourceId !== source.id;
     setSelectedSourceId(selecting ? source.id : null);
     setSourceUrl(selecting ? source.url : '');
-    setSourceUsername('');
+    setSourceUsername(undefined);
     setSelectedSecretReference(null);
     setCredentialPickerOpen(false);
     if (sourceSecretRef.current) sourceSecretRef.current.value = '';
