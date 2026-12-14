@@ -23,16 +23,27 @@ export const openRemoteAntigravityProcess = (controller, targetId, cwd, { profil
   openRemoteProcess(controller, targetId, { cwd, profileKey, credential }, 'antigravity');
 
 async function openRemoteProcess(controller, targetId, options, runtime) {
+  let readProof;
   const redact = value => {
     if (runtime === 'antigravity') return /^antigravity_[a-z0-9_]+$/.test(value) ? value : '';
-    for (const secret of [options.token, options.apiKey].filter(Boolean)) value = value.split(secret).join('[redacted]');
+    for (const secret of [options.token, options.apiKey, readProof].filter(Boolean)) value = value.split(secret).join('[redacted]');
     return value;
   };
   const transportError = (stage, error) => Object.assign(new Error(diagnosticText(error?.message, redact) || `${runtime}_remote_${stage}_failed`),
     { code: error?.code == null ? `${runtime}_remote_${stage}_failed` : diagnosticText(String(error.code), redact), stage });
   const operationId = `${runtime}-${randomUUID()}`;
-  const rpc = (method, params = {}) => controller.codexRpc({ targetId, method: `${runtime}.${method}`, params: { operationId, ...params } });
-  try { await rpc('open', options); } catch (error) {
+  const rpc = (method, params = {}) => controller.codexRpc({ targetId, method: `${runtime}.${method}`,
+    ...(method === 'open' ? { readProtocol: 1 } : {}), params: { operationId, ...params } });
+  try {
+    // Negotiate outside invocation parameters so old gateways (including
+    // strict Antigravity argument validation) retain destructive reads.
+    const opened = await rpc('open', options);
+    if (opened?.readProtocol != null) {
+      if (opened.readProtocol !== 1 || opened.operationId !== operationId || typeof opened.readProof !== 'string'
+        || !/^[0-9a-f-]{36}\.[0-9a-f-]{36}$/.test(opened.readProof)) throw new Error('native_read_protocol_invalid');
+      readProof = opened.readProof;
+    }
+  } catch (error) {
     // Open can time out after spawning; reconcile its operation ID without leaking login output.
     if (runtime === 'antigravity') void rpc('close', { signal: 'SIGTERM' }).catch(() => {});
     throw transportError('open', error);
@@ -55,15 +66,55 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
   },
     final(callback) { rpc('close').then(() => { callback(); }, error => { callback(transportError('close', error)); }); } });
   child.kill = signal => { void rpc('close', { signal }).then(() => {}, error => child.emit('error', transportError('close', error))); return true; };
+  // Only reads and their ACKs are replayable. Retry through the public
+  // controller each time (including authority and admission checks).
+  let sequence = 1;
+  async function read(ack, deadline) {
+    let delay = 100;
+    for (;;) {
+      if (Date.now() >= deadline) throw new Error('native_read_expired');
+      try {
+        const result = await rpc('read', { readProof, sequence, ...(ack ? { ack: true } : {}) });
+        if (Date.now() >= deadline) throw new Error('native_read_expired');
+        if (result?.operationId !== operationId || result.sequence !== sequence || typeof result.done !== 'boolean'
+          || (ack ? result.acknowledged !== true : result.acknowledged != null
+            || typeof result.data !== 'string' || result.data.length > 32 * 1024
+            || (result.stderr != null && (typeof result.stderr !== 'string' || result.stderr.length > 8000))))
+          throw new Error('native_read_response_invalid');
+        return result;
+      } catch (error) {
+        if (!['native_read_interrupted', 'codex_rpc_timeout', 'codex_rpc_send_failed'].includes(error?.code)) throw error;
+        await new Promise(resolve => setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now()))));
+        delay = Math.min(1000, delay * 2);
+      }
+    }
+  }
+  function accept(stream, data, deadline) {
+    if (!data) return;
+    if (!readProof) { stream.write(data); return; }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('native_read_expired')), Math.max(0, deadline - Date.now()));
+      try { stream.write(data, error => { clearTimeout(timer); if (error) reject(error); else resolve(); }); }
+      catch (error) { clearTimeout(timer); reject(error); }
+    });
+  }
   let started = false;
   child.start = () => { if (started || closed) return; started = true; void (async () => {
     try {
       while (!closed) {
-        const result = await rpc('read');
+        const deadline = Date.now() + 60_000;
+        const result = readProof ? await read(false, deadline) : await rpc('read');
         if (closed) break;
-        if (result.data) child.stdout.write(result.data);
-        if (result.stderr) child.stderr.write(result.stderr);
+        await accept(child.stdout, result.data, deadline);
+        await accept(child.stderr, result.stderr, deadline);
         if (result.processError) child.emit('error', transportError('process', { message: result.processError, code: result.code }));
+        if (readProof) {
+          // Once accepted never deliver this sequence again, even if the
+          // terminal ACK was processed but its response was lost.
+          const receipt = await read(true, deadline);
+          if (receipt.done !== result.done) throw new Error('native_read_ack_invalid');
+          sequence++;
+        }
         if (result.done) { finish(result); break; }
         await new Promise(resolve => setTimeout(resolve, 20));
       }

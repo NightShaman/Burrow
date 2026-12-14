@@ -1,4 +1,5 @@
 import { checkPromptEnvelope } from './request-resource-budgets.mjs';
+import { coreOperationIdentity } from './core-operation-holds.mjs';
 import { invokePage } from './secret-reference-pages.mjs';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -89,6 +90,8 @@ function traceContextCarrier(value) {
     || (tracestate && (tracestate.length > 512 || /[\r\n]/.test(tracestate)))) throw new Error('remote_trace_context_invalid');
   return { traceparent, ...(tracestate ? { tracestate } : {}) };
 }
+let systemModId = null;
+let restoredLookupPending = false;
 let controllerInstanceId = null;
 const SYSTEM_PROTOCOL = 'execution-provider-v1';
 
@@ -308,6 +311,7 @@ async function activate(message) {
     });
   }
   if (message.systemCapability === SYSTEM_PROTOCOL) {
+    systemModId = modId;
     controllerInstanceId = String(message.controllerInstanceId || '');
     if (!controllerInstanceId) throw new Error('system_controller_instance_invalid');
     let registration = null;
@@ -319,7 +323,8 @@ async function activate(message) {
         const owner = {};
         registration = owner;
         systemController = controller;
-        send({ type: 'system-controller-ready', protocol: SYSTEM_PROTOCOL });
+        send({ type: 'system-controller-ready', protocol: SYSTEM_PROTOCOL, operationLifecycle: controller.operationLifecycle === true,
+          tracksDispatch: typeof controller.operationLifecycle === 'boolean', restoredLookup: typeof controller.lookupRestoredOperation === 'function' });
         return () => {
           if (registration !== owner) return;
           registration = null;
@@ -396,7 +401,10 @@ process.on('message', async (message) => {
     try {
       const result = await systemController.codexRpc(message.request);
       send({ type: 'system-controller-codex-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId, ok: true, result }, () => {});
-    } catch { send({ type: 'system-controller-codex-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId, ok: false }, () => {}); }
+    } catch (error) {
+      send({ type: 'system-controller-codex-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId,
+        requestId: message.requestId, ok: false, interrupted: error?.code === 'native_read_interrupted' }, () => {});
+    }
     return;
   }
   if (message?.type === 'system-controller-describe-host') {
@@ -430,6 +438,26 @@ process.on('message', async (message) => {
     }
     return;
   }
+  if (message?.type === 'system-controller-restored-lookup') {
+    if (!validSystemMessage(message, 'system-controller-restored-lookup', { operation: false })
+      || stopping || restoredLookupPending || typeof systemController?.lookupRestoredOperation !== 'function') return;
+    const controller = systemController;
+    let evidence = null;
+    try {
+      const original = Object.freeze(coreOperationIdentity(message.original));
+      if (original.modId !== systemModId || original.controllerInstanceId === controllerInstanceId
+        || !(original.kind === 'process' ? original.tool === 'shell_exec' : NATIVE_FILESYSTEM_TOOLS.has(original.tool))) return;
+      restoredLookupPending = true;
+      const receipt = await controller.lookupRestoredOperation(original);
+      if (receipt?.state === 'terminal' && Object.keys(original).every(key => receipt[key] === original[key])) {
+        evidence = { ...original, state: 'terminal' };
+      }
+    } catch { /* Missing evidence retains the hold. */ }
+    finally { restoredLookupPending = false; }
+    if (!stopping && systemController === controller) send({ type: 'system-controller-restored-lookup-result',
+      protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId, evidence }, () => {});
+    return;
+  }
   if (message?.type === 'system-controller-filesystem-cancel') {
     if (!validSystemMessage(message, 'system-controller-filesystem-cancel')) return;
     activeSystemFilesystems.get(message.requestId)?.abort.abort();
@@ -449,12 +477,17 @@ process.on('message', async (message) => {
     if (!validSystemMessage({ ...message, operationId: operation?.operationId, targetId: operation?.targetId }, 'system-controller-filesystem-execute')
       || typeof operation.parentRunId !== 'string' || !operation.parentRunId || typeof operation.toolCallId !== 'string' || !operation.toolCallId
       || !NATIVE_FILESYSTEM_TOOLS.has(operation.tool) || !argumentsValue || !systemController?.executeNativeFilesystem) return;
+    const originalIdentity = Object.freeze({ modId: systemModId, controllerInstanceId, requestId: message.requestId,
+      operationId: operation.operationId, targetId: operation.targetId, kind: 'filesystem', tool: operation.tool });
     const abort = new AbortController();
     activeSystemFilesystems.set(message.requestId, { abort, operationId: operation.operationId, targetId: operation.targetId });
     try {
       const result = await systemController.executeNativeFilesystem({ operationId: operation.operationId, targetId: operation.targetId,
         parentRunId: operation.parentRunId, toolCallId: operation.toolCallId, ...(traceContext ? { traceContext } : {}),
-        ...(telemetryConfiguration ? { telemetryConfiguration } : {}), operation: { tool: operation.tool, arguments: argumentsValue } }, { abortSignal: abort.signal });
+        ...(telemetryConfiguration ? { telemetryConfiguration } : {}), operation: { tool: operation.tool, arguments: argumentsValue } }, { abortSignal: abort.signal, originalIdentity, onReconciled(result) {
+        send({ type: 'system-controller-filesystem-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
+          operationId: operation.operationId, targetId: operation.targetId, ok: true, result }, () => {});
+      } });
       if (!activeSystemFilesystems.has(message.requestId)) return;
       send({ type: 'system-controller-filesystem-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
         operationId: operation.operationId, targetId: operation.targetId, ok: true, result }, () => {});
@@ -463,6 +496,17 @@ process.on('message', async (message) => {
       send({ type: 'system-controller-filesystem-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
         operationId: operation.operationId, targetId: operation.targetId, ok: false, error: opaqueCode(error, 'remote_filesystem_failed'), operationState: operationErrorState(error) }, () => {});
     } finally { activeSystemFilesystems.delete(message.requestId); }
+    return;
+  }
+  if (message?.type === 'system-controller-output') {
+    if (!validSystemMessage(message, 'system-controller-output') || stopping) return;
+    const { requestId, targetId, operationId, outputCaller, stream, offsetBytes, maxBytes } = message;
+    const reply = { type: 'system-controller-output-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId,
+      requestId, targetId, operationId };
+    try {
+      const result = await systemController.readProcessOutput({ targetId, operationId, outputCaller, stream, offsetBytes, maxBytes });
+      send({ ...reply, ok: true, result }, () => {});
+    } catch { send({ ...reply, ok: false }, () => {}); }
     return;
   }
   if (message?.type === 'system-controller-process-cancel') {
@@ -480,14 +524,20 @@ process.on('message', async (message) => {
     if (!validSystemMessage({ ...message, operationId: operation?.operationId, targetId: operation?.targetId }, 'system-controller-process-execute')
       || typeof operation.parentRunId !== 'string' || !operation.parentRunId || typeof operation.toolCallId !== 'string' || !operation.toolCallId
       || !operation.process || typeof operation.process !== 'object' || Array.isArray(operation.process) || !systemController?.executeProcess) return;
+    const originalIdentity = Object.freeze({ modId: systemModId, controllerInstanceId, requestId: message.requestId,
+      operationId: operation.operationId, targetId: operation.targetId, kind: 'process', tool: 'shell_exec' });
     const abort = new AbortController();
     activeSystemProcesses.set(message.requestId, { abort, operationId: operation.operationId, targetId: operation.targetId });
     try {
       const result = await systemController.executeProcess({ operationId: operation.operationId, targetId: operation.targetId,
         parentRunId: operation.parentRunId, toolCallId: operation.toolCallId, process: operation.process,
+        ...(operation.outputCaller ? { outputCaller: operation.outputCaller } : {}),
         ...(operation.protectedValues ? { protectedValues: operation.protectedValues } : {}),
         ...(operation.protectedBindingMetadata ? { protectedBindingMetadata: operation.protectedBindingMetadata } : {}),
-        ...(traceContext ? { traceContext } : {}), ...(telemetryConfiguration ? { telemetryConfiguration } : {}) }, { abortSignal: abort.signal });
+        ...(traceContext ? { traceContext } : {}), ...(telemetryConfiguration ? { telemetryConfiguration } : {}) }, { abortSignal: abort.signal, originalIdentity, onReconciled(result) {
+        send({ type: 'system-controller-process-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
+          operationId: operation.operationId, targetId: operation.targetId, ok: true, result }, () => {});
+      } });
       if (!activeSystemProcesses.has(message.requestId)) return;
       send({ type: 'system-controller-process-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
         operationId: operation.operationId, targetId: operation.targetId, ok: true, result }, () => {});

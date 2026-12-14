@@ -1,3 +1,4 @@
+import { openCoreOperationHolds } from '../../src/core-operation-holds.mjs';
 import { cleanupMods as cleanupModHosts, loadMods as loadModHosts } from '../../src/mod-runtime.mjs';
 import { publishModTools as publishLoadedModTools } from '../../src/mod-agent-tools.mjs';
 import {
@@ -40,6 +41,7 @@ export function createModLifecycleService({
   const deletionDispatch = modLoadOptions.stores?.agents?.pendingIdentityDeletions
     ? createAgentDeletionDispatch({ agents: modLoadOptions.stores.agents, getHosts: () => loadedMods, logger }) : null;
   let starting = true;
+  let initializationStarted = false;
   let initialized = false;
   let managedSkillCoreDeclarations = [...coreManagedSkills];
 
@@ -70,16 +72,22 @@ export function createModLifecycleService({
     }
   }
 
+  let operationHolds;
   async function initialize({ discoveredMods, signal } = {}) {
-    if (!starting || initialized) throw new Error('mod_lifecycle_already_initialized');
+    if (!starting || initializationStarted) throw new Error('mod_lifecycle_already_initialized');
+
+    initializationStarted = true;
+    if (modLoadOptions.runtimeRoot) {
+      operationHolds = openCoreOperationHolds(modLoadOptions.runtimeRoot);
+    }
+    loadedMods = await loadMods({ ...modLoadOptions, operationHolds, deletionDispatch, discoveredMods, signal });
     initialized = true;
-    loadedMods = await loadMods({ ...modLoadOptions, deletionDispatch, discoveredMods, signal });
     reconcileMinionCompletions(loadedMods);
     void deletionDispatch?.wake().catch(() => {});
     return getMods();
   }
 
-  function markReady() { starting = false; }
+  function markReady() { if (!initialized) throw new Error('mod_lifecycle_not_initialized'); starting = false; }
   function getMods() { return [...loadedMods]; }
   function setCoreManagedSkills(skills) {
     if (!Array.isArray(skills)) throw new Error('mod_lifecycle_core_skills_invalid');
@@ -96,14 +104,14 @@ export function createModLifecycleService({
     // Failed/disconnected hosts must still pass through activation on retry.
     if (!reactivate && ['enable', 'enable-recovery'].includes(action) && installed && enabled
       && old?.status === 'loaded' && old.host && !old.host.child?.killed && old.host.child?.connected) return;
-    if (old?.host?.activeOperationCount?.() > 0) throw Object.assign(new Error('mod_busy'), { statusCode: 409 });
+    if (operationHolds?.hasMod(modId) || old?.host?.activeOperationCount?.() > 0) throw Object.assign(new Error('mod_busy'), { statusCode: 409 });
     if (action === 'update-preflight') return;
 
     // A failed uninstall can restore files and lifecycle records after the old
     // host/catalog entry was removed. Re-discover a disabled mod as well as
     // reactivating an enabled one so memory, filesystem, and PostgreSQL converge.
     if (action === 'uninstall-recovery' && installed && !enabled && !old) {
-      const [restored] = await loadMods({ ...modLoadOptions, deletionDispatch, onlyModIds: [modId] });
+      const [restored] = await loadMods({ ...modLoadOptions, operationHolds, deletionDispatch, onlyModIds: [modId] });
       if (!restored) throw Object.assign(new Error('mod_recovery_failed'), { statusCode: 500 });
       loadedMods = [...loadedMods, restored];
       void deletionDispatch?.wake().catch(() => {});
@@ -139,7 +147,7 @@ export function createModLifecycleService({
       }
     }
 
-    const [next] = await loadMods({ ...modLoadOptions, deletionDispatch, onlyModIds: [modId], replaceExecutionProviders: action === 'update' });
+    const [next] = await loadMods({ ...modLoadOptions, operationHolds, deletionDispatch, onlyModIds: [modId], replaceExecutionProviders: action === 'update' });
     if (!next || next.status !== 'loaded') {
       if (next) await cleanupMods([next], { logger });
       if (exclusiveUpdate && old && !old.host) old.error = next?.error || 'mod_activation_failed';
@@ -159,7 +167,7 @@ export function createModLifecycleService({
     let published = false;
     let oldRetired = false;
     try {
-      if (old?.host?.activeOperationCount?.() > 0) throw Object.assign(new Error('mod_busy'), { statusCode: 409 });
+      if (operationHolds?.hasMod(modId) || old?.host?.activeOperationCount?.() > 0) throw Object.assign(new Error('mod_busy'), { statusCode: 409 });
       resumeAdmissions = old?.host?.pauseAdmissions?.();
       // Tools are published by the catalog write and the provider is needed by
       // configuration hooks. Neither may accept work until the entire update,

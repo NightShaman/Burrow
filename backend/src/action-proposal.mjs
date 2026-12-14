@@ -204,7 +204,16 @@ function normalizeAction(action, index, executionContext = null) {
     else if (!remote) errors.push('command_shell_requires_remote');
   }
   if (tool === 'shell_exec' && action?.timeoutMs !== undefined && !validProcessTimeout(action.timeoutMs)) errors.push('process_timeout_invalid');
-  if (tool === 'shell_exec' && !normalized.command) errors.push('command_required');
+  if (tool === 'shell_exec' && action.outputRead !== undefined) {
+    const page = action.outputRead;
+    if (!page || typeof page !== 'object' || Array.isArray(page) || typeof page.operationId !== 'string'
+      || !/^shell-[a-f0-9]{24}$/.test(page.operationId) || !['stdout', 'stderr'].includes(page.stream)
+      || (page.offsetBytes !== undefined && (!Number.isSafeInteger(page.offsetBytes) || page.offsetBytes < 0))
+      || (page.maxBytes !== undefined && (!Number.isSafeInteger(page.maxBytes) || page.maxBytes < 4 || page.maxBytes > 16384))
+      || Object.keys(page).some(key => !['operationId', 'stream', 'offsetBytes', 'maxBytes'].includes(key))
+      || ['command', 'cwd', 'args', 'executable', 'timeoutMs', 'commandShell', 'protectedBindings'].some(key => action[key] !== undefined)) errors.push('output_read_invalid');
+    normalized.outputRead = page;
+  } else if (tool === 'shell_exec' && !normalized.command) errors.push('command_required');
   if (tool === 'shell_exec' && normalized.cwd && !isAbsolute(normalized.cwd)) errors.push('cwd_must_be_absolute');
   if ((tool === 'files_read' || tool === 'files_write' || tool === 'files_edit') && !normalized.filePath) errors.push('filePath_required');
   if (tool === 'files_inspect' && !normalized.path) errors.push('path_required');
@@ -342,12 +351,13 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
       type: 'function',
       function: {
         name: 'shell_exec',
-        description: 'Run a shell command. Use cwd when the operator directs work in a specific directory; cwd is per-call and must be an absolute existing directory. Omit it to use the agent home. To consume a protected value returned by a prior tool, pass protectedBindings mapping an environment-variable name to that tool result’s protected:// reference. The runtime injects it only into this process; never put credentials or protected values in command text.',
+        description: 'Run a shell command OR pass only outputRead (no command) on the same remote executionTarget to page previously retained redacted output by outputReceipt.operationId, even after disconnect. Follow outputReceipt.nextOffsetBytes per stream; if content is compacted repeat with smaller maxBytes. Use cwd when the operator directs work in a specific directory; cwd is per-call and must be an absolute existing directory. Omit it to use the agent home. To consume a protected value returned by a prior tool, pass protectedBindings mapping an environment-variable name to that tool result’s protected:// reference. The runtime injects it only into this process; never put credentials or protected values in command text.',
         parameters: {
           type: 'object',
           additionalProperties: false,
-          properties: { command: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1, maximum: MAX_PROCESS_TIMEOUT_MS, default: DEFAULT_PROCESS_TIMEOUT_MS, description: 'Operational deadline in milliseconds for this command, including long running work. Cancellation still stops the process.' }, commandShell: { type: 'string', enum: ['powershell', 'cmd'], description: 'Optional explicit shell for a remote Windows command. Omit to use the execution host default.' }, cwd: { type: 'string', description: 'Optional absolute working directory for this command only.' }, protectedBindings: { type: 'object', propertyNames: { pattern: protectedBindingName.source }, additionalProperties: { type: 'string', pattern: '^protected://' }, description: 'One-turn protected value references from earlier tool results, injected as environment variables without exposing their values.' }, reason: { type: 'string' } },
-          required: ['command'],
+          properties: { outputRead: { type: 'object', additionalProperties: false, required: ['operationId', 'stream'],
+            properties: { operationId: { type: 'string', pattern: '^shell-[a-f0-9]{24}$' }, stream: { type: 'string', enum: ['stdout', 'stderr'] }, offsetBytes: { type: 'integer', minimum: 0 }, maxBytes: { type: 'integer', minimum: 4, maximum: 16384 } } },
+            command: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1, maximum: MAX_PROCESS_TIMEOUT_MS, default: DEFAULT_PROCESS_TIMEOUT_MS, description: 'Operational deadline in milliseconds for this command, including long running work. Cancellation still stops the process.' }, commandShell: { type: 'string', enum: ['powershell', 'cmd'], description: 'Optional explicit shell for a remote Windows command. Omit to use the execution host default.' }, cwd: { type: 'string', description: 'Optional absolute working directory for this command only.' }, protectedBindings: { type: 'object', propertyNames: { pattern: protectedBindingName.source }, additionalProperties: { type: 'string', pattern: '^protected://' }, description: 'One-turn protected value references from earlier tool results, injected as environment variables without exposing their values.' }, reason: { type: 'string' } },
         },
       },
     },
@@ -608,7 +618,7 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   }
   if (args.commandShell !== undefined && tool !== 'shell_exec') return normalizeNative({ tool, commandShell: args.commandShell });
   if (tool?.startsWith('brain_')) return normalizeNative({tool,...args});
-  if (tool === 'shell_exec') return normalizeNative({ tool, reason: args.reason, command: args.command, timeoutMs: args.timeoutMs, commandShell: args.commandShell, executable: args.executable, args: args.args, cwd: args.cwd, protectedBindings: args.protectedBindings });
+  if (tool === 'shell_exec') return normalizeNative({ tool, reason: args.reason, outputRead: args.outputRead, command: args.command, timeoutMs: args.timeoutMs, commandShell: args.commandShell, executable: args.executable, args: args.args, cwd: args.cwd, protectedBindings: args.protectedBindings });
   if (tool === 'files_read') return normalizeNative({ tool, reason: args.reason, filePath: args.filePath, offsetBytes: args.offsetBytes, maxBytes: args.maxBytes });
   if (tool === 'attachment_view') return normalizeNative({ tool, reason: args.reason, attachmentId: args.attachmentId || args.id });
   if (tool === 'verify_outcome') return normalizeNative({ tool, outcomeArguments: args, reason: args.reason });

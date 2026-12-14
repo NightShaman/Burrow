@@ -308,6 +308,7 @@ export function summarizeToolResults(toolResults = []) {
     task: toolResult.task && typeof toolResult.task === 'object'
       ? { id: toolResult.task.id || null, projectId: toolResult.task.projectId || null, title: typeof toolResult.task.title === 'string' ? compactText(toolResult.task.title, 500) : null, status: toolResult.task.status || null, priority: toolResult.task.priority || null, prerequisiteTaskId: toolResult.task.prerequisiteTaskId ?? null, assignedAgentId: toolResult.task.assignedAgentId || null, updatedAt: toolResult.task.updatedAt || null }
       : undefined,
+    ...(toolResult.tool === 'shell_exec' && toolResult.outputReceipt ? { outputReceipt: toolResult.outputReceipt } : {}),
     stdout: typeof toolResult.stdout === 'string' ? compactText(toolResult.stdout, RECEIPT_TEXT_LIMITS.stdout) : undefined,
     artifactOutputComplete: typeof toolResult.artifactOutputComplete === 'boolean' ? toolResult.artifactOutputComplete : undefined,
     stdoutArtifactBytes: Number.isFinite(toolResult.stdoutArtifactBytes) ? toolResult.stdoutArtifactBytes : undefined,

@@ -174,6 +174,7 @@ async function runSubagentToolCalls({ toolCalls = [], target, dataRoot, childSes
     defaultExecutionTargetId: parentExecutionContext?.defaultExecutionTargetId,
     minionDepth: parentExecutionContext?.minionDepth,
     agentId: parentExecutionContext?.agentId,
+    resolveAgentRuntime: parentExecutionContext?.resolveAgentRuntime,
     executionBoundaries: parentExecutionContext?.executionBoundaries || null,
     abortSignal: signal,
     sessionId: childSessionId, conversationId, workspaceRoot: target.root, target, dataRoot, cacheRoot: traceLogger?.traceDir || null,

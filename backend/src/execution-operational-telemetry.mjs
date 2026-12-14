@@ -8,7 +8,7 @@ const disconnectCodes = new Set(['gateway_disconnected', 'gateway_not_connected'
 const controllerFailureCodes = new Set([
   'remote_process_failed', 'remote_filesystem_failed', 'gateway_not_ready', 'gateway_dispatch_failed',
   'gateway_operation_id_mismatch', 'gateway_terminal_evidence_missing', 'operation_id_conflict',
-  'operation_in_progress', 'protected_redelivery_forbidden', 'operation_correlation_conflict', 'operation_correlation_missing',
+  'operation_in_progress', 'outcome_unknown', 'operation_acceptance_not_persisted', 'protected_redelivery_forbidden', 'operation_correlation_conflict', 'operation_correlation_missing',
 ]);
 const timeoutCodes = new Set(['ETIMEDOUT', 'remote_process_cancel_timeout']);
 const abortedCodes = new Set(['remote_process_aborted', 'remote_filesystem_aborted']);

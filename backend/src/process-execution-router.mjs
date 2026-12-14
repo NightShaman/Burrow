@@ -71,6 +71,7 @@ export function createProcessExecutionRouter({ localExecute, remoteController = 
     const telemetryConfiguration = remoteTelemetryConfiguration(context.telemetry?.remoteConfiguration?.(parentRunId));
     const dispatch = {
       operationId,
+      ...(context.outputCaller ? { outputCaller: context.outputCaller } : {}),
       targetId,
       parentRunId,
       toolCallId,

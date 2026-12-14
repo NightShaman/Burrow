@@ -58,6 +58,11 @@ function materialEvidenceKeys(results = []) {
       keys.push(`read:${result.filePath || ''}:${result.offsetBytes || 0}:${result.returnedBytes ?? result.coverage?.returnedBytes ?? 0}:${result.bytes ?? result.coverage?.bytes ?? 0}:${result.contentHash || ''}`);
       continue;
     }
+    if (result.tool === 'shell_exec' && result.outputReceipt?.stream) {
+      const { operationId, stream, offsetBytes, nextOffsetBytes } = result.outputReceipt;
+      keys.push(`shell_output:${operationId}:${stream}:${offsetBytes}:${nextOffsetBytes}`);
+      continue;
+    }
     if (result.tool === 'shell_exec') {
       keys.push(`shell_exec:${String(result.command || '').slice(0, 500)}:${result.exitCode ?? 'unknown'}:${String(result.stdout || '').slice(0, 500)}:${String(result.stderr || '').slice(0, 200)}`);
       continue;

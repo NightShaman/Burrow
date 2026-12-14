@@ -385,7 +385,7 @@ function nativeToolReceipt(result = {}) {
     files_edit: ['replaced', 'changedFiles'],
     files_patch: ['touchedFiles', 'changedFiles', 'sideEffectsApplied', 'failureClass', 'gitApplyExitCode'],
     files_inspect: ['exists', 'type', 'size', 'modifiedAt', 'symlinkTarget'],
-    shell_exec: ['artifactOutputComplete', 'stdoutArtifactBytes', 'stderrArtifactBytes', 'stdoutOriginalBytes', 'stderrOriginalBytes', 'stdoutCapturedBytes', 'stderrCapturedBytes', 'cwd', 'exitCode', 'signal', 'timedOut', 'cancelled', 'killed', 'stdoutTruncated', 'stderrTruncated', 'stdoutOriginalChars', 'stderrOriginalChars'],
+    shell_exec: ['outputReceipt', 'artifactOutputComplete', 'stdoutArtifactBytes', 'stderrArtifactBytes', 'stdoutOriginalBytes', 'stderrOriginalBytes', 'stdoutCapturedBytes', 'stderrCapturedBytes', 'cwd', 'exitCode', 'signal', 'timedOut', 'cancelled', 'killed', 'stdoutTruncated', 'stderrTruncated', 'stdoutOriginalChars', 'stderrOriginalChars'],
     git_status: ['exitCode'],
     git_diff: ['exitCode'],
     spawn_subagent: ['changedFiles', 'sideEffectsApplied', 'status', 'spawned', 'reused', 'evidence', 'blockers', 'verification', 'verificationTarget', 'childRun', 'target', 'childSessionId'],
