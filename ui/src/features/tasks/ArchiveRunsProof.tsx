@@ -363,7 +363,7 @@ function EvidenceList({
     </section>
   );
 }
-function FullToolEvidence({
+export function FullToolEvidence({
   run,
   repository = archiveRepository,
 }: {
@@ -376,14 +376,19 @@ function FullToolEvidence({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => () => request.current?.abort(), []);
-  const load = () => {
+  const page = trace as
+    | { workItemsNextCursor?: string; timeline?: { payload?: { cwdTruncated?: boolean } }[] }
+    | undefined;
+  const [cursor, setCursor] = useState<string>();
+  const load = (next?: string) => {
+    setCursor(next);
     request.current?.abort();
     const abort = new AbortController();
     request.current = abort;
     setLoading(true);
     setError('');
     repository
-      .loadRunTrace(run.runId, run.agentId, run.sessionId, abort.signal)
+      .loadRunTrace(run.runId, run.agentId, run.sessionId, abort.signal, ...(next ? [next] : []))
       .then((value) => {
         if (!abort.signal.aborted) setTrace(value);
       })
@@ -413,7 +418,7 @@ function FullToolEvidence({
         ) : error ? (
           <div className="proof-evidence-error">
             <p>Could not load full tool evidence: {error}</p>
-            <button type="button" onClick={load}>
+            <button type="button" onClick={() => load(cursor)}>
               Retry
             </button>
           </div>
@@ -422,6 +427,21 @@ function FullToolEvidence({
             <p className="proof-evidence-note">
               Sensitive values are redacted by the trace API. Evidence is shown exactly as returned.
             </p>
+            {page?.timeline?.some((item) => item.payload?.cwdTruncated === true) && (
+              <p className="proof-evidence-note">
+                Working directory paths marked cwdTruncated are previews.
+              </p>
+            )}
+            {cursor && (
+              <button type="button" onClick={() => load()}>
+                First linked work page
+              </button>
+            )}
+            {page?.workItemsNextCursor && (
+              <button type="button" onClick={() => load(page.workItemsNextCursor)}>
+                Next linked work page
+              </button>
+            )}
             <pre>
               <code>{JSON.stringify(trace, null, 2) ?? 'null'}</code>
             </pre>

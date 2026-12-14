@@ -2,6 +2,9 @@
 export type MinionResult = {
   ok?: boolean;
   summary?: string;
+  omittedBlockers?: number;
+  omittedWarnings?: number;
+  diagnostics?: { omittedStderrLines?: number };
   blockers?: number | string[];
   blockerReasons?: string[];
   outcome?: string | null;
@@ -24,6 +27,16 @@ export function minionOutcome(status?: string | null, result?: MinionResult | nu
       ),
     );
   const label = failure ? 'Error' : incomplete ? 'Incomplete' : undefined;
-  const reason = [result?.summary, ...blockers].filter(Boolean).join(' · ') || undefined;
+  const omissions = [
+    [result?.omittedBlockers, 'blockers'],
+    [result?.omittedWarnings, 'warnings'],
+    [result?.diagnostics?.omittedStderrLines, 'oversized stderr lines'],
+  ]
+    .filter(([n]) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)
+    .map(([n, label]) => `${label}: ${n}`);
+  const reason =
+    [omissions.length ? `Omitted ${omissions.join(', ')}` : '', result?.summary, ...blockers]
+      .filter(Boolean)
+      .join(' · ') || undefined;
   return { label, reason };
 }

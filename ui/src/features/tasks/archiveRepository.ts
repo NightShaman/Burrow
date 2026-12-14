@@ -284,8 +284,15 @@ export function createArchiveRepository(request: typeof api = api) {
         throw new Error('Invalid provider request detail response.');
       return response.request;
     },
-    async loadRunTrace(runId: string, agentId: string, sessionId: string, signal?: AbortSignal) {
+    async loadRunTrace(
+      runId: string,
+      agentId: string,
+      sessionId: string,
+      signal?: AbortSignal,
+      workItemsCursor?: string,
+    ) {
       const query = new URLSearchParams({ agentId, sessionId, output: 'true' });
+      if (workItemsCursor) query.set('workItemsCursor', workItemsCursor);
       return (
         await request<{ trace: unknown }>(`/api/traces/${encodeURIComponent(runId)}?${query}`, {
           signal,
