@@ -31,9 +31,9 @@ function executionEnvironment(value) {
   }
   if (kind !== 'remote') throw new Error('agent_execution_environment_invalid');
   const providerId = text(value.providerId);
-  const targetId = text(value.targetId);
+  const targetId = value.targetId;
   if (!providerId) throw new Error('agent_execution_environment_provider_required');
-  if (!targetId) throw new Error('agent_execution_environment_target_required');
+  if (typeof targetId !== 'string' || !targetId || targetId !== targetId.trim()) throw new Error('agent_execution_environment_target_required');
   return { kind, providerId, targetId, workspaceRoot };
 }
 // Version 1 lives atomically in the existing execution_environment_json column.

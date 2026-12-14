@@ -1,3 +1,4 @@
+import { MAX_REMOTE_TARGET_ID } from './execution-host-identity.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
 import { sanitizeProviderMessage } from './model-failure.mjs';
@@ -196,7 +197,7 @@ export function summarizeToolResults(toolResults = []) {
     execution: toolResult.execution && typeof toolResult.execution === 'object' ? {
       kind: toolResult.execution.kind === 'remote' ? 'remote' : 'local',
       providerId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.providerId === 'string' ? toolResult.execution.providerId : '', 120) || null : undefined,
-      targetId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.targetId === 'string' ? toolResult.execution.targetId : '', 240) || null : undefined,
+      targetId: toolResult.execution.kind === 'remote' ? compactText(typeof toolResult.execution.targetId === 'string' ? toolResult.execution.targetId : '', MAX_REMOTE_TARGET_ID) || null : undefined,
       executionTargetId: typeof toolResult.execution.executionTargetId === 'string' ? compactText(toolResult.execution.executionTargetId, 240) : undefined,
       workspaceRoot: typeof toolResult.execution.workspaceRoot === 'string' ? compactText(toolResult.execution.workspaceRoot, 2_000) : undefined,
       parentRunId: compactText(typeof toolResult.execution.parentRunId === 'string' ? toolResult.execution.parentRunId : '', 240) || null,

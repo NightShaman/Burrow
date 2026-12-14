@@ -1,3 +1,4 @@
+import { remoteHostId } from './execution-host-identity.mjs';
 import { admitPrompt, admissionAdapter } from './prompt-admission.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
@@ -28,13 +29,6 @@ import { initialChildRequest, runSpawnSubagentChild } from './subagent-worker-ru
 const VALIDATORS = { codex: validateCodexModelSelection, claude: validateClaudeModelSelection,
   gemini: validateGeminiModelSelection, antigravity: validateAntigravityModelSelection };
 const DISCOVER = { codex: discoverCodexExecutable, claude: discoverClaudeExecutable, gemini: discoverGeminiExecutable };
-
-function remoteHostId(id) {
-  if (typeof id !== 'string' || id.length > 256 || !id.trim() || id !== id.trim()) return null;
-  const colon = id.indexOf(':');
-  if (colon < 1 || colon === id.length - 1) return null;
-  return { providerId: id.slice(0, colon), targetId: id.slice(colon + 1) };
-}
 
 function supportedEfforts(harness, model) {
   // Only Burrow and Codex implement explicit effort control.
@@ -213,6 +207,7 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
       }
     }
     const remote = payload.executionHostId === 'local' ? null : remoteHostId(payload.executionHostId);
+    if (payload.executionHostId !== 'local' && !remote) throw new Error('mod_minion_execution_host_unavailable');
     const controller = remote && executionProviders?.get?.(remote.providerId);
     if (remote && (!controller || typeof controller.describeHost !== 'function')) throw new Error('mod_minion_execution_host_unavailable');
     const processTarget = remote ? remoteExecutionTarget(remote.providerId, remote.targetId) : { kind: 'local' };

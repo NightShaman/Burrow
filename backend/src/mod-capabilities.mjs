@@ -1,3 +1,4 @@
+import { remoteHostId } from './execution-host-identity.mjs';
 import { admitPrompt, admissionAdapter } from './prompt-admission.mjs';
 import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { MOD_CAPABILITY_RESULT_MAX_BYTES } from './mod-capability-envelope.mjs';
@@ -760,8 +761,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       if (!minionDispatcher) throw new Error('mod_minions_unavailable');
       const value = exactKeys(plain(input), ['executionHostIds']);
       const ids = value.executionHostIds ?? [];
-      if (!Array.isArray(ids) || ids.length > 100 || ids.some(id => typeof id !== 'string' ||
-        !id.trim() || id !== id.trim() || id.length > 256 || (id !== 'local' && !/^[^:\s]+:[^\s]+$/.test(id)))) invalid();
+      if (!Array.isArray(ids) || ids.length > 100 || ids.some(id => id !== 'local' && !remoteHostId(id))) invalid();
       return minionDispatcher.catalog({ executionHostIds: [...new Set(ids)] });
     },
     async submitMinion(input) {
@@ -776,8 +776,8 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       bounded(value.connectionId, 128);
       bounded(value.model, 256);
       if (value.reasoningEffort !== undefined && value.reasoningEffort !== null) bounded(value.reasoningEffort, 32);
-      const executionHostId = value.executionHostId === undefined ? 'local' : bounded(value.executionHostId, 256);
-      if (executionHostId !== 'local' && !/^[^:\s]+:[^\s]+$/.test(executionHostId)) invalid();
+      const executionHostId = value.executionHostId === undefined ? 'local' : value.executionHostId;
+      if (executionHostId !== 'local' && !remoteHostId(executionHostId)) invalid();
       const target = exactKeys(plain(value.target), ['kind', 'root']);
       if (target.kind !== 'filesystem' || !path.isAbsolute(bounded(target.root, 4096))) invalid();
       const payload = { task, harness: value.harness, connectionId: value.connectionId, model: value.model,

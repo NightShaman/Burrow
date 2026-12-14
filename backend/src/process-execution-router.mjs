@@ -1,3 +1,4 @@
+import { executionHostRows, incompleteHostList, validRemoteTargetId } from './execution-host-identity.mjs';
 import { processTimeout } from './process-execution-timeout.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createHash } from 'node:crypto';
@@ -5,6 +6,7 @@ import { remoteTelemetryConfiguration } from './remote-telemetry-configuration.m
 import { startExecutionDispatch } from './execution-operational-telemetry.mjs';
 
 function requiredId(value, name) {
+  if (name === 'target_id' && !validRemoteTargetId(value)) throw new Error('target_id_invalid');
   const text = String(value || '').trim();
   if (!text) throw new Error(`${name}_required`);
   return text;
@@ -145,15 +147,9 @@ export function createExecutionProviderRegistry() {
             ? code : 'remote_host_listing_failed' });
           continue;
         }
-        if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || !row.id.trim() || row.id.length > 240
-          || (row.name != null && (typeof row.name !== 'string' || row.name.length > 240)))) {
-          errors.push({ providerId, error: 'remote_host_listing_invalid' });
-          continue;
-        }
-        for (const row of rows) {
-          hosts.push({ providerId, id: row.id,
-            name: typeof row.name === 'string' && row.name ? row.name : row.id });
-        }
+        const valid = Array.isArray(rows) ? executionHostRows(rows) : null;
+        if (!valid || valid[incompleteHostList]) errors.push({ providerId, error: 'remote_host_listing_invalid' });
+        for (const row of valid || []) hosts.push({ providerId, ...row });
       }
       hosts.sort((a, b) => a.providerId.localeCompare(b.providerId) || a.id.localeCompare(b.id));
       errors.sort((a, b) => a.providerId.localeCompare(b.providerId));
@@ -162,8 +158,8 @@ export function createExecutionProviderRegistry() {
     async listHosts() { return (await this.discoverHosts()).hosts; },
     async describeHost(providerId, targetId) {
       const controller = controllers.get(requiredId(providerId, 'provider_id'))?.controller;
-      if (!controller || typeof controller.describeHost !== 'function') return null;
-      return controller.describeHost(requiredId(targetId, 'target_id'));
+      if (!validRemoteTargetId(targetId) || !controller || typeof controller.describeHost !== 'function') return null;
+      return controller.describeHost(targetId);
     },
     async configure(providerId, configuration) {
       const controller = controllers.get(requiredId(providerId, 'provider_id'))?.controller;

@@ -1,3 +1,4 @@
+import { executionHostRows, validRemoteTargetId } from './execution-host-identity.mjs';
 import { checkPromptEnvelope } from './request-resource-budgets.mjs';
 import { redactThreadRefs } from './calling-thread-grants.mjs';
 import { DEFAULT_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
@@ -622,12 +623,8 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       pendingSystemHostLists.delete(message.requestId);
       clearTimeout(entry.timer);
       if (message.ok !== true) entry.reject(hostError(message.unsupported === true ? 'remote_host_listing_unsupported' : 'remote_host_listing_failed'));
-      else if (!Array.isArray(message.result)
-        || message.result.some(row => !row || typeof row !== 'object' || Array.isArray(row)
-          || typeof row.id !== 'string' || !row.id.trim() || row.id.length > 240
-          || (row.name != null && (typeof row.name !== 'string' || row.name.length > 240))))
-        entry.reject(hostError('remote_host_listing_invalid'));
-      else entry.resolve(message.result.map(row => ({ id: row.id, name: row.name || row.id })));
+      else if (!Array.isArray(message.result)) entry.reject(hostError('remote_host_listing_invalid'));
+      else entry.resolve(executionHostRows(message.result));
       return;
     }
     if (message?.type === 'system-controller-host-description-result') {
@@ -876,7 +873,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         if (!modAuthority) throw hostError('mod_authority_forbidden');
         await modAuthority.assertAllowed(mod.id, 'execution-provider-v1');
         if (admissionsPaused || !systemControllerReady || closing || stopped || !child.connected) return null;
-        if (typeof targetId !== 'string' || !targetId.trim() || targetId.length > 240) return null;
+        if (!validRemoteTargetId(targetId)) return null;
         const requestId = randomUUID();
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
@@ -919,10 +916,10 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         if (admissionsPaused) return Promise.reject(Object.assign(hostError('mod_busy'), { statusCode: 409 }));
         if (!systemControllerReady || closing || stopped || !child.connected) return Promise.reject(hostError('remote_process_controller_unavailable'));
         const operationId = String(request.operationId || '');
-        const targetId = String(request.targetId || '');
+        const targetId = request.targetId;
         const parentRunId = String(request.parentRunId || '');
         const toolCallId = String(request.toolCallId || '');
-        if (!operationId || !targetId || !parentRunId || !toolCallId || !request.process || typeof request.process !== 'object' || Array.isArray(request.process)) return Promise.reject(hostError('remote_process_request_invalid'));
+        if (!operationId || !validRemoteTargetId(targetId) || !parentRunId || !toolCallId || !request.process || typeof request.process !== 'object' || Array.isArray(request.process)) return Promise.reject(hostError('remote_process_request_invalid'));
         let operation;
         const traceContext = traceContextCarrier(request.traceContext);
         const telemetryConfiguration = remoteTelemetryConfiguration(request.telemetryConfiguration);
@@ -981,11 +978,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         if (admissionsPaused) return Promise.reject(Object.assign(hostError('mod_busy'), { statusCode: 409 }));
         if (!systemControllerReady || closing || stopped || !child.connected) return Promise.reject(hostError('remote_native_filesystem_controller_unavailable'));
         const operationId = String(request.operationId || '');
-        const targetId = String(request.targetId || '');
+        const targetId = request.targetId;
         const parentRunId = String(request.parentRunId || '');
         const toolCallId = String(request.toolCallId || '');
         const tool = String(request.operation?.tool || '');
-        if (!operationId || !targetId || !parentRunId || !toolCallId || !NATIVE_FILESYSTEM_TOOLS.has(tool)) return Promise.reject(hostError('remote_filesystem_request_invalid'));
+        if (!operationId || !validRemoteTargetId(targetId) || !parentRunId || !toolCallId || !NATIVE_FILESYSTEM_TOOLS.has(tool)) return Promise.reject(hostError('remote_filesystem_request_invalid'));
         let operation;
         const traceContext = traceContextCarrier(request.traceContext);
         const telemetryConfiguration = remoteTelemetryConfiguration(request.telemetryConfiguration);

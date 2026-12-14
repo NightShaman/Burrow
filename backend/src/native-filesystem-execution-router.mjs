@@ -1,3 +1,4 @@
+import { validRemoteTargetId } from './execution-host-identity.mjs';
 import { isAbsoluteRemotePath, isInvalidRemotePath, resolveRemotePath } from './remote-execution-path.mjs';
 import { touchedFilesFromPatch } from './harness/apply-patch.mjs';
 import { createHash } from 'node:crypto';
@@ -41,6 +42,7 @@ export function createNativeFilesystemExecutionRouter({ localExecute, remoteCont
       catch (error) { return failure(operation?.tool || 'native_filesystem', operation?.arguments || {}, error); }
     }
     if (target.kind !== 'remote') throw new Error('execution_target_invalid');
+    if (!validRemoteTargetId(target.targetId)) throw new Error('target_id_invalid');
     const operation = request.operation || {};
     const available = typeof remoteController?.executeNativeFilesystem === 'function';
     // Preserve validation errors for malformed requests when a controller exists.
@@ -79,7 +81,7 @@ export function createNativeFilesystemExecutionRouter({ localExecute, remoteCont
       const telemetryConfiguration = remoteTelemetryConfiguration(context.telemetry?.remoteConfiguration?.(parentRunId));
       const dispatch = {
         operationId,
-        targetId: required(target.targetId, 'target_id'),
+        targetId: target.targetId,
         parentRunId,
         toolCallId,
         ...(traceContext ? { traceContext: { ...traceContext } } : {}),
