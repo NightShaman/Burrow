@@ -35,6 +35,14 @@ Burrow supplies conversation history, configured profiles, workspace/project con
 
 A returned error, partial output, or timeout has its own meaning: a timeout does not establish that a remote process stopped. A tool receipt establishes the operation and observations it records; it may or may not cover a broader behavioral outcome. Traces and retained run evidence provide diagnostic records of execution.
 
+### Agent Rules
+
+In Public 2026.12.08 and compatible Development builds, `AGENT_RULES` replaces `PREFERENCES`. Dream and Tiddle do not maintain Agent Rules. When offered, `agent_edit_rules` compares complete `expectedMarkdown` to the active agent’s current Agent Rules before writing replacement `markdown`. It does not edit another agent’s profile or operator `RULES`, and an Agent Rules edit is not a schedule or permission grant.
+
+### Agent-owned TOOLS.md on compatible Core
+
+When the current runtime exposes `agent_read_tools_profile`, start at `offset: 0` and use `nextOffset` for additional excerpts. Keep excerpts from the same revision. For a targeted edit, `agent_update_tools_profile` takes `expectedRevision`, `oldText`, and `newText`; include surrounding text to identify a single location. An exact retry already reflected in the document returns `already_current`. `agent_replace_tools_profile` takes the current `expectedRevision` and complete nonblank `content` for a deliberate whole-document replacement. A stale revision is not permission to overwrite. Public Core 2026.12.11 includes these schemas; older Public 2026.12.09 exposes the content-only full-document update. The supplied schema distinguishes the two contracts.
+
 ## Tool and integration discovery
 
 Native tools appear directly in the current tool surface. MCP integrations and Mod tools are discovered with:
@@ -72,12 +80,14 @@ Projects can contain a description, notes, and annotated `pathEntries`:
 
 Project paths are recorded references, not proof of filesystem existence or host selection. Creating cards, choosing transitions, and requiring acceptance are user/project workflow choices, not prerequisites for other Burrow tools.
 
+Public Core 2026.12.11 exposes `prerequisiteTaskId` on native task tools (introduced in Development 2026.12.11.2). It links one task in the same project. An omitted update field preserves the link; `null` clears it. Self-links and cycles are invalid, and deleting the prerequisite clears the link. The field does not control task status or dispatch.
+
 ## Scheduled jobs
 
 `scheduled_jobs_list`, `scheduled_jobs_read`, `scheduled_jobs_create`, `scheduled_jobs_update`, `scheduled_jobs_delete`, `scheduled_job_runs`, and `scheduled_jobs_run_now` manage the active agent's schedules in the current Burrow runtime. They do not enumerate another agent's or a Mod's jobs.
 
 - Prompt jobs use `jobKind: "prompt"` and `prompt`. A private prompt defaults to the current private conversation, or private `default` when created in a group without a room destination.
-- Compatible Development builds (2026.12.06.1 and later) accept `groupChannelId` on prompt schedules for an existing room containing the scheduled agent. The run continues shared history and posts its final there. Board-task jobs cannot target rooms. Omission on update keeps the saved destination; `null` clears it.
+- Public 2026.12.06 and compatible Development builds (2026.12.06.1 and later) accept `groupChannelId` on prompt schedules for an existing room containing the scheduled agent. The run continues shared history and posts its final there. The job wakes its owner only; an explicit room send can wake another member. The scheduled owner ends with its own final answer; `finish_group_reply` is not offered to that scheduled turn. Board-task jobs cannot target rooms. Omission on update keeps the saved destination; `null` clears it.
 - Task jobs use `jobKind: "task"`, an existing assigned `taskId`, and optional `extraInstructions`; execution uses the task's context. Missing, reassigned, non-ToDo, or already-running tasks can be skipped with a recorded reason.
 - Recurring jobs use `scheduleKind: "cron"` with a five-field cron expression. One-time jobs use `scheduleKind: "once"` and `runAt`.
 - Schedules use the operator timezone; the legacy timezone payload field is ignored. New jobs default to disabled unless explicitly enabled.
@@ -87,9 +97,10 @@ Project paths are recorded references, not proof of filesystem existence or host
 
 ## Persistent group conversations
 
-`group_chats_list`, `group_chats_create`, `group_chats_read`, and `group_chats_send` on compatible Development builds (2026.12.06.1 and later) let agents use the same persistent rooms visible to the operator in Group Chat.
+`group_chats_list`, `group_chats_create`, `group_chats_read`, and `group_chats_send` in Public 2026.12.06 and compatible Development builds (2026.12.06.1 and later) let agents use the same persistent rooms visible to the operator in Group Chat.
 
 - List returns only rooms you belong to. Create includes you automatically and resolves the other enabled participants by canonical ID or unique display name. Creating a room does not wake anyone.
+- Public 2026.12.07 and compatible Development builds support `group_chats_add_participants` with `channelId` and `participantAgentIds`. The caller must belong to the room. This operation adds members without replacing existing ones.
 - Reuse a room ID to continue a conversation. Read retrieves the shared transcript; pass its `olderCursor` as `before` to read older messages.
 - Send posts under your own identity. Omitted `recipientAgentIds` addresses the other members; an explicit list addresses those members. `wake: false` is a non-interrupting post.
 - A waking send returns **admission**, not a recipient answer. Recipients run independently with shared room context, can address you back, and do not hold a nested A2A reply chain open. Your current turn may finish while they respond. There is no implicit exchange-count/depth limit.
@@ -98,15 +109,21 @@ Project paths are recorded references, not proof of filesystem existence or host
 - Message, recipient wakes, and admission receipt commit together. Pending wakes survive restart and dispatch through PostgreSQL notifications. Already-started interrupted work is not blindly replayed by ordinary chat recovery. Operator cancellation and room deletion stop admitted room runs.
 - Recurring or once schedules can wake the owning agent in an existing room with `groupChannelId`; see Scheduled jobs above. Configuration exports preserve the destination ID and require that room to exist on import; they do not export room transcripts.
 
+## Operator Decisions (compatible Core)
+
+`operator_decision_request` records a question for the operator without pausing the turn. Reuse the same `idempotencyKey` for an exact retry in the originating conversation. `operator_decision_read` reads one decision there; `operator_decisions_list` lists that conversation's requests and defaults to pending. Only the saved answer speaks for the operator; the question, suggestions and recommendation are requester material. This is not a polling or automatic-resume mechanism.
+
+In room builds with participant-local attachment discovery, the current participant can also reopen its own room-session artifacts, including Forge references; this does not expand shared uploads or expose another participant's files.
+
 ## Deferred continuations
 
 Durable waits are optional mechanisms for saving a continuation until a specified external operation completes. They are not required by CI, Task Board use or non-use, or availability of a review service.
 
 - `workflow_wait` identifies one exact GitHub repository, displayed workflow name, run ID, attempt, and head SHA. Its checkpoint carries scope and progress for resumption without creating a task.
-- `tasks_wait_for_workflow` attaches a continuation to an assigned task; `tasks_list_workflow_waits` reads saved registrations and outcomes. Development 2026.12.06.1 and later can recover the exact attempt through the GitHub API after registration if signed delivery is missing. This recovery does not trigger standing watches.
+- `tasks_wait_for_workflow` attaches a continuation to an assigned task; `tasks_list_workflow_waits` reads saved registrations and outcomes. Public 2026.12.06 and compatible Development builds (2026.12.06.1 and later) can recover the exact attempt through the GitHub API after registration if signed delivery is missing. This recovery does not trigger standing watches.
 - `mod_wait` uses the exact passive `waitReceiptId` returned by a Mod tool in the current turn, not the Mod's operation-record ID. It is called by itself.
 - Accepted registration saves the checkpoint and requires ending the current turn; the completion event resumes work separately. A continuation receives synchronized conversation input; a checkpoint remains an agent-written progress record, not a new operator message.
-- GitHub registration requires usable access to the exact target or verified signed completion. A locally configured receiver does not prove repository delivery; private runs require working authenticated recovery when signed completion is unavailable. An inaccessible run can return an HTTP/access error instead of registering.
+- GitHub registration requires usable access to the exact target or an exact verified signed completion. A task-bound wait also requires the locally ready signed receiver; a board-free wait can use verified API access without a receiver. A ready receiver alone does not establish repository delivery or API access. An inaccessible run can return an HTTP/access error instead of registering.
 - `workflow_wait_status` exposes one receipt's state and diagnostics. `workflow_wait_cancel` cancels a pending continuation, not the external build or Mod operation. A continuation already running uses run cancellation instead.
 - Recovery errors, check/retry times, and cancellation are exposed by current runtime/UI versions. Continuously unresolved GitHub recovery has a bounded failure path; a healthy running workflow is not the same as an inaccessible target.
 
@@ -146,6 +163,8 @@ Development releases can include validated managed-skill snapshots selected and 
 - `request_reply` wakes the peer for a response and permits a deliberate follow-up.
 - `request_reply_complete` requests one reply, mirrors it back, and closes that exchange.
 - `deliver` persists a non-interrupting FYI.
+In Development 2026.12.09.1, a peer reply can retain sanitized model failure/recovery details and recipient execution identity alongside its decision. Use the actual receipt to distinguish a delivery from a successful reply. An unavailable saved model is not silently replaced; an agent without a saved selection can use Core’s conversational default. Do not infer completed work from dispatch or model availability.
+
 - An active incoming private exchange returns the receiving agent's final response automatically; a separate send of the same reply would duplicate it. `agent_message_reply_cycle` identifies a reciprocal request into an already-waiting exchange.
 - In a group room, messages to current members stay in the room with speaker attribution and shared history; omit `targetSessionId`. When offered, `finish_group_reply` ends a satisfied initiating turn without an extra room message.
 - Private routing follows the recipient's inbox configuration. If `a2aInDefault` is false, default routes redirect to that recipient's per-sender inbox. Explicit nondefault targets remain addressable. The receipt records the actual route.
@@ -180,6 +199,6 @@ Reference inputs use registered IDs, not bytes or filesystem paths:
 
 Catalog capabilities define supported combinations, total reference limits, image formats, and video workflows. Starting-frame video uses one image and inherits its aspect ratio; unsupported combinations fail without silent fallback. Uploaded media does not itself start generation.
 
-`attachment_view` reopens returned attachment IDs and `[forge:JOB_ID:ARTIFACT_ID]` references without generating or attaching another copy. The reference resolves to existing media within operator permissions, not an arbitrary path.
+`attachment_view` reopens returned attachment IDs and `[forge:JOB_ID:ARTIFACT_ID]` references without generating or attaching another copy. The reference resolves to existing media within operator permissions, not an arbitrary path. Development 2026.12.06.6 retains references, rather than image bytes, when replaying historical turns in a new request; current images and explicit reopen still use the original bytes when available. After compaction, `runtime_context_inspect` with `section: "attachments"` can locate retained IDs.
 
 `forge_list_gallery_folders` discovers folders, `forge_list_gallery_images` lists their cards (`folderId: null` means root), and `forge_move_gallery_image` changes placement of an existing artifact. Moving does not copy, regenerate, or reattach media. Gallery listings distinguish existing media from images eligible as generation references.
