@@ -69,6 +69,9 @@ export function createModGenerationDispatcher({ store, generateText, maxConcurre
       // Admission is owned through persistence, including shutdown racing the INSERT.
       const outcome = await lifecycle.track(async () => {
         try {
+          if (generateText.preflight && store.getByIdempotency && !await store.getByIdempotency(input.ownerModId, input.idempotencyKey)) {
+            await generateText.preflight(input.payload);
+          }
           const created = await store.create(input);
           if (!created.replayed && created.job.status === 'queued') {
             if (lifecycle.stopped) return { ok: true, value: { job: publicGeneration(await interrupt(created.job) || created.job), replayed: false } };

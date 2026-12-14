@@ -1,3 +1,5 @@
+import { admitPrompt } from './prompt-admission.mjs';
+import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { PostgresModelUsage } from './postgres-model-usage.mjs';
 import { recordObservedWork, MODEL_USAGE_RECORDER } from './model-usage-recording.mjs';
 import { ledgerUsageValues } from './model-adapters/provider-responsiveness.mjs';
@@ -813,6 +815,9 @@ export class PostgresForgeStore {
           return { job: publicJob(job), replayed: true };
         }
         if (!model?.available || (explicit && body.mode && !this.selectionMatches(body.mode, model, catalog))) fail("forge_model_unavailable", 409);
+        assertRequestBytes(body);
+        admitPrompt({ config: model, request: { prompt: dispatch?.prompt ?? body.prompt, imageOptions, videoOptions },
+          imageCount: dispatch?.sourceImages?.length ?? 0 });
         if (imageOptions) {
           if (model.kind !== 'image' || !model.imageOptions?.outputFormats.includes(imageOptions.outputFormat)) fail('generation_options_unsupported');
           // Shape/bounds were normalized before claiming; support comes from

@@ -8,6 +8,7 @@ export const MOD_MINION_HARNESSES = Object.freeze(['burrow', 'codex', 'claude', 
 
 const TERMINAL = new Set(['succeeded', 'failed', 'interrupted', 'cancelled']);
 const EXECUTION_ERRORS = new Set([
+  'prompt_context_over_budget', 'request_body_too_large',
   'mod_minion_selection_unavailable', 'mod_minion_execution_host_unavailable',
   'mod_minion_reasoning_effort_unsupported', 'mod_minion_service_identity_store_required',
   'mod_minion_session_identity_mismatch', 'mod_minion_runtime_dependencies_required',

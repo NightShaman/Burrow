@@ -33,6 +33,10 @@ export function createForgeRoutes({ store, readJsonBody, sendJson }) {
         else sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
       }
     } catch (error) {
+      if (['prompt_context_over_budget', 'request_body_too_large'].includes(error.message)) {
+        sendJson(res, 413, { ok: false, error: error.message });
+        return true;
+      }
       if (error.message === 'reference_image_limit_exceeded' && Number.isInteger(error.requestedImages) && Number.isInteger(error.maxImages)) {
         sendJson(res, 400, { ok: false, error: error.message, requestedImages: error.requestedImages, maxImages: error.maxImages });
         return true;

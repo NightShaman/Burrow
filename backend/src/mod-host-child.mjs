@@ -1,3 +1,4 @@
+import { checkPromptEnvelope } from './request-resource-budgets.mjs';
 import { invokePage } from './secret-reference-pages.mjs';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -68,7 +69,7 @@ function capabilityRequest(method, input, { signal } = {}) {
     signal?.addEventListener("abort", cancel, { once: true });
     pendingCapabilities.set(requestId, { resolve, reject, signal, cancel });
     send({ type: "capability-request", requestId, method, input, parentInvocationId: activeInvocation?.invocationId || null }, (error) => {
-      if (error && pendingCapabilities.delete(requestId)) { signal?.removeEventListener("abort", cancel); reject(new Error("mod_capability_unavailable")); }
+      if (error && pendingCapabilities.delete(requestId)) { signal?.removeEventListener("abort", cancel); reject(error.message === "request_body_too_large" ? error : new Error("mod_capability_unavailable")); }
     });
     if (signal?.aborted) cancel();
   });
@@ -94,6 +95,9 @@ function send(message, callback) {
   if (!process.connected) {
     callback?.(new Error('mod_host_disconnected'));
     return;
+  }
+  if (message.type === 'capability-request') {
+    try { checkPromptEnvelope(message); } catch (error) { callback(error); return; }
   }
   process.send(message, callback);
 }

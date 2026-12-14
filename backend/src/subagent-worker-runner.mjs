@@ -98,6 +98,13 @@ function subagentToolSchemas({ includeFinish = true, minionDepth = { depth: 1 },
 }
 
 
+export function initialChildRequest({ task, target, reviewerView, minionDepth }) {
+  return { messages: normalizeProviderMessages([
+    { role: 'system', content: 'Internal subagent task. This isolated child request is not parent conversation history.' },
+    ...(reviewerView ? [{ role: 'user', content: reviewerInput(reviewerView) }] : []),
+    { role: 'user', content: childPrompt({ task, target }) }]), tools: subagentToolSchemas({ minionDepth }) };
+}
+
 function childPrompt({ task, target }) {
   return [
     'You are an isolated child agent. Inspect independently and return concise, readable Markdown findings for the parent. Use paragraphs and lists where useful, not a compressed wall of text. Put your final report in finish_subagent.summary; do not duplicate it in accompanying assistant text.',
@@ -670,12 +677,10 @@ async function runRegisteredSpawnSubagentChild({
     return result;
   };
   const minionProfiles = [];
-  const messages = normalizeProviderMessages([{ role: 'system', content: 'Internal subagent task. This isolated child request is not parent conversation history.' },
-    ...(reviewerView ? [{ role: 'user', content: reviewerInput(reviewerView) }] : []),
-    { role: 'user', content: prompt }]);
+  const { messages, tools: initialTools } = initialChildRequest({ task, target, reviewerView, minionDepth: parentExecutionContext.minionDepth });
   await progress?.({ type: 'subagent-progress', phase: 'model-request', id });
   await recordLiveActivity({ kind: 'model', phase: 'model-request', label: 'Waiting for model response', model: modelConfig?.model || null }, 'model_request');
-  const first = await callModel('complete', { sessionId: childSessionId, messages, tools: subagentToolSchemas({ minionDepth: parentExecutionContext.minionDepth, minionProfiles }), traceLogger: providerTrace, signal });
+  const first = await callModel('complete', { sessionId: childSessionId, messages, tools: initialTools, traceLogger: providerTrace, signal });
   if (!first.cancelled && !signal?.aborted) await progress?.({ type: 'subagent-progress', phase: 'model-response', id });
   await recordLiveActivity({ kind: 'model', phase: 'model-response', label: first.ok ? 'Model response received' : 'Model response failed', status: first.ok ? 'completed' : 'error', model: modelConfig?.model || null, error: first.ok ? null : (first.error || first.status) }, first.ok ? 'model_response' : 'model_error');
   if (first.ok) signal?.throwIfAborted();

@@ -1,3 +1,4 @@
+import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { imageReference } from './mod-conversation-images.mjs';
 import { executeChatCommand } from './chat-command-execution.mjs';
 import { parseChatCommand, chatCommandResponse } from './chat-commands.mjs';
@@ -146,7 +147,13 @@ export function createModConversationService({ store, conversations, models, fet
         prepared = await prepareSessionTurnContext(preparationOptions);
         prompt = fictionalConversationPrompt({conversation,turn:value,transcript:[],context:prepared.conversationContext,modelConfig:config,modelAdapter:adapter});
       }
-      if (prompt.budget.pressure==='blocked') throw new Error('mod_conversation_context_over_budget');
+      if (prompt.budget.capacityKnown && prompt.budget.estimatedTokens > prompt.budget.contextTokens) throw new Error('mod_conversation_context_over_budget');
+      const finalInput = modelInputForPlainTurn({promptMessages:prompt.modelMessages,attachments:value.attachments,modelConfig:config,modelAdapter:adapter});
+      try { assertRequestBytes({ messages: finalInput.messages }); }
+      catch (error) {
+        if (error.message === 'request_body_too_large') throw new Error('mod_conversation_request_body_too_large');
+        throw error;
+      }
       prompt.persistProviderTurn = messages => store.providerTurn(owner, value.conversationId, value.id, messages);
       const delta = type => async event => { signal.throwIfAborted(); await store.delta(owner, value.conversationId, value.id, { ...event, type }); };
       await store.delta(owner, value.conversationId, value.id, { type: 'context', budget: prompt.budget });

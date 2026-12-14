@@ -1,3 +1,5 @@
+import { admitPrompt, admissionAdapter } from './prompt-admission.mjs';
+import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { MOD_CAPABILITY_RESULT_MAX_BYTES } from './mod-capability-envelope.mjs';
 import { createModBoardAndGroups } from './mod-board-groups.mjs';
 import { createModOperatorDecisions } from './mod-operator-decisions.mjs';
@@ -721,7 +723,9 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
     },
     async createForgeImage(input) {
       const value = exactKeys(plain(input), ['prompt', 'idempotencyKey', 'referenceImages']);
-      const prompt = bounded(value.prompt, 100_000);
+      const prompt = value.prompt;
+      if (typeof prompt !== 'string' || !prompt) invalid();
+      assertRequestBytes(value);
       const idempotencyKey = bounded(value.idempotencyKey, 256);
       const store = forgeStore();
       const result = await store.create({ mode: 'image', prompt, idempotencyKey: `${forgeKeyPrefix()}${idempotencyKey}` }, { ownerModId: forgeOwner(), ...(value.referenceImages === undefined ? {} : { referenceImages: value.referenceImages }) });
@@ -765,7 +769,9 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       const value = exactKeys(plain(input), ['idempotencyKey', 'task', 'harness', 'connectionId', 'model',
         'reasoningEffort', 'executionHostId', 'target', 'callingThreadEvidenceRef']);
       const idempotencyKey = bounded(value.idempotencyKey, 256);
-      const task = bounded(value.task, 100_000);
+      const task = value.task;
+      if (typeof task !== 'string' || !task) invalid();
+      assertRequestBytes(value);
       if (!idempotencyKey.trim() || !task.trim() || !HARNESSES.includes(value.harness)) invalid();
       bounded(value.connectionId, 128);
       bounded(value.model, 256);
@@ -830,7 +836,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
 
 export function canonicalGenerationInput(value) {
   bounded(value.connectionId, 128); bounded(value.model, 256);
-  if (typeof value.prompt !== 'string' || !value.prompt || value.prompt.length > 100_000) invalid();
+  if (typeof value.prompt !== 'string' || !value.prompt) invalid();
   positiveSafeInteger(value.maxTokens);
   optionalTemperature(value.temperature);
   if (value.effort !== undefined && value.reasoningEffort !== undefined && value.effort !== value.reasoningEffort) invalid();
@@ -855,7 +861,8 @@ function normalizeGenerationImages(value) {
 }
 
 export function createModTextGenerator({ models, fetchImpl = fetch }) {
-  return async function generateText(input, { signal } = {}) {
+  async function generateText(input, { signal, preflight = false } = {}) {
+      assertRequestBytes(input);
       const { connectionId, model, prompt, maxTokens, effort, reasoningEffort, temperature } = plain(input);
       const attachments = normalizeGenerationImages(plain(input).attachments);
       bounded(connectionId, 128); bounded(model, 256);
@@ -872,7 +879,7 @@ export function createModTextGenerator({ models, fetchImpl = fetch }) {
       if (signal?.aborted) throw new Error('mod_capability_cancelled');
       const config = await resolveModelConfig({ modelConnectionId: connectionId, model, fetchImpl, modelSettings: models, abortSignal: signal,
         ...(requestedEffort === undefined ? {} : { model_reasoning_effort: requestedEffort }),
-        ...(requestedTemperature === undefined ? {} : { temperature: requestedTemperature }) });
+        ...(requestedTemperature === undefined ? {} : { temperature: requestedTemperature }) }, { resolveCredentials: !preflight });
       if (requestedEffort !== undefined && requestedEffort !== 'off' && Array.isArray(config.reasoningEfforts) && config.reasoningEfforts.length && !config.reasoningEfforts.includes(requestedEffort)) throw new Error('model_reasoning_effort_not_supported');
       if (requestedTemperature !== undefined && config.supportsTemperature === false) throw new Error('model_temperature_not_supported');
       if (attachments.length && config.supportsVision !== true) throw new Error('model_vision_not_supported');
@@ -883,7 +890,11 @@ export function createModTextGenerator({ models, fetchImpl = fetch }) {
           { type: 'text', text: prompt },
           ...attachments.map(attachment => ({ type: 'image_url', image_url: { url: attachment.content } })),
         ] }] : undefined;
-        result = await createModelAdapter({ config, fetchImpl }).complete({ prompt: messages ? null : prompt, ...(messages ? { messages } : {}), ...(tokens === undefined ? {} : { maxTokens: tokens }), tools: null, signal });
+        const adapter = preflight ? admissionAdapter(config) : createModelAdapter({ config, fetchImpl });
+        const request = { ...(messages ? { messages } : { prompt }), ...(tokens === undefined ? {} : { maxTokens: tokens }), tools: null };
+        admitPrompt({ config, adapter, request });
+        if (preflight) return;
+        result = await adapter.complete({ ...request, signal });
       } catch (error) {
         if (signal?.aborted || error?.name === 'AbortError') throw new Error('mod_capability_cancelled');
         throw error;
@@ -893,5 +904,7 @@ export function createModTextGenerator({ models, fetchImpl = fetch }) {
       const text = result.choice.text;
       if (typeof text !== 'string' || (result.choice.finishReason === 'max_tokens' && !text)) throw modelGenerationFailure(result, 'model_generation_failed');
       return { text };
-  };
+  }
+  generateText.preflight = input => generateText(input, { preflight: true });
+  return generateText;
 }

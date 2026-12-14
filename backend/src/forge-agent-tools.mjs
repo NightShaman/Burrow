@@ -8,7 +8,7 @@ function requireStore() { const store = forgeStore(); if (!store) throw new Erro
 
 const SAFE_FORGE_ERRORS = new Set([
   'reference_image_limit_exceeded', 'forge_unavailable', 'forge_not_found', 'forge_job_not_found', 'forge_artifact_not_found',
-  'forge_conflict', 'idempotency_conflict', 'forge_request_invalid', 'forge_model_unavailable',
+  'prompt_context_over_budget', 'request_body_too_large', 'forge_conflict', 'idempotency_conflict', 'forge_request_invalid', 'forge_model_unavailable',
   'forge_gallery_request_invalid', 'forge_gallery_folder_not_found', 'forge_gallery_image_not_found',
   'forge_job_not_succeeded', 'forge_context_unavailable', 'session_not_found',
   'forge_delivery_failed', 'forge_wait_interrupted', 'generation_interrupted',

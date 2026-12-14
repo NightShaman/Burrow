@@ -1,3 +1,4 @@
+import { checkPromptEnvelope } from './request-resource-budgets.mjs';
 import { redactThreadRefs } from './calling-thread-grants.mjs';
 import { DEFAULT_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { fork } from 'node:child_process';
@@ -329,8 +330,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     if (!capabilities || !["listBoardProjects", "listBoardTasks", "readBoardTask", "updateBoardTask", "listGroupRooms", "readGroupRoom", "sendGroupMessage", "requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "requestOperatorDecision", "readOperatorDecision", "listOperatorDecisions", "listOperatorDecisionEvents", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
       child.send({ type: "capability-result", requestId, error: "mod_capability_unavailable" }, () => {}); return;
     }
-    // Capability methods validate their own inputs; transport does not impose a
-    // smaller arbitrary envelope than the model/provider or archive reader.
+    // Recheck the serialized request independently of the child.
     activeCapabilities.set(requestId, { controller, parentInvocationId, method: message.method, startedAt: Date.now() });
     const configuredTimeout = message.method === "generateText" ? modelCapabilityTimeoutMs : capabilityTimeoutMs;
     const deadline = message.method === 'requestCoreApi' ? 0 : Number(configuredTimeout);
@@ -339,6 +339,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       : null;
     let onAbort;
     try {
+      checkPromptEnvelope(message);
       // Install rejection before invoking even a synchronous reader. Deferring
       // invocation also catches synchronous throws and already-aborted signals.
       const cancelled = new Promise((_, reject) => {

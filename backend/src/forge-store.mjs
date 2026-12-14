@@ -18,6 +18,8 @@ export function forgeCatalog(connections) {
     const videoOptions = available && kind === 'video' ? videoOptionsCapability(config) : null;
     const imageOptions = available && kind === 'image' ? imageOptionsCapability(config) : null;
     return [{ connectionId: connection.id, modelId: model.id, label: model.name || model.id, kind,
+      ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
+      ...(model.contextTokens > 0 ? { contextTokens: model.contextTokens } : {}),
       ...(contract ? { mode: contract.mode } : {}),
       ...(contract?.connectionLevel ? { connectionLevel: true } : {}),
       available, unavailableReason: available ? null : kind === 'video' ? 'video_provider_contract_unavailable' : 'provider_contract_unavailable',

@@ -25,3 +25,16 @@ export async function readJsonBody(req,{maxBytes=resourceBytes(process.env.BURRO
  return boundJson(value,structure);
  } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
+
+export function assertRequestBytes(value) {
+  if (Buffer.byteLength(JSON.stringify(value)) > resourceBytes(process.env.BURROW_REQUEST_MAX_BYTES, 96 * 1024 * 1024)) {
+    throw Object.assign(new Error('request_body_too_large'), { statusCode: 413 });
+  }
+}
+
+export function checkPromptEnvelope(message) {
+  if (['submitMinion', 'submitGeneration', 'generateText', 'createForgeImage'].includes(message.method) ||
+      (message.method === 'requestModConversationV1' && ['submit','attempt','admit'].includes(message.input?.operation))) {
+    assertRequestBytes(message);
+  }
+}

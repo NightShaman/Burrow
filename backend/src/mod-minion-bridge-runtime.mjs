@@ -1,3 +1,5 @@
+import { admitPrompt, admissionAdapter } from './prompt-admission.mjs';
+import { reviewerInput } from './calling-thread-evidence.mjs';
 import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
 import { workerThreadView } from './calling-thread-grants.mjs';
 import { createHash } from 'node:crypto';
@@ -20,7 +22,7 @@ import { remoteExecutionTarget } from './process-execution-router.mjs';
 import { resolveRemoteTarget } from './subagent-spawn-execution.mjs';
 import { createSubagentRecord, updateSubagentStatus } from './subagent-store.mjs';
 import { finishSubagentChildSession, startSubagentChildSession, subagentChildSessionId } from './subagent-session.mjs';
-import { runSpawnSubagentChild } from './subagent-worker-runner.mjs';
+import { initialChildRequest, runSpawnSubagentChild } from './subagent-worker-runner.mjs';
 
 
 const VALIDATORS = { codex: validateCodexModelSelection, claude: validateClaudeModelSelection,
@@ -124,6 +126,9 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     return { hosts, discovery };
   }
 
+  // Request metadata belongs to this catalog snapshot only. Never expose
+  // credentials or connection details via the Mod catalog.
+  const capacities = new WeakMap();
   async function catalog({ executionHostIds = [] } = {}) {
     const settings = await readMinionSettings(stores.metadata, null);
     const rows = await stores.models.list();
@@ -140,7 +145,11 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
         const models = [];
         for (const model of connection.models || []) {
           if (await eligiblePair(stores.models, id, connection, model)) {
-            models.push({ id: model.id, name: model.name || model.id, reasoningEfforts: supportedEfforts(id, model) });
+            const entry = { id: model.id, name: model.name || model.id, reasoningEfforts: supportedEfforts(id, model) };
+            models.push(entry);
+            capacities.set(entry, { model: model.id, provider: connection.provider, api: connection.apiType,
+              baseUrl: connection.baseUrl, contextWindow: model.contextWindow, contextTokens: model.contextTokens,
+              maxTokens: model.maxTokens, outputTokens: model.outputTokens, maxDepth: settings.maxDepth });
           }
         }
         if (models.length) connections.push({ id: connection.id, name: connection.name || connection.provider || connection.id, models });
@@ -150,6 +159,17 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
         available: blockers.length === 0, blockers, connections });
     }
     return { harnesses, hosts, discovery };
+  }
+
+  function preflight(payload, config, reviewerView, minionDepth) {
+    if (payload.harness === 'burrow') {
+      const request = initialChildRequest({ ...payload, reviewerView, minionDepth });
+      admitPrompt({ config, request, adapter: admissionAdapter(config) });
+      return;
+    }
+    const instruction = payload.harness === 'antigravity' ? 'Do not commit changes.' : 'Do not commit changes unless explicitly permitted: false.';
+    const prompt = `Working directory: ${payload.target.root}\n${instruction}\nReturn readable Markdown findings and disclose verification gaps.\n\n${payload.task}`;
+    admitPrompt({ config, request: { prompt: prompt + reviewerInput(reviewerView) } });
   }
 
   function validate(payload, current) {
@@ -164,11 +184,16 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     if (payload.reasoningEffort !== null && !model.reasoningEfforts.includes(payload.reasoningEffort)) {
       throw new Error('mod_minion_reasoning_effort_unsupported');
     }
+    const config = capacities.get(model);
+    if (config) preflight(payload, config, null, { depth: 1, maxDepth: config.maxDepth });
     return true;
   }
 
   async function execute(payload, { signal, jobId, claimToken, ownerModId, idempotencyKey }) {
-    validate(payload, await catalog({ executionHostIds: [payload.executionHostId] }));
+    const current = await catalog({ executionHostIds: [payload.executionHostId] });
+    validate(payload, current);
+    const selectedModel = current.harnesses.find(h => h.id === payload.harness).connections
+      .find(c => c.id === payload.connectionId).models.find(m => m.id === payload.model);
     let reviewerView;
     if (payload.callingThreadEvidenceRef) {
       reviewerView = await workerThreadView({ jobId, claimToken,
@@ -210,6 +235,9 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     });
     const target = remote ? await resolveRemoteTarget(payload.target, executionContext, jobId, signal)
       : await resolveExecutionTarget(payload.target);
+    // Frozen speech is only readable after the authorized claim. Recheck
+    // with it and the resolved target before starting any harness.
+    preflight({ ...payload, target }, payload.harness === 'burrow' ? modelConfig : capacities.get(selectedModel), reviewerView, minionDepth);
     const id = jobId;
     const childSessionId = subagentChildSessionId(id);
     const traceDir = path.join(runtimeRoot, 'subagents', id, 'trace');
