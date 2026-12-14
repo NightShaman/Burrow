@@ -1,3 +1,4 @@
+import { scopedHistoryEntry } from './mod-conversation-images.mjs';
 import { archiveRunExecution, archiveRunStatus } from './archive-run-state.mjs';
 import { archiveReadTasks } from './archive-read-scope.mjs';
 import { archiveRunBoundary } from './archive-pagination.mjs';
@@ -551,7 +552,7 @@ export class PostgresSessionReadStore {
     [required(agentId, 'agentId'), required(sessionId, 'sessionId')]);
     const row = result.rows[0];
     if (!row) return null;
-    const entries = mergeTranscriptSnapshots([...row.history, row.entries]);
+    const entries = mergeTranscriptSnapshots([...row.history, row.entries]).map(entry => scopedHistoryEntry(agentId, entry));
     return { schemaVersion: '1', session: { id: sessionId, metadata: { ...row.metadata, createdAt: row.created_at, updatedAt: row.updated_at } }, entries };
   }
 
@@ -583,7 +584,7 @@ export class PostgresSessionReadStore {
     [required(agentId, 'agentId'), required(archiveId, 'archiveId'), sessionId == null ? null : required(sessionId, 'sessionId')]);
     const row = result.rows[0];
     if (!row) return null;
-    const entries = mergeTranscriptSnapshots([...row.history, row.entries]);
+    const entries = mergeTranscriptSnapshots([...row.history, row.entries]).map(entry => scopedHistoryEntry(agentId, entry));
     return { schemaVersion: '1', archiveId: row.archive_id, sourceSessionId: row.metadata?.sourceSessionId || row.session_id,
       generation: Number(row.generation), createdAt: row.created_at,
       session: { id: row.archive_id, metadata: { ...row.metadata, createdAt: row.created_at, updatedAt: row.created_at, archivedAt: row.created_at, chatTurnCount: null } }, entries };

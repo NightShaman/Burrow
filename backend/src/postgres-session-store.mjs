@@ -1,3 +1,4 @@
+import { scopedHistoryEntry } from './mod-conversation-images.mjs';
 import { PostgresSessionReadStore, sessionReadQuery } from './postgres-session-read.mjs';
 import { readPostgresAgentActivity, readPostgresAgentActivitySnapshot } from './postgres-agent-activity.mjs';
 import { text, required, cursorValue, limitValue, rowEntry, proofRunKey } from './postgres-session-values.mjs';
@@ -186,7 +187,7 @@ export class PostgresSessionStore {
       for (;;) {
         signal?.throwIfAborted();
         const page = await client.query('SELECT sequence,entry FROM conversation_entries WHERE agent_id=$1 AND session_id=$2 AND sequence>$3::bigint ORDER BY sequence LIMIT 256', [agentId, sessionId, after]);
-        entries.push(...page.rows.map(rowEntry));
+        entries.push(...page.rows.map(row => scopedHistoryEntry(agentId,rowEntry(row))));
         if (page.rows.length < 256) break;
         after = String(page.rows.at(-1).sequence);
       }
@@ -284,7 +285,7 @@ export class PostgresSessionStore {
     const readQuery = (sql, values) => sessionReadQuery(this.pool, sql, values, { signal, deadline });
     const agentId = required(rawAgentId, 'agentId'); const sid = required(rawSessionId, 'sessionId'); const size = limitValue(limit); const cursor = cursorValue(after);
     const result = await readQuery(`SELECT sequence,entry FROM conversation_entries WHERE agent_id=$1 AND session_id=$2 AND sequence>$3 ORDER BY sequence LIMIT $4`, [agentId, sid, cursor.toString(), size]);
-    return result.rows.map(rowEntry);
+    return result.rows.map(row => scopedHistoryEntry(agentId,rowEntry(row)));
   }
 
   // Resolve a durable chat ID in the active history (including compaction,
@@ -366,7 +367,7 @@ export class PostgresSessionStore {
     const size = limitValue(args.limit); const cursor = cursorValue(args.after); const agentId = required(args.agentId, 'agentId'); const sid = required(args.sessionId, 'sessionId');
     const result = await sessionReadQuery(this.pool, `SELECT sequence,entry FROM conversation_entries WHERE agent_id=$1 AND session_id=$2 AND sequence>$3 ORDER BY sequence LIMIT $4`, [agentId, sid, cursor.toString(), size + 1], args);
     const hasMore = result.rows.length > size; const rows = hasMore ? result.rows.slice(0, size) : result.rows;
-    return { entries: rows.map(rowEntry), next: hasMore ? String(rows.at(-1).sequence) : null, hasMore };
+    return { entries: rows.map(row => scopedHistoryEntry(agentId,rowEntry(row))), next: hasMore ? String(rows.at(-1).sequence) : null, hasMore };
   }
 
   async searchRecallCandidates(args = {}) { return searchRecallCandidates(this.pool, args); }

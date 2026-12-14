@@ -604,4 +604,9 @@ CREATE TABLE mod_thread_views (
   scope_id TEXT NOT NULL, resource_id TEXT NOT NULL, setting_name TEXT NOT NULL,
   view_text TEXT NOT NULL
 );` },
+  { version: 146, name: 'mod-conversation-cleanup', sql: `
+CREATE TABLE mod_conversation_cleanup (
+  owner_mod_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+  PRIMARY KEY(owner_mod_id, conversation_id)
+);` },
 ]);

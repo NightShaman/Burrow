@@ -1,3 +1,4 @@
+import { imageReference } from './mod-conversation-images.mjs';
 import { createPublicThoughtState, retainPublicThoughtDelta } from './public-thought-segments.mjs';
 import { randomUUID } from 'node:crypto';
 import { createChatTurnRunId } from './chat-turn-run-id.mjs';
@@ -224,7 +225,7 @@ export class PostgresModConversationStore {
         await client.query('INSERT INTO mod_conversation_import_entries(id,conversation_id,entry) VALUES($1,$2,$3)',[entryId,id,JSON.stringify(projected)]);
         if (original.role==='user') await client.query('INSERT INTO mod_conversation_inputs(id,conversation_id,input,created_at) VALUES($1,$2,$3,$4)',[entryId,id,JSON.stringify({message:original.content,attachments,...(original.speakerId!==undefined?{speakerId:original.speakerId}:{}),sourceId:original.sourceId}),original.createdAt]);
         await sessions.append({...scope,idempotencyKey:entryId,entry:{id:entryId,type:'message',role:original.role,content:original.content,ts:original.createdAt,visibility:'chat',entersPrompt:true,
-          metadata:{attachments,sourceId:original.sourceId,imported:true,...(original.speakerId!==undefined?{speakerId:original.speakerId}:{})}}});
+          metadata:{attachments:attachments.map(imageReference),sourceId:original.sourceId,imported:true,...(original.speakerId!==undefined?{speakerId:original.speakerId}:{})}}});
       }
       return {importedCount:entries.length,replayed:false};
     });
@@ -256,7 +257,7 @@ export class PostgresModConversationStore {
     await client.query('INSERT INTO agent_identity_registry(agent_id,archived) VALUES($1,false) ON CONFLICT DO NOTHING', [fictionalTranscriptIdentity(owner,id).agentId]);
     const sessions = new PostgresSessionStore({ pool: postgresTransactionContext(client) });
     await sessions.append({ ...fictionalTranscriptIdentity(owner,id), idempotencyKey:inputId,
-      entry:{ id:inputId,type:'message',role:'user',content:input.message,runId,ts:now,visibility:'chat',entersPrompt:true,metadata:{attachments:input.attachments} } });
+      entry:{ id:inputId,type:'message',role:'user',content:input.message,runId,ts:now,visibility:'chat',entersPrompt:true,metadata:{attachments:input.attachments.map(imageReference)} } });
   }
   async inventory(owner, {cursor = '',limit = 50} = {}) {
     const result = await this.pool.query('SELECT * FROM mod_conversations WHERE owner_mod_id=$1 AND id>$2 ORDER BY id LIMIT $3', [owner,cursor,limit+1]);
@@ -285,9 +286,20 @@ export class PostgresModConversationStore {
       return {conversation:value,boundary,activeAttempt:attempts.find(row=>row.status==='running') || null,queue:attempts.filter(row=>row.status==='queued'),turnCursor:String(cursor.rows[0].cursor),inputCursor:String(inputTail.rows[0].cursor),importCursor:String(importTail.rows[0].cursor)};
     });
   }
+  async finishCleanup(owner,id) {
+    await this.pool.query('DELETE FROM mod_conversation_cleanup WHERE owner_mod_id=$1 AND conversation_id=$2',[owner,id]);
+  }
   async delete(owner,id) {
     return withPostgresTransaction(this.pool,async client => {
-      await this.owned(owner,id,client,true);
+      // A concurrent delete can commit while we wait for the conversation
+      // lock. Check for its durable intent in a fresh statement afterwards.
+      const owned=await client.query('SELECT 1 FROM mod_conversations WHERE owner_mod_id=$1 AND id=$2 FOR UPDATE',[owner,id]);
+      if (!owned.rows.length) {
+        const intent=await client.query('SELECT 1 FROM mod_conversation_cleanup WHERE owner_mod_id=$1 AND conversation_id=$2',[owner,id]);
+        if (!intent.rows.length) missing();
+        return { interruptedAttemptIds:[] };
+      }
+      await client.query('INSERT INTO mod_conversation_cleanup(owner_mod_id,conversation_id) VALUES($1,$2)',[owner,id]);
       const pending=await client.query("SELECT id FROM mod_conversation_turns WHERE conversation_id=$1 AND status IN ('queued','running')",[id]);
       await client.query('DELETE FROM mod_conversation_deltas WHERE turn_id IN (SELECT id FROM mod_conversation_turns WHERE conversation_id=$1)',[id]);
       await client.query('DELETE FROM mod_conversation_turns WHERE conversation_id=$1',[id]);
@@ -297,7 +309,7 @@ export class PostgresModConversationStore {
       await client.query('DELETE FROM mod_conversation_commands WHERE conversation_id=$1',[id]);
       await new PostgresSessionStore({pool:postgresTransactionContext(client)}).deleteSession(fictionalTranscriptIdentity(owner,id));
       await client.query('DELETE FROM mod_conversations WHERE id=$1',[id]);
-      return {deleted:true,interruptedAttemptIds:pending.rows.map(row=>row.id)};
+      return {interruptedAttemptIds:pending.rows.map(row=>row.id)};
     });
   }
   async submit(owner, id, key, input, persist = async value => value) {

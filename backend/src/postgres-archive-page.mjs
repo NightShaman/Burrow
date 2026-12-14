@@ -1,3 +1,4 @@
+import { scopedHistoryEntry } from './mod-conversation-images.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isDisplayChatMessage as isChatMessage } from './session-entry.mjs';
 import { archivePayloadKeySQL, archiveTruthyPayloadSQL } from './postgres-archive-lexical.mjs';
@@ -325,6 +326,7 @@ export async function readArchiveTranscriptPage(pool, {
     // SQL has to decide eligibility before LIMIT; never silently return a row
     // that the canonical predicate would reject if legacy projections drift.
     if (payloads.some(row => !isChatMessage(row.entry))) throw new Error('archive_projection_invalid');
+    const turns = payloads.map(row => scopedHistoryEntry(agentId, row.entry));
     if (modScope) {
       // Pin the revision even when re-reading the newest turn mid-segment.
       const at = position => makeArchiveTranscriptCursor(cursorSecret, scope, revision, position);
@@ -332,10 +334,10 @@ export async function readArchiveTranscriptPage(pool, {
       const turnCursors = selected.map((row, i) => i + 1 < found.length ? at(row.position) : null);
       const turnReadCursors = selected.map((_, i) => i ? turnCursors[i - 1] : at(start));
       const nextCursor = turnCursors.at(-1) ?? null;
-      return { turns: payloads.map(row => row.entry), turnReadCursors, turnCursors,
+      return { turns, turnReadCursors, turnCursors,
         nextCursor, hasMore: Boolean(nextCursor), historyStatus: 'complete' };
     }
-    const entries = payloads.map(row => row.entry).reverse();
+    const entries = turns.reverse();
     // Display-only occurrence identity: never write synthetic IDs into evidence.
     // Relational IDs survive compaction copies, even when payload.id is absent.
     const displayIds = selected.map(row => 'display:' + mac(cursorSecret,
