@@ -513,14 +513,14 @@ describe('App minion navigation integration', () => {
     });
     const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
     const commentary = 'I’m checking the reported regression.';
-    expect(screen.getByText('Waiting for Auditor')).toBeTruthy();
+    expect(screen.getByText('Waiting for mod result')).toBeTruthy();
     expect(screen.queryByText(commentary)).toBeNull();
 
     // The continuation has already posted commentary and parked on GitHub;
     // the client never sees a running snapshot.
     backgroundStage = 'waiting';
     await advance(1000);
-    expect(screen.queryByText('Waiting for Auditor')).toBeNull();
+    expect(screen.queryByText('Waiting for mod result')).toBeNull();
     expect(screen.getByText('Waiting for GitHub')).toBeTruthy();
     expect(screen.getByText(commentary)).toBeTruthy();
     expect(screen.queryByText('Follow-through finished.')).toBeNull();

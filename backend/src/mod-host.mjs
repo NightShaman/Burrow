@@ -1,3 +1,4 @@
+import { redactThreadRefs } from './calling-thread-grants.mjs';
 import { DEFAULT_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -194,8 +195,7 @@ function projectModLog(args, protectedValues) {
   const consume = size => { remaining -= size; if (remaining < 0 || --nodes < 0) throw new Error('mod_log_too_large'); };
   // Include brackets in URL matches: an exact-value replacement in userinfo
   // must not interrupt parsing and leave a query/auth suffix intact.
-  const text = value => redactProtectedText(value, protectedValues)
-    .replace(/audit-thread-v1:[0-9a-f-]{36}/gi, '[redacted]')
+  const text = value => redactThreadRefs(redactProtectedText(value, protectedValues), '[redacted]')
     .replace(/\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s<>"'(){}]+/g, modLogLocation)
     .replace(/\b((?:proxy-authorization|authorization)\s*[:=]?\s*(?:Bearer|Basic)\s+)[^\s"',;\]}]+/gi, '$1[redacted]')
     .replace(/\b((?:proxy-authorization|authorization|cookie|set-cookie|x-api-key)\s*:\s*)[^\r\n"'}]+/gi, '$1[redacted]');
@@ -677,6 +677,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       routes.agentDeletedSupported = agentDeletedHandler;
       // Older hosts without shared registration remain compatible.
       if (message.sharedContext !== undefined && typeof message.sharedContext !== 'boolean') { rejectActivation(hostError('mod_activation_failed')); return; }
+      routes.projectActivitySupported = message.projectActivity === true;
       routes.sharedContextSupported = message.sharedContext === true;
       if (message.sharedContextParticipantTags !== undefined) {
         if (!routes.sharedContextSupported || !validSharedParticipantTags(message.sharedContextParticipantTags)) { rejectActivation(hostError('mod_activation_failed')); return; }
@@ -711,7 +712,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     } else {
       try { entry.resolve((entry.routeId === 'agent-run-completion' || entry.routeId === 'agent-deleted' || entry.routeId === 'minion-completion' || entry.routeId === 'operator-decision-changed')
         ? (message.result == null ? null : validateJsonBody(message.result))
-        : (entry.routeId === 'agent-context' || entry.routeId === 'shared-context') ? message.result
+        : (entry.routeId === 'project-activity' || entry.routeId === 'agent-context' || entry.routeId === 'shared-context') ? message.result
           : entry.routeId?.startsWith('diagnostic-') || entry.routeId?.startsWith('secret-reference-') || entry.routeId?.startsWith('tool:')
             ? validateJsonBody(message.result) : validateRouteResult(message.result)); }
       catch { entry.reject(hostError('mod_route_response_invalid')); }
@@ -1115,5 +1116,5 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     return closePromise;
   }
 
-  return { child, activated, commitActivation, reportSharedContextFailure, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, get hasOperatorDecisionHandler() { return operatorDecisionHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
+  return { child, activated, commitActivation, reportSharedContextFailure, callingThreadRoute: mod.manifest?.callingThreadRoute, supportsCallingThreadEvidence: capabilities?.supportsCallingThreadEvidence === true, get hasRunCompletionHandler() { return runCompletionHandler; }, get hasMinionCompletionHandler() { return minionCompletionHandler; }, get hasAgentDeletedHandler() { return agentDeletedHandler; }, get hasOperatorDecisionHandler() { return operatorDecisionHandler; }, isAvailable, get exitDetails() { return exitDetails; }, outputDiagnostics, pauseAdmissions, invoke, invokeTool, resolveProtectedReference, close, exited, closed, pendingCount: () => pending.size, activeOperationCount, pendingDiagnostics: () => [...activeCapabilities.values()].map(({ method, startedAt }) => ({ kind: "capability", operation: method, status: "pending", elapsedMs: Math.max(0, Date.now() - startedAt) })), pendingSystemProcessCount: () => pendingSystemProcess.size, pendingSystemFilesystemCount: () => pendingSystemFilesystem.size, controllerInstanceId };
 }

@@ -480,7 +480,7 @@ it('projects passive follow-through only for its originating chat, outside the f
 });
 
 it.each([
-  ['burrow-auditor', 'Auditor'],
+  ['burrow-auditor', 'mod result'],
   ['another-active-mod', 'mod result'],
   [undefined, 'mod result'],
 ])('labels passive mod receipt %s as %s without affecting the foreground', (modId, subject) => {
@@ -647,7 +647,7 @@ it('shows scoped live and settled Minions, prefers meaningful work, and keeps so
   expect(projected.backgroundActivities).toMatchObject([
     {
       id: 'durable-root',
-      sourceLabel: 'Auditor follow-up',
+      sourceLabel: 'Mod follow-up',
       activity: {
         runId: 'durable-root',
         liveLabel: 'Repair regression: Running targeted tests',
@@ -688,7 +688,7 @@ it('shows scoped live and settled Minions, prefers meaningful work, and keeps so
 });
 
 it.each([
-  { kind: 'mod', modId: 'burrow-auditor', headline: 'Waiting for Auditor' },
+  { kind: 'mod', modId: 'burrow-auditor', headline: 'Waiting for mod result' },
   { kind: 'github', headline: 'Waiting for GitHub' },
   { kind: 'decision', headline: 'Waiting for operator decision' },
 ] as const)(

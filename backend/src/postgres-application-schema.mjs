@@ -596,4 +596,12 @@ CREATE TRIGGER rotate_mod_setting_revision BEFORE UPDATE ON mod_settings
   { version: 142, name: 'task-board-focus', sql: POSTGRES_TASK_FOCUS_SQL },
   { version: 143, name: 'agent-reference-sheets', sql: POSTGRES_AGENT_REFERENCE_SHEET_SQL },
   { version: 144, name: 'sheet-details', sql: POSTGRES_SHEET_DETAILS_SQL },
+  { version: 145, name: 'owner-scoped-thread-views', sql: `
+DROP TABLE auditor_thread_views;
+CREATE TABLE mod_thread_views (
+  ref UUID PRIMARY KEY,
+  owner_mod_id TEXT NOT NULL REFERENCES mod_lifecycle(mod_id) ON DELETE CASCADE,
+  scope_id TEXT NOT NULL, resource_id TEXT NOT NULL, setting_name TEXT NOT NULL,
+  view_text TEXT NOT NULL
+);` },
 ]);

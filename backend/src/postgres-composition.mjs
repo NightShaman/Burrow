@@ -1,3 +1,4 @@
+import { threadAssignmentReader } from './calling-thread-grants.mjs';
 import { PostgresOperatorDecisionStore } from './postgres-operator-decision-store.mjs';
 import { PostgresModConversationStore } from './postgres-mod-conversation-store.mjs';
 import { PostgresGroupChannelStore } from './postgres-group-channel-store.mjs';
@@ -105,9 +106,7 @@ export async function createPostgresApplication({
     tasks: new PostgresTaskBoardStore({ ...common, ...(clock ? { clock } : {}) }),
     modConversations: new PostgresModConversationStore(common),
     generations: new PostgresModGenerationStore({ ...common, ...(clock ? { clock } : {}) }),
-    // Workers must recheck the persisted Auditor binding even after a restart.
-    // Expose only the namespaced read, never the settings key or write surface.
-    auditorSettings: { get: name => /^audit:v2:[a-f0-9]{64}$/.test(name) ? modStoreFactory('burrow-auditor').get(name) : null },
+    readThreadAssignment: threadAssignmentReader(modStoreFactory),
     minions: new PostgresModMinionStore({ ...common, ...(clock ? { clock } : {}) }),
     followThrough: new PostgresModFollowThroughStore(common),
     externalTurns: new PostgresModExternalTurnStore({ ...common, ...(clock ? { clock } : {}) }),

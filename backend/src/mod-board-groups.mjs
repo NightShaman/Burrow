@@ -92,16 +92,16 @@ export function createModBoardAndGroups({ stores, ownerModId, groupChannelRoot, 
       return bounded(await readGroupChannelTurns({ rootDir: await root(), conversationStore: stores.conversations, channelId: value.roomId, limit: value.limit ?? 50, before: value.before ?? null }));
     },
     async sendGroupMessage(value, options = {}) {
-      input(value, ['roomId', 'message', 'agentIds', 'noWake', 'managementScope', 'projectId', 'taskId']); id(value.roomId);
+      input(value, ['roomId', 'message', 'agentIds', 'noWake', 'directiveScope', 'projectId', 'taskId']); id(value.roomId);
       if (typeof value.message !== 'string' || !value.message.trim()) invalid();
       if (!Array.isArray(value.agentIds) || !value.agentIds.length || value.agentIds.length > 100) invalid();
       value.agentIds.forEach(id);
       if (new Set(value.agentIds).size !== value.agentIds.length || (value.noWake !== undefined && typeof value.noWake !== 'boolean')) invalid();
       active(options);
       let projectBinding;
-      if (['managementScope','projectId','taskId'].some(key => Object.hasOwn(value,key))) {
-        if (value.managementScope !== '@all' || value.noWake || value.agentIds.length !== 1) invalid();
-        const binding = {owner:ownerModId, senderId:options.caller.agentId, projectId:id(value.projectId), taskId:id(value.taskId)};
+      if (['directiveScope','projectId','taskId'].some(key => Object.hasOwn(value,key))) {
+        if ((value.directiveScope !== '@all' && value.directiveScope !== value.projectId) || value.noWake || value.agentIds.length !== 1) invalid();
+        const binding = {directiveScope:value.directiveScope, owner:ownerModId, senderId:options.caller.agentId, projectId:id(value.projectId), taskId:id(value.taskId)};
         const directive = await resolveProjectDirective({board:board(), binding, agentId:value.agentIds[0], channelId:value.roomId});
         if (!directive) throw Error('project_binding_unavailable');
         projectBinding = {...binding, submissionId:directive.submissionId};

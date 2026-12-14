@@ -1,3 +1,4 @@
+import { projectContextRoute, projectContextWrite } from './project-context-route.mjs';
 import { configureProjectContext } from './project-directives.mjs';
 import { coreApiCaller } from './core-api-dispatch.mjs';
 import { boundaryFailure, boundaryDiagnostic } from './diagnostic-boundary.mjs';
@@ -19,7 +20,7 @@ const MOD_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // deliberately retain the original manifest and are never installed mods.
 const MOD_LIFECYCLE_DIRECTORY = /^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:backup-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|uninstall-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\.recovery)?)$/;
 const SYSTEM_CAPABILITY_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
-export const SUPPORTED_SYSTEM_MOD_CAPABILITIES = Object.freeze(['execution-provider-v1', 'mod-management-v1', 'core-api-v1']);
+export const SUPPORTED_SYSTEM_MOD_CAPABILITIES = Object.freeze(['execution-provider-v1', 'mod-management-v1', 'core-api-v1', 'calling-thread-v1']);
 const SUPPORTED_SYSTEM_MOD_CAPABILITY_SET = new Set(SUPPORTED_SYSTEM_MOD_CAPABILITIES);
 const ACTIVATION_LOG_CODES = new Set(['mod_activation_failed', 'mod_activation_timeout', 'mod_host_unavailable', 'mod_host_exited', 'mod_host_disconnected', 'mod_host_error', 'mod_host_send_failed', 'mod_tool_description_invalid', 'mod_route_description_invalid', 'mod_route_parameter_invalid', 'system_controller_registration_failed', 'system_controller_registration_invalid']);
 const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' });
@@ -118,6 +119,7 @@ function manifestContributions(id, value = {}, ui = {}) {
     if (view.editor !== undefined && typeof view.editor !== 'boolean') throw new Error(errorCode);
     if (view.selection !== undefined && typeof view.selection !== 'boolean') throw new Error(errorCode);
     if (view.projectContext !== undefined && typeof view.projectContext !== 'boolean') throw new Error(errorCode);
+    try { projectContextRoute(view); } catch { throw new Error(errorCode); }
     contributions.taskBoard = {
       ...(view.projectContext ? { projectContext:true } : {}),
       ...(view.selection ? { selection: true } : {}),
@@ -311,7 +313,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         store = await modStoreFactory(mod.id);
         signal?.throwIfAborted();
         host = startModHost({
-          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, groupChannelRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, groupChannelRuns, pendingHttpRuns, modAuthority, modContinuity,
+          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, capabilities: resolveAgentRuntime ? createModCapabilities({ callingThreadEnabled: effectiveCapabilities.includes('calling-thread-v1'), resolveAgentRuntime, resolveAgentWorkspaceRoot, groupChannelRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, groupChannelRuns, pendingHttpRuns, modAuthority, modContinuity,
             isContinuityAvailable: () => continuityPublished && mod.status === 'loaded' && host?.isAvailable(),
             modManagement: effectiveCapabilities.includes('mod-management-v1') ? modManagement : null, coreApi: effectiveCapabilities.includes('core-api-v1') ? coreApi : null,
             // Shared-context pin reads use the same Task Board store lifecycle.
@@ -345,6 +347,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         }
         mod.agentContextSupported = activation.agentContextSupported;
         mod.agentDeletedSupported = activation.agentDeletedSupported === true;
+        mod.projectActivitySupported = activation.projectActivitySupported;
         mod.sharedContextSupported = activation.sharedContextSupported;
         mod.sharedContextParticipantTags = activation.sharedContextParticipantTags;
         mod.diagnosticsSupported = activation.diagnosticsSupported;
@@ -540,18 +543,18 @@ export function createModRoute({ board = null, mods = [], getMods = null, readJs
     try {
       const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readJsonBody(req) : null;
       const contextWrite = mod.contributions?.taskBoard?.projectContext === true &&
-        req.method === 'POST' && routePath === '/operator' && ['configure', 'resetProject'].includes(body?.action);
+        projectContextWrite(projectContextRoute(mod.manifest?.contributions?.taskBoard ?? mod.contributions.taskBoard), req.method, routePath, body);
       const invoke = () => route.handler({
         auth: Object.freeze({
           enabled: req.burrowVerifiedAuth?.enabled === true,
           authenticated: req.burrowVerifiedAuth?.authenticated === true,
-          ...(contextWrite && body.action === 'resetProject' ? { projectContextReset: true } : {}),
+          ...(contextWrite?.revoke ? { projectContextReset: true } : {}),
         }),
         body, query: Object.fromEntries(url.searchParams), params, method: req.method, path: routePath,
         headers: Object.fromEntries(Object.entries(serializableHeaders(req.headers)).filter(([key]) =>
           !['authorization', 'cookie', 'proxy-authorization', 'x-api-key'].includes(key.toLowerCase()))),
       });
-      const result = contextWrite ? await configureProjectContext({ req, owner: id, body, board, invoke }) : await invoke();
+      const result = contextWrite ? await configureProjectContext({ req, owner: id, body, board, invoke, ...contextWrite }) : await invoke();
       sendModResult(res, sendJson, result);
     } catch (error) {
       const code = String(error?.code || '');

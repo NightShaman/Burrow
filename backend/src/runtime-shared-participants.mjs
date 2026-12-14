@@ -31,7 +31,7 @@ export async function addressedParticipantsForSharedContext({ agentRuntime = nul
 // Turn-local routing facts, never session state or model-visible tool receipts.
 // Delivery admission supplies canonical identities; a failed/denied lookup does
 // not activate anything. A delivered request still counts if its reply fails.
-export function sharedContextContinuation({ agentRuntime, sessionId, route, resolveAgentRuntime, signal, ownerContext = null } = {}) {
+export function sharedContextContinuation({ taskScope, agentRuntime, sessionId, route, resolveAgentRuntime, signal, ownerContext = null } = {}) {
   const peerIds = new Set();
   let dirty = false;
   let current = [];
@@ -53,7 +53,7 @@ export function sharedContextContinuation({ agentRuntime, sessionId, route, reso
     },
     async refresh() {
       if (!dirty) return null;
-      const shared = await resolveSharedModContext(agentRuntime, { sessionId, signal,
+      const shared = await resolveSharedModContext(agentRuntime, { taskScope, sessionId, signal,
         outgoingRecipientIds: [...peerIds], resolveParticipants: async budget => {
           const participants = new Map(route.participants.map(runtime => [runtime.agentId, runtime]));
           for (const id of peerIds) {

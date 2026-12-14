@@ -338,10 +338,14 @@ async function runAskChatUnserialized({
   const ownerContext = modAgent ? await resolveModAgentContext(agentRuntime, { sessionId: historySessionId, signal: normalizedArgs.abort_signal }) : null;
   const modAgentContext = ownerContext ? { ownerModId: modAgent.ownerModId, ...ownerContext } : null;
   if (modAgent) assertOwnerStillCurrent();
+  // Only a native task run or authenticated room dispatch, never ambient checkout.
+  if (groupChannelContext?.projectBinding) assertTrustedGroupChannelContext(groupChannelContext);
+  const taskScope = groupChannelContext?.projectBinding ?? (decisionTask && !groupChannelContext
+    ? { projectId: decisionTask.projectId, taskId: decisionTask.id } : null);
   let sharedRoute = { participants: [], includeRecipient: false };
   const sharedModContext = await resolveSharedModContext(agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } }, {
     sessionId: historySessionId, signal: normalizedArgs.abort_signal,
-    resolveParticipants: async signal => {
+    taskScope, resolveParticipants: async signal => {
       const route = await addressedParticipantsForSharedContext({ agentRuntime, incomingAgentMessage, groupChannelContext,
         runSource, turnSource, command, resolveAgentRuntime, signal });
       if (!signal.aborted) sharedRoute = route;
@@ -610,7 +614,7 @@ async function runAskChatUnserialized({
   const minionProfiles = []; // Legacy profiles are not part of normal discovery.
   const sharedContinuation = sharedContextContinuation({
     agentRuntime: agentRuntime || { agentId: runtimeState.agentId, agent: { id: runtimeState.agentId } },
-    sessionId: historySessionId, route: sharedRoute, resolveAgentRuntime, signal: normalizedArgs.abort_signal, ownerContext,
+    taskScope, sessionId: historySessionId, route: sharedRoute, resolveAgentRuntime, signal: normalizedArgs.abort_signal, ownerContext,
   });
   const taskCheckout = await openTaskCheckout(stores.tasks, checkoutRoute({
     agentId: runtimeState.agentId, sessionId: resolvedSessionId, conversationId, generation: Number(priorSession.metadata?.resetGeneration || 0),

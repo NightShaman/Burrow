@@ -470,9 +470,7 @@ export function projectChatActivity(
         ? 'operator decision'
         : row.kind === 'github'
           ? 'GitHub'
-          : row.modId === 'burrow-auditor'
-            ? 'Auditor'
-            : 'mod result';
+          : 'mod result';
     const recovery = waiting && row.kind === 'github' ? row.recovery : null;
     const hasRecoveryIssue = Boolean(recovery?.diagnostic || recovery?.unresolvedSince);
     const { tools, minions, workLabel } = backgroundWork(row);

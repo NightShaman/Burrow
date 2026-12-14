@@ -1,4 +1,4 @@
-import { reviewerInput } from './auditor-thread-evidence.mjs';
+import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
 import { createProcessDiagnostics, diagnosticText, collectDiagnosticSecrets, cleanupFailure, attachDiagnostics } from './native-minion-diagnostics.mjs';

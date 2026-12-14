@@ -206,7 +206,11 @@ export function createPostgresModDistributionRepository({ pool } = {}) {
         const grants = connection ? rows(await query('SELECT * FROM agent_mcp_tools WHERE connection_id=$1',[connection.id])) : [];
         const secrets = connection ? rows(await query('SELECT * FROM mcp_connection_secrets WHERE connection_id=$1',[connection.id])).map(row => ({ ...row, ciphertext: row.ciphertext.toString('base64'), nonce: row.nonce.toString('base64'), auth_tag: row.auth_tag.toString('base64') })) : [];
         return { installation:first(installation), lifecycle:first(lifecycle), connection, catalog, grants, secrets }; },
-      async removeMetadata(id) { await query('DELETE FROM mod_installations WHERE mod_id=$1',[id]); await query('DELETE FROM mod_lifecycle WHERE mod_id=$1',[id]); await query('DELETE FROM mcp_connections WHERE id=$1 AND base_url=$2',[`mod.${id}`,`mod://${id}`]); },
+      async removeMetadata(id) {
+        // Reinstalling under a previous identity cannot revive private access.
+        await query(`UPDATE core_mod_authority SET grants=grants-'calling-thread-v1',updated_at=now()
+          WHERE mod_id=$1 AND grants ? 'calling-thread-v1'`,[id]);
+        await query('DELETE FROM mod_installations WHERE mod_id=$1',[id]); await query('DELETE FROM mod_lifecycle WHERE mod_id=$1',[id]); await query('DELETE FROM mcp_connections WHERE id=$1 AND base_url=$2',[`mod.${id}`,`mod://${id}`]); },
       async restoreMetadata(metadata) {
         if (metadata.connection) {
           const c = metadata.connection;

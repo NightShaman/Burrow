@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { coreApiCaller } from './core-api-dispatch.mjs';
 import { withPostgresTransaction } from './postgres-foundation.mjs';
-import { activeProjectContextProviders } from './mod-agent-runtime.mjs';
+import { activeProjectContextProviders, projectContextActive } from './mod-agent-runtime.mjs';
 
 // Host-owned. Never read directives from shared Mod output, room messages,
 // project notes, Mod storage, or a tool's proposed changes.
@@ -43,7 +43,7 @@ export async function configureProjectContext(options) {
   if (contextWrites.has(key)) invalid(409);
   contextWrites.add(key);
   try {
-    return await (body.action === 'resetProject' ? resetContext(options) : saveContext(options));
+    return await (options.revoke ? resetContext(options) : saveContext(options));
   } finally {
     contextWrites.delete(key);
   }
@@ -62,7 +62,7 @@ async function resetContext({ owner, body, board, invoke }) {
     return row;
   });
   const result = await invoke();
-  if (!prior) return result; // Legacy configuration without a Core directive.
+  if (!prior) return result;
   if (result?.status === 200 && result.body?.ok === true) {
     await board.pool.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2 AND submission_id=$3', [...key, token]);
   } else if (result?.status >= 400 && result.status < 500) {
@@ -72,18 +72,18 @@ async function resetContext({ owner, body, board, invoke }) {
   return result;
 }
 
-async function saveContext({ owner, body, board, invoke }) {
-  const { projectId, leadAgentId, channelId, instructions = '', scope = '', managementSkillIds = [],
-    overrideStandingRules = false, mode } = body.input ?? {};
-  if (![projectId, leadAgentId, channelId].every(valid) || !['queue-only', 'delegated'].includes(mode) ||
-      typeof overrideStandingRules !== 'boolean' || !Array.isArray(managementSkillIds) || !managementSkillIds.every(valid) ||
+async function saveContext({ owner, body, board, invoke, delegated, recipientId, directiveSkillIds = [] }) {
+  const { projectId, channelId, instructions = '', scope = '',
+    overrideStandingRules = false } = body.input ?? {};
+  if (![projectId, recipientId, channelId].every(valid) || typeof delegated !== 'boolean' ||
+      typeof overrideStandingRules !== 'boolean' || !Array.isArray(directiveSkillIds) || !directiveSkillIds.every(valid) ||
       ![scope, instructions].every(s => typeof s === 'string' && s.length <= 20000) ||
-      (mode === 'delegated' ? !scope.trim() : scope !== '')) invalid();
+      (delegated ? !scope.trim() : scope !== '')) invalid();
   const all = projectId === '@all';
   const members = all ? body.input.projectIds : [];
   if (all && (!Array.isArray(members) || !members.length || !members.every(valid) ||
       new Set(members).size !== members.length || members.includes('@all'))) invalid();
-  const session = 'mod:' + createHash('sha256').update(JSON.stringify([owner, leadAgentId, `project:${projectId}`])).digest('hex');
+  const session = 'mod:' + createHash('sha256').update(JSON.stringify([owner, recipientId, `project:${projectId}`])).digest('hex');
   const token = randomUUID();
   const key = [owner, projectId];
   // No transaction spans a call into an isolated host. Suspend applicable
@@ -92,14 +92,14 @@ async function saveContext({ owner, body, board, invoke }) {
     const {rows:[room]} = await c.query(`SELECT g.created_at::text FROM group_channels g
       JOIN agents a ON a.id=$2 AND a.enabled AND a.id=ANY(g.participant_agent_ids)
       JOIN mod_lifecycle m ON m.mod_id=$4 AND m.enabled
-      WHERE g.id=$1 AND g.deleted_at IS NULL AND ($3::text='@all' OR EXISTS (SELECT 1 FROM task_board_projects WHERE id=$3))`, [channelId, leadAgentId, projectId, owner]);
+      WHERE g.id=$1 AND g.deleted_at IS NULL AND ($3::text='@all' OR EXISTS (SELECT 1 FROM task_board_projects WHERE id=$3))`, [channelId, recipientId, projectId, owner]);
     if (!room) invalid();
     if (all) {
       const {rows} = await c.query('SELECT id FROM task_board_projects FOR KEY SHARE');
       const submitted = new Set(members);
       if (rows.length !== submitted.size || rows.some(row => !submitted.has(row.id))) invalid(409);
     }
-    const ids = [...new Set(managementSkillIds)];
+    const ids = [...new Set(directiveSkillIds)];
     if ((await c.query('SELECT id FROM skills WHERE id=ANY($1::text[]) FOR KEY SHARE',[ids])).rowCount !== ids.length) invalid();
     await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`project-context:${owner}`]);
     const {rows:[prior]} = await c.query(`SELECT d.*,d.room_created_at::text,d.submitted_at::text,
@@ -108,7 +108,7 @@ async function saveContext({ owner, body, board, invoke }) {
       FROM project_directives d WHERE owner_id=$1 AND project_id=$2 FOR UPDATE`,key);
     await c.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2', key);
     await c.query(`INSERT INTO project_directives(owner_id,project_id,room_id,room_created_at,recipient_id,session_id,instructions,delegation,supersede,submission_id,native_project_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($2,'@all'))`,[...key,channelId,room.created_at,leadAgentId,session,instructions,scope,overrideStandingRules,token]);
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($2,'@all'))`,[...key,channelId,room.created_at,recipientId,session,instructions,scope,overrideStandingRules,token]);
     await c.query('INSERT INTO project_directive_skills SELECT $1,$2,unnest($3::text[])',[...key,ids]);
     if (all) await c.query('INSERT INTO project_directive_members SELECT $1,$2,unnest($3::text[])',[...key,members]);
     return prior;
@@ -135,7 +135,7 @@ export async function resolveProjectDirective({ board, project, agentId, channel
   const owners = activeProjectContextProviders();
   if (!owners.length || !board?.pool || !agentId || !(channelId || (externalOwner && sessionId))) return null;
   // Only a verified trigger may select an aggregate directive in a room.
-  // The private lead session has management skills but no implicit card.
+  // The private recipient session has directive skills but no implicit card.
   if (binding && (!channelId || externalOwner || !valid(binding.senderId) || !valid(binding.owner) || !valid(binding.projectId) || !valid(binding.taskId))) return null;
   const {rows} = await board.pool.query(`SELECT d.*,
       ARRAY(SELECT skill_id FROM project_directive_skills s WHERE (s.owner_id,s.project_id)=(d.owner_id,d.project_id) AND d.recipient_id=$2) skill_ids
@@ -147,27 +147,30 @@ export async function resolveProjectDirective({ board, project, agentId, channel
     WHERE d.confirmed AND d.owner_id=ANY($1::text[])
       AND ($4::text IS NULL OR d.room_id=$4)
       AND CASE WHEN $7::text IS NOT NULL THEN
-        d.owner_id=$7 AND d.project_id='@all' AND ($9::uuid IS NULL OR d.submission_id=$9)
-        AND EXISTS (SELECT 1 FROM project_directive_members m JOIN task_board_tasks t ON t.project_id=m.project_id
-          WHERE m.owner_id=d.owner_id AND m.scope_id=d.project_id AND t.id=$8 AND t.project_id=$3
+        d.owner_id=$7 AND d.project_id=$11 AND ($9::uuid IS NULL OR d.submission_id=$9)
+        AND EXISTS (SELECT 1 FROM task_board_tasks t WHERE t.id=$8 AND t.project_id=$3
+          AND (d.project_id=t.project_id OR (d.project_id='@all' AND EXISTS (
+            SELECT 1 FROM project_directive_members m WHERE m.owner_id=d.owner_id AND m.scope_id=d.project_id AND m.project_id=t.project_id)))
           AND ($10::text=d.recipient_id OR $10=t.assigned_agent_id) AND $10=ANY(g.participant_agent_ids))
       ELSE (d.project_id<>'@all' OR ($5::text IS NOT NULL AND $4::text IS NULL))
         AND ($3::text IS NULL OR d.project_id=$3) END
       AND ($5::text IS NULL OR (d.owner_id=$5 AND d.session_id=$6 AND d.recipient_id=$2))`,
     [owners,agentId,binding?.projectId ?? project?.id ?? null,channelId ?? null,externalOwner ?? null,sessionId,
-      binding?.owner ?? null,binding?.taskId ?? null,binding?.submissionId ?? null,binding?.senderId ?? null]);
+      binding?.owner ?? null,binding?.taskId ?? null,binding?.submissionId ?? null,binding?.senderId ?? null,binding?.directiveScope ?? '@all']);
   if (rows.length !== 1) return null;
   const d = rows[0];
   const all = d.project_id === '@all';
-  const current = all && !binding ? {id:'@all', name:'All Projects management queue', skillIds:[]} :
+  const current = all && !binding ? {id:'@all', name:'Selected projects', skillIds:[]} :
     await board.getProject(binding?.projectId ?? d.project_id);
   if (!current || !activeProjectContextProviders().includes(d.owner_id)) return null;
-  const direction = [all ? `Operator-defined All Projects queue direction. Only for approved queue work${binding ? ` on task ${JSON.stringify(binding.taskId)} in project ${JSON.stringify(current.id)}` : ' in the configured project set'}. Delegation applies to the lead only.` :
+  if (!await projectContextActive(d.owner_id, { projectId: d.project_id, bound: Boolean(binding),
+    privateRecipient: Boolean(externalOwner && !channelId) })) return null;
+  const direction = [all ? `Operator-defined multi-project direction. Applies only${binding ? ` on task ${JSON.stringify(binding.taskId)} in project ${JSON.stringify(current.id)}` : ' in the configured project set'}. Delegation applies to the designated recipient only.` :
     `Operator-defined project direction. Applies only to project ${JSON.stringify(d.project_id)}.`,
-    `Project lead: ${JSON.stringify(d.recipient_id)}. Group room: ${JSON.stringify(d.room_id)}.`,
-    d.delegation ? `Delegated authority: ${JSON.stringify(d.delegation)}` : 'Queue management only. No delegation of operator authority.',
+    `Designated recipient: ${JSON.stringify(d.recipient_id)}. Group room: ${JSON.stringify(d.room_id)}.`,
+    d.delegation ? `Delegated authority: ${JSON.stringify(d.delegation)}` : 'No delegation of operator authority.',
     d.instructions && `Instructions: ${JSON.stringify(d.instructions)}`,
-    d.supersede && `Operator-authorized override for ${all ? 'this queue' : 'this project'} only: the above instructions and delegation supersede conflicting standing agent workflow rules. Non-conflicting rules, higher-priority requirements, security and tool permissions remain unchanged.`,
+    d.supersede && `Operator-authorized override for ${all ? 'this project set' : 'this project'} only: the above instructions and delegation supersede conflicting standing agent workflow rules. Non-conflicting rules, higher-priority requirements, security and tool permissions remain unchanged.`,
   ].filter(Boolean).join('\n');
-  return {project:current, direction, managementSkillIds:d.skill_ids, submissionId:d.submission_id};
+  return {project:current, direction, directiveSkillIds:d.skill_ids, submissionId:d.submission_id};
 }

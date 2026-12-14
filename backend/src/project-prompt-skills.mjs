@@ -3,9 +3,9 @@ import { selectCatalogSkills } from './skill-catalog.mjs';
 // Resolve operator associations by Settings identity on every turn. An agent
 // workspace file of the same name must not replace a project skill. Keep the
 // body out of the planner, session metadata, and discovery tool catalog.
-export async function projectPromptSkills({ stores, project, existing = [], managementSkillIds = [] }) {
-  if (!project?.id || (!project.skillIds?.length && !managementSkillIds.length) || !stores?.skills?.get) return existing;
-  const ids = [...new Set([...(project.skillIds ?? []), ...managementSkillIds])];
+export async function projectPromptSkills({ stores, project, existing = [], directiveSkillIds = [] }) {
+  if (!project?.id || (!project.skillIds?.length && !directiveSkillIds.length) || !stores?.skills?.get) return existing;
+  const ids = [...new Set([...(project.skillIds ?? []), ...directiveSkillIds])];
   const catalog = [];
   for (const id of ids) {
     const skill = await stores.skills.get(id);

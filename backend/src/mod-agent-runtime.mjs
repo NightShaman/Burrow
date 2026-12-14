@@ -34,6 +34,17 @@ export function publishModAgentProvider(mod) {
   if (mod.agentContextSupported === true || mod.sharedContextSupported === true || mod.contributions?.taskBoard?.projectContext === true) providers.set(mod.id, mod);
   else providers.delete(mod.id);
 }
+// A provider may withhold its own confirmed direction, never supply or extend it.
+export async function projectContextActive(owner, scope) {
+  const mod = providers.get(owner);
+  if (!mod || !activeProjectContextProviders().includes(owner)) return false;
+  if (!mod.projectActivitySupported) return true;
+  try {
+    const active = await mod.host.invoke('project-activity', scope, { abortSignal: AbortSignal.timeout(DEFAULT_SHARED_CONTEXT_DEADLINE_MS) });
+    return active === true && providers.get(owner) === mod && activeProjectContextProviders().includes(owner);
+  } catch { return false; }
+}
+
 export function activeProjectContextProviders() {
   return [...providers.values()].filter(mod => mod.status === 'loaded' && mod.host?.isAvailable?.() &&
     mod.contributions?.taskBoard?.projectContext === true).map(mod => mod.id);
@@ -88,7 +99,7 @@ function reportSharedContextFailure(mod, reason) {
 }
 
 export async function resolveSharedModContext(agentRuntime, { sessionId, signal, addressedParticipants = [], outgoingRecipientIds = [], includeRecipient = true,
-  resolveParticipants = null, deadlineMs = DEFAULT_SHARED_CONTEXT_DEADLINE_MS } = {}) {
+  taskScope = null, resolveParticipants = null, deadlineMs = DEFAULT_SHARED_CONTEXT_DEADLINE_MS } = {}) {
   const agent = agentRuntime?.agent;
   if (signal?.aborted) throw unavailable();
   if (typeof sessionId !== 'string' || !sessionId) throw unavailable();
@@ -148,7 +159,10 @@ export async function resolveSharedModContext(agentRuntime, { sessionId, signal,
           let result;
           const guards = new Map();
           try {
-            result = await mod.host.invoke('shared-context', request, {
+            const scoped = mod.projectActivitySupported && mod.contributions?.taskBoard?.projectContext === true &&
+              taskScope?.projectId && taskScope.taskId && (!taskScope.owner || taskScope.owner === id);
+            result = await mod.host.invoke('shared-context', scoped ? { ...request,
+              taskScope: { projectId: taskScope.projectId, taskId: taskScope.taskId } } : request, {
               abortSignal, onContinuityRecall: (handle, guard) => guards.set(handle, guard),
             });
           }

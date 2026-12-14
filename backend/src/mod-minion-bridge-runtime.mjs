@@ -1,5 +1,5 @@
 import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
-import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
+import { workerThreadView } from './calling-thread-grants.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { MODEL_REASONING_EFFORT_VALUES, resolveModelConfig } from './config.mjs';
@@ -167,12 +167,12 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     return true;
   }
 
-  async function execute(payload, { signal, jobId, ownerModId, idempotencyKey }) {
+  async function execute(payload, { signal, jobId, claimToken, ownerModId, idempotencyKey }) {
     validate(payload, await catalog({ executionHostIds: [payload.executionHostId] }));
     let reviewerView;
     if (payload.callingThreadEvidenceRef) {
-      reviewerView = await authorizeAuditorJob({ ref: payload.callingThreadEvidenceRef,
-        ownerModId, key: idempotencyKey, payload, db: stores.minions, modStore: stores.auditorSettings });
+      reviewerView = await workerThreadView({ jobId, claimToken,
+        ownerModId, key: idempotencyKey, payload, db: stores.minions, readAssignment: stores.readThreadAssignment });
       if (!reviewerView) throw new Error('mod_calling_thread_evidence_unavailable');
     }
     const selection = { connectionId: payload.connectionId, model: payload.model };
@@ -262,6 +262,7 @@ export function createModMinionBridgeRuntime({ stores, runtimeRoot, executionPro
     }
   }
   execute.validate = validate;
-  execute.supportsCallingThreadEvidence = typeof stores.minions?.readThreadView === 'function';
+  execute.supportsCallingThreadEvidence = typeof stores.minions?.readThreadView === 'function' &&
+    typeof stores.minions?.describeThreadView === 'function' && typeof stores.minions?.readClaim === 'function' && typeof stores.readThreadAssignment === 'function';
   return Object.freeze({ catalog, validate, execute });
 }

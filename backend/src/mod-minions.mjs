@@ -240,6 +240,7 @@ export function createModMinionDispatcher({ store, resolveCatalog, execute, getH
         result = await execute(claimed.payload, {
           signal: AbortSignal.any([controller.signal, lifecycle.signal]),
           jobId: job.id, ownerModId: claimed.ownerModId, idempotencyKey: claimed.idempotencyKey,
+          ...(claimed.payload.callingThreadEvidenceRef ? { claimToken: claimed.claimToken } : {}),
         });
       } catch (error) {
         executionError = error;

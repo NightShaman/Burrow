@@ -1,5 +1,5 @@
 import { providerErrorSecrets } from './model-failure.mjs';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { workflowOrigin } from './workflow-follow-through-tools.mjs';
 import { isChatMessage } from './session-entry.mjs';
 import { redactProtectedText, redactStructuredJsonText } from './redaction.mjs';
@@ -7,14 +7,14 @@ import { mcpConnectionValues } from './mcp-app-protocol.mjs';
 import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { readGroupChannel, withGroupChannelAdmission } from './group-channel-store.mjs';
 import { readGroupArchivePage } from './group-channel-archive.mjs';
+import { callingThreadScope, redactThreadRefs } from './calling-thread-grants.mjs';
 
-const owner = 'burrow-auditor';
 const deny = () => { throw new Error('mod_calling_thread_evidence_unavailable'); };
 const nonblank = v => typeof v === 'string' && Boolean(v.trim());
 
 // Read only the room display partition. Never use participant sessions or the
 // prompt's bounded/filtered room tail as a substitute for original speech.
-async function captureRoom({ context, action, modelConfig, agentId, sessionId, conversationId, cutoff, origin }) {
+async function captureRoom({ context, action, modelConfig, agentId, sessionId, conversationId, cutoff, origin, scope }) {
   const room = context.groupChannelContext;
   assertTrustedGroupChannelContext(room);
   if (sessionId !== `group-${room.channelId}` || !nonblank(room.channelCreatedAt) || !nonblank(room.triggerEntryId) ||
@@ -31,7 +31,7 @@ async function captureRoom({ context, action, modelConfig, agentId, sessionId, c
     await authorized();
     const protectedValues = [...new Set([...providerErrorSecrets(modelConfig || {}), ...mcpConnectionValues(null, context.protectedValues),
       ...[...context.mcpConnections.values()].flatMap(c => mcpConnectionValues(c))])];
-    const clean = text => redactProtectedText(text, protectedValues).replace(/protected:\/\/[\w-]+|audit-thread-v1:[0-9a-f-]{36}/gi, '[protected reference]');
+    const clean = text => redactThreadRefs(redactProtectedText(text, protectedValues).replace(/protected:\/\/[\w-]+/gi, '[protected reference]'), '[protected reference]');
     const gaps = [], pages = [], seen = new Set();
     const cursorSecret = randomBytes(32);
     let before = null, bytes = 0, trigger = false;
@@ -79,8 +79,7 @@ async function captureRoom({ context, action, modelConfig, agentId, sessionId, c
     // A stale prompt or unavailable history cannot attest a different room.
     if (!trigger) return;
     await authorized();
-    const auditId = createHash('sha256').update(JSON.stringify([['agent', agentId, sessionId], action.mcpArguments.requestId])).digest('hex');
-    return context.stores.minions.saveThreadView({ auditId, projectId: action.mcpArguments.projectId, agentId, sessionId,
+    return context.stores.minions.saveThreadView({ ...scope, agentId, sessionId,
       conversationId: conversationId || sessionId, runId: context.parentRunId, resetGeneration: origin.resetGeneration,
       view: JSON.stringify({ source: 'Core group room speech', channelId: clean(room.channelId), channelCreatedAt: room.channelCreatedAt,
         agentId: clean(agentId), sessionId: clean(sessionId), conversationId: clean(conversationId || sessionId), runId: clean(context.parentRunId),
@@ -127,18 +126,18 @@ async function linkedDecisions(context, wait, owner, cutoff, clean) {
 }
 
 // Capture only after the live mod/grant check, never from mod or tool input.
-export async function captureAuditorThread({ action, modelConfig, connection, context, agentId, sessionId, conversationId, cutoff, surface }) {
+export async function captureCallingThread({ action, modelConfig, connection, context, agentId, sessionId, conversationId, cutoff, surface }) {
   if (conversationId && context?.conversationId && conversationId !== context.conversationId) return;
   conversationId ||= context?.conversationId;
   const origin = context?.groupChannelContext ? context.callingThreadEvidenceOrigin : context?.followThroughOrigin, runId = context?.parentRunId;
-  if (surface !== 'model' || connection?.transport !== 'mod' || connection.id !== `mod.${owner}` || connection.mod?.id !== owner || !connection.mod.host?.supportsCallingThreadEvidence ||
-      action.mcpToolName !== 'auditor_submit' || !Number.isSafeInteger(origin?.resetGeneration) || !Number.isFinite(cutoff) ||
-      !nonblank(runId) || !nonblank(agentId) || !nonblank(sessionId) || context.agentId !== agentId || context.sessionId !== sessionId ||
-      !nonblank(action.mcpArguments?.requestId) || !nonblank(action.mcpArguments?.projectId)) return;
+  if (surface !== 'model' || !Number.isSafeInteger(origin?.resetGeneration) || !Number.isFinite(cutoff) ||
+      !nonblank(runId) || !nonblank(agentId) || !nonblank(sessionId) || context.agentId !== agentId || context.sessionId !== sessionId) return;
   try {
+    const scope = callingThreadScope({ connection, action, agentId, sessionId });
+    if (!scope) return;
     const db = context.stores.minions;
     if (!db?.saveThreadView) return;
-    if (context.groupChannelContext) return await captureRoom({ context, action, modelConfig, agentId, sessionId, conversationId, cutoff, origin });
+    if (context.groupChannelContext) return await captureRoom({ context, action, modelConfig, agentId, sessionId, conversationId, cutoff, origin, scope });
     const wait = context.workflowFollowThrough;
     if (Boolean(origin.waitOnly) !== Boolean(wait)) return;
     if (wait && (!nonblank(wait.id) || wait.agentId !== agentId || wait.executionSessionId !== sessionId ||
@@ -163,7 +162,7 @@ export async function captureAuditorThread({ action, modelConfig, connection, co
     if (anchor < 0) return;
     if (wait && !['operator-chat','chat','queue_next'].includes(source[anchor].metadata?.source)) return;
     const protectedValues = [...new Set([...providerErrorSecrets(modelConfig || {}), ...mcpConnectionValues(null, context.protectedValues), ...[...context.mcpConnections.values()].flatMap(c => mcpConnectionValues(c))])];
-    const clean = text => redactProtectedText(text, protectedValues).replace(/protected:\/\/[\w-]+|audit-thread-v1:[0-9a-f-]{36}/gi, '[protected reference]');
+    const clean = text => redactThreadRefs(redactProtectedText(text, protectedValues).replace(/protected:\/\/[\w-]+/gi, '[protected reference]'), '[protected reference]');
     const cleanContent = raw => {
       if (/^\s*[\[{]/.test(raw)) {
         try {
@@ -206,9 +205,8 @@ export async function captureAuditorThread({ action, modelConfig, connection, co
         ...Object.fromEntries(['fromAgentId','toAgentId','direction','sourceSessionId','sourceRunId','replyToEntryId'].filter(k => nonblank(e.metadata?.[k])).map(k => [k,clean(e.metadata[k])])), content });
       if (e.contentTruncated || e.metadata?.attachments?.length || e.metadata?.steering?.attachments?.length) gaps.push(`incomplete_content:${index}`);
     }
-    const auditId = createHash('sha256').update(JSON.stringify([['agent', agentId, sessionId], action.mcpArguments.requestId])).digest('hex');
-    return await db.saveThreadView({ auditId, agentId, sessionId, conversationId: conversationId || sessionId, runId,
-      resetGeneration: origin.resetGeneration, continuation: wait, projectId: action.mcpArguments.projectId,
+    return await db.saveThreadView({ ...scope, agentId, sessionId, conversationId: conversationId || sessionId, runId,
+      resetGeneration: origin.resetGeneration, continuation: wait,
       view: JSON.stringify({ source: 'Core conversation speech', agentId: clean(agentId), sessionId: clean(sourceSession),
         conversationId: clean(sourceConversation), runId: clean(sourceRun), cutoff: new Date(cutoff).toISOString(),
         toolCallId: action.toolCallId ? clean(action.toolCallId) : null, resetGeneration,
@@ -219,34 +217,6 @@ export async function captureAuditorThread({ action, modelConfig, connection, co
         coverage: gaps.length ? 'incomplete' : decisions.length ? 'stored_chat_speech_and_linked_answers' : 'stored_chat_speech_only',
         gaps, speech }) });
   } catch { return; } // Unavailable history must not become an attestation.
-}
-
-// Match Auditor's persisted retry identity. A digest is never a runner ID,
-// and a short ID cannot acquire a second (hashed) key for the same review.
-function auditorKey(auditId, id) {
-  if (!nonblank(id)) return null;
-  const legacy = `auditor:${auditId}:${id}`;
-  return legacy.length <= 256 ? legacy
-    : `auditor-v2:${auditId}:${createHash('sha256').update(JSON.stringify(id)).digest('hex')}`;
-}
-
-export async function authorizeAuditorJob({ ref, ownerModId, key, payload, db, modStore }) {
-  if (ownerModId !== owner || typeof ref !== 'string' || !/^audit-thread-v1:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref) || !['burrow','codex','claude','gemini','antigravity'].includes(payload.harness)) deny();
-  const match = typeof key === 'string' && key.length <= 256 && /^auditor(?:-v2)?:([a-f0-9]{64}):.+$/s.exec(key);
-  if (!match || !db?.readThreadView || !modStore?.get) deny();
-  const auditId = match[1];
-  const row = await db.readThreadView(ref, auditId);
-  if (!row) deny();
-  const a = await modStore.get(`audit:v2:${auditId}`);
-  if (a?.id !== auditId || a.callingThreadEvidenceRef !== ref || a.projectId !== row.project_id ||
-      !Array.isArray(a.project?.runners) || !Array.isArray(a.runs)) deny();
-  const matches = a.project.runners.filter(r => auditorKey(a.id, r?.id) === key);
-  if (matches.length !== 1) deny();
-  const [runner] = matches;
-  if (a.runs.filter(r => r?.id === runner.id).length !== 1 ||
-      a.project.executionHostId !== payload.executionHostId || a.project.targetRoot !== payload.target.root ||
-      ['harness','model','connectionId','reasoningEffort'].some(k => (runner[k] ?? null) !== payload[k])) deny();
-  return row.view_text;
 }
 
 export function reviewerInput(view) {

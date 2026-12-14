@@ -1,4 +1,4 @@
-import { reviewerInput } from './auditor-thread-evidence.mjs';
+import { reviewerInput } from './calling-thread-evidence.mjs';
 import { runCodexMinion } from './codex-minion-runner.mjs';
 import { runClaudeMinion } from './claude-minion-runner.mjs';
 import { runGeminiMinion } from './gemini-minion-runner.mjs';

@@ -74,7 +74,7 @@ export async function prepareRuntimePromptContext({ externalOwner, rootDir, sess
   // membership does not grant capabilities or expose native working memory.
   const allowSkills = !modAgentContext || agentRuntime?.agent?.modAgent?.capabilities?.skills === true;
   const promptSkills = !allowSkills ? [] : await projectPromptSkills({
-    stores, project, existing: route.promptPlan.promptSkills, managementSkillIds: directive?.managementSkillIds,
+    stores, project, existing: route.promptPlan.promptSkills, directiveSkillIds: directive?.directiveSkillIds,
   });
   const contextBuild = await buildContextForTurn({
     rootDir,

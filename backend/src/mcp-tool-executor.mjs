@@ -1,4 +1,4 @@
-import { captureAuditorThread } from './auditor-thread-evidence.mjs';
+import { captureCallingThread } from './calling-thread-evidence.mjs';
 import { mcpAppActivity, mcpAppDescriptor, mcpCallToolResult, mcpConnectionValues, mcpObject, modelMcpOutput,
   safeMcpAppJson, validMcpResourceUri, MAX_MCP_APP_ARGUMENT_BYTES, MAX_MCP_APP_RESULT_BYTES } from './mcp-app-protocol.mjs';
 import { mcpAppSourceName } from './postgres-mcp-app-store.mjs';
@@ -98,12 +98,12 @@ export async function executeMcpTool({ action, modelConfig = null, executionCont
       selected = current;
     }
     abortSignal?.throwIfAborted();
-    const evidenceRef = await captureAuditorThread({ action, modelConfig, connection: selected.connection, context: executionContext, agentId, sessionId, conversationId, cutoff, surface });
+    const evidenceRef = await captureCallingThread({ action, modelConfig, connection: selected.connection, context: executionContext, agentId, sessionId, conversationId, cutoff, surface });
     abortSignal?.throwIfAborted();
     const output = selected.connection.transport === 'mod'
       ? await selected.connection.invoke(action.mcpToolName, action.mcpArguments, { context: { ...(evidenceRef ? { callingThreadEvidenceRef: evidenceRef } : {}), agentId, sessionId, conversationId, runId: executionContext?.parentRunId || null, followThroughOrigin: executionContext?.followThroughOrigin || null }, abortSignal })
       : await invokeMcp(selected.connection, { apiKey: selected.connection.apiKey, headers: selected.connection.headers, environmentVariables: selected.connection.environmentVariables, toolName: action.mcpToolName, arguments: action.mcpArguments, preserveContentResults: true, signal: abortSignal, ...(surface === 'app' ? { maxStdoutBytes: MAX_MCP_APP_RESULT_BYTES } : {}) });
-    if (evidenceRef) await executionContext.stores.minions.discardUnadmittedThreadView(evidenceRef).catch(() => {});
+    if (evidenceRef) await executionContext.stores.minions.discardUnadmittedThreadView(selected.connection.mod.id, evidenceRef).catch(() => {});
     const protectedOutput = selected.connection.transport === 'mod'
       ? protectToolOutput(output, { registry: executionContext?.protectedValues,
         managedIssuer: (declaration) => {

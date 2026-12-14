@@ -1,7 +1,7 @@
 import { createModBoardAndGroups } from './mod-board-groups.mjs';
 import { createModOperatorDecisions } from './mod-operator-decisions.mjs';
 import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
-import { authorizeAuditorJob } from './auditor-thread-evidence.mjs';
+import { authorizeThreadJob, threadAssignmentReader } from './calling-thread-grants.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -90,7 +90,7 @@ function summarizedRun(run) {
 }
 
 // Only this core-side service has access to PostgreSQL secrets and provider credentials.
-export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, groupChat = null, taskBoardReader = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
+export function createModCapabilities({ callingThreadEnabled = false, resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, groupChat = null, taskBoardReader = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
   if (typeof resolveAgentRuntime !== 'function') throw new Error('mod_agent_resolver_required');
   const injected = stores || {};
   for (const key of ['agents','models','scheduledJobs','conversations']) if (!injected[key]) throw new Error(`mod_${key}_store_required`);
@@ -307,7 +307,7 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
       return conversationService.request(schedulerOwner(), input);
     },
     continuitySupported: Boolean(modContinuity),
-    supportsCallingThreadEvidence: ownerModId === 'burrow-auditor' && minionDispatcher?.supportsCallingThreadEvidence === true && Boolean(modStore?.get && stores?.minions?.saveThreadView),
+    supportsCallingThreadEvidence: callingThreadEnabled === true && minionDispatcher?.supportsCallingThreadEvidence === true && Boolean(modStore?.get && stores?.minions?.saveThreadView),
     suspendContinuity: () => modContinuity?.suspendOwner(continuityHandle),
     resumeContinuity: () => modContinuity?.resumeOwner(continuityHandle),
     registerContinuity,
@@ -751,7 +751,9 @@ export function createModCapabilities({ resolveAgentRuntime, resolveAgentWorkspa
         reasoningEffort: value.reasoningEffort ?? null, executionHostId,
         target: { kind: 'filesystem', root: target.root } };
       if (Object.hasOwn(value, 'callingThreadEvidenceRef')) {
-        await authorizeAuditorJob({ ref: value.callingThreadEvidenceRef, ownerModId, key: idempotencyKey, payload, db: stores.minions, modStore });
+        if (callingThreadEnabled !== true) throw new Error('mod_calling_thread_evidence_unavailable');
+        await authorizeThreadJob({ ref: value.callingThreadEvidenceRef, ownerModId, key: idempotencyKey, payload,
+          db: stores?.minions, readAssignment: modStore?.get && threadAssignmentReader(() => modStore) });
         payload.callingThreadEvidenceRef = value.callingThreadEvidenceRef;
       }
       return minionDispatcher.submit({ ownerModId: schedulerOwner(), idempotencyKey, payload });

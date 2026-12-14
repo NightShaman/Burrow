@@ -27,6 +27,7 @@ const cancelledInvocations = new Set();
 let diagnosticHandlers = null;
 let agentContextProvider = null;
 let sharedContextProvider = null;
+let projectActivity = null;
 let sharedContextParticipantTags;
 let runCompletionHandler = null;
 let minionCompletionHandler = null;
@@ -169,6 +170,9 @@ function registrar(modId) {
     agentContext: Object.freeze({ register(provider) {
       if (!registrationOpen || agentContextProvider || typeof provider !== 'function') throw new Error('mod_agent_context_registration_invalid');
       agentContextProvider = provider;
+    }, registerProjectActivity(handler) {
+      if (!registrationOpen || projectActivity || typeof handler !== 'function') throw Error('mod_project_activity_invalid');
+      projectActivity = handler;
     }, registerShared(provider, options) {
       if (!registrationOpen || sharedContextProvider || typeof provider !== 'function'
         || (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options)
@@ -312,7 +316,7 @@ async function activate(message) {
   scheduledRegistrationOpen = false;
   cleanup = typeof result === 'function' ? result : result && typeof result.close === 'function' ? () => result.close() : null;
   const secretReferencePageSchemes = [...secretReferenceProviders].filter(([, provider]) => provider.listPage).map(([scheme]) => scheme);
-  send({ type: 'activated', secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), operatorDecisionHandler: Boolean(operatorDecisionHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider), sharedContextParticipantTags });
+  send({ type: 'activated', projectActivity: Boolean(projectActivity), secretReferencePageSchemes, scheduledCallbacks: [...scheduledCallbacks.values()].map(value => value.input), routes: registration.routes, tools: registration.tools, diagnostics: Boolean(diagnosticHandlers), secretReferenceSchemes: [...secretReferenceProviders.keys()], runCompletionHandler: Boolean(runCompletionHandler), minionCompletionHandler: Boolean(minionCompletionHandler), agentDeletedHandler: Boolean(agentDeletedHandler), operatorDecisionHandler: Boolean(operatorDecisionHandler), agentContext: Boolean(agentContextProvider), sharedContext: Boolean(sharedContextProvider), sharedContextParticipantTags });
 }
 
 async function invoke(message) {
@@ -320,7 +324,7 @@ async function invoke(message) {
   const pageScheme = message.routeId?.startsWith(pagePrefix) ? message.routeId.slice(pagePrefix.length) : null;
   const secretListScheme = message.routeId?.startsWith("secret-reference-list:") ? message.routeId.slice(22) : null;
   const secretResolveScheme = message.routeId?.startsWith("secret-reference-resolve:") ? message.routeId.slice(25) : null;
-  const handler = message.routeId?.startsWith('scheduled-callback:') ? scheduledCallbacks.get(message.routeId.slice(19))?.handler : message.routeId === 'agent-deleted' ? agentDeletedHandler : message.routeId === 'agent-run-completion' ? runCompletionHandler : message.routeId === 'minion-completion' ? minionCompletionHandler : message.routeId === 'operator-decision-changed' ? operatorDecisionHandler : message.routeId === 'agent-context' ? agentContextProvider : message.routeId === 'shared-context' ? sharedContextProvider : pageScheme ? secretReferenceProviders.get(pageScheme)?.listPage : secretListScheme ? secretReferenceProviders.get(secretListScheme)?.list : secretResolveScheme ? secretReferenceProviders.get(secretResolveScheme)?.resolve : message.routeId?.startsWith("protected:") ? protectedResolvers.get(message.routeId.slice(10)) : message.routeId?.startsWith("tool:") ? toolHandlers.get(message.routeId.slice(5)) : message.routeId === "diagnostic-list" ? diagnosticHandlers?.listJobs : message.routeId === "diagnostic-detail" ? diagnosticHandlers?.getJob : handlers.get(message.routeId);
+  const handler = message.routeId === 'project-activity' ? projectActivity : message.routeId?.startsWith('scheduled-callback:') ? scheduledCallbacks.get(message.routeId.slice(19))?.handler : message.routeId === 'agent-deleted' ? agentDeletedHandler : message.routeId === 'agent-run-completion' ? runCompletionHandler : message.routeId === 'minion-completion' ? minionCompletionHandler : message.routeId === 'operator-decision-changed' ? operatorDecisionHandler : message.routeId === 'agent-context' ? agentContextProvider : message.routeId === 'shared-context' ? sharedContextProvider : pageScheme ? secretReferenceProviders.get(pageScheme)?.listPage : secretListScheme ? secretReferenceProviders.get(secretListScheme)?.list : secretResolveScheme ? secretReferenceProviders.get(secretResolveScheme)?.resolve : message.routeId?.startsWith("protected:") ? protectedResolvers.get(message.routeId.slice(10)) : message.routeId?.startsWith("tool:") ? toolHandlers.get(message.routeId.slice(5)) : message.routeId === "diagnostic-list" ? diagnosticHandlers?.listJobs : message.routeId === "diagnostic-detail" ? diagnosticHandlers?.getJob : handlers.get(message.routeId);
   if (!handler) throw new Error('mod_route_handler_not_found');
   const controller = new AbortController();
   activeInvocations.set(message.requestId, controller);
