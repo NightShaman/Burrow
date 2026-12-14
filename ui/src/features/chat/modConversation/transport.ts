@@ -577,9 +577,7 @@ export class FictionConversation {
             chatResultVersion: 2,
             terminalStatus: terminalStatus(turn.status),
             ...(progress ? { progress } : {}),
-            ...(turn.error
-              ? { modelFailure: { origin: 'unknown', code: turn.error, retryable: true } }
-              : {}),
+            ...(turn.error ? { modelFailure: conversationFailure(turn.error) } : {}),
           },
         });
       }
@@ -662,3 +660,13 @@ export type FictionChatOptions = {
     idempotencyKey: string;
   }) => Promise<unknown>;
 };
+
+function conversationFailure(code: string) {
+  const message =
+    code === 'mod_conversation_context_over_budget'
+      ? 'Message saved. The conversation exceeds the model’s context window.'
+      : code === 'mod_conversation_request_body_too_large'
+        ? 'Message saved. The assembled conversation is too large to send.'
+        : undefined;
+  return { origin: 'unknown' as const, code, retryable: true, message };
+}

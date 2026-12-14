@@ -656,3 +656,46 @@ it('allows an intentional identical new message after a lost response', async ()
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].idempotencyKey).not.toEqual(send.mock.calls[1][0].idempotencyKey);
 });
+it('keeps rejected input without implying an uncertain delivery', async () => {
+  const send = vi
+    .fn()
+    .mockRejectedValue(Object.assign(new Error('request_body_too_large'), { status: 413 }));
+  await mount({ send });
+  const composer = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(composer, { target: { value: 'original' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText(/too large to send/);
+  expect(screen.queryByText(/Send unconfirmed/)).toBeNull();
+  expect((composer as HTMLTextAreaElement).value).toBe('original');
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it.each(['mod_conversation_context_over_budget', 'mod_conversation_request_body_too_large'])(
+  'shows a saved turn after %s without replay',
+  async (error) => {
+    const { calls } = await mount({}, (input) =>
+      input.operation === 'history'
+        ? {
+            items: [
+              {
+                id: 'receipt',
+                inputId: 'original',
+                speakerId: 'mara',
+                runId: 'run',
+                status: 'failed',
+                message: 'Keep me',
+                attachments: [],
+                answerText: '',
+                error,
+                createdAt: '2026-12-08T07:00:00Z',
+              },
+            ],
+            nextCursor: null,
+            hasMore: false,
+          }
+        : undefined,
+    );
+    await screen.findByText(/Message saved/);
+    expect(screen.getByText('Keep me')).toBeTruthy();
+    expect(calls.some((i) => i.operation === 'retry')).toBe(false);
+  },
+);

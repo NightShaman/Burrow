@@ -1,3 +1,4 @@
+import { admissionRefusal } from '../admission';
 import { ForgeSchematic } from './ForgeSchematic';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { rovingKeys } from '../../app/keyboardWidgets';
@@ -400,7 +401,9 @@ export function Forge({
   const [selectedJobId, setSelectedJobId] = useState('');
   const loadSequence = useRef(0);
   const activeAgentRef = useRef(selectedAgentId);
-  const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+  const idempotencyRef = useRef<{ signature: string; key: string; uncertain?: boolean } | null>(
+    null,
+  );
 
   useEffect(() => {
     activeAgentRef.current = selectedAgentId;
@@ -705,7 +708,9 @@ export function Forge({
       ]);
       const existing = idempotencyRef.current;
       const idempotencyKey = existing?.signature === requestSignature ? existing.key : newKey();
-      idempotencyRef.current = { signature: requestSignature, key: idempotencyKey };
+      if (existing?.signature !== requestSignature) {
+        idempotencyRef.current = { signature: requestSignature, key: idempotencyKey };
+      }
       const result = await api<{ job: Job }>('/api/forge/jobs', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -733,8 +738,23 @@ export function Forge({
     } catch (e) {
       const failure = e as Error & {
         code?: string;
+        status?: number;
         details?: { requestedImages?: number; maxImages?: number };
       };
+      const refusal = admissionRefusal(e, idempotencyRef.current?.uncertain);
+      if (refusal) {
+        setError(refusal);
+        return;
+      }
+      if (
+        !failure?.status &&
+        (e instanceof DOMException || !failure?.code) &&
+        (e instanceof TypeError || e instanceof DOMException || failure?.status === 0)
+      ) {
+        if (idempotencyRef.current) idempotencyRef.current.uncertain = true;
+        setError('Submission unconfirmed. Check Forge history before submitting again.');
+        return;
+      }
       setError(
         failure.code === 'reference_image_limit_exceeded' ||
           failure.message === 'reference_image_limit_exceeded'

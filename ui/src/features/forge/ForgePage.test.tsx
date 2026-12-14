@@ -973,3 +973,36 @@ it('limits mode histories to the newest five and Recents to the last 24 hours', 
   expect(screen.getByRole('button', { name: 'Image succeeded: boundary' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Image succeeded: expired' })).toBeNull();
 });
+it.each([
+  [413, 'request_body_too_large', /too large to send/],
+  [413, 'prompt_context_over_budget', /context window/],
+  [0, 'Failed to fetch', /Submission unconfirmed/],
+] as const)('keeps the complete draft after %s %s', async (status, code, notice) => {
+  renderForge();
+  const prompt = await screen.findByRole('textbox', { name: 'Prompt' });
+  const text = '界'.repeat(100001);
+  fireEvent.change(prompt, { target: { value: text } });
+  apiMock.mockRejectedValueOnce(Object.assign(new Error(code), { status }));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
+  await screen.findByText(notice);
+  expect((prompt as HTMLTextAreaElement).value).toBe(text);
+  const posts = apiMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0][1].body).prompt).toBe(text);
+});
+
+it('does not resolve an uncertain generation on an unknown retry refusal', async () => {
+  renderForge();
+  const prompt = await screen.findByRole('textbox', { name: 'Prompt' });
+  fireEvent.change(prompt, { target: { value: 'draw this' } });
+  const generate = screen.getByRole('button', { name: 'Generate Image' });
+  apiMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  fireEvent.click(generate);
+  await screen.findByText(/Submission unconfirmed/);
+  apiMock.mockRejectedValueOnce(Object.assign(new Error('unknown'), { status: 413 }));
+  fireEvent.click(generate);
+  await screen.findByText('Retry refused. The earlier submission remains unconfirmed. HTTP 413.');
+  const posts = apiMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(posts).toHaveLength(2);
+  expect(posts[1][1].body).toBe(posts[0][1].body);
+});

@@ -1,3 +1,4 @@
+import { admissionRefusal } from '../../admission';
 import { fingerprint, readReceipt, forgetReceipt } from './sendReceipt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -268,12 +269,14 @@ function FictionChat({
     };
     sendPending.current = true;
     setSending(true);
+    let accepted = false;
     try {
       await options.send({
         message: input.message,
         attachments: input.attachments,
         idempotencyKey: input.idempotencyKey,
       });
+      accepted = true;
       if (alive.current) {
         forgetReceipt(receiptKey, admission);
         setReceipt(null);
@@ -284,7 +287,18 @@ function FictionChat({
       await conversation.sync();
       refresh();
     } catch (cause) {
-      if (alive.current) setError(cause instanceof Error ? cause.message : 'Send failed.');
+      if (!alive.current) return;
+      if (accepted) {
+        setError('Message accepted. Could not refresh the conversation.');
+        return;
+      }
+      const refusal = admissionRefusal(cause, admission === pendingReceipt);
+      if (refusal && admission !== pendingReceipt) {
+        // A rejected retry cannot resolve an earlier ambiguous delivery.
+        forgetReceipt(receiptKey, admission);
+        setReceipt(null);
+      }
+      setError(refusal ?? (cause instanceof Error ? cause.message : 'Send failed.'));
     } finally {
       sendPending.current = false;
       if (alive.current) setSending(false);
