@@ -2,6 +2,7 @@ import { imageReference } from './mod-conversation-images.mjs';
 import { createPublicThoughtState, retainPublicThoughtDelta } from './public-thought-segments.mjs';
 import { randomUUID } from 'node:crypto';
 import { createChatTurnRunId } from './chat-turn-run-id.mjs';
+import { comparableAttachments } from './attachment-comparison.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { normalizePostgresPool, withPostgresTransaction, postgresTransactionContext } from './postgres-foundation.mjs';
 import { appendRuntimeProviderTurn } from './runtime-session-writer.mjs';
@@ -62,7 +63,7 @@ const turn = row => row && ({ id: row.id, conversationId: row.conversation_id, .
   runId: row.run_id, status: row.status, answerText: row.answer_text, thoughtText: row.thought_text ?? '', thoughtModelCall: row.thought_model_call ?? null, thoughtSegments: row.thought_segments ?? [], error: row.error,
   createdAt: row.created_at, updatedAt: row.updated_at });
 const missing = () => { throw new Error('mod_conversation_not_found'); };
-const canonicalInput = value => ({ ...value, attachments: value.attachments.map(({ id, artifactPath, storedAt, size, ...rest }) => rest) });
+const canonicalInput = value => ({ ...value, attachments: comparableAttachments(value.attachments).map(({ id, artifactPath, storedAt, size, ...rest }) => rest) });
 const same = (a, b) => { if (!isDeepStrictEqual(a, b)) throw new Error('mod_conversation_idempotency_conflict'); };
 
 // Only internal table names. No BIGINT value can stand above every legal sequence.
@@ -206,7 +207,9 @@ export class PostgresModConversationStore {
       await this.owned(owner,id,client,true);
       const prior = await client.query('SELECT * FROM mod_conversation_imports WHERE conversation_id=$1',[id]);
       if (prior.rows.length) {
-        same(prior.rows[0].idempotency_key,key); same(prior.rows[0].request,entries);
+        same(prior.rows[0].idempotency_key,key);
+        const comparable = entry => ({ ...entry, attachments: comparableAttachments(entry.attachments) });
+        same(prior.rows[0].request.map(comparable), entries.map(comparable));
         return {importedCount:entries.length,replayed:true};
       }
       const existing = await client.query(`SELECT 1 FROM mod_conversation_inputs WHERE conversation_id=$1

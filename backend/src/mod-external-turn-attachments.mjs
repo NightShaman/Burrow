@@ -1,3 +1,4 @@
+import { comparableAttachments } from './attachment-comparison.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { chatTurnInputFromBody } from './chat-turn-controller.mjs';
 
@@ -37,5 +38,5 @@ export function normalizeExternalTurnAttachments(value) {
 export function sameExternalTurnInput(left, right) {
   return left.agentId === right.agentId && left.sessionId === right.sessionId && left.message === right.message
     && (left.displayMessage || left.message) === (right.displayMessage || right.message)
-    && isDeepStrictEqual(left.attachments || [], right.attachments || []);
+    && isDeepStrictEqual(comparableAttachments(left.attachments || []), comparableAttachments(right.attachments || []));
 }

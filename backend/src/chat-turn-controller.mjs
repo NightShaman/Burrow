@@ -1,3 +1,4 @@
+import { serializeAttachmentMetadata } from './attachment-store.mjs';
 import { validateReplyTargetId } from './chat-message-reply.mjs';
 import { chatResultMetadata } from './chat-result-metadata.mjs';
 import { createChatTurnRunId } from './chat-turn-run-id.mjs';
@@ -22,12 +23,14 @@ function isImageAttachment(attachment = {}) {
 
 function normalizeAttachment(attachment = {}) {
   const normalized = {
-    name: String(attachment?.name || 'attachment').slice(0, 240),
-    type: String(attachment?.type || attachment?.mimeType || 'application/octet-stream').slice(0, 160),
+    name: String(attachment?.name || 'attachment'),
+    type: String(attachment?.type || attachment?.mimeType || 'application/octet-stream'),
     size: Number.isFinite(Number(attachment?.size)) ? Number(attachment.size) : null,
-    encoding: String(attachment?.encoding || 'utf8').slice(0, 40),
+    ...(typeof attachment?.encoding === 'string' ? { encoding: attachment.encoding } : {}),
     content: String(attachment?.content || ''),
   };
+  // Reject before admission rather than silently clipping metadata on disk.
+  serializeAttachmentMetadata(normalized, new Date(0).toISOString());
   if (isImageAttachment(normalized)) {
     if (normalized.content.length > IMAGE_ATTACHMENT_CONTENT_CHARS) {
       const error = new Error('image_attachment_too_large');

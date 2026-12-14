@@ -1,3 +1,4 @@
+import { isCoreResponseOverflow } from './core-api-dispatch.mjs';
 import { captureCallingThread } from './calling-thread-evidence.mjs';
 import { mcpAppActivity, mcpAppDescriptor, mcpCallToolResult, mcpConnectionValues, mcpObject, modelMcpOutput,
   safeMcpAppJson, validMcpResourceUri, MAX_MCP_APP_ARGUMENT_BYTES, MAX_MCP_APP_RESULT_BYTES } from './mcp-app-protocol.mjs';
@@ -151,10 +152,14 @@ export async function executeMcpTool({ action, modelConfig = null, executionCont
       if (mcpApp) result[mcpAppActivity] = mcpApp;
     }
   } catch (error) {
+    const overflow = !accessError && selected.connection?.transport === 'mod' && isCoreResponseOverflow(error);
     const sensitiveProducer = credentialProducer({ provider: selected.connection?.name || action.mcpProvider, toolName: action.mcpToolName, mcpArguments: action.mcpArguments });
     result = {
       tool: 'mcp_call', ok: false, provider: action.mcpProvider, mcpToolName: action.mcpToolName, connectionId: selected.connection?.id || null,
-      error: accessError || (selected.connection?.transport === 'mod' ? (error?.message === 'mcp_tool_not_granted' ? 'mcp_tool_not_granted' : 'mcp_tool_failed') : publicMcpError(error, 'mcp_tool_failed')),
+      ...(overflow ? { error: 'core_api_response_too_large', outcome: 'unknown', retrySafe: false,
+        message: 'The operation may have completed. Verify its outcome before retrying.' } : {
+        error: accessError || (selected.connection?.transport === 'mod' ? (error?.message === 'mcp_tool_not_granted' ? 'mcp_tool_not_granted' : 'mcp_tool_failed') : publicMcpError(error, 'mcp_tool_failed')),
+      }),
       // Credential providers may place retrieved values in an isError text
       // payload. That payload has not crossed the protection adapter, so do
       // not project free-form diagnostics from it into model-visible state.

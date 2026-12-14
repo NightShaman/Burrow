@@ -1,3 +1,4 @@
+import { isCoreResponseOverflow } from './core-api-dispatch.mjs';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { boundedRedactedValue, redactProtectedText } from './redaction.mjs';
@@ -166,7 +167,7 @@ export function safeOperationalError(error, fallback = 'operation_failed', { pro
   const cause = read(error, 'cause');
   // An explicit outer classification (notably failed task-claim recovery) must
   // win over the lower-level cause. Do not trim, split, or search any message.
-  const errorCode = [read(error, 'errorCode'), read(error, 'code'), read(error, 'message'),
+  const errorCode = isCoreResponseOverflow(error) ? 'core_api_response_too_large' : [read(error, 'errorCode'), read(error, 'code'), read(error, 'message'),
     read(cause, 'errorCode'), read(cause, 'code'), read(cause, 'message')].find(recognizedCode)
     ?? safeCode(fallback, 'operation_failed');
   const name = read(error, 'errorType') ?? read(error, 'name');

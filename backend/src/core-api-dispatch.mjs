@@ -15,8 +15,12 @@ export function coreApiCaller(req) {
   return req && (typeof req === 'object' || typeof req === 'function') ? callers.get(req) || null : null;
 }
 
+const responseOverflows = new WeakSet();
+export const isCoreResponseOverflow = value => responseOverflows.has(value);
 function error(code, details = {}) {
-  return Object.assign(new Error(code), { code, ...details });
+  const failure = Object.assign(new Error(code), { code, ...details });
+  if (code === 'core_api_response_too_large') responseOverflows.add(failure);
+  return failure;
 }
 function plain(value) {
   return value !== null && typeof value === 'object' &&

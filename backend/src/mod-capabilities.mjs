@@ -857,7 +857,8 @@ export function canonicalGenerationInput(value) {
 function normalizeGenerationImages(value) {
   const attachments = normalizeExternalTurnAttachments(value);
   if (attachments.some(item => !item.type.toLowerCase().startsWith('image/'))) invalid();
-  return attachments;
+  // Retain the generation protocol's canonical default, not upload provenance.
+  return attachments.map(({ content, ...item }) => ({ ...item, encoding: item.encoding || 'utf8', content }));
 }
 
 export function createModTextGenerator({ models, fetchImpl = fetch }) {

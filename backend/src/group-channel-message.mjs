@@ -14,7 +14,7 @@ export function createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgent
       const channel = await readGroupChannel({ rootDir, id: channelId });
       if (!channel) return { ok: false, error: 'group_channel_not_found' };
       const message = String(body.message || '').trim();
-      const attachments = Array.isArray(body.attachments) ? body.attachments.map(item => ({ name: String(item?.name || 'attachment'), type: String(item?.type || item?.mimeType || 'application/octet-stream'), encoding: String(item?.encoding || 'utf8'), content: String(item?.content || '') })) : [];
+      const attachments = Array.isArray(body.attachments) ? body.attachments.map(item => ({ name: String(item?.name || 'attachment'), type: String(item?.type || item?.mimeType || 'application/octet-stream'), ...(typeof item?.encoding === 'string' ? { encoding: item.encoding } : {}), content: String(item?.content || '') })) : [];
       if (attachments.some(item => !item.content)) return { ok: false, error: 'attachment_content_required' };
       if (!message && !attachments.length) return { ok: false, error: 'message_required' };
       const replyToEntryId = body.replyToEntryId;

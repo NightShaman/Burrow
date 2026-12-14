@@ -36,6 +36,7 @@ let agentDeletedHandler = null;
 let operatorDecisionHandler = null;
 const pendingStore = new Map();
 const pendingCapabilities = new Map();
+const overflowReceipts = new WeakMap();
 const invocationScope = new AsyncLocalStorage();
 // Keep each host request bounded. Never publish a partial activity observation.
 async function readActivity(input = {}) {
@@ -504,6 +505,7 @@ process.on('message', async (message) => {
     entry.signal?.removeEventListener("abort", entry.cancel);
     if (message.error) {
       const error = new Error(message.error);
+      if (message.overflowReceipt) overflowReceipts.set(error, message.overflowReceipt);
       const details = safeErrorDetails(message.errorDetails);
       if (details) error.details = details;
       entry.reject(error);
@@ -527,7 +529,7 @@ process.on('message', async (message) => {
       process.disconnect();
     }
   } catch (error) {
-    if (message?.type === 'invoke') { if (!cancelledInvocations.delete(message.requestId)) send({ type: 'result', requestId: message.requestId, error: 'mod_route_failed', diagnostic: boundaryDiagnostic(error, 'mod_route'), statusCode: Number(error?.statusCode) || 500 }); }
+    if (message?.type === 'invoke') { if (!cancelledInvocations.delete(message.requestId)) send({ type: 'result', requestId: message.requestId, error: 'mod_route_failed', overflowReceipt: overflowReceipts.get(error), diagnostic: boundaryDiagnostic(error, 'mod_route'), statusCode: Number(error?.statusCode) || 500 }); }
     else {
       try { await shutdown(); } catch {}
       send({ type: 'activation-failed', error: errorText(error) });

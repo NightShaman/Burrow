@@ -19,7 +19,7 @@ async function persistedAttachmentMetadata(agentWorkspaceRoot, filePath) {
   try {
     const value = JSON.parse(bytes.toString('utf8'));
     return value?.version === 1 && typeof value.type === 'string' && typeof value.name === 'string'
-      ? { type: value.type, name: value.name, storedAt: value.storedAt } : {};
+      ? { type: value.type, name: logicalName(value.name), ...(typeof value.sourceEncoding === 'string' ? { sourceEncoding: value.sourceEncoding } : {}), storedAt: value.storedAt } : {};
   } catch { return {}; }
 }
 
@@ -27,6 +27,22 @@ function text(value) { return String(value ?? '').trim(); }
 function safeName(value, fallback = 'attachment') {
   const base = path.basename(text(value) || fallback).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MAX_NAME_LENGTH);
   return base || fallback;
+}
+// Display metadata is never used to resolve files. Keep only a safe leaf even
+// for a foreign-platform path, retaining Unicode and spaces in ordinary names.
+function logicalName(value) {
+  const leaf = path.win32.basename(String(value ?? '')).replace(/[\x00-\x1f\x7f]/g, '-');
+  return !leaf.trim() || leaf === '.' || leaf === '..' ? 'attachment' : leaf;
+}
+function sourceEncoding(attachment) {
+  return typeof attachment.encoding === 'string' ? { sourceEncoding: attachment.encoding } : {};
+}
+export function serializeAttachmentMetadata(attachment, storedAt, filePath = '') {
+  const metadata = { version: 1, name: logicalName(attachment.name), type: mimeFromAttachment(attachment, filePath),
+    ...sourceEncoding(attachment), storedAt };
+  const serialized = JSON.stringify(metadata);
+  if (Buffer.byteLength(serialized) > 4096) throw Object.assign(new Error('attachment_metadata_budget_exceeded'), { statusCode: 413 });
+  return serialized;
 }
 function dataBytes(content) {
   const value = String(content || '');
@@ -72,7 +88,10 @@ export async function listSessionAttachments({ agentWorkspaceRoot, sessionTurns 
     const resolved = await resolveRegularFileWithoutSymlinks(root, filePath);
     if (!resolved) continue;
     const { stat } = resolved;
-    attachments.push({ id: artifactPath, name: safeName(item.name), type: text(item.type || item.mimeType) || 'application/octet-stream', size: stat.size, storedAt: item.storedAt || stat.mtime.toISOString(), sessionId: sessionId || turn.sessionId || null, artifactPath });
+    // Transcript summaries historically defaulted missing encoding to utf8.
+    // Only the byte owner's metadata can establish source provenance.
+    const { sourceEncoding: encoding } = await persistedAttachmentMetadata(root, filePath);
+    attachments.push({ id: artifactPath, name: logicalName(item.name), ...(encoding !== undefined ? { sourceEncoding: encoding } : {}), type: text(item.type || item.mimeType) || 'application/octet-stream', size: stat.size, storedAt: item.storedAt || stat.mtime.toISOString(), sessionId: sessionId || turn.sessionId || null, artifactPath });
   }
   return attachments;
 }
@@ -129,7 +148,8 @@ export async function readAttachmentArtifact({ agentWorkspaceRoot, artifactPath,
   const base = {
     id: String(artifactPath),
     artifactPath: String(artifactPath),
-    name: safeName(attachment.name || path.basename(resolved.filePath)),
+    name: logicalName(attachment.name || path.basename(resolved.filePath)),
+    ...(persistedMetadata.sourceEncoding !== undefined ? { sourceEncoding: persistedMetadata.sourceEncoding } : {}),
     type,
     size: resolved.stat.size,
     storedAt: attachment.storedAt || resolved.stat.mtime.toISOString(),
@@ -229,10 +249,8 @@ export async function persistChatAttachments({ agentWorkspaceRoot, attachments =
     try { await handle.writeFile(bytes); } finally { await handle.close(); }
     // A small immutable companion records upload MIME provenance at the byte
     // owner. Never infer text from arbitrary bytes or accept tool-supplied MIME.
-    const metadata = { version: 1, name: safeName(attachment.name), type: mimeFromAttachment(attachment, filePath), storedAt: new Date(now).toISOString() };
     try {
-      const serializedMetadata = JSON.stringify(metadata);
-      if (Buffer.byteLength(serializedMetadata) > 4096) throw new Error('attachment_metadata_budget_exceeded');
+      const serializedMetadata = serializeAttachmentMetadata(attachment, new Date(now).toISOString(), filePath);
       const metadataHandle = await fs.open(filePath + METADATA_SUFFIX, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
       try { await metadataHandle.writeFile(serializedMetadata); } finally { await metadataHandle.close(); }
     } catch (error) {

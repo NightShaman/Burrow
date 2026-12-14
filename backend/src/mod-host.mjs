@@ -3,6 +3,7 @@ import { redactThreadRefs } from './calling-thread-grants.mjs';
 import { DEFAULT_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isCoreResponseOverflow } from './core-api-dispatch.mjs';
 import { randomUUID } from 'node:crypto';
 import { redactProtectedText } from './redaction.mjs';
 import { validSharedParticipantTags } from './mod-shared-subscriptions.mjs';
@@ -386,7 +387,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     } catch (error) {
       // Adapter abort errors can win the race; preserve the host cancellation cause.
       if (controller.signal.aborted) error = controller.signal.reason || hostError("mod_capability_cancelled");
-      if (!closing && child.connected) child.send({ type: "capability-result", requestId, ...capabilityErrorEnvelope(error) }, () => {});
+      // A child-provided code or diagnostic is not evidence of a Core overflow.
+      const overflow = invocation && message.method === 'requestCoreApi' && isCoreResponseOverflow(error);
+      if (overflow) invocation.overflow ??= { receipt: randomUUID(), error };
+      if (!closing && child.connected) child.send({ type: "capability-result", requestId, ...capabilityErrorEnvelope(error),
+        ...(overflow ? { overflowReceipt: invocation.overflow.receipt } : {}) }, () => {});
     } finally { controller.signal.removeEventListener("abort", onAbort); clearTimeout(timer); if (activeCapabilities.get(requestId)?.controller === controller) activeCapabilities.delete(requestId); }
   }
   const cancelInvocationCapabilities = requestId => { for (const entry of activeCapabilities.values()) if (entry.parentInvocationId === requestId) entry.controller.abort(hostError("mod_capability_cancelled")); };
@@ -705,6 +710,14 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     if (message.error) {
       const diagnostic = message.diagnostic && typeof message.diagnostic === 'object' && /^[a-z0-9_]{1,80}$/.test(String(message.diagnostic.errorCode || ''))
         ? { errorCode: String(message.diagnostic.errorCode), errorType: ['Error','TypeError','RangeError'].includes(message.diagnostic.errorType) ? message.diagnostic.errorType : 'Error', stage: 'mod_route' } : null;
+      if (entry.overflow && message.overflowReceipt === entry.overflow.receipt) {
+        const error = entry.overflow.error;
+        error.message = 'core_api_response_too_large: Outcome unknown. Verify before retrying; the operation may have completed.';
+        error.details = { outcome: 'unknown', retrySafe: false };
+        error.diagnostic = { errorCode: error.code, errorType: 'Error', stage: 'mod_route' };
+        entry.reject(error);
+        return;
+      }
       const error = hostError('mod_route_failed');
       if (diagnostic) error.diagnostic = diagnostic;
       const status = Number(message.statusCode);

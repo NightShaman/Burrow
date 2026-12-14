@@ -28,7 +28,8 @@ import { normalizeExternalTurnAttachments } from './mod-external-turn-attachment
 import { fictionalTranscriptIdentity } from './postgres-mod-conversation-store.mjs';
 
 const invalid = () => { throw new Error('mod_capability_input_invalid'); };
-const identity = (value, max = 128) => { if (typeof value !== 'string' || !value.trim() || value.length > max || !value.isWellFormed() || value.includes('\0')) invalid(); return value; };
+// OpenAPI maxLength counts Unicode code points. Bound allocation before counting.
+const identity = (value, max = 128, schemaLength = true) => { if (typeof value !== 'string' || value.length > max * 2 || !value.trim() || (schemaLength ? [...value].length : value.length) > max || !value.isWellFormed() || value.includes('\0')) invalid(); return value; };
 const text = value => { if (typeof value !== 'string') invalid(); return value; };
 function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid();
@@ -286,7 +287,7 @@ export function createModConversationService({ store, conversations, models, fet
   }
   return Object.freeze({
     async request(owner, raw) {
-      identity(owner); const input = validate(raw);
+      identity(owner, 128, false); const input = validate(raw);
       const { operation, conversationId, turnId } = input;
       if (['create', 'submit', 'retry','admit','attempt','update','delete','import','command'].includes(operation) && lifecycle.stopped) throw new Error('mod_conversation_service_stopped');
       // Admission belongs to lifecycle drain. Request errors are normal outcomes.
