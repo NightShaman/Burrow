@@ -167,3 +167,18 @@ it('renders run activity once when Forge delivers an attachment before final pro
   expect(screen.getAllByText('1 runtime action')).toHaveLength(1);
   expect(screen.getAllByRole('button', { name: 'Download one.mp4' })).toHaveLength(1);
 });
+
+it('renders a saved message when progress metadata has no items', () => {
+  const progress = { status: 'ok' } as unknown as ComponentProps<typeof ChatMessage>['progress'];
+  render(
+    <ChatMessage
+      side="agent"
+      name="Agent"
+      avatar="A"
+      time="Now"
+      text="Saved reply"
+      progress={progress}
+    />,
+  );
+  expect(screen.getByText('Saved reply')).toBeTruthy();
+});

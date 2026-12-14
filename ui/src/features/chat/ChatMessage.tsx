@@ -760,7 +760,7 @@ export const ChatMessage = memo(function ChatMessage({
             ) : null}
           </ToolActivityCard>
         )}
-        {(thoughtPartial || progress?.items.some((item) => item.thoughtPartial === true)) && (
+        {(thoughtPartial || progress?.items?.some((item) => item.thoughtPartial === true)) && (
           <PartialNotice />
         )}
         {progress?.items?.length ? (
