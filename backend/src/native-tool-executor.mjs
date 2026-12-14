@@ -1,3 +1,5 @@
+import { TRAVERSAL_RECEIPT_ROWS } from './search-match-receipt.mjs';
+import { createHash } from 'node:crypto';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { resolveRemotePath } from './remote-execution-path.mjs';
 import { redactText } from './redaction.mjs';
@@ -43,6 +45,24 @@ export function createNativeToolExecutor({ executionContext = null, executionRoo
   });
   const executeFilesystem = async (action, args) => {
     const target = resolveNativeFilesystemExecutionTarget(executionContext || {});
+    const traversal = action.tool === 'files_find' || action.tool === 'files_search';
+    const unsupported = { tool: action.tool, ok: false, error: 'traversal_cursor_unsupported', dirPath: args.dirPath };
+    if (traversal && action.cursor != null) {
+      if (target.kind !== 'remote') return withExecutionProvenance(unsupported, target, executionContext, action.toolCallId);
+      args.cursor = action.cursor;
+    }
+    // A separate hint keeps legacy gateways' non-paginated limits unchanged.
+    if (traversal && target.kind === 'remote') {
+      const requested = action.tool === 'files_find' ? args.maxEntries : args.maxMatches;
+      if (!(requested > 0 && Number.isSafeInteger(requested) && requested <= TRAVERSAL_RECEIPT_ROWS)) {
+        args.receiptPageSize = TRAVERSAL_RECEIPT_ROWS;
+      }
+    }
+    if (traversal && target.kind === 'remote' && (agentId || sessionId || resolvedConversationId)) {
+      args.traversalScope = createHash('sha256').update(JSON.stringify([
+        agentId, sessionId, resolvedConversationId, target.providerId, target.targetId, executionContext?.selectedExecutionTargetId,
+      ])).digest('hex');
+    }
     const result = await routeFilesystem({ target, operation: { tool: action.tool, arguments: args } }, {
       parentRunId: executionContext?.parentRunId || traceLogger?.runId,
       toolCallId: action.toolCallId,
@@ -52,7 +72,9 @@ export function createNativeToolExecutor({ executionContext = null, executionRoo
       traceContext: executionContext?.traceContext || null,
       abortSignal,
     });
-    const receipt = withExecutionProvenance(result, target, executionContext, action.toolCallId);
+    // A legacy provider may ignore an unknown argument and return page one.
+    const ignored = traversal && action.cursor != null && result?.ok && typeof result.hasMore !== 'boolean';
+    const receipt = withExecutionProvenance(ignored ? { ...unsupported, operationId: result.operationId } : result, target, executionContext, action.toolCallId);
     // Relative receipt paths belong to the workspace used for this dispatch.
     return target.kind === 'remote' && receipt ? { ...receipt, workspaceRoot: executionRoot } : receipt;
   };

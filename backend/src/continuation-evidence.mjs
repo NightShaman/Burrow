@@ -1,4 +1,4 @@
-import { compactSearchMatch } from './search-match-receipt.mjs';
+import { compactSearchMatch, TRAVERSAL_RECEIPT_ROWS } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 
@@ -24,6 +24,11 @@ function projection(result = {}) {
   if (scheduled) return { ...base, ...scheduled };
   // Traversal is an executed fact, not a budgeted text excerpt. Preserve the
   // opaque cursor even when attachment descriptions cannot enter the prompt.
+  if (['files_search', 'files_find'].includes(result.tool) && typeof result.hasMore === 'boolean') {
+    if (result.tool === 'files_find' && Array.isArray(result.paths) && result.paths.length <= TRAVERSAL_RECEIPT_ROWS) base.paths = result.paths;
+    base.hasMore = result.hasMore;
+    base.nextCursor = result.nextCursor ?? null;
+  }
   if (result.tool === 'runtime_context_inspect') return { ...base, section: result.section ?? null,
     ...(result.section === 'attachments' ? { ...collectionReceipt('references', result.references), hasMore: result.hasMore ?? null, nextCursor: result.nextCursor ?? null } : {}) };
   // Keep project identities in the deterministic receipt, and their retained
@@ -44,7 +49,7 @@ function projection(result = {}) {
     return { ...base, path: result.filePath || null, coverage: { start: offsetBytes, end: offsetBytes + returnedBytes, bytes: result.bytes ?? returnedBytes, returnedBytes, truncated: Boolean(result.delivery?.truncated || result.truncated), observedReturnedBytes: result.returnedBytes ?? null, nextOffsetBytes: result.delivery?.nextOffsetBytes ?? result.nextOffsetBytes ?? null }, contentHash: result.contentHash || null };
   }
   if (result.tool === 'shell_exec' || result.tool === 'git_status' || result.tool === 'git_diff') return { ...base, command: result.command || null, exitCode: result.exitCode ?? null, durationMs: result.durationMs ?? null, stdoutBytes: Buffer.byteLength(text(result.stdout)), stderrBytes: Buffer.byteLength(text(result.stderr)) };
-  if (result.tool === 'files_search') return { ...base, path: result.dirPath || null, query: result.query || null, ...collectionReceipt('matches', result.matches), matches: Array.isArray(result.matches) ? result.matches.slice(0, 20).map(item => compactSearchMatch(item)) : [], matchesOmitted: Math.max(0, (result.matches?.length || 0) - 20), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
+  if (result.tool === 'files_search') return { ...base, path: result.dirPath || null, query: result.query || null, ...collectionReceipt('matches', result.matches), matches: Array.isArray(result.matches) ? result.matches.slice(0, TRAVERSAL_RECEIPT_ROWS).map(item => compactSearchMatch(item)) : [], matchesOmitted: Math.max(0, (result.matches?.length || 0) - TRAVERSAL_RECEIPT_ROWS), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
   if (result.tool === 'files_list') return { ...base, path: result.dirPath || null, ...collectionReceipt('entries', result.entries), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
   if (result.tool === 'files_find') return { ...base, path: result.dirPath || null, pattern: result.pattern || null, ...collectionReceipt('paths', result.paths), resultFingerprint: result.resultFingerprint || null, toolTruncated: Boolean(result.truncated), toolIncomplete: Boolean(result.incomplete), toolWarnings: Array.isArray(result.warnings) ? result.warnings : [] };
   if (result.tool === 'agent_edit_rules') return { ...base, status: result.status || null };
@@ -71,7 +76,7 @@ function rawFields(result = {}) {
   // not optional prefix excerpts that can clip away the decisive match again.
   if (result.tool === 'files_search') return [];
   if (result.tool === 'files_list') return jsonField('files_list entries', result.entries);
-  if (result.tool === 'files_find') return jsonField('files_find paths', result.paths);
+  if (result.tool === 'files_find') return typeof result.hasMore === 'boolean' && result.paths?.length <= TRAVERSAL_RECEIPT_ROWS ? [] : jsonField('files_find paths', result.paths);
   if (result.tool === 'session_search' || result.tool === 'memory_working_search' || result.tool === 'memory_rolling_search') return jsonField(`${result.tool} results`, result.results);
   if (result.tool === 'spawn_subagent' && result.summary) return [{ label: 'subagent summary', text: result.summary }];
   const fields = {

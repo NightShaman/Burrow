@@ -1,3 +1,6 @@
+// Remote traversal pages must fit both compact history and atomic evidence receipts.
+export const TRAVERSAL_RECEIPT_ROWS = 20;
+
 // Columns are one-based UTF-16 code-unit offsets, end columns exclusive.
 // The producer finds the match once. Projections use its offsets, never rerun
 // a query/regex against an already-windowed excerpt.

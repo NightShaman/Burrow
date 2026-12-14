@@ -1,5 +1,5 @@
 import { editToolsProfile, replaceToolsProfile } from './agent-profile-tool.mjs';
-import { compactSearchMatch } from './search-match-receipt.mjs';
+import { compactSearchMatch, TRAVERSAL_RECEIPT_ROWS } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { createHash } from 'node:crypto';
 import { runtimeHeapStage } from './runtime-heap-diagnostics.mjs';
@@ -395,8 +395,13 @@ function compactPromptEvidenceResult(result = {}) {
   if (typeof result.query === 'string') compact.query = result.query.slice(0, 1_000);
   if (typeof result.project === 'string') compact.project = result.project.slice(0, 500);
   if (Array.isArray(result.entries)) compact.entries = result.entries.slice(0, 20).map((item) => ({ path: item?.path || null, type: item?.type || null }));
-  if (Array.isArray(result.paths)) compact.paths = result.paths.slice(0, 20);
-  if (Array.isArray(result.matches)) compact.matches = result.matches.slice(0, 20).map((item) => compactSearchMatch(item));
+  if (['files_find', 'files_search'].includes(result.tool) && typeof result.hasMore === 'boolean') {
+    compact.hasMore = result.hasMore;
+    compact.nextCursor = result.nextCursor ?? null;
+    compact.incomplete = Boolean(result.incomplete);
+  }
+  if (Array.isArray(result.paths)) compact.paths = result.paths.slice(0, TRAVERSAL_RECEIPT_ROWS);
+  if (Array.isArray(result.matches)) compact.matches = result.matches.slice(0, TRAVERSAL_RECEIPT_ROWS).map((item) => compactSearchMatch(item));
   if (typeof result.requestedProject === 'string') compact.requestedProject = result.requestedProject.slice(0, 500);
   if (Number.isFinite(Number(result.resultCount))) compact.resultCount = Number(result.resultCount);
   if (Array.isArray(result.results)) {
