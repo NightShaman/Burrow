@@ -5,9 +5,20 @@ export function createAgentRoutes({ readJsonBody, sendJson, validateBoundaryBody
   };
   return async function handleAgentRoute({ req, res, url } = {}) {
     if (req.method === 'GET' && url.pathname === '/api/agents/deletions') {
-      const raw=url.searchParams.get('limit'); const limit=raw===null?100:Number(raw);
-      if (!Number.isInteger(limit) || limit<1 || limit>500) { sendJson(res,400,{ok:false,error:'agent_deletion_query_invalid'}); return true; }
-      sendJson(res, 200, { ok: true, deletions: await listDeletionCleanup({ limit }) });
+      const limit = Number(url.searchParams.get('limit') ?? 100);
+      const cursor = url.searchParams.get('cursor');
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500 || url.searchParams.getAll('limit').length > 1
+        || url.searchParams.getAll('cursor').length > 1 || cursor === '' || cursor?.length > 256) {
+        sendJson(res, 400, { ok: false, error: 'agent_deletion_query_invalid' });
+        return true;
+      }
+      try {
+        const page = await listDeletionCleanup({ limit, cursor, paged: true });
+        sendJson(res, 200, { ok: true, ...(Array.isArray(page) ? { deletions: page } : page) });
+      } catch (error) {
+        if (error.statusCode !== 400 || error.message !== 'agent_deletion_query_invalid') throw error;
+        sendJson(res, 400, { ok: false, error: error.message });
+      }
       return true;
     }
     if (req.method === 'GET' && url.pathname === '/api/agents') {

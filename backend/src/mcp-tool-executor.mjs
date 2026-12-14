@@ -63,6 +63,12 @@ async function recordMcpApp({ action, selected, store, agentId, sessionId, conve
 // remain the caller's responsibility; grant and live mod checks are local here.
 export async function executeMcpTool({ action, modelConfig = null, executionContext = null, agentId = null, sessionId = null, conversationId = null, resolvedConversationId = null, workspaceRoot = null, rootDir = null, abortSignal = null, traceLogger = null, invokeMcp = invokeMcpTool, surface = 'model' } = {}) {
   const cutoff = Date.now();
+  if (action.tool === 'mcp_call') {
+    if (resolvedConversationId != null && conversationId != null && resolvedConversationId !== conversationId)
+      throw new Error('tool_caller_identity_mismatch');
+    conversationId ??= resolvedConversationId;
+    resolvedConversationId = conversationId;
+  }
   if (action.tool === 'mcp_providers') return { result: mcpProvidersReceipt({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, agentId }) };
   if (action.tool === 'mcp_capabilities') return { result: mcpCapabilitiesReceipt({ connections: executionContext?.mcpConnections, grants: executionContext?.mcpTools, provider: action.mcpProvider, query: action.query, cursor: action.cursor, limit: action.limit }) };
   if (action.tool !== 'mcp_call') throw new Error('mcp_tool_unsupported');

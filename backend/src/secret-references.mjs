@@ -11,7 +11,15 @@ export function cleanEntry(entry, scheme) {
   const parsed = entry.reference.match(REFERENCE);
   if (!parsed || parsed[1] !== scheme || typeof entry.label !== 'string' || !entry.label.trim() || entry.label.length > 240) throw new Error('secret_reference_provider_result_invalid');
   const type = SAFE_TYPE.has(entry.type) ? entry.type : 'secret';
-  const optional = Object.fromEntries(['username', 'url', 'service'].flatMap(name => typeof entry[name] === 'string' && entry[name].length <= 500 ? [[name, entry[name]]] : []));
+  const optional = {};
+  const unavailable = {};
+  for (const key of ['username', 'url', 'service']) {
+    const value = entry[key];
+    if (entry.unavailableMetadata?.[key] === 'over_budget' || (typeof value === 'string' && value.length > 500)) {
+      unavailable[key] = 'over_budget';
+    } else if (typeof value === 'string') optional[key] = value;
+  }
+  if (Object.keys(unavailable).length) optional.unavailableMetadata = unavailable;
   return { reference: entry.reference, label: entry.label, type, ...optional };
 }
 

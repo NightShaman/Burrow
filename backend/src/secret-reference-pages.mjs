@@ -28,6 +28,15 @@ function project(row, scheme) {
     if (typeof value !== 'string' || value.length > 500) invalid();
     entry[key] = value;
   }
+  const unavailable = scalar(row, 'unavailableMetadata', true);
+  if (unavailable !== undefined) {
+    if (!unavailable || typeof unavailable !== 'object' || Array.isArray(unavailable)) invalid();
+    entry.unavailableMetadata = {};
+    for (const key of Object.keys(unavailable)) {
+      if (!['username', 'url', 'service'].includes(key) || Object.hasOwn(entry, key) || scalar(unavailable, key) !== 'over_budget') invalid();
+      entry.unavailableMetadata[key] = 'over_budget';
+    }
+  }
   if (typeof entry.label !== 'string' || entry.label.length > 240) invalid();
   return cleanEntry(entry, scheme);
 }

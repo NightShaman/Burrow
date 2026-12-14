@@ -1,3 +1,4 @@
+import { protectedBindingName } from './protected-binding-name.mjs';
 import { randomBytes } from 'node:crypto';
 
 const ENVELOPE_KEY = '$burrowSensitive';
@@ -273,8 +274,10 @@ export async function resolveManagedProtectedBindings(bindings, registry = new M
   const env = {};
   const accepted = [];
   const errors = [];
-  for (const [name, ref] of Object.entries(bindings)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) { errors.push(`protected_binding_name_invalid:${name}`); continue; }
+  const entries = Object.entries(bindings);
+  for (const [name] of entries) if (!protectedBindingName.test(name)) errors.push(`protected_binding_name_invalid:${name}`);
+  if (errors.length) return { env, bindings: accepted, errors };
+  for (const [name, ref] of entries) {
     if (typeof ref !== 'string' || !ref.startsWith('protected://')) { errors.push(`protected_binding_ref_invalid:${name}`); continue; }
     const entry = registry.get(ref);
     if (entry === undefined) { errors.push(`protected_binding_not_found:${name}`); continue; }
@@ -289,7 +292,7 @@ export async function resolveManagedProtectedBindings(bindings, registry = new M
         if (typeof value !== 'string') throw new Error('denied');
       } catch { errors.push(`protected_binding_denied:${name}`); continue; }
     } else value = isObject(entry) && Object.hasOwn(entry, 'value') ? entry.value : entry;
-    env[name] = text(value);
+    Object.defineProperty(env, name, { value: text(value), enumerable: true, configurable: true, writable: true });
     accepted.push({ name, ref, ...(isObject(entry) && entry.type ? { type: entry.type } : {}) });
   }
   return { env, bindings: accepted, errors };
@@ -299,13 +302,15 @@ export async function resolveManagedProtectedBindings(bindings, registry = new M
 export function resolveProtectedBindings(bindings, registry = new Map()) {
   if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings)) return { env: {}, bindings: [], errors: [] };
   const env = {}; const accepted = []; const errors = [];
-  for (const [name, ref] of Object.entries(bindings)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) { errors.push(`protected_binding_name_invalid:${name}`); continue; }
+  const entries = Object.entries(bindings);
+  for (const [name] of entries) if (!protectedBindingName.test(name)) errors.push(`protected_binding_name_invalid:${name}`);
+  if (errors.length) return { env, bindings: accepted, errors };
+  for (const [name, ref] of entries) {
     if (typeof ref !== 'string' || !ref.startsWith('protected://')) { errors.push(`protected_binding_ref_invalid:${name}`); continue; }
     const entry = registry.get(ref);
     if (entry === undefined || (isObject(entry) && entry.managed === true)) { errors.push(`protected_binding_not_found:${name}`); continue; }
     const value = isObject(entry) && Object.hasOwn(entry, 'value') ? entry.value : entry;
-    env[name] = text(value);
+    Object.defineProperty(env, name, { value: text(value), enumerable: true, configurable: true, writable: true });
     accepted.push({ name, ref, ...(isObject(entry) && entry.type ? { type: entry.type } : {}) });
   }
   return { env, bindings: accepted, errors };

@@ -1,3 +1,4 @@
+import { protectedBindingName } from './protected-binding-name.mjs';
 import { GROUP_CHAT_TOOLS, groupChatToolSchemas, validateGroupChatArguments } from './group-chat-contract.mjs';
 import { validProcessTimeout, DEFAULT_PROCESS_TIMEOUT_MS, MAX_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
 import { executionTargetDiscoveryHint, selectOperationExecutionContext } from './operation-execution-context.mjs';
@@ -345,7 +346,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
         parameters: {
           type: 'object',
           additionalProperties: false,
-          properties: { command: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1, maximum: MAX_PROCESS_TIMEOUT_MS, default: DEFAULT_PROCESS_TIMEOUT_MS, description: 'Operational deadline in milliseconds for this command, including long running work. Cancellation still stops the process.' }, commandShell: { type: 'string', enum: ['powershell', 'cmd'], description: 'Optional explicit shell for a remote Windows command. Omit to use the execution host default.' }, cwd: { type: 'string', description: 'Optional absolute working directory for this command only.' }, protectedBindings: { type: 'object', additionalProperties: { type: 'string', pattern: '^protected://' }, description: 'One-turn protected value references from earlier tool results, injected as environment variables without exposing their values.' }, reason: { type: 'string' } },
+          properties: { command: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1, maximum: MAX_PROCESS_TIMEOUT_MS, default: DEFAULT_PROCESS_TIMEOUT_MS, description: 'Operational deadline in milliseconds for this command, including long running work. Cancellation still stops the process.' }, commandShell: { type: 'string', enum: ['powershell', 'cmd'], description: 'Optional explicit shell for a remote Windows command. Omit to use the execution host default.' }, cwd: { type: 'string', description: 'Optional absolute working directory for this command only.' }, protectedBindings: { type: 'object', propertyNames: { pattern: protectedBindingName.source }, additionalProperties: { type: 'string', pattern: '^protected://' }, description: 'One-turn protected value references from earlier tool results, injected as environment variables without exposing their values.' }, reason: { type: 'string' } },
           required: ['command'],
         },
       },

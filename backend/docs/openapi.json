@@ -4646,6 +4646,30 @@
                           },
                           "service": {
                             "type": "string"
+                          },
+                          "unavailableMetadata": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "username": {
+                                "type": "string",
+                                "enum": [
+                                  "over_budget"
+                                ]
+                              },
+                              "url": {
+                                "type": "string",
+                                "enum": [
+                                  "over_budget"
+                                ]
+                              },
+                              "service": {
+                                "type": "string",
+                                "enum": [
+                                  "over_budget"
+                                ]
+                              }
+                            }
                           }
                         }
                       }
@@ -10703,6 +10727,14 @@
               "minimum": 1,
               "maximum": 500
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Use nextCursor to inspect older pending or failed events. Refresh from the beginning for newly pending events."
           }
         ],
         "responses": {
@@ -10764,6 +10796,15 @@
                           }
                         }
                       }
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   }
                 }

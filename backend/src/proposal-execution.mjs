@@ -61,8 +61,18 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     agentId = executionContext.agentId;
     sessionId = executionContext.sessionId;
     conversationId = executionContext.conversationId;
+  } else if (actions.some(action => action.tool === 'mcp_call' || action.tool === 'mod_agent_tool' ||
+      (action.tool === 'shell_exec' && Object.keys(action.protectedBindings ?? {}).length))) {
+    // Establish the same trusted tuple before invoking a potential issuer or consumer.
+    for (const [key, value] of Object.entries({ agentId, sessionId, conversationId })) {
+      const inherited = executionContext?.[key];
+      if (value != null && inherited != null && value !== inherited) throw new Error('tool_caller_identity_mismatch');
+    }
+    agentId ??= executionContext?.agentId ?? null;
+    sessionId ??= executionContext?.sessionId ?? null;
+    conversationId ??= executionContext?.conversationId ?? null;
   } else agentId = agentId || executionContext?.agentId || null;
-  const resolvedConversationId = conversationId || executionContext?.conversationId || null;
+  const resolvedConversationId = conversationId ?? executionContext?.conversationId ?? null;
   // Agent home is the normal-chat default. Explicit internal/delegated
   // structural targets remain valid one-turn execution contexts; a model may
   // otherwise choose an absolute cwd for one shell_exec call.

@@ -1,3 +1,4 @@
+import { archiveCursor, archiveCursorBoundary } from './archive-pagination.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import {
@@ -54,6 +55,22 @@ export const POSTGRES_AGENT_REGISTRY_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT TRUE CHECK(enabled IN (TRUE,FALSE)), available_capabilities JSONB NOT NULL DEFAULT '["chat","files","skills"]'::jsonb, context_config_json JSONB NOT NULL DEFAULT '{"version":1}'::jsonb, execution_environment_json JSONB, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 `;
 export const AGENT_REGISTRY_SCHEMA_SQL = POSTGRES_AGENT_REGISTRY_SCHEMA_SQL;
+
+const cleanupScope = 'identity-deletion-cleanup:pending,failed';
+const invalidCleanupQuery = () => Object.assign(new Error('agent_deletion_query_invalid'), { statusCode: 400 });
+
+function cleanupBoundary(cursor) {
+  if (cursor === null) return null;
+  if (typeof cursor !== 'string' || !cursor.length || cursor.length > 256) throw invalidCleanupQuery();
+  try {
+    const { t, i } = archiveCursorBoundary(cursor, { scope: cleanupScope });
+    if (archiveCursor({ scope: cleanupScope, timestamp: t, identity: i }) !== cursor
+      || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(i)
+      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(t) || t.startsWith('0000-')
+      || new Date(t).toISOString().slice(0, 19) !== t.slice(0, 19)) throw invalidCleanupQuery();
+    return { t, i };
+  } catch { throw invalidCleanupQuery(); }
+}
 
 export class PostgresAgentRegistryStore {
   constructor({
@@ -516,12 +533,30 @@ export class PostgresAgentRegistryStore {
       await c.query(`UPDATE identity_deletion_events SET state='failed',attempts=attempts+1,last_error=$2 WHERE event_id=$1`,[eventId,code]);
     });
   }
-  async listIdentityDeletionCleanup({ limit = 100 } = {}) {
-    if (!Number.isInteger(limit) || limit<1 || limit>500) throw Object.assign(new Error('agent_deletion_query_invalid'),{statusCode:400});
-    return (await this.pool.query(`SELECT e.event_id AS "eventId",e.agent_id AS "agentId",e.owner_mod_id AS "ownerModId",e.state,e.attempts,e.last_error AS "lastError",e.deleted_at AS "deletedAt",e.storage_reference IS NOT NULL AS "storagePending",
-      COALESCE(jsonb_agg(jsonb_build_object('modId',r.mod_id,'acknowledged',r.acknowledged_at IS NOT NULL,'attempts',r.attempts,'lastError',r.last_error)) FILTER(WHERE r.mod_id IS NOT NULL),'[]'::jsonb) AS recipients
-      FROM identity_deletion_events e LEFT JOIN identity_deletion_recipients r USING(event_id)
-      WHERE e.state<>'complete' GROUP BY e.event_id ORDER BY e.deleted_at DESC LIMIT $1`,[Math.min(500,Math.max(1,limit))])).rows;
+  async listIdentityDeletionCleanup({ limit = 100, cursor = null, paged = false } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw invalidCleanupQuery();
+    const boundary = cleanupBoundary(cursor);
+    // Seek events before expanding recipients. Keep PostgreSQL microseconds for
+    // the boundary even though the public deletedAt is a millisecond Date.
+    const { rows } = await this.pool.query(`
+      SELECT e.event_id AS "eventId", e.agent_id AS "agentId", e.owner_mod_id AS "ownerModId",
+        e.state, e.attempts, e.last_error AS "lastError", e.deleted_at AS "deletedAt",
+        to_char(e.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time,
+        e.storage_reference IS NOT NULL AS "storagePending",
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('modId',r.mod_id,'acknowledged',r.acknowledged_at IS NOT NULL,
+          'attempts',r.attempts,'lastError',r.last_error) ORDER BY r.mod_id)
+          FROM identity_deletion_recipients r WHERE r.event_id=e.event_id), '[]'::jsonb) AS recipients
+      FROM identity_deletion_events e
+      WHERE e.state <> 'complete'
+        AND ($2::timestamptz IS NULL OR (e.deleted_at,e.event_id) < ($2::timestamptz,$3::uuid))
+      ORDER BY e.deleted_at DESC, e.event_id DESC LIMIT $1`,
+    [limit + 1, boundary?.t ?? null, boundary?.i ?? null]);
+    const deletions = rows.slice(0, limit).map(({ cursor_time, ...receipt }) => receipt);
+    if (!paged) return deletions; // Existing registry consumers expect an array.
+    const hasMore = rows.length > limit;
+    const nextCursor = hasMore ? archiveCursor({ scope: cleanupScope,
+      timestamp: rows[limit - 1].cursor_time, identity: rows[limit - 1].eventId }) : null;
+    return { deletions, hasMore, nextCursor };
   }
   async latestIdentityDeletionForAgent(agentId) {
     const row = (await this.pool.query(`SELECT event_id AS "eventId",state,attempts,last_error AS "lastError",deleted_at AS "deletedAt",storage_reference IS NOT NULL AS "storagePending" FROM identity_deletion_events WHERE agent_id=$1 ORDER BY deleted_at DESC LIMIT 1`, [agentId])).rows[0];
