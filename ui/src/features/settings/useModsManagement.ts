@@ -77,7 +77,7 @@ export function useModsManagement(section: 'installed' | 'sources' | 'automatic-
   const changeAutoUpdate = async (mod: ModRecord, enabled: boolean) => {
     if (
       busy !== null ||
-      mod.status !== 'installed' ||
+      (mod.status !== 'installed' && mod.status !== 'failed') ||
       (enabled && mod.autoUpdateAvailable !== true)
     )
       return;

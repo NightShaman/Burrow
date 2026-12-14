@@ -537,7 +537,8 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
         const canInstall = source?.status === 'ready';
         const autoUpdateAvailable = Boolean(mod && record?.source_id && canInstall);
         const autoUpdateReason = record?.auto_update_reason || (record?.auto_update_enabled && !autoUpdateAvailable ? 'mod_auto_update_source_unavailable' : null);
-        mods.push({ id, name: mod?.name || source?.mod_name || id, version,
+        // Failed discovery uses the directory ID as a placeholder, not a display name.
+        mods.push({ id, name: mod?.manifest?.name ? mod.name : source?.mod_name || id, version,
           status: mod ? (mod.status === 'failed' ? 'failed' : 'installed') : 'available',
           ...(mod ? { enabled: [true, 1].includes(lifecycle.get(id)?.enabled), system: mod.manifest?.system === true, systemCapabilities: [...(mod.systemCapabilities || [])] } : {}),
           ...(record?.source_id ? { boundSourceId: record.source_id } : {}),
@@ -681,7 +682,10 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
         if (!current?.auto_update_enabled || current.source_id !== autoSourceId || bound?.mod_id !== id || bound.status !== 'ready' || !newerVersion(version, current.version)) throw new Error('mod_auto_update_source_changed');
         if (prepared.manifest.restartRequired === true || restart) throw new Error('mod_auto_update_restart_required');
         const existing = (await discoverMods({ runtimeRoot, logger })).find(mod => mod.id === id);
-        if (!existing || existing.status === 'failed') throw new Error('mod_auto_update_incompatible');
+        if (!existing) throw new Error('mod_auto_update_incompatible');
+        // A failed manifest cannot establish prior privileges. Only a validated,
+        // non-system replacement may repair it automatically from its bound source.
+        if (existing.status === 'failed' && prepared.systemCapabilities.length) throw new Error('mod_auto_update_approval_required');
         const previousCapabilities = new Set(existing.systemCapabilities || []);
         const newCapabilities = prepared.systemCapabilities.filter(capability => !previousCapabilities.has(capability));
         if (newCapabilities.length) {

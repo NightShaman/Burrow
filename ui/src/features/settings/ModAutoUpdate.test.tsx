@@ -66,6 +66,35 @@ describe('installed mod automatic updates', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Manage Beta' }));
     expect(toggle().checked).toBe(false);
   });
+  it('distinguishes a failed installation from an available package and offers recovery', async () => {
+    mount([
+      {
+        ...installed,
+        status: 'failed',
+        autoUpdateEnabled: true,
+        autoUpdateReason: 'mod_auto_update_incompatible',
+      },
+    ]);
+    await screen.findByRole('button', { name: 'Update' });
+    expect(screen.getByLabelText('Installed version').textContent).toBe('1');
+    expect(screen.getByLabelText('Latest source version').textContent).toBe('2');
+    expect(screen.getByLabelText('Running version').textContent).toBe('Not running');
+    expect(screen.getAllByText(/Installed · Failed to load/)).toHaveLength(2);
+    expect(screen.queryByText('Not installed')).toBeNull();
+    expect(toggle().checked).toBe(true);
+    expect(screen.getByText(/update manually/)).toBeTruthy();
+  });
+  it('explains new permissions without exposing an internal code', async () => {
+    mount([
+      {
+        ...installed,
+        autoUpdateEnabled: true,
+        autoUpdateReason: 'mod_auto_update_approval_required',
+      },
+    ]);
+    await screen.findByText(/requests system permissions/);
+    expect(screen.queryByText('mod_auto_update_approval_required')).toBeNull();
+  });
   it('allows opting out after losing the installed source, then prevents re-enabling', async () => {
     const mod = {
       ...installed,

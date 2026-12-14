@@ -2,8 +2,14 @@ import type { useModsManagement } from './useModsManagement';
 import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import type { ModRecord } from './modManagementApi';
+function statusLabel(mod: ModRecord, available: string) {
+  if (mod.status === 'failed') return 'Installed · Failed to load';
+  if (mod.status !== 'installed') return available;
+  return mod.enabled ? 'Installed · Enabled' : 'Installed · Disabled';
+}
+
 function actionLabel(mod: ModRecord) {
-  if (mod.status !== 'installed') return 'Install';
+  if (mod.status !== 'installed' && mod.status !== 'failed') return 'Install';
   return mod.version && mod.latestVersion && mod.updateAvailable === true ? 'Update' : 'Reinstall';
 }
 
@@ -34,10 +40,15 @@ export function InstalledModsView({
   const issue =
     typeof selectedMod?.autoUpdateReason === 'string' ? selectedMod.autoUpdateReason : undefined;
   const showAutoUpdate =
-    selectedMod?.status === 'installed' &&
+    (selectedMod?.status === 'installed' || selectedMod?.status === 'failed') &&
     (typeof selectedMod.autoUpdateAvailable === 'boolean' || autoUpdateOn || Boolean(issue));
   const autoUpdateReason =
-    issue || (!autoUpdateAvailable ? 'Automatic updates are unavailable for this mod.' : undefined);
+    issue === 'mod_auto_update_approval_required'
+      ? 'Automatic update paused. The new version requests system permissions. Review them before updating.'
+      : issue === 'mod_auto_update_incompatible'
+        ? 'The installed mod could not be updated automatically. Check the source and update manually.'
+        : issue ||
+          (!autoUpdateAvailable ? 'Automatic updates are unavailable for this mod.' : undefined);
   const refreshSourcesAction = (label: string) => (
     <button
       className="secondary"
@@ -69,11 +80,7 @@ export function InstalledModsView({
                 {mod.system && <span className="mod-system-badge">System</span>}
               </strong>
               <small>
-                {mod.status === 'installed'
-                  ? mod.enabled
-                    ? 'Installed · Enabled'
-                    : 'Installed · Disabled'
-                  : 'Available'}
+                {statusLabel(mod, 'Available')}
                 {mod.version ? ` · Installed ${mod.version}` : ''}
                 {mod.runningVersion ? ` · Running ${mod.runningVersion}` : ''}
                 {mod.managedSkillVersion ? ` · Managed skill ${mod.managedSkillVersion}` : ''}
@@ -114,7 +121,7 @@ export function InstalledModsView({
               <dt>Installed version</dt>
               <dd>
                 <output aria-label="Installed version">
-                  {selectedMod.status === 'installed'
+                  {selectedMod.status === 'installed' || selectedMod.status === 'failed'
                     ? selectedMod.version || 'Unknown'
                     : 'Not installed'}
                 </output>
@@ -124,7 +131,7 @@ export function InstalledModsView({
               <dt>Running version</dt>
               <dd>
                 <output aria-label="Running version">
-                  {selectedMod.enabled
+                  {selectedMod.enabled && selectedMod.status !== 'failed'
                     ? selectedMod.runningVersion || 'Unavailable'
                     : 'Not running'}
                 </output>
@@ -140,9 +147,7 @@ export function InstalledModsView({
             </div>
           </dl>
           <p className="settings-description">
-            {selectedMod.status === 'installed'
-              ? `Installed · ${selectedMod.enabled ? 'Enabled' : 'Disabled'}`
-              : 'Available from a configured source'}
+            {statusLabel(selectedMod, 'Available from a configured source')}
             {selectedMod.reason ? ` · ${selectedMod.reason}` : ''}
           </p>
           <p className="settings-help">
