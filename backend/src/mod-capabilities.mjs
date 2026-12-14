@@ -1,10 +1,11 @@
+import { MOD_CAPABILITY_RESULT_MAX_BYTES } from './mod-capability-envelope.mjs';
 import { createModBoardAndGroups } from './mod-board-groups.mjs';
 import { createModOperatorDecisions } from './mod-operator-decisions.mjs';
 import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
 import { authorizeThreadJob, threadAssignmentReader } from './calling-thread-grants.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readModConversationPage } from './mod-conversation-pager.mjs';
 import { GROUP_CHANNEL_AGENT_ID, groupChannelConversation, groupParticipantConversation,
@@ -172,18 +173,55 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
         conversationId: caller.conversationId || null, runId: caller.runId || null }) });
   }
   const ownedJob = (store, jobId) => store.getOwnedJob(schedulerOwner(), bounded(jobId, 96));
-  function page(input = {}, max = 100) { const value = plain(input); const limit = count(value.limit, 50, max); let offset = 0; if (value.cursor !== undefined && value.cursor !== null) { let cursor; try { cursor = JSON.parse(Buffer.from(bounded(value.cursor, 512), 'base64url').toString('utf8')); } catch { invalid(); } if (cursor?.ownerModId !== schedulerOwner() || !Number.isSafeInteger(cursor.offset) || cursor.offset < 1) invalid(); offset = cursor.offset; } return { value, limit, offset }; }
-  const cursor = (offset) => Buffer.from(JSON.stringify({ ownerModId: schedulerOwner(), offset })).toString('base64url');
-  function budgetPage(key, candidates, { offset, limit, transform = (item) => item } = {}) {
-    const items = [];
-    for (const candidate of candidates.slice(0, limit)) {
-      const item = transform(candidate);
-      const tentative = { [key]: [...items, item], hasMore: true, nextCursor: cursor(offset + items.length + 1) };
-      if (resultBytes(tentative) > SCHEDULER_PAGE_MAX_BYTES) break;
-      items.push(item);
+  async function schedulerPage(key, input = {}) {
+    const runs = key === 'runs';
+    const value = exactKeys(plain(input), ['cursor', 'limit', runs ? 'jobId' : 'enabled']);
+    const limit = count(value.limit, 50, 100);
+    const owner = schedulerOwner();
+    const jobId = runs ? bounded(value.jobId, 96) : null;
+    if (value.enabled !== undefined && typeof value.enabled !== 'boolean') invalid();
+    const enabled = value.enabled ?? null;
+    const scope = JSON.stringify(['mod-scheduler-v1', owner, key, jobId, enabled]);
+    const encode = position => {
+      const data = Buffer.from(JSON.stringify(position)).toString('base64url');
+      return data + '.' + createHmac('sha256', settingsKeyFromEnvironment()).update(scope).update(data).digest('base64url');
+    };
+    let after = null;
+    if (value.cursor != null) {
+      try {
+        after = JSON.parse(Buffer.from(bounded(value.cursor, 2048).split('.')[0], 'base64url'));
+        if (encode(after) !== value.cursor) invalid();
+      } catch { invalid(); }
     }
-    const hasMore = items.length < candidates.length;
-    return { [key]: items, hasMore, nextCursor: hasMore ? cursor(offset + items.length) : null };
+    const page = await withJobs(async store => {
+      if (runs && !await ownedJob(store, jobId)) throw new Error('scheduled_job_not_found');
+      const options = { limit, after, includeTotal: false };
+      if (runs && store.listRunsPage) return store.listRunsPage(jobId, options);
+      if (!runs && store.listJobsPage) return store.listJobsPage({ ...options, ownerModId: owner, enabled });
+      // Legacy injected stores lack native keysets. Resume only at a known anchor.
+      const legacy = { ownerModId: owner, offset: 0, limit: Number.MAX_SAFE_INTEGER };
+      const rows = runs ? await store.listRuns(jobId, legacy) : await store.listJobs({ ...legacy, enabled });
+      if (!runs) rows.sort((a, b) => Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)));
+      const start = !after ? 0 : runs ? rows.findIndex(row => row.id === after) + 1
+        : rows.filter(row => Buffer.compare(Buffer.from(row.id), Buffer.from(after)) <= 0).length;
+      if (runs && after && !start) invalid();
+      return { [key]: rows.slice(start, start + limit), hasMore: rows.length > start + limit };
+    });
+    const items = [];
+    let nextCursor = null;
+    for (const [i, row] of page[key].entries()) {
+      const more = page.hasMore || i + 1 < page[key].length;
+      const next = more ? encode(page.positions?.[i] ?? row.id) : null;
+      const fits = rows => resultBytes({ [key]: rows, hasMore: more, nextCursor: next }) <= SCHEDULER_PAGE_MAX_BYTES;
+      const item = fits([row]) ? row : runs ? summarizedRun(row) : { id: row.id, detailRequired: true };
+      if (!fits([...items, item])) {
+        if (!items.length) throw new Error('mod_scheduler_row_too_large');
+        break;
+      }
+      items.push(item);
+      nextCursor = next;
+    }
+    return { [key]: items, hasMore: Boolean(nextCursor), nextCursor };
   }
   async function agentRoot(id) {
     bounded(id, 96);
@@ -328,13 +366,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
     managementSubmit: (input, options) => manage('submit', input, options),
     managementOperation: (input, options) => manage('operation', input, options),
     async getOperatorTimezone() { return { timezone: await injected.scheduledJobs.effective(null) }; },
-    async listScheduledJobs(input) {
-      const { value, limit, offset } = page(input);
-      if (!Number.isSafeInteger(offset) || offset < 0) invalid();
-      if (value.enabled !== undefined && typeof value.enabled !== 'boolean') invalid();
-      const jobs = await withJobs((store) => store.listJobs({ ownerModId: schedulerOwner(), enabled: value.enabled ?? null, limit: limit + 1, offset }));
-      return budgetPage('jobs', jobs, { offset, limit });
-    },
+    async listScheduledJobs(input) { return schedulerPage('jobs', input); },
     async readScheduledJob(input) {
       const value = plain(input); const job = await withJobs((store) => ownedJob(store, value.jobId));
       if (!job) throw new Error('scheduled_job_not_found'); return job;
@@ -354,13 +386,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       const value = plain(input); const job = await withJobs((store) => store.deleteJob(value.jobId, { ownerModId: schedulerOwner() }));
       if (!job) throw new Error('scheduled_job_not_found'); return job;
     },
-    async listScheduledJobRuns(input) {
-      const { value, limit, offset } = page(input, 100); const jobId = bounded(value.jobId, 96);
-      if (!Number.isSafeInteger(offset) || offset < 0) invalid();
-      const exists = await withJobs((store) => ownedJob(store, jobId)); if (!exists) throw new Error('scheduled_job_not_found');
-      const runs = await withJobs((store) => store.listRuns(jobId, { ownerModId: schedulerOwner(), limit: limit + 1, offset }));
-      return budgetPage('runs', runs, { offset, limit, transform: (run) => resultBytes({ runs: [run], hasMore: true, nextCursor: cursor(offset + 1) }) <= SCHEDULER_PAGE_MAX_BYTES ? run : summarizedRun(run) });
-    },
+    async listScheduledJobRuns(input) { return schedulerPage('runs', input); },
     async triggerScheduledJob(input) {
       const value = plain(input); const jobId = bounded(value.jobId, 96);
       if (!(await withJobs((store) => ownedJob(store, jobId)))) throw new Error('scheduled_job_not_found');
@@ -614,10 +640,11 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
 
     },
     async readConversation(input, { signal } = {}) {
-      const { agentId, sessionId, archiveId = null, limit, before = null, from = null, to = null } = plain(input);
+      const { agentId, sessionId, archiveId = null, limit, before = null, from = null, to = null, oversizedTurn } = plain(input);
       const isRoom = agentId === GROUP_CHANNEL_AGENT_ID;
       if (isRoom && archiveId !== null) invalid();
-      bounded(sessionId, 128);
+      if (oversizedTurn !== undefined && oversizedTurn !== 'json-v1') invalid();
+      bounded(sessionId, isRoom ? 128 : MOD_CAPABILITY_RESULT_MAX_BYTES);
       if (archiveId !== null) bounded(archiveId, 256);
       if (before !== null) bounded(before, 8192);
       for (const date of [from, to]) if (date !== null) bounded(date, 64);
@@ -626,7 +653,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       const readArchivePage = !isRoom ? null : async pageOptions => {
         try {
           const page = await readGroupArchivePage({ rootDir, conversationStore, sessionId, ...pageOptions,
-            cursorSecret: settingsKeyFromEnvironment() });
+            cursorSecret: oversizedTurn ? createHash('sha256').update('mod-room-json-v1\0').update(settingsKeyFromEnvironment()).digest() : settingsKeyFromEnvironment() });
           return page ? { ...page, turns: page.entries.reverse() } : null;
         } catch (error) {
           if (error?.code === 'archive_group_cursor_stale') throw new Error('mod_conversation_cursor_stale');
@@ -634,7 +661,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
           throw error;
         }
       };
-      const page = await readModConversationPage({ rootDir, conversationStore, readArchivePage, agentId, sessionId, archiveId, limit: count(limit, 50, 100), before, from, to, signal });
+      const page = await readModConversationPage({ rootDir, conversationStore, readArchivePage, agentId, sessionId, archiveId, limit: count(limit, 50, 100), before, from, to, oversizedTurn, signal });
       if (!page) throw new Error('archive_conversation_not_found');
       // Preserve the archive reader's completeness marker: legacy snapshots can
       // still expose their retained turns without claiming the missing history.

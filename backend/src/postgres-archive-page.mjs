@@ -38,7 +38,7 @@ export function makeArchiveTranscriptCursor(secret, scope, revision, position) {
   const body = Buffer.from(JSON.stringify({ v: 1, scope: mac(secret, JSON.stringify(scope)).toString('base64url'), revision, position })).toString('base64url');
   return `${body}.${mac(secret, body).toString('base64url')}`;
 }
-export function parseArchiveTranscriptCursor(secret, before, scope, { groupChannel = false } = {}) {
+export function parseArchiveTranscriptCursor(secret, before, scope, { groupChannel = false, allowStart = false } = {}) {
   if (!before) return null;
   try {
     if (typeof before !== 'string' || before.length > 16384 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(before)) throw Error();
@@ -50,7 +50,7 @@ export function parseArchiveTranscriptCursor(secret, before, scope, { groupChann
     const integer = value => typeof value === 'string' && /^-?\d{1,19}$/.test(value) && BigInt(value) >= -9223372036854775808n && BigInt(value) <= 9223372036854775807n;
     const validPosition = position && (groupChannel
       ? position.kind === 'group-channel' && (position.ordinal === null || integer(position.ordinal))
-      : ['terminal', 'archive'].includes(position.kind) && integer(position.ordinal)
+      : ['terminal', 'archive'].includes(position.kind) && (integer(position.ordinal) || (allowStart && position.kind === 'terminal' && position.ordinal === null))
         && (position.kind !== 'archive' || (typeof position.source === 'string' && integer(position.generation))));
     if (parsed.v !== 1 || parsed.scope !== mac(secret, JSON.stringify(scope)).toString('base64url')
       || typeof parsed.revision !== 'string' || !validPosition) throw Error();
@@ -72,9 +72,12 @@ export function archiveTranscriptBounds(from, to) {
 const compactWindow = `a.agent_id=$1 AND a.session_id=$2 AND a.kind='compacted'
   AND a.generation >= $4::bigint AND ($5::bigint IS NULL OR a.generation <= $5::bigint)`;
 
+// Archive UI auto-resolves reset IDs. Mod requests explicitly distinguish
+// live session and (source session, reset ID), even when their IDs collide.
 const targetSQL = `WITH target AS (
   SELECT a.agent_id,a.session_id,a.archive_id,a.generation,a.metadata,a.created_at,json_build_array(a.xmin::text,a.ctid::text)::text AS revision
   FROM conversation_archives a WHERE a.agent_id=$1 AND a.archive_id=$2 AND a.kind='reset'
+    AND ($3::boolean IS NULL OR ($3 AND a.session_id=$4))
   ORDER BY a.created_at DESC,a.session_id DESC LIMIT 1
 ), selected AS (
   SELECT true AS reset,t.session_id AS source,t.archive_id,t.generation,t.metadata,t.created_at,t.created_at AS updated_at,t.revision,
@@ -87,7 +90,7 @@ const targetSQL = `WITH target AS (
     COALESCE((s.metadata->>'resetGeneration')::bigint,
       (SELECT max(r.generation)+1 FROM conversation_archives r WHERE r.agent_id=s.agent_id
         AND r.session_id=s.session_id AND r.kind='reset'),0)
-  FROM conversation_sessions s WHERE s.agent_id=$1 AND s.session_id=$2 AND NOT EXISTS(SELECT 1 FROM target)
+  FROM conversation_sessions s WHERE s.agent_id=$1 AND s.session_id=$2 AND $3 IS NOT TRUE AND NOT EXISTS(SELECT 1 FROM target)
 ) SELECT * FROM selected`;
 
 // One scalar per relevant snapshot, never one hash per retained row. A
@@ -228,8 +231,9 @@ function snapshotPageSQL(kind) {
     ) w
     WHERE ${priorArchive} AND ${priorTerminal}
       AND w.archive_chat_visible
-      AND ($9::text IS NULL OR w.archive_chat_at>=$9::timestamptz)
-      AND ($10::text IS NULL OR w.archive_chat_at<=$10::timestamptz)
+      AND (($12::boolean AND w.archive_chat_at IS NULL) OR (
+        ($9::text IS NULL OR w.archive_chat_at>=$9::timestamptz)
+        AND ($10::text IS NULL OR w.archive_chat_at<=$10::timestamptz)))
     ORDER BY c.ordinal DESC LIMIT $11`;
 }
 
@@ -260,31 +264,33 @@ const RESET_COUNT_CACHE_LIMIT = 512;
 
 export async function readArchiveTranscriptPage(pool, {
   agentId: rawAgentId, sessionId: rawSessionId, limit, before = null, from = null, to = null,
-  signal, deadline, cursorSecret, excludeGroupParticipants = false,
+  signal, deadline, cursorSecret, excludeGroupParticipants = false, modScope = null, archiveId = null,
 } = {}, transactionClient = null) {
   const agentId = required(rawAgentId, 'agentId'), sessionId = required(rawSessionId, 'sessionId');
   const [lower, upper] = archiveTranscriptBounds(from, to);
   if (!(typeof cursorSecret === 'string' && cursorSecret.length || Buffer.isBuffer(cursorSecret) && cursorSecret.length)) throw new Error('archive_cursor_secret_required');
-  const scope = [agentId, sessionId, from, to];
+  const scope = modScope ? ['mod-history', modScope, agentId, sessionId, archiveId, from, to] : [agentId, sessionId, from, to];
   // Older signed cursors contain row-hash revisions; v82 uses transactional
   // source revisions, so an upgrade intentionally invalidates those cursors.
-  const cursor = parseArchiveTranscriptCursor(cursorSecret, before, scope), size = archiveTranscriptPageSize(limit);
+  const cursor = parseArchiveTranscriptCursor(cursorSecret, before, scope, { allowStart: Boolean(modScope) }), size = archiveTranscriptPageSize(limit);
   const read = async client => {
-    const target = (await client.query(targetSQL, [agentId, sessionId])).rows[0];
+    const resetId = modScope && archiveId != null ? required(archiveId, 'archiveId') : null;
+    const target = (await client.query(targetSQL, [agentId, resetId ?? sessionId, modScope ? Boolean(resetId) : null, sessionId])).rows[0];
+    if (modScope && cursor && !target) throw new Error('mod_conversation_cursor_stale');
     if (!target || (excludeGroupParticipants && target.metadata?.sessionKind === 'group-channel')) return null;
     const params = [agentId, target.source, target.reset ? target.archive_id : null,
       String(target.min_generation), target.reset ? String(target.generation) : null];
     const version = (await client.query(revisionSQL, params)).rows[0];
     const revision = mac(cursorSecret, JSON.stringify([target.reset, target.source, target.archive_id, String(target.generation),
       String(target.min_generation), target.revision, version.n, version.h1, version.h2])).toString('base64url');
-    if (cursor && cursor.revision !== revision) throw new Error('archive_cursor_invalid');
+    if (cursor && cursor.revision !== revision) throw new Error(modScope ? 'mod_conversation_cursor_stale' : 'archive_cursor_invalid');
     // Live detail historically advertises the metadata tail count (or page
     // length), whereas resets advertise the complete reconstructed count.
     // A cached count is valid only with precisely the revision for which it was
     // computed; generation/SQL row edits invalidate it automatically. Cache
     // misses reconstruct once (no write from this read-only transaction).
     let count = null;
-    if (target.reset) {
+    if (target.reset && !modScope) {
       let resetCounts = resetCountsByPool.get(pool);
       if (!resetCounts) { resetCounts = new Map(); resetCountsByPool.set(pool, resetCounts); }
       const cacheKey = JSON.stringify([scope[0], scope[1], revision]);
@@ -302,7 +308,7 @@ export async function readArchiveTranscriptPage(pool, {
     while (snapshot && found.length <= size) {
       signal?.throwIfAborted();
       const query = snapshot.kind === 'live' ? livePageSQL : snapshot.kind === 'reset' ? resetPageSQL : compactPageSQL;
-      const result = await client.query(query, [...params, snapshot.source, snapshot.generation, snapshot.before, lower, upper, size + 1 - found.length]);
+      const result = await client.query(query, [...params, snapshot.source, snapshot.generation, snapshot.before, lower, upper, size + 1 - found.length, Boolean(modScope)]);
       for (const row of result.rows) found.push({ ...row, position: snapshot.kind === 'compact'
         ? { kind: 'archive', source: snapshot.source, generation: snapshot.generation, ordinal: row.ordinal }
         : { kind: 'terminal', ordinal: row.ordinal } });
@@ -319,6 +325,16 @@ export async function readArchiveTranscriptPage(pool, {
     // SQL has to decide eligibility before LIMIT; never silently return a row
     // that the canonical predicate would reject if legacy projections drift.
     if (payloads.some(row => !isChatMessage(row.entry))) throw new Error('archive_projection_invalid');
+    if (modScope) {
+      // Pin the revision even when re-reading the newest turn mid-segment.
+      const at = position => makeArchiveTranscriptCursor(cursorSecret, scope, revision, position);
+      const start = cursor?.position ?? { kind: 'terminal', ordinal: null };
+      const turnCursors = selected.map((row, i) => i + 1 < found.length ? at(row.position) : null);
+      const turnReadCursors = selected.map((_, i) => i ? turnCursors[i - 1] : at(start));
+      const nextCursor = turnCursors.at(-1) ?? null;
+      return { turns: payloads.map(row => row.entry), turnReadCursors, turnCursors,
+        nextCursor, hasMore: Boolean(nextCursor), historyStatus: 'complete' };
+    }
     const entries = payloads.map(row => row.entry).reverse();
     // Display-only occurrence identity: never write synthetic IDs into evidence.
     // Relational IDs survive compaction copies, even when payload.id is absent.

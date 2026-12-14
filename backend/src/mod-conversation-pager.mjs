@@ -14,7 +14,7 @@ function decode(value) {
     const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
     const { mac, ...payload } = parsed || {};
     if (typeof mac !== 'string' || !/^[a-f0-9]{64}$/.test(mac) || !timingSafeEqual(Buffer.from(mac), Buffer.from(signature(payload)))) badCursor();
-    if (![1, 2].includes(parsed?.v) || (parsed.v === 1 && typeof parsed.before !== 'string' && parsed.before !== null) || !Number.isSafeInteger(parsed.offset) || parsed.offset < 1 || typeof parsed.digest !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.digest)) badCursor();
+    if (![1, 2].includes(parsed?.v) || (parsed.v === 1 && typeof parsed.before !== 'string' && parsed.before !== null) || !Number.isSafeInteger(parsed.offset) || parsed.offset < (parsed.v === 2 ? 0 : 1) || typeof parsed.digest !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.digest)) badCursor();
     return parsed;
   } catch { badCursor(); }
 }
@@ -32,14 +32,49 @@ function output(target, turns, gaps, hasMore, nextCursor, status) {
 function postgresCursor(value) { return encode({ v: 2, ...value }); }
 function decodePostgresCursor(value, scope) {
   const parsed = decode(value);
-  if (parsed.v !== 2 || parsed.scope !== scope || !Number.isSafeInteger(parsed.offset) || parsed.offset < 1 || typeof parsed.digest !== 'string') badCursor();
+  if (parsed.v !== 2 || parsed.scope !== scope || !Number.isSafeInteger(parsed.offset) || parsed.offset < 0 || typeof parsed.digest !== 'string') badCursor();
   return parsed;
 }
 function entryTime(entry) {
   const value = Date.parse(entry?.ts || '');
   return Number.isNaN(value) ? null : value;
 }
-async function readPostgresConversationPage({ conversationStore, agentId, sessionId, archiveId, limit, before, from, to, scope }) {
+function projectTurn(entry, recordIndex, fromTime, toTime) {
+  if (!isChatMessage(entry)) return null;
+  const time = entryTime(entry);
+  if (time !== null && ((fromTime !== null && time < fromTime) || (toTime !== null && time > toTime))) return null;
+  const invalidFields = [];
+  if (typeof entry.id !== 'string' || !entry.id.trim()) invalidFields.push('id');
+  if (typeof entry.ts !== 'string' || time === null) invalidFields.push('ts');
+  return invalidFields.length ? { invalidSourceRecord: true, recordIndex, turnId: typeof entry.id === 'string' && entry.id ? entry.id : null, invalidFields } : entry;
+}
+
+async function readPostgresConversationPage({ conversationStore, agentId, sessionId, archiveId, limit, before, from, to, scope, signal }) {
+  const fromTime = from ? Date.parse(from) : null;
+  const toTime = to ? Date.parse(to) : null;
+  if (typeof conversationStore.readArchiveTranscriptPage === 'function') {
+    let page;
+    try {
+      page = await conversationStore.readArchiveTranscriptPage({ agentId, sessionId, archiveId, limit, before, from, to,
+        signal, modScope: scope, cursorSecret: settingsKeyFromEnvironment() });
+    } catch (error) {
+      if (error.message === 'archive_cursor_invalid') badCursor();
+      throw error;
+    }
+    if (!page) return null;
+    // Archive display also admits structured assistant receipts. Mod history
+    // keeps its narrower chat predicate and advances past display-only rows.
+    const turns = [], turnReadCursors = [], turnCursors = [];
+    page.turns.forEach((entry, i) => {
+      const turn = projectTurn(entry, i, fromTime, toTime);
+      if (!turn) return;
+      turns.push(turn);
+      turnReadCursors.push(page.turnReadCursors[i]);
+      turnCursors.push(page.turnCursors[i]);
+    });
+    return { ...page, turns, turnReadCursors, turnCursors };
+  }
+  // Compatibility for export-only adapters, not the runtime PostgreSQL store.
   let source;
   if (archiveId) {
     const archive = await conversationStore.readArchive({ agentId, sessionId, archiveId });
@@ -53,18 +88,8 @@ async function readPostgresConversationPage({ conversationStore, agentId, sessio
     if (!transcript) return null;
     source = transcript.entries || [];
   }
-  const fromTime = from ? Date.parse(from) : null;
-  const toTime = to ? Date.parse(to) : null;
-  const entries = source.map((entry, recordIndex) => ({ entry, recordIndex })).filter(({ entry }) => {
-    if (!isChatMessage(entry)) return false;
-    const time = entryTime(entry);
-    return !(fromTime !== null && time !== null && time < fromTime) && !(toTime !== null && time !== null && time > toTime);
-  }).map(({ entry, recordIndex }) => {
-    const invalidFields = [];
-    if (typeof entry.id !== 'string' || !entry.id.trim()) invalidFields.push('id');
-    if (typeof entry.ts !== 'string' || entryTime(entry) === null) invalidFields.push('ts');
-    return invalidFields.length ? { invalidSourceRecord: true, recordIndex, turnId: typeof entry.id === 'string' && entry.id ? entry.id : null, invalidFields } : entry;
-  }).reverse();
+  signal?.throwIfAborted();
+  const entries = source.map((entry, i) => projectTurn(entry, i, fromTime, toTime)).filter(Boolean).reverse();
   const sourceDigest = createHash('sha256').update(JSON.stringify(entries)).digest('hex');
   let offset = 0;
   if (before) {
@@ -73,7 +98,7 @@ async function readPostgresConversationPage({ conversationStore, agentId, sessio
     offset = parsed.offset;
   }
   const turns = entries.slice(offset, offset + limit);
-  const turnReadCursors = turns.map((_entry, index) => offset + index > 0 ? postgresCursor({ scope, offset: offset + index, digest: sourceDigest }) : null);
+  const turnReadCursors = turns.map((_entry, index) => postgresCursor({ scope, offset: offset + index, digest: sourceDigest }));
   const turnCursors = turns.map((_entry, index) => offset + index + 1 < entries.length ? postgresCursor({ scope, offset: offset + index + 1, digest: sourceDigest }) : null);
   const nextCursor = turnCursors.at(-1) || null;
   return { turns, turnReadCursors, turnCursors, hasMore: Boolean(nextCursor), nextCursor, historyStatus: 'complete' };
@@ -81,17 +106,25 @@ async function readPostgresConversationPage({ conversationStore, agentId, sessio
 
 // Segment content at Unicode scalar boundaries. Offsets are code-point indexes,
 // allowing exact reassembly without splitting UTF-16 surrogate pairs.
-function segmentTurn(turn, offset, target, status, before, next, scope) {
-  const chars = Array.from(turn.content);
+function segmentTurn(turn, offset, target, status, before, next, scope, json = false) {
+  const chars = Array.from(json ? JSON.stringify(turn) : turn.content);
   if (offset >= chars.length) badCursor();
   const hash = digest(turn);
-  let low = 1, high = chars.length - offset, best = 0;
+  let low = 1, high = Math.min(chars.length - offset, MOD_CAPABILITY_RESULT_MAX_BYTES), best = 0;
   const make = (length) => {
     const end = offset + length;
-    const piece = { ...turn, content: chars.slice(offset, end).join(''), segment: { turnId: turn.id, index: offset, start: offset, end, total: chars.length, digest: hash } };
+    const slice = chars.slice(offset, end).join('');
+    const segment = { turnId: turn.id, index: offset, start: offset, end, total: chars.length, digest: hash };
     const more = end < chars.length || Boolean(next);
-    const cursor = end < chars.length ? encode({ v: 1, before, offset: end, digest: hash, scope }) : next;
-    return output(target, [piece], [], more, cursor, status);
+    const cursor = end < chars.length ? encode({ v: 1, before, offset: end, digest: hash, scope, ...(json ? { json: true } : {}) }) : next;
+    if (json) {
+      // Never overload turns[].content: old consumers append that to prose.
+      const page = output(target, [], [], more, cursor, status);
+      page.historyWarnings = warnings(page.historyStatus, [turn], []);
+      page.turnJsonSegment = { ...segment, encoding: 'json-v1', data: slice };
+      return page;
+    }
+    return output(target, [{ ...turn, content: slice, segment }], [], more, cursor, status);
   };
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
@@ -102,33 +135,36 @@ function segmentTurn(turn, offset, target, status, before, next, scope) {
 }
 
 export async function readModConversationPage({ rootDir, conversationStore = null, readArchivePage = null,
-  sessionId, archiveId, limit, before, from, to, agentId, signal = null }) {
+  sessionId, archiveId, limit, before, from, to, agentId, oversizedTurn, signal = null }) {
   if (!conversationStore) throw new Error('conversation_store_required');
   const identity = { agentId, sessionId, archiveId };
   const scope = createHash('sha256').update(JSON.stringify({ source: 'postgres', target: identity, from, to,
-    ...(readArchivePage ? { rootDir } : {}) })).digest('hex');
+    rootDir, oversizedTurn })).digest('hex');
   let segment = null;
-  if (before) {
+  if (before && !before.includes('.')) {
     let raw;
     try { raw = JSON.parse(Buffer.from(before, 'base64url').toString('utf8')); } catch {}
     if (raw?.v === 1) segment = decode(before);
   }
-  if (segment && segment.scope !== scope) badCursor();
+  if (segment && (segment.scope !== scope || (segment.json && oversizedTurn !== 'json-v1'))) badCursor();
   const cursor = segment ? segment.before : before;
 
   // Native pages supply snapshot-bound positions for every member. Keep the
   // byte envelope and Unicode segmentation identical for both authorities.
   signal?.throwIfAborted();
   const page = readArchivePage
-    ? await readArchivePage({ limit, before: cursor, from, to, signal })
-    : await readPostgresConversationPage({ conversationStore, agentId, sessionId, archiveId, limit, before: cursor, from, to, scope });
+    ? await readArchivePage({ limit: segment ? 1 : limit, before: cursor, from, to, signal })
+    : await readPostgresConversationPage({ conversationStore, agentId, sessionId, archiveId, limit: segment ? 1 : limit, before: cursor, from, to, scope, signal });
   signal?.throwIfAborted();
   if (!page) return null;
   // The native room clock was read in the same snapshot as these turns.
   // Include it in the byte budget for every page and Unicode segment.
   const target = readArchivePage ? { ...identity, updatedAt: page.updatedAt } : identity;
   const status = page.historyStatus;
-  if (!page.turns.length) return output(target, [], [], false, null, status);
+  if (!page.turns.length) {
+    if (segment) throw new Error('mod_conversation_cursor_stale');
+    return output(target, [], [], page.hasMore, page.nextCursor, status);
+  }
   const turns = [];
   const gaps = [];
   for (let index = 0; index < page.turns.length; index += 1) {
@@ -140,13 +176,17 @@ export async function readModConversationPage({ rootDir, conversationStore = nul
       if (segment) badCursor();
       const gap = { turnId: turn.turnId, recordIndex: turn.recordIndex, reason: 'invalid_source_turn', invalidFields: turn.invalidFields };
       const candidate = output(target, turns, [...gaps, gap], Boolean(afterTurn), afterTurn, status);
-      if (modCapabilityResultBytes(candidate) > MOD_CAPABILITY_RESULT_MAX_BYTES) return output(target, turns, gaps, true, beforeTurn, status);
+      if (modCapabilityResultBytes(candidate) > MOD_CAPABILITY_RESULT_MAX_BYTES) {
+        if (!turns.length && !gaps.length) throw new Error('mod_capability_output_limit');
+        return output(target, turns, gaps, true, beforeTurn, status);
+      }
       gaps.push(gap);
       continue;
     }
     if (segment) {
-      if (index !== 0 || digest(turn) !== segment.digest || typeof turn.content !== 'string') badCursor();
-      const piece = segmentTurn(turn, segment.offset, target, status, beforeTurn, afterTurn, scope);
+      if (index !== 0 || (!segment.json && typeof turn.content !== 'string')) badCursor();
+      if (digest(turn) !== segment.digest) throw new Error('mod_conversation_cursor_stale');
+      const piece = segmentTurn(turn, segment.offset, target, status, beforeTurn, afterTurn, scope, segment.json);
       if (!piece) badCursor();
       return piece;
     }
@@ -156,7 +196,14 @@ export async function readModConversationPage({ rootDir, conversationStore = nul
       if (turns.length || gaps.length) return output(target, turns, gaps, true, beforeTurn, status);
       if (typeof turn.content === 'string' && turn.content.length) {
         const piece = segmentTurn(turn, 0, target, status, beforeTurn, afterTurn, scope);
-        if (piece) return piece;
+        // Leave room for wider Unicode scalars and additional offset digits
+        // on later pages before committing a negotiated reader to prose.
+        if (piece && (oversizedTurn !== 'json-v1' || piece.turns[0].segment.end >= 64)) return piece;
+      }
+      if (oversizedTurn === 'json-v1') {
+        const piece = segmentTurn(turn, 0, target, status, beforeTurn, afterTurn, scope, true);
+        if (!piece) throw new Error('mod_capability_output_limit');
+        return piece;
       }
       // Even one content scalar cannot fit with the turn's metadata. Report
       // the omitted turn explicitly and advance instead of retrying forever.
