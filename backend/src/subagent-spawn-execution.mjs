@@ -1,3 +1,4 @@
+import { minionOmissions } from './minion-omissions.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { resolveModelConfig } from './config.mjs';
@@ -133,6 +134,7 @@ function reusedSubagentResult({ record, task, target, request } = {}) {
     evidence: result.evidence || [],
     evidenceTraceDir: result.evidenceTraceDir || record.trace?.traceDir || null,
     evidenceDelivery: result.evidenceDelivery || null,
+    ...minionOmissions(result),
     omittedToolResults: result.omittedToolResults ?? null,
     ...(result.verification ? { verification: result.verification } : {}),
     verificationTarget: result.verificationTarget || target.root,
@@ -548,7 +550,7 @@ export async function executeSpawnSubagentTool({
   const receiptRef = childTrace ? path.join(childTrace, 'receipt.json') : null;
   if (receiptRef) {
     await fs.mkdir(path.dirname(receiptRef), { recursive: true });
-    await fs.writeFile(receiptRef, `${JSON.stringify({ id: childId, harness, parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, status, target: childTarget, model: childModelSelection, spawned: Boolean(childRun.spawned), exitCode: childRun.exitCode ?? null, evidenceCount: childResult.evidence?.length || 0 }, null, 2)}\n`, 'utf8');
+    await fs.writeFile(receiptRef, `${JSON.stringify({ id: childId, harness, parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, status, target: childTarget, model: childModelSelection, spawned: Boolean(childRun.spawned), exitCode: childRun.exitCode ?? null, ...minionOmissions(childResult), evidenceCount: childResult.evidence?.length || 0 }, null, 2)}\n`, 'utf8');
   }
   const child = childFrom({ parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, receiptRefs: receiptRef ? [receiptRef] : [], dataRoot });
   const result = {
@@ -560,6 +562,7 @@ export async function executeSpawnSubagentTool({
     evidence: childResult.evidence || [],
     evidenceTraceDir: childResult.evidenceTraceDir || childTrace || null,
     evidenceDelivery: childResult.evidenceDelivery || evidenceDeliveryCounts(childResult.evidence || []),
+    ...minionOmissions(childResult),
     omittedToolResults: childResult.omittedToolResults ?? null,
     artifacts: [...(childResult.artifacts || []), ...(receiptRef ? [{ type: 'subagent-receipt', path: receiptRef }] : [])],
     changedFiles: childResult.changedFiles || [],
@@ -603,6 +606,7 @@ export async function executeSpawnSubagentTool({
     evidence: result.evidence,
     evidenceTraceDir: result.evidenceTraceDir,
     evidenceDelivery: result.evidenceDelivery,
+    ...minionOmissions(result),
     omittedToolResults: result.omittedToolResults,
     changedFiles: result.changedFiles,
     sideEffectsApplied: result.sideEffectsApplied,

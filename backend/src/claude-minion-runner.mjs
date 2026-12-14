@@ -321,7 +321,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     }
     if (cleanupUnconfirmed) result = cleanupFailure(result, 'claude_cleanup_failed');
   }
-  if (client && !result.ok) attachDiagnostics(result, client.diagnostics(),
+  if (client) attachDiagnostics(result, client.diagnostics(),
     { includeInSummary: result.blockers[0] !== 'claude_cleanup_failed' });
   await nativeTelemetry?.flush();
   await nativeActivity.flush();

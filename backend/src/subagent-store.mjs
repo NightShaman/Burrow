@@ -1,3 +1,4 @@
+import { minionOmissions } from './minion-omissions.mjs';
 import { randomUUID } from 'node:crypto';
 import { archiveReadCheckpoint } from './archive-read-scope.mjs';
 import { promises as fs } from 'node:fs';
@@ -294,6 +295,7 @@ export function mergeSubagentResult(record = {}) {
     evidence: Array.isArray(result.evidence) ? result.evidence : [],
     evidenceTraceDir: result.evidenceTraceDir || record.trace?.traceDir || null,
     evidenceDelivery: result.evidenceDelivery || null,
+    ...minionOmissions(result),
     omittedToolResults: result.omittedToolResults ?? null,
     artifacts: Array.isArray(result.artifacts) ? result.artifacts : [],
     changedFiles: Array.isArray(result.changedFiles) ? result.changedFiles : [],
@@ -356,6 +358,7 @@ export function subagentVisibilitySummary(record = {}) {
       ok: Boolean(record.result.ok),
       summary: record.result.summary || '',
       outcome: record.result.outcome || null,
+      ...minionOmissions(record.result),
       blockerReasons: Array.isArray(record.result.blockers) ? record.result.blockers : [],
       blockers: Array.isArray(record.result.blockers) ? record.result.blockers.length : 0,
       warnings: Array.isArray(record.result.warnings) ? record.result.warnings.length : 0,

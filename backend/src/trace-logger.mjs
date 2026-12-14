@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { validTraceRunId } from './trace-run-id.mjs';
 import { withTraceGuard } from './trace-guard.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -66,7 +67,12 @@ export function compactTracePayload(payload = {}) {
 
 export function createTraceLogger({ rootDir, runId, sessionId, conversationId = null, clock = nowIso, onRecord = null } = {}) {
   if (!rootDir) throw new Error('rootDir is required');
-  const resolvedRunId = safeId(runId || `${clock()}-${randomUUID()}`);
+  // Keep exact lookup identity. Let the actual filesystem enforce the full
+  // writer guard path (including any derived -work suffix), never a prefix.
+  const resolvedRunId = validTraceRunId(runId) ? runId : safeId(runId || `${clock()}-${randomUUID()}`);
+  if (resolvedRunId === '.' || resolvedRunId === '..' || (resolvedRunId.endsWith('.writer.guard') && validTraceRunId(resolvedRunId.slice(0, -'.writer.guard'.length)))) {
+    throw new Error('trace_run_path_conflict');
+  }
   const traceDir = path.join(rootDir, resolvedRunId);
   let toolSequence = 0;
   const diagnostics = new Set();
@@ -81,6 +87,17 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
     if (diagnosticFailed) throw new Error('provider_diagnostic_persistence_failed');
   }
 
+  async function withWriter(operation) {
+    // A legacy run directory must never serve as another run's guard inode.
+    // lstat also checks the actual derived component/path budget before flock.
+    const writer = `${traceDir}.writer`;
+    const guard = await fs.lstat(`${writer}.guard`).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (guard && !guard.isFile()) throw new Error('trace_run_path_conflict');
+    return withTraceGuard(writer, operation);
+  }
+
   async function ensureDir() {
     await fs.mkdir(traceDir, { recursive: true });
     await fs.mkdir(path.join(traceDir, 'artifacts'), { recursive: true });
@@ -88,7 +105,7 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
 
   async function append(fileName, event) {
     await fs.mkdir(rootDir, { recursive: true });
-    return withTraceGuard(`${traceDir}.writer`, async () => {
+    return withWriter(async () => {
     await ensureDir();
     await fs.rm(path.join(traceDir, 'terminal.json'), { force: true });
     const record = {
@@ -158,7 +175,7 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
     await fs.mkdir(rootDir, { recursive: true });
     const cleanName = safeId(name);
     const filePath = path.join(traceDir, 'artifacts', cleanName);
-    await withTraceGuard(`${traceDir}.writer`, async () => {
+    await withWriter(async () => {
       await ensureDir();
       await fs.rm(path.join(traceDir, 'terminal.json'), { force: true });
       await fs.writeFile(filePath, content, encoding);
@@ -188,7 +205,7 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
     async terminal() {
       await flushDiagnostics();
       await fs.mkdir(rootDir, { recursive: true });
-      await withTraceGuard(`${traceDir}.writer`, async () => {
+      await withWriter(async () => {
         await ensureDir();
         await fs.writeFile(path.join(traceDir, 'terminal.json'), JSON.stringify({ terminal: true, ts: clock() }));
       });

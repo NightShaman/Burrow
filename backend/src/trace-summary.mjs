@@ -1,3 +1,5 @@
+import { validTraceRunId } from './trace-run-id.mjs';
+export { validTraceRunId };
 import { mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { archiveReadCheckpoint, archiveReadTasks } from './archive-read-scope.mjs';
 import { existsSync } from 'node:fs';
@@ -53,10 +55,6 @@ function dataRootFromTraceRoot(traceRoot) {
     return existsSync(deployedDataRoot) ? deployedDataRoot : runtimeRoot;
   }
   return resolved;
-}
-
-export function validTraceRunId(runId) {
-  return typeof runId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(runId);
 }
 
 async function containedTraceDirectory(traceRoot, runId, options = {}) {

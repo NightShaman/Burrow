@@ -1,3 +1,4 @@
+import { minionOmissions } from './minion-omissions.mjs';
 import { normalizeMinionDepth } from './minion-depth.mjs';
 import { randomUUID } from 'node:crypto';
 import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
@@ -226,6 +227,7 @@ function normalizeResult(result = null) {
       originalCount: result.evidenceDelivery.originalCount, deliveredCount: result.evidenceDelivery.deliveredCount,
       omittedCount: result.evidenceDelivery.omittedCount, truncated: Boolean(result.evidenceDelivery.truncated),
     } : null,
+    ...minionOmissions(result),
     omittedToolResults: result.omittedToolResults ?? null,
     artifacts: Array.isArray(result.artifacts) ? result.artifacts : [],
     changedFiles: safeArray(result.changedFiles),

@@ -1,3 +1,4 @@
+import { minionOmissions } from './minion-omissions.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 
@@ -79,6 +80,7 @@ export async function finishSubagentChildSession({ dataRoot, sessionId, id, work
     evidence: Array.isArray(result.evidence) ? result.evidence.length : 0,
     changedFiles: Array.isArray(result.changedFiles) ? result.changedFiles : [],
     blockers: Array.isArray(result.blockers) ? result.blockers : [],
+    ...minionOmissions(result),
     warnings: Array.isArray(result.warnings) ? result.warnings : [],
   };
   await authority.append({

@@ -1,7 +1,7 @@
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
-import { diagnosticText, collectDiagnosticSecrets, cleanupFailure } from './native-minion-diagnostics.mjs';
+import { createProcessDiagnostics, attachDiagnostics, diagnosticText, collectDiagnosticSecrets, cleanupFailure } from './native-minion-diagnostics.mjs';
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -34,18 +34,9 @@ export async function discoverGeminiExecutable(env = process.env) {
 // Result is provisional until the actual process closes.
 function processClient(child, onEvent, redact) {
   let lineParts = [], textParts = [], resultSeen = false, failure, closed = false;
-  let stderr = '', stderrLine = '', droppingLine = false, nativeError = '', processError = '', exitCode = null, exitSignal = null, processCode, stage = 'process';
+  let nativeError = '', processError = '', exitCode = null, exitSignal = null, processCode, stage = 'process';
   const diagnostic = value => diagnosticText(value, redact);
-  const retainStderr = chunk => {
-    for (const part of String(chunk).split(/(?<=\n)/)) {
-      if (!droppingLine) stderrLine += part;
-      if (stderrLine.length > 32768) { stderrLine = ''; droppingLine = true; }
-      if (part.endsWith('\n')) {
-        if (!droppingLine) stderr = (stderr + ' ' + diagnostic(stderrLine)).slice(-8000);
-        stderrLine = ''; droppingLine = false;
-      }
-    }
-  };
+  const processDiagnostics = createProcessDiagnostics(redact);
   let resolveExit;
   const exit = new Promise(resolve => { resolveExit = resolve; });
   const reject = code => {
@@ -101,7 +92,7 @@ function processClient(child, onEvent, redact) {
     if (start < chunk.length) lineParts.push(chunk.slice(start));
   });
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', retainStderr);
+  child.stderr.on('data', processDiagnostics.stderr);
   const processFailure = (error, at, code) => {
     stage = diagnostic(error?.stage) || at;
     processError = diagnostic(error?.message);
@@ -123,7 +114,7 @@ function processClient(child, onEvent, redact) {
   });
   return { exit, diagnostics() {
     return { ...(nativeError ? { nativeError } : {}), ...(processError ? { processError } : {}),
-      stderr: diagnostic(stderr + ' ' + (droppingLine ? '' : stderrLine)), stage, ...(processCode ? { code: processCode } : {}), exitCode, signal: exitSignal };
+      ...processDiagnostics.snapshot(), stage, ...(processCode ? { code: processCode } : {}), exitCode, signal: exitSignal };
   }, get closed() { return closed; }, get failure() { return failure; }, finish() {
     if (failure) fail(failure);
     if (!resultSeen) fail('gemini_result_missing');
@@ -328,6 +319,7 @@ export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot
       cleanupUnconfirmed = !client?.closed;
       child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
     }
+    if (client && result?.ok) attachDiagnostics(result, client.diagnostics());
     if (client && !result?.ok) {
       result.diagnostics = client.diagnostics();
       const detail = [result.diagnostics.nativeError, result.diagnostics.processError, result.diagnostics.stderr,

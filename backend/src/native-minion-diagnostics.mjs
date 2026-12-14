@@ -22,7 +22,10 @@ export function createProcessDiagnostics(redact = value => value) {
     stderr(chunk) {
       for (const part of String(chunk).split(/(?<=\n)/)) {
         if (!dropping) line += part;
-        if (line.length > 32768) { line = ''; dropping = true; }
+        if (line.length > 32768) {
+          line = ''; dropping = true;
+          details.omittedStderrLines = (details.omittedStderrLines ?? 0) + 1;
+        }
         if (part.endsWith('\n')) {
           if (!dropping) stderr = (stderr + ' ' + text(line)).slice(-8000);
           line = ''; dropping = false;
@@ -46,6 +49,11 @@ export function cleanupFailure(result, blocker, sideEffectsApplied = null) {
 }
 
 export function attachDiagnostics(result, diagnostics, { includeInSummary = true } = {}) {
+  if (result.ok) {
+    // Success never exposes stderr text, even when some lines were dropped.
+    if (diagnostics.omittedStderrLines) result.diagnostics = { omittedStderrLines: diagnostics.omittedStderrLines };
+    return;
+  }
   result.diagnostics = { ...result.diagnostics, ...diagnostics };
   const detail = [diagnostics.nativeError, diagnostics.processError, diagnostics.stderr,
     ...(diagnostics.exitCode != null || diagnostics.signal ? [`Process exit: ${diagnostics.exitCode ?? 'none'}${diagnostics.signal ? ` (${diagnostics.signal})` : ''}.`] : [])].filter(Boolean).join(' ');

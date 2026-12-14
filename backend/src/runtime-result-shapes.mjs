@@ -1,3 +1,4 @@
+import { minionOmissions } from './minion-omissions.mjs';
 import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
 import { sanitizeProviderMessage } from './model-failure.mjs';
 import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
@@ -336,6 +337,7 @@ export function summarizeToolResults(toolResults = []) {
     verificationCheck: toolResult.verificationCheck === true || undefined,
     verificationExecution: toolResult.verificationExecution,
     evidenceTraceDir: toolResult.evidenceTraceDir,
+    ...(toolResult.tool === 'spawn_subagent' ? minionOmissions(toolResult) : {}),
     omittedToolResults: toolResult.omittedToolResults,
     evidenceDelivery: Array.isArray(toolResult.evidence) ? evidenceDeliveryCounts(compactChildEvidence(toolResult), toolResult.evidenceDelivery?.originalCount ?? toolResult.evidence.length) : toolResult.evidenceDelivery,
     // Artifact paths are references to tool-owned raw output, not copies.

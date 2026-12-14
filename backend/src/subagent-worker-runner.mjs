@@ -378,6 +378,8 @@ function subagentResult({ ok, summary, outcome = null, blockers = [], warnings =
     summary: (preserveSummary ? summary : compactText(summary, 12_000)) || (ok ? 'Minion completed.' : 'Minion failed.'),
     blockers: blockers.slice(0, 20),
     warnings: warnings.slice(0, 20),
+    ...(blockers.length > 20 ? { omittedBlockers: blockers.length - 20 } : {}),
+    ...(warnings.length > 20 ? { omittedWarnings: warnings.length - 20 } : {}),
     // Full raw tool output is preserved in the child trace artifacts. The IPC
     // result and delegated record deliberately carry bounded evidence only.
     evidence,
