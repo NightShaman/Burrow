@@ -1,13 +1,21 @@
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { api, fetchApi } from '../../app/api';
+import { fetchApi } from '../../app/api';
 import type { Agent } from '../../app/types';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { AgentSettings } from './AgentSettings';
 
-vi.mock('../../app/api', () => ({ api: vi.fn(), fetchApi: vi.fn() }));
+// Keep queued legacy responses independent of the initial capability probe.
+const { api } = vi.hoisted(() => ({ api: vi.fn<typeof import('../../app/api').api>() }));
+vi.mock('../../app/api', () => ({
+  api: (path: string, ...args: [RequestInit?]) =>
+    path.endsWith('/reference-sheets')
+      ? Promise.reject(Object.assign(new Error('Not found'), { status: 404 }))
+      : api(path, ...args),
+  fetchApi: vi.fn(),
+}));
 vi.mock('./MinionProfiles', () => ({ MinionProfiles: () => null }));
 vi.mock('./MinionTypeSettings', () => ({ MinionTypeSettings: () => null }));
 vi.mock('./MinionDepthSettings', () => ({ MinionDepthSettings: () => null }));
@@ -282,6 +290,7 @@ it('ignores stale metadata and upload results after resource-only selection chan
   const old = deferred<unknown>();
   vi.mocked(api).mockReturnValueOnce(old.promise);
   const view = render(<Form />);
+  await waitFor(() => expect(api).toHaveBeenCalledWith(endpoint));
   view.rerender(<Form selected={{ ...agent, resourceId: 'node::b', name: 'Bravo' }} />);
   await waitFor(() => expect(screen.getByText('Upload')).toHaveProperty('disabled', false));
   await act(async () => old.resolve(ack(photo())));
@@ -377,6 +386,7 @@ it('ignores paste before metadata loads and while a paste save is in flight', as
     init?.method ? saving.promise : loading.promise,
   );
   render(<Form />);
+  await screen.findByLabelText('Reference photo file');
   expect(paste()).toBe(true);
   expect(mutations()).toHaveLength(0);
   await act(async () => loading.resolve(ack(null)));

@@ -599,7 +599,16 @@ window.fetch = (async (input, init) => {
       };
     }
     data = { ok: true, referenceImage: operatorReferenceImage };
-  } else if (path.endsWith('/reference-image'))
+  } else if (path.endsWith('/reference-sheets'))
+    data = {
+      ok: true,
+      agentId: decodeURIComponent(path.split('/')[3]),
+      sheets: [],
+      defaultSheetIds: [],
+      portraitSheetId: null,
+      legacyPortrait: null,
+    };
+  else if (path.endsWith('/reference-image'))
     data = { ok: true, agentId: decodeURIComponent(path.split('/')[3]), referenceImage: null };
   else if (path === '/api/settings/retention')
     data = {
