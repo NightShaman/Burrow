@@ -484,6 +484,8 @@ export type ActiveChatRunsResponse = {
 };
 
 export type SessionAttachment = {
+  available?: boolean;
+  expired?: boolean;
   index?: number;
   name: string;
   type: string;

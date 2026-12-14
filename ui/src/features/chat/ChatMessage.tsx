@@ -380,7 +380,8 @@ function MessageAttachment({
   agentId?: string;
   resolveAttachment?: AttachmentResolver;
 }) {
-  const isImage = /^image\/(?:png|jpeg|gif|webp)$/i.test(attachment.type);
+  const unavailable = attachment.expired === true || attachment.available === false;
+  const isImage = !unavailable && /^image\/(?:png|jpeg|gif|webp)$/i.test(attachment.type);
   const path = attachment.artifactPath;
   const [source, setSource] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -472,7 +473,8 @@ function MessageAttachment({
           <span>{attachment.name}</span>
         </span>
       )}
-      {(url || resolveAttachment) && (
+      {unavailable && <span role="status">{attachment.expired ? 'Expired' : 'Unavailable'}</span>}
+      {!unavailable && (url || resolveAttachment) && (
         <button
           type="button"
           onClick={download}
@@ -486,7 +488,7 @@ function MessageAttachment({
               : 'Download'}
         </button>
       )}
-      {downloadState === 'failed' && <span role="status">Download failed</span>}
+      {!unavailable && downloadState === 'failed' && <span role="status">Download failed</span>}
     </div>
   );
 }

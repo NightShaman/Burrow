@@ -889,6 +889,29 @@ it('keeps the decoded Forge image and distinct message rows mounted when loading
   }
 });
 
+it.each([
+  [{ expired: true }, 'Expired'],
+  [{ available: false }, 'Unavailable'],
+] as const)('suppresses retrieval for %o', (state, label) => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch');
+  try {
+    const attachment = {
+      name: 'scene.png',
+      type: 'image/png',
+      artifactPath: 'scene.png',
+      preview: 'blob:old',
+      ...state,
+    };
+    show([message('', { attachments: [attachment] })], parent);
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByLabelText('Download scene.png')).toBeNull();
+    expect(screen.queryByAltText('scene.png')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
 it('still hides debug attachment turns and truly empty messages', () => {
   show(
     [
