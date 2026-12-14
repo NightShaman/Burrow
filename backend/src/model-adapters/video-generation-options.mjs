@@ -1,3 +1,4 @@
+import { veniceWorkflow } from './venice-catalog.mjs';
 import { forgeMediaContract } from './forge-media-contract.mjs';
 
 const ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'];
@@ -7,7 +8,7 @@ const OPTION_KEYS = ['workflow', 'durationSeconds', 'aspectRatio', 'resolution']
 const invalid = () => { throw Object.assign(new Error('forge_request_invalid'), { statusCode: 400 }); };
 const unsupported = () => { throw Object.assign(new Error('generation_options_unsupported'), { statusCode: 400 }); };
 
-/** Only xAI's documented video generation wire owns these controls. Native
+/** xAI and Venice have separate workflow contracts. Native
  * Google Interactions video keeps its existing provider-selected settings.
  * Defaults describe the UI, not fields to inject into a saved job or request.
  * https://docs.x.ai/developers/model-capabilities/video/overview
@@ -15,6 +16,10 @@ const unsupported = () => { throw Object.assign(new Error('generation_options_un
  */
 export function videoOptionsCapability(config = {}) {
   const contract = forgeMediaContract(config);
+  if (contract?.id === 'venice-video') {
+    const workflow = veniceWorkflow(config);
+    return { defaultWorkflow: workflow.id, defaultReferenceWorkflow: workflow.id, workflows: [workflow] };
+  }
   if (contract?.id !== 'xai-video') return null;
   const lite = config.model === 'grok-imagine-video-1.5-lite';
   const legacy = config.model === 'grok-imagine-video';
@@ -64,7 +69,7 @@ export function normalizeVideoOptions(value, { mode = 'video', validateSupport =
       if (!Object.hasOwn(value, key)) continue;
       const item = value[key];
       if ((key === 'workflow' && !WORKFLOWS.includes(item))
-        || (key === 'durationSeconds' && (!Number.isInteger(item) || item < 1 || item > 15))
+        || (key === 'durationSeconds' && (!Number.isInteger(item) || item < 1 || item > 45))
         || (key === 'aspectRatio' && !ASPECT_RATIOS.includes(item))
         || (key === 'resolution' && !RESOLUTIONS.includes(item))) invalid();
       options[key] = item;

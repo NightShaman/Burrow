@@ -26416,7 +26416,7 @@
           "null"
         ],
         "additionalProperties": false,
-        "description": "Video-only xAI settings; consult the selected model videoOptions workflow. Omitted/null/empty preserves provider defaults. Only explicitly supplied keys are persisted and sent. Workflow defaults to text-to-video without images or the catalog defaultReferenceWorkflow with images. Starting-frame animation inherits image aspect ratio and rejects explicit aspectRatio; subject references limit resolution/duration. Unsupported combinations are rejected before dispatch, never ignored.",
+        "description": "Video-only settings; consult the selected model videoOptions workflow. Only supplied keys are persisted. Venice requires duration and uses 5s when omitted. Workflow defaults to defaultWorkflow without images or the catalog defaultReferenceWorkflow with images. Starting-frame animation inherits image aspect ratio and rejects explicit aspectRatio; subject references limit resolution/duration. Unsupported combinations are rejected before dispatch, never ignored.",
         "properties": {
           "workflow": {
             "type": "string",
@@ -26429,7 +26429,7 @@
           "durationSeconds": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 15
+            "maximum": 45
           },
           "aspectRatio": {
             "type": "string",
@@ -26500,12 +26500,12 @@
               },
               "max": {
                 "type": "integer",
-                "maximum": 15
+                "maximum": 45
               },
               "default": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 15
+                "maximum": 45
               }
             }
           },
@@ -26579,7 +26579,7 @@
           "defaultReferenceWorkflow",
           "workflows"
         ],
-        "description": "Shared model/provider workflow contract for video controls and dispatch. Defaults describe the provider and are not injected into omitted requests. Image counts combine all portrait, Gallery, and chat selectors. Google video does not advertise these xAI-specific options.",
+        "description": "Shared model/provider workflow contract for video controls and dispatch. Venice uses the advertised default when required duration is omitted. Image counts combine all portrait, Gallery, and chat selectors. Google video does not advertise these options.",
         "properties": {
           "defaultWorkflow": {
             "type": "string",

@@ -1,3 +1,4 @@
+import { veniceWorkflow } from './venice-catalog.mjs';
 import { googleVideoSupported } from './google-native-catalog.mjs';
 
 // A selected media output is not a transport contract. Match the native API
@@ -13,6 +14,8 @@ const XAI_VIDEO_MODELS = new Set([
 export const VIDEO_REFERENCE_LIMIT = 6;
 
 export function videoReferenceImageLimit(config = {}) {
+  const workflow = veniceWorkflow(config);
+  if (workflow) return workflow.maxImages;
   // Local verified capability evidence: docs/forge-video-options.md (2026-11-24).
   if (xaiVideoBase(config)) {
     if (config.model === 'grok-imagine-video-1.5-lite') return 1;
@@ -34,6 +37,14 @@ export function videoContract(config) {
   if (!config) return null;
   if (googleVideoSupported(config)) return 'google';
   const outputs = config.acceptedOutputOverride ?? config.capabilities?.outputs ?? config.acceptedOutput ?? config.discoveredOutput;
+  const workflow = veniceWorkflow(config);
+  if (workflow) {
+    const inputs = config.acceptedInputOverride ?? config.capabilities?.inputs ?? config.acceptedInput ?? config.discoveredInput;
+    return config.authConfigured !== false && (!config.auth?.type || ['api_key','token','bearer_token'].includes(config.auth.type))
+      && (outputs === undefined || (Array.isArray(outputs) && outputs.includes('video')))
+      && (inputs === undefined || (Array.isArray(inputs) && inputs.includes('text') && (!workflow.minImages || inputs.includes('image'))))
+      ? 'venice' : null;
+  }
   const api = config.api || config.apiType;
   return ['openai-chat-completions', 'openai-responses'].includes(api)
     && XAI_VIDEO_MODELS.has(config.model)
@@ -46,6 +57,7 @@ export function videoContract(config) {
 export function videoReferenceImagesSupported(config) {
   const contract = videoContract(config);
   if (!contract) return false;
+  if (contract === 'venice') return veniceWorkflow(config).maxImages > 0;
   const inputs = config.acceptedInputOverride ?? config.capabilities?.inputs ?? config.acceptedInput ?? config.discoveredInput;
   if (inputs !== undefined) return Array.isArray(inputs) && inputs.includes('image');
   const flags = [config.capabilities?.images, config.capabilities?.vision, config.supportsVision, config.vision];

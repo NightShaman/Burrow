@@ -1,3 +1,4 @@
+import { veniceCatalog, veniceModels } from './model-adapters/venice-catalog.mjs';
 import { antigravityApi } from './antigravity-api.mjs';
 import { discoverAntigravityModels } from './antigravity-catalog.mjs';
 import { googleNativeApi, discoverGoogleModels } from './model-adapters/google-native-catalog.mjs';
@@ -102,7 +103,9 @@ export async function discoverModels({ baseUrl, provider = '', useModelsDev = fa
     throw lastError || new Error('model_discovery_failed');
   }
 
-  const url = modelDiscoveryUrl({ baseUrl, apiType });
+  const venice = veniceCatalog(baseUrl, apiType);
+  if (venice && (auth.type && !['api_key', 'token', 'bearer_token'].includes(auth.type) || auth.accessToken)) throw new Error('venice_api_key_required');
+  const url = modelDiscoveryUrl({ baseUrl, apiType }) + (venice ? '?type=all' : '');
   const headers = modelDiscoveryHeaders({ apiType, apiKey, auth });
   const anthropic = normalize(apiType) === 'anthropic-messages';
   const hostedPersistent = apiType === 'openai-responses' && new URL(baseUrl).origin === 'https://api.openai.com';
@@ -116,7 +119,7 @@ export async function discoverModels({ baseUrl, provider = '', useModelsDev = fa
       next.searchParams.set('after_id', cursor);
       pageUrl = next.toString();
     }
-    const response = await fetchImpl(pageUrl, { headers, signal });
+    const response = await fetchImpl(pageUrl, { headers, signal, ...(venice ? { redirect: 'error' } : {}) });
     const body = await response.json().catch(error => {
       signal?.throwIfAborted();
       if (error?.name === 'AbortError') throw error;
@@ -126,6 +129,7 @@ export async function discoverModels({ baseUrl, provider = '', useModelsDev = fa
     if (!response.ok) throw modelHttpError('model_discovery_failed', response.status);
     if (!Array.isArray(body?.data) && !Array.isArray(body?.models)) throw Object.assign(new Error('model_discovery_invalid'), { upstreamStatus: response.status });
     const data = Array.isArray(body.data) ? body.data : body.models;
+    if (venice) return enrich(normalizeModels(veniceModels(data), { provider, apiType, baseUrl }));
     models.push(...data.map(model => ({ ...model, id: model?.id, selected: true, manual: false,
       persistentSupported: false, persistentProfile: hostedPersistent && model?.id === 'gpt-6.3-astra' ? { hosted: true } : null,
       ...(anthropic ? {

@@ -44,7 +44,7 @@ function removePartialSecret(value, secrets) {
 }
 
 /** Bounded error-body transport. Native fetch streams enforce the limit before copying. */
-export async function readProviderError(response, secrets = [], { byteBudget = providerErrorByteBudget() } = {}) {
+export async function readProviderErrorBody(response, byteBudget = providerErrorByteBudget()) {
   const limit = Number.isSafeInteger(byteBudget) && byteBudget > 0 ? byteBudget : DEFAULT_PROVIDER_ERROR_BYTES;
   const reader = response?.body?.getReader?.();
   const decoder = new TextDecoder('utf-8');
@@ -75,6 +75,11 @@ export async function readProviderError(response, secrets = [], { byteBudget = p
       if (!truncated) decoded += decoder.decode();
     } finally { reader.releaseLock?.(); }
   }
+  return { decoded, truncated, observedBytes, limit };
+}
+
+export async function readProviderError(response, secrets = [], { byteBudget = providerErrorByteBudget() } = {}) {
+  let { decoded, truncated, observedBytes, limit } = await readProviderErrorBody(response, byteBudget);
   let code, envelope;
   if (!truncated) {
     try {

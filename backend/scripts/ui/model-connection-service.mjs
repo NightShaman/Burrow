@@ -1,3 +1,4 @@
+import { veniceCatalog } from '../../src/model-adapters/venice-catalog.mjs';
 import { projectModelSettings } from '../../src/model-settings-projection.mjs';
 import { effectiveAgentModelSelection } from '../../src/agent-model-selection.mjs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ import {
   startOpenAiOAuthLogin,
   submitOpenAiOAuthCode,
 } from '../../src/openai-oauth-login.mjs';
-export function mergeDiscoveredModels(discovered = [], existing = [], normalize = normalizeModels) {
+export function mergeDiscoveredModels(discovered = [], existing = [], normalize = normalizeModels, selectNew = true) {
   const prior = new Map((Array.isArray(existing) ? existing : []).map((model) => [String(model?.id || '').trim(), model]).filter(([id]) => id));
   const merged = [];
   for (const model of discovered) {
@@ -43,7 +44,7 @@ export function mergeDiscoveredModels(discovered = [], existing = [], normalize 
       ...(Array.isArray(priorModel.acceptedOutputOverride) ? { acceptedOutputOverride: priorModel.acceptedOutputOverride } : {}),
       ...(priorModel.contextWindowOverride !== undefined ? { contextWindowOverride: priorModel.contextWindowOverride } : {}),
     } : {};
-    const snapshot = normalize([{ ...model, ...operatorOverrides, selected: priorModel?.selected !== false, manual: Boolean(priorModel?.manual) }])[0];
+    const snapshot = normalize([{ ...model, ...operatorOverrides, selected: priorModel ? priorModel.selected !== false : selectNew, manual: Boolean(priorModel?.manual) }])[0];
     // This transient receipt survives HTTP/save transit; it is not persisted as
     // model metadata. Successful unknowns replace old facts, unlike failures.
     merged.push({ ...snapshot, discoverySnapshot: true });
@@ -372,7 +373,10 @@ export function createModelConnectionService({
       const discovered = existing && auth.type === 'oauth' && !body.auth && !body.apiKey && baseUrl === existing.baseUrl && apiType === existing.apiType
         ? await store.discoverModels({ id: existing.id, useModelsDev: true, signal: AbortSignal.timeout(15_000) })
         : await discoverModelsImpl({ baseUrl, provider: body.provider || existing?.provider || auth?.provider, useModelsDev: true, apiType, apiKey, auth, store, signal: AbortSignal.timeout(15_000) });
-      return { ok: true, models: mergeDiscoveredModels(discovered, priorModels, normalizeModelsImpl), discovery: { status: discovered.length ? 'discovered' : 'manual_only', count: discovered.length } };
+      // Expanding Venice from text-only to all media must not opt an existing
+      // connection into new models, including when nothing is selected.
+      const selectNew = !veniceCatalog(baseUrl, apiType) || (!existing && !Array.isArray(body.models));
+      return { ok: true, models: mergeDiscoveredModels(discovered, priorModels, normalizeModelsImpl, selectNew), discovery: { status: discovered.length ? 'discovered' : 'manual_only', count: discovered.length } };
     } catch (error) {
       return { ok: true, models: mergeDiscoveredModels([], priorModels, normalizeModelsImpl), discovery: { status: 'manual_only', count: 0, error: String(error?.message || error) } };
     }
