@@ -606,3 +606,53 @@ it.each(['/context full', '/compact', '/new'])(
     expect(commands()[2].idempotencyKey).not.toBe(commands()[0].idempotencyKey);
   },
 );
+
+it.each([true, false])(
+  'survives remount during admission without automatically replaying or collapsing a later identical send',
+  async (lateSuccess) => {
+    let finish!: () => void;
+    const send = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue({});
+    const change = () =>
+      fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+        target: { value: 'The lantern dims.' },
+      });
+    const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await mount({ send });
+    change();
+    submit();
+    expect(sessionStorage.getItem('fiction-send:fiction')).not.toContain('lantern');
+    act(() => dispose?.());
+    if (lateSuccess) await act(async () => finish());
+    await mount({ send });
+    expect(send).toHaveBeenCalledTimes(1);
+    submit();
+    await waitFor(() => expect(sessionStorage.getItem('fiction-send:fiction')).toBeNull());
+    expect(send.mock.calls[1][0]).toEqual(send.mock.calls[0][0]);
+    change();
+    submit();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(send.mock.calls[2][0].idempotencyKey).not.toEqual(send.mock.calls[0][0].idempotencyKey);
+  },
+);
+
+it('allows an intentional identical new message after a lost response', async () => {
+  const send = vi.fn().mockRejectedValueOnce(Error('No reply')).mockResolvedValue({});
+  await mount({ send });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Again.' },
+  });
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  submit();
+  fireEvent.click(await screen.findByRole('button', { name: 'Treat as new message' }));
+  submit();
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[0][0].idempotencyKey).not.toEqual(send.mock.calls[1][0].idempotencyKey);
+});

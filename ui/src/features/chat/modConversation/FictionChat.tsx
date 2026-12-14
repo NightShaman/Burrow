@@ -1,3 +1,4 @@
+import { fingerprint, readReceipt, forgetReceipt } from './sendReceipt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { secureUuid } from '../../../app/secureUuid';
@@ -119,12 +120,9 @@ function FictionChat({
         setError(cause instanceof Error ? cause.message : 'Conversation request failed.');
     }
   };
-  const sendReceipt = useRef<{
-    generation: number;
-    message: string;
-    attachments: ChatAttachment[];
-    idempotencyKey: string;
-  } | null>(null);
+  const receiptKey = `fiction-send:${options.conversationId}`;
+  const [receipt, setReceipt] = useState(() => readReceipt(receiptKey));
+  const pendingReceipt = receipt?.generation === conversation.generation ? receipt : null;
   const sendPending = useRef(false);
   const send = async () => {
     if (sendPending.current || sending || options.disabled || loading || !conversation.initialized)
@@ -185,7 +183,10 @@ function FictionChat({
           return;
         }
         commandReceipt.current = null;
-        if (reset) sendReceipt.current = null;
+        if (reset) {
+          forgetReceipt(receiptKey, pendingReceipt);
+          setReceipt(null);
+        }
         // An exact replay acknowledges previous execution. Even a matching
         // snapshot cannot make a historical response current at render time.
         // Durable feedback comes from the synchronized projection instead.
@@ -238,17 +239,33 @@ function FictionChat({
       }
       return;
     }
-    const candidate = { message: draft, attachments: attached };
-    // Reuse admission identity after an ambiguous transport failure. Editing starts a new input.
-    const prior = sendReceipt.current;
-    const input =
-      prior &&
-      prior.generation === conversation.generation &&
-      prior.message === draft &&
-      prior.attachments === attached
-        ? prior
-        : { ...candidate, generation: conversation.generation, idempotencyKey: secureUuid() };
-    sendReceipt.current = input;
+    const digest = fingerprint(draft, attached);
+    if (pendingReceipt?.withFiles && pendingReceipt.digest !== digest) {
+      setError('Reattach the original files to retry, or treat this as a new message.');
+      return;
+    }
+    const admission =
+      pendingReceipt?.digest === digest
+        ? pendingReceipt
+        : {
+            generation: conversation.generation,
+            digest,
+            withFiles: attached.length > 0,
+            idempotencyKey: secureUuid(),
+          };
+    // Write before dispatch: a reload can interrupt even the first response.
+    try {
+      sessionStorage.setItem(receiptKey, JSON.stringify(admission));
+    } catch {
+      setError('Cannot save retry information. Enable tab storage before sending.');
+      return;
+    }
+    setReceipt(admission);
+    const input = {
+      message: draft,
+      attachments: attached,
+      idempotencyKey: admission.idempotencyKey,
+    };
     sendPending.current = true;
     setSending(true);
     try {
@@ -257,8 +274,9 @@ function FictionChat({
         attachments: input.attachments,
         idempotencyKey: input.idempotencyKey,
       });
-      sendReceipt.current = null;
       if (alive.current) {
+        forgetReceipt(receiptKey, admission);
+        setReceipt(null);
         if (draftRef.current === input.message) updateDraft('');
         setAttached((current) => current.filter((item) => !input.attachments.includes(item)));
         setError('');
@@ -407,6 +425,24 @@ function FictionChat({
       />
       {pending.length > 1 && (
         <p role="status">{pending.length - (active ? 1 : 0)} character replies queued</p>
+      )}
+      {pendingReceipt && !sending && !loading && (
+        <div className="fiction-chat-actions" role="status">
+          Send unconfirmed.{' '}
+          {pendingReceipt.withFiles
+            ? 'Use the same text and files to retry.'
+            : 'Send the unchanged message to retry.'}{' '}
+          <button
+            type="button"
+            onClick={() => {
+              forgetReceipt(receiptKey, pendingReceipt);
+              setError('');
+              setReceipt(null);
+            }}
+          >
+            Treat as new message
+          </button>
+        </div>
       )}
       <ChatComposer
         commandsEnabled={conversation.commandsSupported}
