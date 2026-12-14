@@ -598,6 +598,8 @@ export class FictionConversation {
 export type FictionIllustration = {
   id: string;
   afterTurnId?: string;
+  /** Exact suffix of the linked assistant speech to omit from display only. */
+  displaySuffixToHide?: string;
   speakerId: string;
   createdAt: string;
   status: 'pending' | 'completed' | 'failed';
@@ -638,6 +640,20 @@ export function withIllustrations(
     const parent = card.afterTurnId ? result.findIndex((turn) => turn.id === card.afterTurnId) : -1;
     // Do not show a new illustration for an older Core page before its speech is loaded.
     if (card.afterTurnId && parent < 0) continue;
+    const suffix = card.displaySuffixToHide;
+    const speech = result[parent];
+    if (
+      typeof suffix === 'string' &&
+      suffix.length > 0 &&
+      speech?.type === 'message' &&
+      speech.role === 'assistant' &&
+      turns.includes(speech) &&
+      typeof speech.content === 'string' &&
+      speech.content.endsWith(suffix)
+    ) {
+      // Only original turns qualify: multiple cards cannot progressively trim speech.
+      result[parent] = { ...speech, content: speech.content.slice(0, -suffix.length) };
+    }
     const insertion =
       parent >= 0 ? parent + 1 : result.findIndex((turn) => (turn.ts ?? '') > card.createdAt);
     result.splice(insertion < 0 ? result.length : insertion, 0, projectedCards[index]);
