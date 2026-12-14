@@ -1040,16 +1040,6 @@ function validateBoundaryBody(kind, input = {}) {
   return body;
 }
 
-async function listDirs(dir) {
-  try {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
-    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort().reverse();
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    throw error;
-  }
-}
-
 function boundedInteger(value, { fallback = 100, min = 1, max = 500 } = {}) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
@@ -1092,13 +1082,13 @@ async function sessionDetail(id, { rootDir, agentId = null, limit, before } = {}
     cursorSecret: settingsKeyFromEnvironment(), limit, before, summarizeSessionTurns });
 }
 
-async function listTraces(sessionId = 'default', agentId = null) {
+async function listTraces(sessionId = 'default', agentId = null, cursor = null, limit = 100) {
   const runtime = await runtimeConfig();
-  const ids = await listDirs(runtimeTraceRoot(runtime, sessionId, agentId || runtime.runtimeState.agentId));
-  return ids.slice(0, 100).map((id) => ({ id, url: `/api/traces/${encodeURIComponent(id)}?sessionId=${encodeURIComponent(sessionId)}` }));
+  agentId ||= runtime.runtimeState.agentId;
+  return runtimeDiagnosticTraces({ traceRoot: runtimeTraceRoot(runtime, sessionId, agentId), agentId, sessionId, limit, cursor });
 }
 
-async function traceRootForRun({ rootDir, sessionId, runId, runtime, agentId } = {}) {
+async function traceRootForRun({ rootDir, sessionId, runId, runtime, agentId, legacyLookup = false } = {}) {
   const store = postgresApplication.stores.conversations;
   const readSources = sessions => store.readArchiveRunSources({ agentId, runs: sessions.map(id => ({ sessionId: id, runId })) });
   const findTraceDir = source => source?.entries.findLast(entry => entry.traceDir)?.traceDir;
@@ -1108,7 +1098,7 @@ async function traceRootForRun({ rootDir, sessionId, runId, runtime, agentId } =
     traceDir = findTraceDir(source);
     // Legacy URLs omit sessionId. Stay inside the selected agent and consult
     // only sessions with indexed entries for the requested run.
-    if (!traceDir) {
+    if (!traceDir && legacyLookup) {
       const sessions = await store.listArchiveRunSessions({ agentId, runId });
       const candidates = await readSources(sessions.filter(id => id !== sessionId));
       traceDir = candidates.map(findTraceDir).find(Boolean);
@@ -1761,7 +1751,9 @@ const runtimeDiagnostics = Object.freeze({
       const runtime = await agentRuntime(input.agentId); const runId = String(input.runId || '');
       if (!validTraceRunId(runId)) throw Object.assign(new Error('trace_run_id_invalid'), { statusCode: 400 });
       const config = await runtimeConfig(runtime.agentId);
-      const trace = await summarizeTrace({ conversationStore: postgresApplication.stores.conversations, agentId: runtime.agentId, rootDir: await traceRootForRun({ rootDir: runtime.agentWorkspaceRoot, sessionId: sessionId(), runId, runtime: config, agentId: runtime.agentId }), runId, includeToolOutput: operation === 'trace' && input.includeToolOutput === true });
+      const trace = await summarizeTrace({ conversationStore: postgresApplication.stores.conversations, agentId: runtime.agentId, rootDir: await traceRootForRun({ rootDir: runtime.agentWorkspaceRoot, sessionId: sessionId(), runId, runtime: config, agentId: runtime.agentId, legacyLookup: input.sessionId == null }), runId, requestedSessionId: input.sessionId == null ? undefined : sessionId(),
+        workItemsCursor: operation === 'trace' ? input.workItemsCursor : undefined,
+        includeToolOutput: operation === 'trace' && input.includeToolOutput === true });
       return operation === 'trace' ? { ok: true, trace } : { ok: true, runId, authority: authorityExplanationFromTraceSummary(trace) };
     }
     if (operation === 'run-proofs') { const runtime = await agentRuntime(input.agentId); const query = new URLSearchParams({ agentId: runtime.agentId, limit: String(input.limit || 100) }); if (input.sessionId) query.set('sessionId', input.sessionId); if (input.cursor) query.set('cursor', input.cursor); return archiveReadProcess.request('/api/archive/runs?' + query); }

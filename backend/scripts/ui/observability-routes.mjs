@@ -40,7 +40,19 @@ export function createObservabilityRoutes({ readJsonBody, sendJson, validateBoun
     }
     if (req.method === 'GET' && url.pathname === '/api/workspace/file') { const agentRuntime = await selectedAgentRuntime(url.searchParams.get('agentId')); const result = await readWorkspaceFile(url.searchParams.get('path'), url.searchParams.get('scope') || 'workspaces', agentRuntime); sendJson(res, result.ok ? 200 : (result.status || 500), result); return true; }
     if (req.method === 'POST' && url.pathname === '/api/workspace/file') { const body = validateBoundaryBody('workspace-write', await readJsonBody(req)); const result = await writeWorkspaceFile(body, await selectedAgentRuntime(body.agentId)); sendJson(res, result.ok ? 200 : (result.status || 500), result); return true; }
-    if (req.method === 'GET' && url.pathname === '/api/traces') { const agentRuntime = await resolveAgentRuntime(url.searchParams.get('agentId')); sendJson(res, 200, { ok: true, traces: await listTraces(url.searchParams.get('sessionId') || 'default', agentRuntime.agentId) }); return true; }
+    if (req.method === 'GET' && url.pathname === '/api/traces') {
+      const params = url.searchParams;
+      const agent = await resolveAgentRuntime(params.get('agentId'));
+      const limit = Math.min(100, Number(params.get('limit') ?? 100));
+      try {
+        const page = await listTraces(params.get('sessionId') || 'default', agent.agentId, params.get('cursor'), limit);
+        sendJson(res, 200, { ok: true, ...page });
+      } catch (error) {
+        if (error.message !== 'invalid_diagnostics_query') throw error;
+        sendJson(res, 400, { ok: false, error: error.message });
+      }
+      return true;
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/api/traces/') && url.pathname.endsWith('/provider-requests')) {
       let runId;
       try { runId = decodeURIComponent(url.pathname.slice('/api/traces/'.length, -'/provider-requests'.length)); } catch {}
@@ -62,8 +74,25 @@ export function createObservabilityRoutes({ readJsonBody, sendJson, validateBoun
       try { runId = decodeURIComponent(url.pathname.slice('/api/traces/'.length).replace(/\/authority$/, '')); } catch {}
       if (!validTraceRunId(runId)) { sendJson(res, 400, { ok: false, error: 'trace_run_id_invalid' }); return true; }
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/api/traces/') && url.pathname.endsWith('/authority')) { const runId = decodeURIComponent(url.pathname.slice('/api/traces/'.length, -'/authority'.length)); const runtime = await runtimeConfig(); const sessionId = url.searchParams.get('sessionId') || 'default'; const agentRuntime = await resolveAgentRuntime(url.searchParams.get('agentId')); const trace = await summarizeTrace({ conversationStore, agentId: agentRuntime.agentId, rootDir: await traceRootForRun({ rootDir: agentRuntime.agentWorkspaceRoot, sessionId, runId, runtime, agentId: agentRuntime.agentId }), runId, includeToolOutput: false }); sendJson(res, 200, { ok: true, runId, authority: authorityExplanationFromTraceSummary(trace) }); return true; }
-    if (req.method === 'GET' && url.pathname.startsWith('/api/traces/')) { const runId = decodeURIComponent(url.pathname.slice('/api/traces/'.length)); const runtime = await runtimeConfig(); const sessionId = url.searchParams.get('sessionId') || 'default'; const agentRuntime = await resolveAgentRuntime(url.searchParams.get('agentId')); sendJson(res, 200, { ok: true, trace: await summarizeTrace({ conversationStore, agentId: agentRuntime.agentId, rootDir: await traceRootForRun({ rootDir: agentRuntime.agentWorkspaceRoot, sessionId, runId, runtime, agentId: agentRuntime.agentId }), runId, includeToolOutput: url.searchParams.get('output') === 'true' }) }); return true; }
+    if (req.method === 'GET' && url.pathname.startsWith('/api/traces/')) {
+      const authority = url.pathname.endsWith('/authority');
+      const runId = decodeURIComponent(url.pathname.slice('/api/traces/'.length).replace(/\/authority$/, ''));
+      const runtime = await runtimeConfig();
+      const sessionId = url.searchParams.get('sessionId') || 'default';
+      const legacyLookup = !url.searchParams.has('sessionId');
+      const agent = await resolveAgentRuntime(url.searchParams.get('agentId'));
+      const rootDir = await traceRootForRun({ rootDir: agent.agentWorkspaceRoot, sessionId, runId, runtime, agentId: agent.agentId, legacyLookup });
+      try {
+        const trace = await summarizeTrace({ conversationStore, agentId: agent.agentId, rootDir, runId,
+          requestedSessionId: legacyLookup ? undefined : sessionId, workItemsCursor: authority ? undefined : url.searchParams.get('workItemsCursor'),
+          includeToolOutput: !authority && url.searchParams.get('output') === 'true' });
+        sendJson(res, 200, authority ? { ok: true, runId, authority: authorityExplanationFromTraceSummary(trace) } : { ok: true, trace });
+      } catch (error) {
+        if (error.message !== 'invalid_work_items_cursor') throw error;
+        sendJson(res, 400, { ok: false, error: error.message });
+      }
+      return true;
+    }
     return false;
   };
 }

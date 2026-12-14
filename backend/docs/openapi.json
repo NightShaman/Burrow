@@ -712,6 +712,13 @@
           },
           {
             "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -740,6 +747,19 @@
           },
           {
             "$ref": "#/components/parameters/Output"
+          },
+          {
+            "$ref": "#/components/parameters/AgentId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "name": "workItemsCursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14307,7 +14327,7 @@
           },
           "attachments": {
             "type": "array",
-            "description": "Inline attachments. Burrow persists each accepted payload beneath the owning agent workspace at artifacts/attachments and records its artifact path in session metadata. Image attachments are sent as multimodal input only when the selected model supports image input. All other attachment types are decoded and included as bounded text; PDF, office, audio, video, archive, and other binary formats are not natively parsed. Attachment artifacts are cleaned after 30 days.",
+            "description": "Inline attachments. Burrow persists each accepted payload beneath the owning agent workspace at artifacts/attachments and records its artifact path in session metadata. Image attachments are sent as multimodal input only when the selected model supports image input. All other attachment types are decoded and included as text without an independent default section clamp; PDF, office, audio, video, archive, and other binary formats are not natively parsed. Attachment artifacts are cleaned after 30 days.",
             "maxItems": 32,
             "items": {
               "$ref": "#/components/schemas/ChatAttachment"
@@ -14473,7 +14493,7 @@
           },
           "content": {
             "type": "string",
-            "description": "Inline text or data URL. Non-image content is accepted up to 200000 characters before prompt budgeting. Image content is accepted up to 30000000 characters."
+            "description": "Inline text or data URL. The normalizer preserves non-image content beyond 200000 characters and limits each image to 30000000 UTF-16 code units. Transport and whole-request prompt limits still apply."
           }
         },
         "additionalProperties": false
@@ -15580,6 +15600,15 @@
               "type": "object",
               "additionalProperties": true
             }
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": true
