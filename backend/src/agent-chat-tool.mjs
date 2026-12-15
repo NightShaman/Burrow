@@ -158,7 +158,8 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   const recipientRuntime = await resolveRecipientRuntime(requestedRecipient);
   if (!recipientRuntime?.agentWorkspaceRoot || !recipientRuntime?.agentId) throw new Error('agent_message_recipient_unavailable');
   const recipient = agentId(recipientRuntime.agentId, 'agent_message_recipient');
-  if (sender === recipient) throw new Error('agent_message_self_send_forbidden');
+  const self = sender === recipient;
+  if (self && (groupChannelContext || !text(targetSessionId))) throw new Error('agent_message_self_send_forbidden');
   await assertFreshA2AParticipant(senderRuntime, resolveRecipientRuntime);
   await assertFreshA2AParticipant(recipientRuntime, resolveRecipientRuntime);
   if (groupChannelContext) assertTrustedGroupChannelContext(groupChannelContext);
@@ -178,6 +179,16 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   const peerInbox = !room && separateInbox && ((!explicitSession && !implicitReplySession) || requestedSession === 'default');
   const sourceMetadata = await conversationStore.getMetadata({ agentId: sender, sessionId: sourceSessionId || 'default' });
   const source = sessionId(sourceMetadata?.contextIsolation?.historySessionId || sourceSessionId || 'default');
+  if (self) {
+    // Compare logical history as well as the isolated execution lane. Never
+    // redirect an explicitly addressed self message to a different inbox.
+    const destination = await conversationStore.getMetadata({ agentId: recipient, sessionId: session });
+    if ([source, sourceSessionId].includes(requestedSession) || [source, sourceSessionId].includes(session)
+        || destination?.contextIsolation?.historySessionId) throw new Error('agent_message_self_send_forbidden');
+    if (session !== requestedSession) throw new Error('agent_message_default_inbox_disabled');
+    await assertPrivateGroupSession({ conversationStore, agentId: sender, sessionId: source, groupRoot: groupSessionRoot });
+    if (replyTo && resolvedMode !== 'deliver') throw new Error('agent_message_reply_cycle');
+  }
   if (citationEntryIds != null && (groupChannelContext || resolvedMode === 'deliver' || !sourceSessionId)) {
     throw new Error('agent_message_citations_private_reply_only');
   }

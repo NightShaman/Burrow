@@ -167,7 +167,8 @@ In Development 2026.12.09.1, a peer reply can retain sanitized model failure/rec
 
 - An active incoming private exchange returns the receiving agent's final response automatically; a separate send of the same reply would duplicate it. `agent_message_reply_cycle` identifies a reciprocal request into an already-waiting exchange.
 - In a group room, messages to current members stay in the room with speaker attribution and shared history; omit `targetSessionId`. When offered, `finish_group_reply` ends a satisfied initiating turn without an extra room message.
-- Private routing follows the recipient's inbox configuration. If `a2aInDefault` is false, default routes redirect to that recipient's per-sender inbox. Explicit nondefault targets remain addressable. The receipt records the actual route.
+- Same-agent sends require an explicit different private `targetSessionId`. A disabled `default` inbox rejects direct self-delivery rather than redirecting it. During an incoming private exchange only non-waking `deliver` is allowed for same-agent sends.
+- Private peer routing follows the recipient's inbox configuration. If `a2aInDefault` is false, default routes redirect to that recipient's per-sender inbox. Explicit nondefault targets remain addressable. The receipt records the actual route.
 
 Peer messaging does not spawn a minion or establish a supervisory relationship. Task assignment, peer communication, and minion execution are separate operations.
 

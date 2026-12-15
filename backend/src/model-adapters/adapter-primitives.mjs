@@ -285,6 +285,11 @@ function nativeToolReceipt(result = {}) {
       receipt.protectedValueGuidance = 'Protected values are available only by passing their protected:// reference through a later tool’s protectedBindings. Never place credentials in command text.';
     }
   }
+  if (result?.tool === 'agent_send_message' && result.deliveredAt && result.senderAgentId === result.recipientAgentId) {
+    receipt.sourceSessionId = result.sourceSessionId;
+    receipt.targetSessionId = result.targetSessionId;
+    receipt.deliveredAt = result.deliveredAt;
+  }
   // Agent-to-agent replies are a bounded, attributed result of this tool call.
   // Keep the actual reply visible to the initiating model on native provider
   // continuations; arbitrary nested tool output remains excluded.
