@@ -19538,7 +19538,17 @@
             "items": {
               "type": "string"
             },
-            "description": "Suggested sizes for the model. Custom dimensions are validated separately; this is not an exhaustive enum of every supported size."
+            "description": "Suggestions shared across output formats. Custom dimensions are validated separately."
+          },
+          "sizesByFormat": {
+            "type": "object",
+            "description": "Suggested sizes keyed by supported outputFormat. Not an exhaustive list of valid dimensions.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ForgeImageSize"
+              }
+            }
           },
           "frameCount": {
             "$ref": "#/components/schemas/ForgeImageOptionBounds"

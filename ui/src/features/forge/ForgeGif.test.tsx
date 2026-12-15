@@ -94,6 +94,20 @@ describe('capability-driven animated GIF jobs', () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).not.toHaveProperty('imageOptions');
   });
+  it('uses format-specific GIF presets for selection and admission', async () => {
+    const imageOptions = {
+      ...capability,
+      sizes: ['auto'],
+      sizesByFormat: { gif: ['auto', '512x768'] },
+    };
+    setup([{ ...models[0], imageOptions }]);
+    await ready();
+    choose('gif');
+    prompt();
+    fireEvent.change(screen.getByLabelText('GIF size'), { target: { value: '512x768' } });
+    submit();
+    await waitFor(() => expect(posts[0]?.imageOptions).toMatchObject({ size: '512x768' }));
+  });
   it('sends only GIF controls, rounds delay and clears GIF after accepted jobs', async () => {
     setup();
     await ready();

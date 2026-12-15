@@ -1,6 +1,12 @@
 {
   "outputFormats": ["png", "jpeg", "webp", "gif"],
-  "sizes": ["auto", "640x640", "768x512", "512x768"],
+  "sizes": ["auto"],
+  "sizesByFormat": {
+    "png": ["auto", "1024x1024", "1536x1024", "1024x1536"],
+    "jpeg": ["auto", "1024x1024", "1536x1024", "1024x1536"],
+    "webp": ["auto", "1024x1024", "1536x1024", "1024x1536"],
+    "gif": ["auto", "640x640", "768x512", "512x768"]
+  },
   "frameCount": {
     "min": 2,
     "max": 16,

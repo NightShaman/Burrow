@@ -38,7 +38,11 @@ type ForgeModel = {
   agentReferenceImage?: { available: boolean; reason?: string | null };
   referenceArtifacts?: { available: boolean; maxImages?: number; reason?: string | null };
   videoOptions?: VideoCapability;
-  imageOptions?: { outputFormats: ImageOutputFormat[]; sizes: string[] };
+  imageOptions?: {
+    outputFormats: ImageOutputFormat[];
+    sizes: string[];
+    sizesByFormat?: Partial<Record<ImageOutputFormat, string[]>>;
+  };
 };
 type ForgeCatalog = {
   models: ForgeModel[];
@@ -577,6 +581,8 @@ export function Forge({
   // erase the first edit made after the catalog exposes those controls.
   if (imageState.scope !== imageScope) setImageState({ scope: imageScope, draft: null });
   const imageDraft = editedImageDraft ?? defaultImageDraft(imageCapability?.outputFormats);
+  const imageSizes =
+    imageCapability?.sizesByFormat?.[imageDraft.outputFormat] ?? imageCapability?.sizes ?? [];
   const imageError = imageCapability ? imageDraftError(imageDraft) : '';
 
   const savedUnavailableReason =
@@ -676,7 +682,7 @@ export function Forge({
     if (
       imageOptions &&
       (!imageCapability?.outputFormats.includes(imageOptions.outputFormat) ||
-        (imageOptions.size && !imageCapability.sizes.includes(imageOptions.size)))
+        (imageOptions.size && !imageSizes.includes(imageOptions.size)))
     ) {
       setError(
         'These image options are unavailable for the selected model. Choose another format or size.',
@@ -1068,7 +1074,7 @@ export function Forge({
               <ForgeImageOptions
                 draft={imageDraft}
                 formats={imageCapability.outputFormats}
-                sizes={imageCapability.sizes}
+                sizes={imageSizes}
                 disabled={loading || selectionSaving || busy}
                 onChange={(draft) => setImageState({ scope: imageScope, draft })}
               />

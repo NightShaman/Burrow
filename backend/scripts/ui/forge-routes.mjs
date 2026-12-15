@@ -1,3 +1,4 @@
+import { imageValidationMessage } from '../../src/model-adapters/image-generation-options.mjs';
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 import { artifactResponseHeaders } from '../../src/artifact-response-policy.mjs';
 import { promises as fs } from 'node:fs';
@@ -33,6 +34,11 @@ export function createForgeRoutes({ store, readJsonBody, sendJson }) {
         else sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
       }
     } catch (error) {
+      const message = imageValidationMessage(error);
+      if (message) {
+        sendJson(res, 400, { ok: false, error: 'forge_request_invalid', message });
+        return true;
+      }
       if (['prompt_context_over_budget', 'request_body_too_large'].includes(error.message)) {
         sendJson(res, 413, { ok: false, error: error.message });
         return true;
