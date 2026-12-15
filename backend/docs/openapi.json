@@ -12618,6 +12618,78 @@
           }
         }
       }
+    },
+    "/api/forge/jobs/{id}/references/{index}": {
+      "get": {
+        "tags": [
+          "Forge"
+        ],
+        "summary": "getForgeReferencePreview",
+        "operationId": "getForgeReferencePreview",
+        "description": "Operator-only original reference image by zero-based input position. Unavailable, changed or private sources return 404. Never dispatches generation.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original reference bytes (private, no-store)",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -20774,6 +20846,74 @@
               },
               "artifactCount": {
                 "type": "integer"
+              }
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "required": [
+              "references"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "implicitSelection": {
+                "type": "boolean"
+              },
+              "imageOptions": {
+                "$ref": "#/components/schemas/ForgeImageOptions"
+              },
+              "videoOptions": {
+                "$ref": "#/components/schemas/ForgeVideoOptions"
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "portrait",
+                        "sheet",
+                        "operator",
+                        "chat",
+                        "artifact",
+                        "private"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "fileName": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "customRole": {
+                      "type": "string"
+                    },
+                    "jobId": {
+                      "type": "string"
+                    },
+                    "artifactId": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }

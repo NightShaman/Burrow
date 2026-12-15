@@ -1140,3 +1140,31 @@
     width: 100%;
   }
 }
+
+.forge-input-list {
+  padding-inline-start: 1.75rem;
+}
+.forge-input-reference {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.forge-input-reference > div {
+  min-width: 0;
+}
+.forge-input-reference img,
+.forge-input-reference small {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+}
+.forge-input-reference details,
+.forge-input-reference small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.forge-input-reference summary {
+  cursor: pointer;
+}

@@ -78,3 +78,64 @@ it('recovers from failed evidence request', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry Forge evidence' }));
   await screen.findByRole('button', { name: /image-maker/ });
 });
+
+it('shows normalized inputs and ordered previews without losing missing source identities', async () => {
+  const inputs = {
+    implicitSelection: false,
+    imageOptions: { outputFormat: 'gif', size: '512x768', frameCount: 7, frameDurationMs: 150 },
+    references: [
+      {
+        kind: 'sheet',
+        name: 'A',
+        role: 'custom',
+        customRole: 'Markings',
+        sha256: 'abc',
+        id: 'rev',
+      },
+      {
+        kind: 'artifact',
+        name: 'previous.png',
+        jobId: 'previous',
+        artifactId: 'first',
+        sha256: 'xyz',
+      },
+      { kind: 'private' },
+    ],
+  };
+  api.mockResolvedValue({ records: [{ ...record, inputs }] });
+  render(shelf());
+  fireEvent.click(await screen.findByRole('button', { name: /image-maker/ }));
+  for (const text of ['Explicit', 'gif', '512x768', '7', '150', 'Private Mod reference'])
+    expect(screen.getByText(text)).toBeTruthy();
+  const imgs = screen.getAllByRole('img');
+  expect(imgs.map((i) => i.getAttribute('src'))).toEqual([
+    '/api/forge/jobs/job-1/references/0',
+    '/api/forge/jobs/job-1/references/1',
+  ]);
+  fireEvent.error(imgs[0]);
+  expect(screen.getByText(/Reference sheet · A · Markings/)).toBeTruthy();
+  expect(screen.getByText('Preview unavailable')).toBeTruthy();
+});
+it('distinguishes mode defaults, video options and historical gaps', async () => {
+  api.mockResolvedValue({
+    records: [
+      record,
+      {
+        ...record,
+        id: 'video',
+        modelId: 'movies',
+        inputs: {
+          implicitSelection: true,
+          videoOptions: { workflow: 'image-to-video', durationSeconds: 5, resolution: '720p' },
+          references: [],
+        },
+      },
+    ],
+  });
+  render(shelf());
+  fireEvent.click(await screen.findByRole('button', { name: /movies/ }));
+  for (const text of ['Mode default', 'image-to-video', '720p', '5', 'No references recorded.'])
+    expect(screen.getByText(text)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /image-maker/ }));
+  expect(screen.getByText(/Options and references were not recorded/)).toBeTruthy();
+});

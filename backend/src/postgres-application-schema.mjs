@@ -23,7 +23,7 @@ import { POSTGRES_EVENT_OPERATOR_PROJECTION_SQL } from './postgres-event-operato
 import { POSTGRES_COMPLETION_EVENT_SETTINGS_SQL } from './postgres-completion-event-settings-store.mjs';
 import { POSTGRES_COMPLETION_EVENT_SCHEMA_SQL } from './postgres-completion-event-store.mjs';
 import { POSTGRES_PROVIDER_POOL_METRICS_SQL } from './postgres-provider-pool-metrics.mjs';
-import { POSTGRES_FORGE_ARCHIVE_SQL } from './postgres-forge-archive.mjs';
+import { POSTGRES_FORGE_ARCHIVE_SQL, POSTGRES_FORGE_INPUTS_SQL } from './postgres-forge-archive.mjs';
 import { POSTGRES_COMPACTION_PROJECTIONS_SQL } from './postgres-compaction-projections.mjs';
 import { POSTGRES_MOD_GENERATION_SCHEMA_SQL } from './postgres-mod-generation-store.mjs';
 import { POSTGRES_MOD_MINION_SCHEMA_SQL } from './postgres-mod-minion-store.mjs';
@@ -615,4 +615,5 @@ ALTER TABLE project_directive_skills
   ADD COLUMN audience TEXT NOT NULL DEFAULT 'recipient' CHECK (audience IN ('recipient','participant','assignee')),
   ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
   ADD UNIQUE NULLS NOT DISTINCT (owner_id,project_id,skill_id,audience,agent_id);` },
+  { version: 148, name: "forge-archive-inputs", sql: POSTGRES_FORGE_INPUTS_SQL },
 ]);

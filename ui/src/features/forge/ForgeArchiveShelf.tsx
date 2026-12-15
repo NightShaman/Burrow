@@ -1,3 +1,4 @@
+import { ForgeArchiveInputs, type ForgeInputs } from './ForgeArchiveInputs';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../app/api';
 import type { Agent } from '../../app/types';
@@ -19,6 +20,7 @@ type ForgeRecord = {
   error?: string | null;
   calls?: unknown[];
   outcome?: unknown;
+  inputs?: ForgeInputs;
 };
 
 export function ForgeArchiveShelf({
@@ -169,6 +171,7 @@ export function ForgeArchiveShelf({
                     <dd>{selected.connectionId}</dd>
                   </div>
                 </dl>
+                <ForgeArchiveInputs inputs={selected.inputs} jobId={selected.jobId} />
                 <h3>Outcome</h3>
                 {selected.error && <p>{selected.error}</p>}
                 <pre>

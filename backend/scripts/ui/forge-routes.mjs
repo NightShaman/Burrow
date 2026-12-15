@@ -1,8 +1,9 @@
+import { forgeReferencePreview } from '../../src/forge-reference-preview.mjs';
 import { imageValidationMessage } from '../../src/model-adapters/image-generation-options.mjs';
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 import { artifactResponseHeaders } from '../../src/artifact-response-policy.mjs';
 import { promises as fs } from 'node:fs';
-export function createForgeRoutes({ store, readJsonBody, sendJson }) {
+export function createForgeRoutes({ store, room, readJsonBody, sendJson }) {
   return async ({ req, res, url }) => {
     if (!url.pathname.startsWith('/api/forge/') && url.pathname !== '/api/archive/forge') return false;
     try {
@@ -24,12 +25,22 @@ export function createForgeRoutes({ store, readJsonBody, sendJson }) {
       else if (req.method === 'GET' && url.pathname === '/api/forge/jobs') sendJson(res, 200, { ok: true, jobs: await forge.list() });
       else if (req.method === 'POST' && url.pathname === '/api/forge/jobs') { const result = await forge.create(await readJsonBody(req)); sendJson(res, result.replayed ? 200 : 202, { ok: true, ...result }); }
       else {
-        const match = url.pathname.match(/^\/api\/forge\/jobs\/([^/]+)(?:\/(attach|artifacts)(?:\/([^/]+))?)?$/);
+        const match = url.pathname.match(/^\/api\/forge\/jobs\/([^/]+)(?:\/(attach|artifacts|references)(?:\/([^/]+))?)?$/);
         if (!match) { sendJson(res, 404, { ok: false, error: 'forge_job_not_found' }); return true; }
         const [, id, action, artifactId] = match;
         if (req.method === 'GET' && !action) { await forge.owner(); sendJson(res, 200, { ok: true, job: forge.public(await forge.get(id)) }); }
         else if (req.method === 'DELETE' && !action) { await forge.delete(id); sendJson(res, 200, { ok: true }); }
         else if (req.method === 'POST' && action === 'attach') sendJson(res, 200, { ok: true, attachment: await forge.attach(id, await readJsonBody(req)) });
+        else if (req.method === 'GET' && action === 'references') {
+          const source = /^(0|[1-9][0-9]*)$/.test(artifactId) && Number(artifactId) <= 2147483647
+            ? await forgeReferencePreview(forge, id, Number(artifactId), room) : null;
+          if (!source) sendJson(res, 404, { ok: false, error: 'forge_reference_unavailable' });
+          else {
+            res.writeHead(200, { 'content-type': source.mimeType, 'content-length': source.bytes.length,
+              ...artifactResponseHeaders({ name: 'reference', mimeType: source.mimeType }) });
+            res.end(source.bytes);
+          }
+        }
         else if (req.method === 'GET' && action === 'artifacts' && artifactId) { const { artifact, resolved } = await forge.artifact(id, artifactId); const bytes = await fs.readFile(resolved.filePath); res.writeHead(200, { 'content-type': artifact.mimeType, 'content-length': bytes.length, ...artifactResponseHeaders({ name: artifact.name, mimeType: artifact.mimeType, download: url.searchParams.get('download') === '1' }) }); res.end(bytes); }
         else sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
       }

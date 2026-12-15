@@ -45,3 +45,36 @@ CREATE TRIGGER forge_archive_delete BEFORE DELETE ON forge_jobs
 -- Claims intentionally outlive jobs: deletion must never enable paid replay.
 ALTER TABLE forge_idempotency_claims DROP CONSTRAINT forge_idempotency_claims_first_job_id_fkey;
 `;
+
+// Keep migration 71 byte-identical. Only project admitted, public input fields;
+// attachment IDs are storage paths and private Mod references are opaque.
+export const POSTGRES_FORGE_INPUTS_SQL = `
+CREATE FUNCTION burrow_forge_inputs(job jsonb) RETURNS jsonb LANGUAGE SQL IMMUTABLE AS $$
+ SELECT jsonb_strip_nulls(jsonb_build_object(
+   'implicitSelection', CASE WHEN jsonb_typeof(job->'implicitSelection')='boolean' THEN job->'implicitSelection' END,
+   'imageOptions', (SELECT jsonb_object_agg(key,value) FROM jsonb_each(CASE WHEN jsonb_typeof(job->'imageOptions')='object' THEN job->'imageOptions' ELSE '{}' END)
+     WHERE key IN ('outputFormat','size','frameCount','frameDurationMs') AND jsonb_typeof(value) IN ('string','number')),
+   'videoOptions', (SELECT jsonb_object_agg(key,value) FROM jsonb_each(CASE WHEN jsonb_typeof(job->'videoOptions')='object' THEN job->'videoOptions' ELSE '{}' END)
+     WHERE key IN ('workflow','resolution','aspectRatio','durationSeconds') AND jsonb_typeof(value) IN ('string','number')),
+   'references', COALESCE((SELECT jsonb_agg(CASE
+     WHEN ref ? 'key' OR kind='private' THEN jsonb_build_object('kind','private')
+     ELSE jsonb_build_object('kind',kind,'name',ref->>'name','fileName',ref->>'fileName',
+       'sha256',CASE WHEN ref->>'sha256' ~ '^[0-9a-f]{64}$' THEN ref->>'sha256' END,
+       'id',CASE WHEN kind IN ('portrait','sheet','operator') THEN ref->>'id' END,
+       'agentId',CASE WHEN kind IN ('portrait','sheet') THEN ref->>'agentId' END,
+       'role',ref->>'role','customRole',ref->>'customRole',
+       'jobId',ref->>'jobId','artifactId',ref->>'artifactId') END ORDER BY pos)
+     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(job->'referenceImages')='array' THEN job->'referenceImages'
+       WHEN jsonb_typeof(job->'referenceImage')='object' THEN jsonb_build_array(job->'referenceImage') ELSE '[]' END)
+       WITH ORDINALITY AS refs(ref,pos), LATERAL (SELECT CASE
+       WHEN ref ? 'jobId' THEN 'artifact' WHEN ref ? 'sessionId' THEN 'chat'
+       WHEN ref ? 'operatorId' THEN 'operator' WHEN ref ? 'role' AND ref->>'role' IS NOT NULL THEN 'sheet'
+       WHEN ref ? 'agentId' THEN 'portrait' ELSE 'private' END AS kind) source), '[]'::jsonb)))
+$$;
+ALTER FUNCTION burrow_forge_archive_record(jsonb,text) RENAME TO burrow_forge_archive_base;
+CREATE FUNCTION burrow_forge_archive_record(job jsonb,agent text) RETURNS jsonb LANGUAGE SQL IMMUTABLE AS $$
+ SELECT burrow_forge_archive_base(job,agent) || jsonb_build_object('inputs',burrow_forge_inputs(job))
+$$;
+UPDATE forge_archive a SET record=a.record || jsonb_build_object('inputs',burrow_forge_inputs(j.record))
+ FROM forge_jobs j WHERE j.id=a.id;
+`;

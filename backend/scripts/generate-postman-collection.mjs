@@ -314,6 +314,7 @@ const collection = {
     ]),
     folder('Forge', [
       req('Forge retained archive', 'GET', '/api/archive/forge'),
+      req('Forge reference preview', 'GET', '/api/forge/jobs/{{forgeJobId}}/references/0'),
       req('Delete terminal Forge job', 'DELETE', '/api/forge/jobs/{{forgeJobId}}'),
       req('Forge catalog', 'GET', '/api/forge/catalog'),
       req('Forge history', 'GET', '/api/forge/jobs', { query: [['agentId', '{{agentId}}']] }),
