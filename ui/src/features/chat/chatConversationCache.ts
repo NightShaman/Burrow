@@ -103,6 +103,33 @@ export function conversationCacheKey(agentId: string, sessionId: string) {
 
 /** Purge invalidation is explicit: no stale conversation can resurrect from browser storage. */
 export let conversationCacheGeneration = 0;
+export let conversationOwnerGeneration = 0;
+let operatorId: string | undefined;
+export let conversationAuthBlocked = false;
+
+function invalidateConversationOwner() {
+  conversationOwnerGeneration++;
+  clearConversationCache();
+}
+
+export function suspendConversationAccess() {
+  if (conversationAuthBlocked) return;
+  conversationAuthBlocked = true;
+  invalidateConversationOwner();
+}
+
+export function resumeConversationAccess() {
+  if (!conversationAuthBlocked) return;
+  conversationAuthBlocked = false;
+  invalidateConversationOwner();
+}
+
+export function observeConversationOperator(id: unknown) {
+  if (typeof id !== 'string' || !id) return;
+  const previous = operatorId;
+  operatorId = id;
+  if (previous !== undefined && previous !== id) invalidateConversationOwner();
+}
 export const conversationCacheInvalidated = 'burrow:conversation-cache-invalidated';
 
 export function clearConversationCache(storage?: Storage | null) {
@@ -139,6 +166,7 @@ export function writeConversationCache(
   const stored = readEntries(storage);
   const now = Date.now();
   const next = { ...stored };
+  if (touchedKey !== undefined && !Object.hasOwn(cache, touchedKey)) delete next[touchedKey];
   // Every production caller names the changed conversation. Revalidating and
   // cloning all visited transcripts on each poll/append makes persistence work
   // grow with the in-memory navigation history, even though disk is bounded.

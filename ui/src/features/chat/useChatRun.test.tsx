@@ -2,6 +2,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type ToolActivityItem } from '../../app/api';
 import { streamChat } from './chatStream';
+import { conversationCacheInvalidated } from './chatConversationCache';
+import { conversationAccessRevoked } from './conversationLifecycle';
 import { trimStreamedAnswer, useChatRun } from './useChatRun';
 
 vi.mock('../../app/api', async (importOriginal) => ({
@@ -1669,3 +1671,54 @@ it('reports locally active agents across sessions without changing selected-sess
   expect(result.current.activeAgentIds).toEqual([]);
   expect(result.current.activeRunSessions).toEqual([]);
 });
+
+it.each(['room access', 'workspace invalidation'])(
+  'retires the direct stream on %s and ignores its late completion',
+  async (boundary) => {
+    let finish!: () => void;
+    streamChatMock.mockImplementation(
+      ({ onAccepted }) =>
+        new Promise((resolve) => {
+          onAccepted?.();
+          finish = () =>
+            resolve({
+              terminalType: 'run.completed',
+              finalResult: { answer: 'Old transcript' },
+            });
+        }),
+    );
+    const session = createSession();
+    const { result } = renderHook(() =>
+      useChatRun({
+        selectedAgentId: 'nigel',
+        selected: undefined,
+        savedProviders: [],
+        session,
+        setAgentActivity: vi.fn(),
+      }),
+    );
+    let sending!: Promise<void>;
+    act(() => {
+      sending = result.current.sendMessage();
+    });
+    expect(result.current.activeRunId).toBeTruthy();
+    expect(session.appendTurn).toHaveBeenCalledTimes(1);
+    act(() => {
+      window.dispatchEvent(
+        boundary === 'room access'
+          ? new CustomEvent(conversationAccessRevoked, {
+              detail: { agentId: 'nigel', sessionId: session.sessionId },
+            })
+          : new Event(conversationCacheInvalidated),
+      );
+    });
+    expect(streamChatMock.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(result.current.activeRunId).toBe('');
+    await act(async () => {
+      finish();
+      await sending;
+    });
+    expect(session.appendTurn).toHaveBeenCalledTimes(1);
+    expect(session.refreshConversation).not.toHaveBeenCalled();
+  },
+);

@@ -35,14 +35,27 @@ export async function streamChat({
     throw new Error(`HTTP ${response.status}`);
   }
 
-  onAccepted?.();
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/x-ndjson') || !response.body) {
-    const finalResult: unknown = await response.json();
+    const checkAcceptance = response.status === 202;
+    if (!checkAcceptance) onAccepted?.();
+    // A 202 can carry a submission rejection even though the transport succeeded.
+    const finalResult: unknown = checkAcceptance
+      ? await parseApiResponse(
+          contentType.includes('application/json')
+            ? response
+            : new Response(response.body, {
+                status: response.status,
+                headers: { 'content-type': 'application/json' },
+              }),
+        )
+      : await response.json();
+    if (checkAcceptance) onAccepted?.();
     const status = chatTerminalResult(finalResult, '').terminalStatus;
     return { terminalType: `run.${status === 'completed' ? 'completed' : status}`, finalResult };
   }
 
+  onAccepted?.();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';

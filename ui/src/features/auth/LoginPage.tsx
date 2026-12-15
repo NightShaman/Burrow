@@ -22,6 +22,7 @@ export function LoginPage({ onAuthenticated, overlay = false }: LoginPageProps) 
     try {
       await validateBasicCredentials(nextUsername, password);
       setBasicCredentials(nextUsername, password);
+      if (overlay) window.dispatchEvent(new Event('burrow:auth-restored'));
       onAuthenticated();
     } catch {
       setError('Those credentials were not accepted. Check them and try again.');

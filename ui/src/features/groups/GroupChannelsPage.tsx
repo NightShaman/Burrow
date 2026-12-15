@@ -1,10 +1,11 @@
+import { beginComposerSend, composerSubmission } from '../chat/composerSend';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { JumpToLatest } from '../chat/JumpToLatest';
+import { TranscriptSurface, type TranscriptRow } from '../chat/TranscriptSurface';
 import { isAgentEnabled } from '../../app/agentCatalog';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { api, jsonMutation } from '../../app/api';
+import { api, createRunId, jsonMutation } from '../../app/api';
 import type { Agent } from '../../app/types';
 import type {
   ChatAttachment,
@@ -18,13 +19,28 @@ import type {
 } from '../../app/api';
 import { isPersistentRun } from '../chat/persistentRun';
 import { ChatComposer } from '../chat/ChatComposer';
-import { ChatMessage, formatTime } from '../chat/ChatMessage';
+import { formatTime } from '../chat/ChatMessage';
 import { useTranscriptScroll } from '../chat/useTranscriptScroll';
 import { chatTerminalMetadata } from '../chat/chatTerminal';
 import { projectBackgroundMinions } from '../chat/chatActivityProjection';
 import { watchGroupChannel } from './groupChannelEvents';
 import { groupDrafts } from './groupDrafts';
 import { usePolling } from '../../app/usePolling';
+import { clientBudgets } from '../../app/clientBudgets';
+import {
+  conversationAuthBlocked,
+  conversationCacheGeneration,
+  conversationCacheInvalidated,
+  conversationOwnerGeneration,
+} from '../chat/chatConversationCache';
+import {
+  conversationAccessLost,
+  conversationHistoryPrefix,
+  createConversationReadLane,
+  createConversationRefresh,
+  createWarmConversations,
+  revalidateConversation,
+} from '../chat/conversationLifecycle';
 import { useComposerHistory } from '../chat/useComposerHistory';
 import { admitAttachments, useAttachmentAdmission } from '../chat/useAttachmentAdmission';
 
@@ -99,7 +115,7 @@ function activityMetadata(value: unknown): Record<string, unknown> {
   );
 }
 
-function normalizeTurn(value: unknown, index: number): GroupTurn {
+function normalizeTurn(value: unknown, index: number, page = ''): GroupTurn {
   const item = record(value);
   const metadata = record(item.metadata);
   const provenance = record(metadata.provenance);
@@ -109,7 +125,7 @@ function normalizeTurn(value: unknown, index: number): GroupTurn {
     text(item.agentId) ||
     text(item.authorId);
   return {
-    id: text(item.id) || `turn-${index}`,
+    id: text(item.id) || JSON.stringify(['legacy', page, index]),
     content: text(item.content) || text(item.message) || text(item.text),
     createdAt: text(item.ts) || text(item.createdAt) || text(item.timestamp),
     authorId,
@@ -129,6 +145,9 @@ function normalizeTurn(value: unknown, index: number): GroupTurn {
 
 function normalizeChannel(value: unknown): GroupChannel {
   const item = record(value);
+  const turns = array(item.turns ?? item.messages ?? item.transcript).map((turn, index) =>
+    normalizeTurn(turn, index),
+  );
   const runs = array(item.runs)
     .map((run) => {
       const current = record(run);
@@ -157,7 +176,7 @@ function normalizeChannel(value: unknown): GroupChannel {
     participantAgentIds: array(item.participantAgentIds).filter(
       (id): id is string => typeof id === 'string',
     ),
-    turns: array(item.turns ?? item.messages ?? item.transcript).map(normalizeTurn),
+    turns: [...new Map(turns.map((turn) => [turn.id, turn])).values()],
     runs,
     olderCursor: typeof item.olderCursor === 'string' ? item.olderCursor : null,
   };
@@ -224,6 +243,66 @@ function RoomReset({
 
 type RoomDetail = { channel?: unknown; turns?: unknown; runs?: unknown; olderCursor?: unknown };
 
+// Only server-confirmed newest pages can warm a return visit. Runs and paged
+// history stay with the active visit, and unknown operators have no warm cache.
+const roomSnapshots = createWarmConversations<GroupChannel>((room) => {
+  const encoder = new TextEncoder();
+  if (
+    room.turns.length > clientBudgets.conversationCacheTurnsPerEntry ||
+    room.turns.some(
+      (turn) =>
+        encoder.encode(turn.content).byteLength > clientBudgets.conversationCacheTextBytesPerTurn,
+    )
+  )
+    return Infinity;
+  return encoder.encode(JSON.stringify(room)).byteLength;
+});
+let roomCacheGeneration = conversationCacheGeneration;
+let draftOwnerGeneration = conversationOwnerGeneration;
+function syncRoomCache() {
+  if (roomCacheGeneration !== conversationCacheGeneration) {
+    roomSnapshots.clear();
+    roomCacheGeneration = conversationCacheGeneration;
+  }
+  if (draftOwnerGeneration !== conversationOwnerGeneration) {
+    groupDrafts.clear();
+    draftOwnerGeneration = conversationOwnerGeneration;
+  }
+}
+
+function roomSession(generation?: string, mustChange = false) {
+  return {
+    generation,
+    mustChange,
+    history: [] as GroupTurn[],
+    usedCursors: new Set<string>(),
+    hasPaged: false,
+    paging: false,
+    pending: undefined as { turn: GroupTurn; draftRevision: number } | undefined,
+    receipts: new Map<string, GroupTurn>(),
+  };
+}
+
+function roomScope(channelId: string, operatorId: string, revision: number) {
+  const key = JSON.stringify([operatorId, channelId]);
+  const warm = operatorId ? (roomSnapshots.restore(key) ?? null) : null;
+  return {
+    key,
+    channelId,
+    operatorId,
+    revision,
+    reads: createConversationReadLane(),
+    streamConnected: false,
+    lastHydration: -Infinity,
+    session: roomSession(warm?.generation),
+    access: {},
+    warm,
+    detail: null as GroupChannel | null,
+    newest: null as GroupChannel | null,
+    cacheGeneration: conversationCacheGeneration,
+  };
+}
+
 export function GroupChannelsPage({
   channelId,
   agents,
@@ -249,35 +328,45 @@ export function GroupChannelsPage({
   onParticipantsChange?: (ids: string[]) => void;
   participantControlsHost?: HTMLElement | null;
 }) {
-  const [channel, setChannel] = useState<GroupChannel | null>(null);
   const [identityAvatars, setIdentityAvatars] = useState<Record<string, string>>({});
-  const [operatorIdentity, setOperatorIdentity] = useState<OperatorProfile | undefined>(operator);
-  const [message, setMessage] = useState(() => groupDrafts.get(channelId)?.message ?? '');
+  const [persistedIdentity, setOperatorIdentity] = useState<OperatorProfile>();
+  const operatorIdentity =
+    operator?.id && persistedIdentity?.id !== operator.id ? operator : persistedIdentity;
+  const [revision, setRevision] = useState(0);
+  const operatorId = operator?.id || operatorIdentity?.id || '';
+  syncRoomCache();
+  const scope = useRef(roomScope(channelId, operatorId, revision));
+  if (
+    scope.current.channelId !== channelId ||
+    scope.current.operatorId !== operatorId ||
+    scope.current.revision !== revision
+  )
+    scope.current = roomScope(channelId, operatorId, revision);
+  const visit = scope.current;
+  const draftKey = visit.key;
+  const [view, setView] = useState<{ owner: typeof visit; detail: GroupChannel | null }>();
+  const channel = view?.owner === visit ? view.detail : visit.warm;
+  const [message, setMessage] = useState(() => groupDrafts.get(draftKey)?.message ?? '');
+  const draftRevision = useRef(0);
   const [reply, setReply] = useState<ChatReplyReference | undefined>(
-    () => groupDrafts.get(channelId)?.reply,
+    () => groupDrafts.get(draftKey)?.reply,
   );
-  const draftState = useRef({ channelId, message, attached: [] as ChatAttachment[], reply });
-  const history = useRef<GroupTurn[]>([]);
-  const hasPaged = useRef(false);
+  const draftOwner = useRef<typeof visit>(undefined);
   const [olderError, setOlderError] = useState('');
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const olderPending = useRef(false);
   const [memberError, setMemberError] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [adding, setAdding] = useState(false);
   const [addId, setAddId] = useState('');
-  const [streamConnected, setStreamConnected] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStart, setMentionStart] = useState(-1);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [attached, setAttached] = useState<ChatAttachment[]>(
-    () => groupDrafts.get(channelId)?.attached ?? [],
+    () => groupDrafts.get(draftKey)?.attached ?? [],
   );
   const attachedRef = useRef(attached);
-  if (draftState.current.channelId === channelId) {
-    draftState.current = { channelId, message, attached, reply };
-    if (channel?.id === channelId)
-      groupDrafts.set(channelId, { message, attached, reply, generation: channel.generation });
+  if (draftOwner.current === visit && channel) {
+    groupDrafts.set(draftKey, { message, attached, reply, generation: channel.generation });
   }
   const admit = useAttachmentAdmission();
   const [sending, setSending] = useState(false);
@@ -285,9 +374,6 @@ export function GroupChannelsPage({
   const [attachmentError, setAttachmentError] = useState('');
   const [refreshError, setRefreshError] = useState('');
   const [syncError, setSyncError] = useState('');
-  const scope = useRef({ channelId });
-  if (scope.current.channelId !== channelId) scope.current = { channelId };
-  const requestNumber = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -295,11 +381,47 @@ export function GroupChannelsPage({
       mounted.current = false;
     };
   }, []);
-  const session = useRef<{ generation?: string }>({});
   const [resetting, setResetting] = useState(false);
   const resetPending = useRef(false);
+  const publish = useCallback((owner: typeof visit, detail: GroupChannel | null) => {
+    owner.detail = detail;
+    for (const turn of detail?.turns ?? []) owner.session.receipts.delete(turn.id);
+    setView({ owner, detail });
+  }, []);
+  const clearHistoryState = useCallback(() => {
+    setLoadingOlder(false);
+    setOlderError('');
+    setCancelError('');
+    setSending(false);
+    setError('');
+  }, []);
+  const discardSession = useCallback(
+    (owner: typeof visit, mustChange = false) => {
+      owner.reads.invalidate();
+      roomSnapshots.forget(owner.key);
+      owner.newest = null;
+      owner.lastHydration = -Infinity;
+      const saved = groupDrafts.get(owner.key);
+      if (saved) groupDrafts.set(owner.key, { ...saved, reply: undefined });
+      owner.session = roomSession(owner.session.generation, mustChange);
+      clearHistoryState();
+      setReply(undefined);
+      setRefreshError('');
+      publish(owner, null);
+    },
+    [clearHistoryState, publish],
+  );
+  const loseAccess = useCallback(
+    (owner: typeof visit, reason: unknown) => {
+      owner.access = {};
+      setAdding(false);
+      discardSession(owner);
+      setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
+    },
+    [discardSession],
+  );
   const applyDetail = useCallback(
-    (response: RoomDetail, reset = false) => {
+    (owner: typeof visit, response: RoomDetail, reset = false) => {
       const channelValue = record(response.channel ?? response);
       const next = normalizeChannel({
         ...channelValue,
@@ -307,92 +429,114 @@ export function GroupChannelsPage({
         runs: channelValue.runs ?? response.runs,
         olderCursor: channelValue.olderCursor ?? response.olderCursor,
       });
-      if (next.id && next.id !== channelId) throw new Error('Group response scope mismatch');
-      const previous = session.current.generation;
+      if (next.id !== owner.channelId) throw new Error('Group response scope mismatch');
+      const previous = owner.session.generation;
       if (previous !== undefined && next.generation === undefined)
         throw new Error('Missing room generation');
-      if (reset && (next.generation === undefined || next.generation === previous || !next.id))
+      if (
+        (reset || owner.session.mustChange) &&
+        (next.generation === undefined || next.generation === previous)
+      )
         throw new Error('Missing fresh room');
+
+      if (next.generation !== previous) {
+        owner.reads.invalidate();
+        roomSnapshots.forget(owner.key);
+        owner.session = roomSession(next.generation);
+        clearHistoryState();
+      }
+      if (
+        (owner.detail && previous !== next.generation) ||
+        (!owner.detail && groupDrafts.get(owner.key)?.generation !== next.generation)
+      )
+        setReply(undefined);
       setRefreshError('');
       setSyncError('');
-      if (next.generation !== previous) {
-        session.current = { generation: next.generation };
-        if (previous !== undefined || groupDrafts.get(channelId)?.generation !== next.generation) {
-          setReply(undefined);
-          history.current = [];
-          hasPaged.current = false;
-          olderPending.current = false;
-          setLoadingOlder(false);
-          setOlderError('');
-          setCancelError('');
-          setSending(false);
-          setError('');
-          setChannel(next);
-          return;
-        }
-      }
-      setChannel((current) => ({
+      owner.newest = next;
+      owner.lastHydration = Date.now();
+      const { history, hasPaged } = owner.session;
+      publish(owner, {
         ...next,
-        turns: [
-          ...new Map(
-            [...(current?.turns ?? []), ...history.current, ...next.turns].map((turn) => [
-              turn.id,
-              turn,
-            ]),
-          ).values(),
-        ],
-        olderCursor: hasPaged.current ? current?.olderCursor : next.olderCursor,
-      }));
+        turns: [...conversationHistoryPrefix(history, next.turns), ...next.turns],
+        olderCursor: hasPaged ? owner.detail?.olderCursor : next.olderCursor,
+      });
     },
-    [channelId],
+    [clearHistoryState, publish],
   );
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      const owner = scope.current;
-      const request = ++requestNumber.current;
-      if (!channelId) return;
-      let response: RoomDetail;
-      try {
-        response = await api(`/api/group-channels/${encodeURIComponent(channelId)}`, { signal });
-      } catch (reason) {
-        if (mounted.current && scope.current === owner && request === requestNumber.current)
-          throw reason;
+      const owner = visit;
+      if (
+        !channelId ||
+        scope.current !== owner ||
+        !mounted.current ||
+        signal?.aborted ||
+        conversationAuthBlocked
+      )
         return;
+      const latest = owner.reads.begin();
+      const current = () =>
+        mounted.current && scope.current === owner && latest() && !signal?.aborted;
+      try {
+        await revalidateConversation(
+          () => api<RoomDetail>(`/api/group-channels/${encodeURIComponent(channelId)}`, { signal }),
+          current,
+          (response) => applyDetail(owner, response),
+        );
+      } catch (reason) {
+        if (!current()) return;
+        if (conversationAccessLost(reason)) loseAccess(owner, reason);
+        throw reason;
       }
-      if (!mounted.current || scope.current !== owner || request !== requestNumber.current) return;
-      applyDetail(response);
     },
-    [channelId, applyDetail],
+    [visit, channelId, applyDetail, loseAccess],
   );
   useEffect(() => {
-    session.current = {};
+    const invalidate = () => {
+      syncRoomCache();
+      scope.current.reads.invalidate();
+      scope.current.detail = null;
+      scope.current.session = roomSession();
+      scope.current.access = {};
+      setView({ owner: scope.current, detail: null });
+      setRevision((current) => current + 1);
+    };
+    window.addEventListener(conversationCacheInvalidated, invalidate);
+    return () => window.removeEventListener(conversationCacheInvalidated, invalidate);
+  }, []);
+  useLayoutEffect(() => {
+    return () => {
+      if (
+        visit.cacheGeneration === conversationCacheGeneration &&
+        visit.operatorId &&
+        visit.newest?.generation !== undefined
+      )
+        roomSnapshots.remember(visit.key, { ...visit.newest, runs: [] });
+    };
+  }, [visit]);
+  useLayoutEffect(() => {
     resetPending.current = false;
     setResetting(false);
-    const saved = groupDrafts.get(channelId) ?? { message: '', attached: [] };
-    draftState.current = { channelId, ...saved, reply: saved.reply };
+    const saved = groupDrafts.get(draftKey) ?? { message: '', attached: [] };
+    const savedReply =
+      !visit.warm || visit.warm.generation === saved.generation ? saved.reply : undefined;
+    draftOwner.current = visit;
     setMessage(saved.message);
     attachedRef.current = saved.attached;
     setAttached(saved.attached);
-    setReply(saved.reply);
-    history.current = [];
-    hasPaged.current = false;
-    olderPending.current = false;
-    setLoadingOlder(false);
-    setOlderError('');
+    setReply(savedReply);
+    clearHistoryState();
     setMemberError('');
-    setCancelError('');
     setAdding(false);
     setAddId('');
     setMentionQuery(null);
     setMentionStart(-1);
     setAttachmentError('');
-    setSending(false);
-    setError('');
     setRefreshError('');
     setSyncError('');
-    setChannel(null);
-  }, [load]);
+  }, [visit, draftKey, clearHistoryState]);
   useEffect(() => {
+    if (conversationAuthBlocked) return;
     let cancelled = false;
     api<{ operator?: unknown; agents?: Array<{ id?: string; avatar?: string }> }>(
       '/api/settings/identities',
@@ -419,10 +563,12 @@ export function GroupChannelsPage({
     return () => {
       cancelled = true;
     };
-  }, [operator]);
+  }, [operator, revision]);
   usePolling(
     async (isCancelled, signal) => {
-      const owner = scope.current;
+      const owner = visit;
+      if (owner.detail && owner.streamConnected && Date.now() - owner.lastHydration < 30_000)
+        return;
       try {
         await load(signal);
       } catch (reason) {
@@ -430,61 +576,50 @@ export function GroupChannelsPage({
           setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
       }
     },
-    streamConnected ? 30_000 : 2_000,
-    Boolean(channelId),
-    channelId,
+    2_000,
+    Boolean(channelId) && !conversationAuthBlocked,
+    JSON.stringify([visit.key, revision]),
   );
   useEffect(() => {
-    const owner = scope.current;
+    const owner = visit;
     const controller = new AbortController();
     let retry: number | undefined;
-    let hydrating = false;
-    let dirty = false;
-    const hydrate = async () => {
-      dirty = true;
-      if (hydrating) return;
-      hydrating = true;
+    const current = () => scope.current === owner && !controller.signal.aborted;
+    const hydrate = createConversationRefresh(async () => {
       try {
-        while (dirty && !controller.signal.aborted && scope.current === owner) {
-          dirty = false;
-          try {
-            await load(controller.signal);
-          } catch (reason) {
-            if (!controller.signal.aborted && scope.current === owner)
-              setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
-          }
-        }
-      } finally {
-        hydrating = false;
+        await load(controller.signal);
+      } catch (reason) {
+        if (current()) setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
       }
-    };
+    }, current);
     const connect = async () => {
       try {
         await watchGroupChannel(
           channelId,
           controller.signal,
-          () => void hydrate(),
           () => {
-            if (scope.current === owner && !controller.signal.aborted) {
-              setStreamConnected(true);
-              void hydrate();
-            }
+            if (!current()) return;
+            owner.newest = null;
+            roomSnapshots.forget(owner.key);
+            void hydrate();
+          },
+          () => {
+            if (current()) owner.streamConnected = true;
           },
         );
       } catch {
         /* Polling remains active when auth, limits or transport reject SSE. */
       }
       if (controller.signal.aborted || scope.current !== owner) return;
-      setStreamConnected(false);
+      owner.streamConnected = false;
       retry = window.setTimeout(() => void connect(), 5_000);
     };
-    setStreamConnected(false);
-    if (channelId) void connect();
+    if (channelId && !conversationAuthBlocked) void connect();
     return () => {
       controller.abort();
       window.clearTimeout(retry);
     };
-  }, [channelId, load]);
+  }, [channelId, load, visit]);
 
   const agentById = useMemo(
     () => new Map(agents.map((agent) => [agent.resourceId ?? agent.id, agent])),
@@ -501,6 +636,7 @@ export function GroupChannelsPage({
       .slice(0, 6);
   }, [agentById, channel, mentionQuery]);
   function updateMessage(value: string) {
+    draftRevision.current++;
     setMessage(value);
     const match = getMentionMatch(value);
     if (!match) {
@@ -512,8 +648,10 @@ export function GroupChannelsPage({
     setMentionStart(value.length - match[2].length - 1);
     setMentionIndex(0);
   }
+  const composerDraft =
+    visit.session.pending?.draftRevision === draftRevision.current ? '' : message;
   const composerHistory = useComposerHistory(
-    message,
+    composerDraft,
     (channel?.turns ?? [])
       .filter((turn) => ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase()))
       .map((turn) => turn.content),
@@ -521,7 +659,7 @@ export function GroupChannelsPage({
   );
   function chooseMention(agent: Agent) {
     if (mentionStart < 0) return;
-    setMessage(insertMention(message, mentionStart, mentionQuery?.length || 0, agent.name));
+    updateMessage(insertMention(message, mentionStart, mentionQuery?.length || 0, agent.name));
     setMentionQuery(null);
     setMentionStart(-1);
   }
@@ -543,37 +681,41 @@ export function GroupChannelsPage({
     composerHistory.onKeyDown(event);
   }
   async function refreshSentMessage() {
-    const owner = scope.current;
+    const owner = visit.session;
     try {
       await load();
     } catch (reason) {
-      if (mounted.current && scope.current === owner)
+      if (isCurrentSession(owner))
         setRefreshError(
           `Message sent, but could not refresh group chat: ${(reason as Error).message}`,
         );
     }
   }
-  async function refreshChangedRoom() {
-    const owner = scope.current;
+  const reviewChangedRoom = 'The room changed. Review your draft before sending.';
+  async function refreshChangedRoom(reviewDraft = true) {
+    discardSession(visit, true);
     try {
       await load();
     } catch {
-      if (mounted.current && scope.current === owner)
+      if (mounted.current && scope.current === visit)
         setSyncError('Could not refresh the room. Reload before sending.');
     }
-    if (mounted.current && scope.current === owner)
-      setError('The room changed. Review your draft before sending.');
+    if (reviewDraft && mounted.current && scope.current === visit) setError(reviewChangedRoom);
+  }
+  function isCurrentSession(owner: typeof visit.session) {
+    return mounted.current && scope.current === visit && visit.session === owner;
   }
   async function resetRoom(expectedGeneration: string) {
     if (
       !mounted.current ||
-      scope.current.channelId !== channelId ||
-      session.current.generation !== expectedGeneration ||
+      scope.current !== visit ||
+      !visit.detail ||
+      visit.session.generation !== expectedGeneration ||
       resetPending.current
     )
       return;
-    const owner = scope.current,
-      original = session.current;
+    const owner = visit,
+      original = visit.session;
     resetPending.current = true;
     setResetting(true);
     setError('');
@@ -582,12 +724,12 @@ export function GroupChannelsPage({
         `/api/group-channels/${encodeURIComponent(channelId)}/reset`,
         jsonMutation('POST', { expectedGeneration }),
       );
-      if (!mounted.current || scope.current !== owner || session.current !== original) return;
-      requestNumber.current++;
-      applyDetail(detail, true);
+      if (!isCurrentSession(original)) return;
+      applyDetail(owner, detail, true);
     } catch (reason) {
-      if (!mounted.current || scope.current !== owner || session.current !== original) return;
-      if (record(reason).status === 409 && record(reason).code === 'group_session_changed')
+      if (!isCurrentSession(original)) return;
+      if (conversationAccessLost(reason)) loseAccess(owner, reason);
+      else if (record(reason).status === 409 && record(reason).code === 'group_session_changed')
         await refreshChangedRoom();
       else {
         setError('Could not confirm the reset. Check the room before trying again.');
@@ -607,14 +749,64 @@ export function GroupChannelsPage({
     if (
       (!content.trim() && !attached.length) ||
       sending ||
+      visit.session.pending ||
+      !channel ||
+      scope.current !== visit ||
+      conversationAuthBlocked ||
       resetPending.current ||
       selectionBlocked
     )
       return;
-    const owner = session.current;
-    const submittedMessage = message;
-    const submittedAttachments = attached;
-    const submittedReply = reply;
+    const owner = visit.session;
+    const access = visit.access;
+    const currentAccess = () =>
+      mounted.current && scope.current === visit && visit.access === access;
+    const renderSend = () => setView({ owner: visit, detail: visit.detail ?? channel });
+    const submission = composerSubmission(content, message, attached, reply);
+    const { attachments: submittedAttachments, reply: submittedReply } = submission;
+    const pendingTurn = {
+      ...normalizeTurn({ ...submission.pendingTurn, id: `pending:${createRunId(channelId)}` }, 0),
+      replyEligible: false,
+    };
+    const submittedRevision = draftRevision.current;
+    let receipt: GroupTurn | undefined;
+    let attachmentsAccepted = false;
+    const submissionSend = beginComposerSend(
+      () => isCurrentSession(owner),
+      () => {
+        owner.pending = { turn: pendingTurn, draftRevision: submittedRevision };
+        setMentionQuery(null);
+        setMentionStart(-1);
+        renderSend();
+      },
+      () => {
+        owner.pending = undefined;
+        // Detail reads started before the acknowledgement cannot reconcile this send.
+        visit.reads.invalidate();
+        const acceptedTurn = receipt;
+        if (acceptedTurn && !visit.detail?.turns.some((turn) => turn.id === acceptedTurn.id))
+          owner.receipts.set(acceptedTurn.id, acceptedTurn);
+        if (!acceptedTurn || !visit.newest?.turns.some((turn) => turn.id === acceptedTurn.id)) {
+          visit.newest = null;
+          roomSnapshots.forget(visit.key);
+        }
+        renderSend();
+        if (draftRevision.current === submittedRevision)
+          setMessage((current) => (current === submission.draft ? '' : current));
+        setReply((current) => (current === submittedReply ? undefined : current));
+        if (attachmentsAccepted) {
+          const remaining = attachedRef.current.filter(
+            (attachment) => !submittedAttachments.includes(attachment),
+          );
+          attachedRef.current = remaining;
+          setAttached(remaining);
+        }
+      },
+      () => {
+        owner.pending = undefined;
+        renderSend();
+      },
+    );
     const recipients = groupMentionIds(
       content,
       channel?.participantAgentIds.flatMap((id) => {
@@ -626,29 +818,29 @@ export function GroupChannelsPage({
     setError('');
     try {
       const response = await api<{
-        ok: true;
-        channelId: string;
+        ok?: boolean;
+        channelId?: string;
         operatorTurn?: unknown;
         runs?: GroupRun[];
       }>(
         `/api/group-channels/${encodeURIComponent(channelId)}/messages`,
         jsonMutation('POST', {
           message: content,
-          ...(channel?.generation !== undefined ? { expectedGeneration: channel.generation } : {}),
+          ...(owner.generation !== undefined ? { expectedGeneration: owner.generation } : {}),
           ...(submittedReply ? { replyToEntryId: submittedReply.entryId } : {}),
           ...(recipients.length ? { agentIds: recipients } : {}),
           ...(submittedAttachments.length ? { attachments: submittedAttachments } : {}),
         }),
       );
-      if (!mounted.current || session.current !== owner) return;
-      if (!response.ok) throw new Error(text(record(response).error, 'Message was not accepted'));
-      setMessage((current) => (current === submittedMessage ? '' : current));
-      setReply((current) => (current === submittedReply ? undefined : current));
+      if (!isCurrentSession(owner)) return;
+      if (!response.ok || (response.channelId && response.channelId !== channelId))
+        throw new Error(text(record(response).error, 'Message was not accepted'));
+      if (text(record(response.operatorTurn).id)) receipt = normalizeTurn(response.operatorTurn, 0);
       // Do not discard files merely because a legacy backend accepted the text.
       const persistedAttachments = array(
         record(record(response.operatorTurn).metadata).attachments,
       );
-      const attachmentsAccepted =
+      attachmentsAccepted =
         !submittedAttachments.length ||
         (persistedAttachments.length === submittedAttachments.length &&
           persistedAttachments.every(
@@ -656,40 +848,36 @@ export function GroupChannelsPage({
               text(record(item).name) === submittedAttachments[index].name &&
               Boolean(text(record(item).artifactPath)),
           ));
-      if (attachmentsAccepted) {
-        const remaining = attachedRef.current.filter(
-          (attachment) => !submittedAttachments.includes(attachment),
-        );
-        attachedRef.current = remaining;
-        setAttached(remaining);
-      }
+      submissionSend.accept();
+      setSending(false);
       await refreshSentMessage();
-      if (!mounted.current || session.current !== owner) return;
+      if (!isCurrentSession(owner)) return;
       if (!attachmentsAccepted)
         setError(
           'The message was sent, but the server did not confirm attachment persistence. Files remain attached; do not resend the message automatically.',
         );
     } catch (reason) {
-      if (
-        mounted.current &&
-        session.current === owner &&
-        record(reason).status === 409 &&
-        record(reason).code === 'group_session_changed'
-      ) {
-        await refreshChangedRoom();
+      if (!currentAccess()) return;
+      if (conversationAccessLost(reason)) {
+        loseAccess(visit, reason);
         return;
       }
-      if (mounted.current && session.current === owner)
-        setError(`Could not send message: ${(reason as Error).message}`);
+      if (record(reason).status === 409 && record(reason).code === 'group_session_changed') {
+        if (isCurrentSession(owner)) await refreshChangedRoom();
+        else setError(reviewChangedRoom);
+        return;
+      }
+      if (isCurrentSession(owner)) setError(`Could not send message: ${(reason as Error).message}`);
     } finally {
-      if (mounted.current && session.current === owner) setSending(false);
+      submissionSend.finish();
+      if (!submissionSend.accepted && isCurrentSession(owner)) setSending(false);
     }
   }
   function attachImage(files: File[]) {
-    const owner = session.current;
+    const owner = visit.session;
     return admit(
       files,
-      () => mounted.current && session.current === owner,
+      () => isCurrentSession(owner),
       (candidates) => {
         const { files: next, rejected } = admitAttachments(attachedRef.current, candidates);
         attachedRef.current = next;
@@ -701,49 +889,48 @@ export function GroupChannelsPage({
   }
 
   async function fetchOlder() {
-    if (!channel?.olderCursor || olderPending.current) return;
-    const owner = session.current;
-    const cursor = channel.olderCursor;
-    olderPending.current = true;
+    const owner = visit.session;
+    const boundary = visit.detail;
+    const cursor = boundary?.olderCursor;
+    if (!isCurrentSession(owner) || !cursor || owner.paging) return;
+    owner.paging = true;
     setLoadingOlder(true);
     setOlderError('');
     try {
-      const response = await api<{ channel?: unknown; turns?: unknown; olderCursor?: unknown }>(
+      const response = await api<RoomDetail>(
         `/api/group-channels/${encodeURIComponent(channelId)}?before=${encodeURIComponent(cursor)}`,
       );
-      if (!mounted.current || session.current !== owner) return;
+      if (!isCurrentSession(owner)) return;
       const value = record(response.channel ?? response);
-      if (text(value.id) && text(value.id) !== channelId)
+      if ((text(value.id) || text(value.channelId)) !== channelId)
         throw new Error('Group response scope mismatch');
       if (value.generation !== owner.generation) {
-        await load();
+        if (typeof value.generation !== 'string' || !value.generation)
+          throw new Error('Missing room generation');
+        await refreshChangedRoom(false);
         return;
       }
-      const turns = array(response.turns ?? value.turns).map(normalizeTurn);
-      hasPaged.current = true;
-      history.current = [
-        ...new Map([...turns, ...history.current].map((turn) => [turn.id, turn])).values(),
-      ];
-      const nextCursor = response.olderCursor ?? value.olderCursor;
-      setChannel(
-        (current) =>
-          current && {
-            ...current,
-            turns: [
-              ...new Map(
-                [...history.current, ...current.turns].map((turn) => [turn.id, turn]),
-              ).values(),
-            ],
-            olderCursor:
-              typeof nextCursor === 'string' && nextCursor !== cursor ? nextCursor : null,
-          },
+      const turns = array(response.turns ?? value.turns).map((turn, index) =>
+        normalizeTurn(turn, index, cursor),
       );
+      const current = visit.detail!;
+      owner.history = [...conversationHistoryPrefix(turns, boundary.turns), ...boundary.turns];
+      owner.hasPaged = true;
+      owner.usedCursors.add(cursor);
+      const nextCursor = response.olderCursor ?? value.olderCursor;
+      publish(visit, {
+        ...current,
+        turns: [...conversationHistoryPrefix(owner.history, current.turns), ...current.turns],
+        olderCursor:
+          typeof nextCursor === 'string' && !owner.usedCursors.has(nextCursor) ? nextCursor : null,
+      });
     } catch (reason) {
-      if (mounted.current && session.current === owner)
-        setOlderError(`Could not load older messages: ${(reason as Error).message}`);
+      if (!isCurrentSession(owner)) return;
+      if (conversationAccessLost(reason)) loseAccess(visit, reason);
+      else setOlderError(`Could not load older messages: ${(reason as Error).message}`);
     } finally {
-      if (mounted.current && session.current === owner) {
-        olderPending.current = false;
+      if (isCurrentSession(owner)) {
+        owner.paging = false;
         setLoadingOlder(false);
       }
     }
@@ -752,7 +939,10 @@ export function GroupChannelsPage({
     useTranscriptScroll({
       isLoading: !channel,
       isNewSession: false,
-      messageCount: channel?.turns.length ?? 0,
+      messageCount:
+        (channel?.turns.length ?? 0) +
+        visit.session.receipts.size +
+        Number(!!visit.session.pending),
       isSending: sending,
       liveProgress: [],
       liveAnswer: channel?.runs.map((run) => run.answerText).join('') ?? '',
@@ -762,22 +952,26 @@ export function GroupChannelsPage({
     });
 
   async function cancel(run: GroupRun) {
-    const owner = scope.current;
+    const owner = visit.session;
+    if (!visit.detail || !isCurrentSession(owner)) return;
     setCancelError('');
     try {
       await api(
         `/api/group-channels/${encodeURIComponent(channelId)}/runs/${encodeURIComponent(run.runId)}/cancel`,
         jsonMutation('POST', {}),
       );
-      if (mounted.current && scope.current === owner) await load();
+      if (isCurrentSession(owner)) await load();
     } catch (reason) {
-      if (mounted.current && scope.current === owner)
-        setCancelError(`Could not cancel run: ${(reason as Error).message}`);
+      if (!isCurrentSession(owner)) return;
+      if (conversationAccessLost(reason)) loseAccess(visit, reason);
+      else setCancelError(`Could not cancel run: ${(reason as Error).message}`);
     }
   }
   async function addParticipant() {
-    if (!addId || adding) return;
-    const owner = scope.current;
+    if (!addId || adding || !visit.detail || scope.current !== visit) return;
+    const owner = visit;
+    const access = owner.access;
+    const current = () => mounted.current && scope.current === owner && owner.access === access;
     setAdding(true);
     setMemberError('');
     try {
@@ -785,13 +979,15 @@ export function GroupChannelsPage({
         `/api/group-channels/${encodeURIComponent(channelId)}/participants`,
         jsonMutation('POST', { participantAgentIds: [addId] }),
       );
-      if (!mounted.current || scope.current !== owner) return;
+      if (!current()) return;
       const updated = normalizeChannel(response.channel);
       if (!response.ok || updated.id !== channelId)
         throw new Error('Participant update was not accepted');
-      setChannel(
-        (current) => current && { ...current, participantAgentIds: updated.participantAgentIds },
-      );
+      if (!owner.detail) return;
+      owner.reads.invalidate();
+      if (owner.newest)
+        owner.newest = { ...owner.newest, participantAgentIds: updated.participantAgentIds };
+      publish(owner, { ...owner.detail, participantAgentIds: updated.participantAgentIds });
       setAddId('');
 
       // The mutation already returned authoritative membership. A detail refresh
@@ -799,19 +995,20 @@ export function GroupChannelsPage({
       try {
         await load();
       } catch (reason) {
-        if (mounted.current && scope.current === owner)
-          setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
+        if (current()) setSyncError(`Could not refresh group chat: ${(reason as Error).message}`);
       }
     } catch (reason) {
-      if (mounted.current && scope.current === owner)
-        setMemberError(`Could not add participant: ${(reason as Error).message}`);
+      if (!current()) return;
+      if (conversationAccessLost(reason)) loseAccess(owner, reason);
+      else setMemberError(`Could not add participant: ${(reason as Error).message}`);
     } finally {
-      if (mounted.current && scope.current === owner) setAdding(false);
+      if (current()) setAdding(false);
     }
   }
+  const verifiedParticipants = visit.detail?.participantAgentIds;
   useEffect(() => {
-    if (channel) onParticipantsChange?.(channel.participantAgentIds);
-  }, [channel?.participantAgentIds, onParticipantsChange]);
+    onParticipantsChange?.(verifiedParticipants ?? []);
+  }, [visit, verifiedParticipants, onParticipantsChange]);
   const turnsById = useMemo(
     () => new Map(channel?.turns.map((turn) => [turn.id, turn])),
     [channel?.turns],
@@ -940,21 +1137,21 @@ export function GroupChannelsPage({
             </button>
           </div>
         )}
-        <div className="group-message-viewport">
-          <div
-            className="group-messages"
-            ref={messagesRef}
-            onScroll={updateScrollIntent}
-            aria-busy={Boolean(activeRuns.length)}
-          >
-            {channel.olderCursor && (
-              <button type="button" disabled={loadingOlder} onClick={() => void loadOlder()}>
-                {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
-              </button>
-            )}
-            {channel.turns
+        <TranscriptSurface
+          mode="group"
+          onReply={setReply}
+          scroll={{ messagesRef, showJumpToLatest, updateScrollIntent, loadOlder, jumpToLatest }}
+          busy={Boolean(activeRuns.length)}
+          hasOlder={Boolean(channel.olderCursor)}
+          isLoadingOlder={loadingOlder}
+          rows={[
+            ...[
+              ...channel.turns,
+              ...visit.session.receipts.values(),
+              ...(visit.session.pending ? [visit.session.pending.turn] : []),
+            ]
               .filter((turn) => turn.type !== 'activity' && turn.metadata?.visibility !== 'debug')
-              .map((turn) => {
+              .map<TranscriptRow>((turn) => {
                 const agent = turn.authorId ? agentById.get(turn.authorId) : undefined;
                 const isOperator =
                   !turn.authorId &&
@@ -981,73 +1178,61 @@ export function GroupChannelsPage({
                 const target = turnsById.get(replyId);
                 const sentReply = record(turn.metadata?.replyTo);
                 const progress = displayMetadata.progress as RunProgress | undefined;
-                return (
-                  <ChatMessage
-                    key={turn.id}
-                    side={isOperator ? 'operator' : 'agent'}
-                    name={
-                      isOperator
-                        ? operatorIdentity?.name || operator?.name || turn.authorName
-                        : turn.authorName
-                    }
-                    avatar={avatar}
-                    time={timeLabel(turn.createdAt)}
-                    text={turn.content}
-                    replyTarget={turn.replyEligible ? replyReference(turn) : undefined}
-                    onReply={setReply}
-                    replyTo={
-                      replyId
-                        ? target
-                          ? replyReference(target)
-                          : { entryId: replyId, excerpt: 'Original message unavailable' }
-                        : sentReply.entryId
-                          ? (sentReply as ChatReplyReference)
-                          : undefined
-                    }
-                    terminal={chatTerminalMetadata({ chatResultVersion: 2, ...displayMetadata })}
-                    followThroughMinions={projectBackgroundMinions(
+                return {
+                  key: `turn:${turn.id}`,
+                  message: {
+                    side: isOperator ? 'operator' : 'agent',
+                    name: isOperator
+                      ? operatorIdentity?.name || operator?.name || turn.authorName
+                      : turn.authorName,
+                    avatar,
+                    time: timeLabel(turn.createdAt),
+                    text: turn.content,
+                    replyTarget: turn.replyEligible ? replyReference(turn) : undefined,
+                    replyTo: replyId
+                      ? target
+                        ? replyReference(target)
+                        : { entryId: replyId, excerpt: 'Original message unavailable' }
+                      : sentReply.entryId
+                        ? (sentReply as ChatReplyReference)
+                        : undefined,
+                    terminal: chatTerminalMetadata({ chatResultVersion: 2, ...displayMetadata }),
+                    followThroughMinions: projectBackgroundMinions(
                       record(displayMetadata.workflowFollowThrough).subagents as
                         | ActiveSubagent[]
                         | undefined,
                       turn.authorId || '',
-                    )}
-                    actions={
-                      text(displayMetadata.decision) ? (
-                        <span>Decision: {text(displayMetadata.decision)}</span>
-                      ) : undefined
-                    }
-                    activity={activity}
-                    progress={progress}
-                    activityLive={Boolean(activity && !turn.content)}
-                    attachments={
-                      Array.isArray(turn.metadata?.attachments)
-                        ? (turn.metadata.attachments as SessionAttachment[])
-                        : []
-                    }
-                    outputArtifacts={
-                      Array.isArray(turn.metadata?.outputArtifacts)
-                        ? (turn.metadata.outputArtifacts as GeneratedArtifact[])
-                        : []
-                    }
-                    attachmentAgentId={
-                      text(turn.metadata?.attachmentAgentId) || turn.authorId || undefined
-                    }
-                  />
-                );
-              })}
-            {channel.runs
+                    ),
+                    actions: text(displayMetadata.decision) ? (
+                      <span>Decision: {text(displayMetadata.decision)}</span>
+                    ) : undefined,
+                    activity,
+                    progress,
+                    activityLive: Boolean(activity && !turn.content),
+                    attachments: Array.isArray(turn.metadata?.attachments)
+                      ? (turn.metadata.attachments as SessionAttachment[])
+                      : [],
+                    outputArtifacts: Array.isArray(turn.metadata?.outputArtifacts)
+                      ? (turn.metadata.outputArtifacts as GeneratedArtifact[])
+                      : [],
+                    attachmentAgentId:
+                      text(turn.metadata?.attachmentAgentId) || turn.authorId || undefined,
+                  },
+                };
+              }),
+            ...channel.runs
               .filter((run) => !turnRunIndex.messages.has(run.runId))
-              .map((run) => (
-                <ChatMessage
-                  key={run.runId}
-                  side="agent"
-                  name={agentById.get(run.agentId)?.name || run.agentId}
-                  avatar={identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A'}
-                  time="Now"
-                  text={run.answerText}
-                  activity={run.activity}
-                  activityLive={activeRuns.includes(run)}
-                  persistentActivity={
+              .map<TranscriptRow>((run) => ({
+                key: `run:${run.runId}`,
+                message: {
+                  side: 'agent',
+                  name: agentById.get(run.agentId)?.name || run.agentId,
+                  avatar: identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A',
+                  time: 'Now',
+                  text: run.answerText,
+                  activity: run.activity,
+                  activityLive: activeRuns.includes(run),
+                  persistentActivity:
                     activeRuns.includes(run) &&
                     run.sessionId &&
                     isPersistentRun(run.metadata.persistent)
@@ -1058,26 +1243,22 @@ export function GroupChannelsPage({
                           persistent: run.metadata.persistent,
                           cancelling: run.status === 'cancelling',
                         }
-                      : undefined
-                  }
-                  progress={run.metadata.progress as RunProgress | undefined}
-                  terminal={chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata })}
-                  followThroughMinions={projectBackgroundMinions(
+                      : undefined,
+                  progress: run.metadata.progress as RunProgress | undefined,
+                  terminal: chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata }),
+                  followThroughMinions: projectBackgroundMinions(
                     record(run.metadata.workflowFollowThrough).subagents as
                       | ActiveSubagent[]
                       | undefined,
                     run.agentId,
-                  )}
-                  actions={
-                    text(run.metadata.decision) ? (
-                      <span>Decision: {text(run.metadata.decision)}</span>
-                    ) : undefined
-                  }
-                />
-              ))}
-          </div>
-          {showJumpToLatest && <JumpToLatest onClick={jumpToLatest} />}
-        </div>
+                  ),
+                  actions: text(run.metadata.decision) ? (
+                    <span>Decision: {text(run.metadata.decision)}</span>
+                  ) : undefined,
+                },
+              })),
+          ]}
+        />
         <div className="group-members" aria-label="Group members">
           {channel.participantAgentIds
             .filter((id) => {
@@ -1157,7 +1338,7 @@ export function GroupChannelsPage({
             projectContextEnabled={Boolean(onProjectChange)}
             reply={reply}
             onDismissReply={() => setReply(undefined)}
-            draft={message}
+            draft={composerDraft}
             setDraft={composerHistory.setDraft}
             onKeyDown={handleComposerKeyDown}
             attached={attached}

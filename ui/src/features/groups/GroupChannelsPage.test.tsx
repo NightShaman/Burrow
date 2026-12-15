@@ -595,3 +595,204 @@ it.each(['reset', 'conflict'])('isolates room generations on %s', async (mode) =
   ]);
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveProperty('value', 'draft');
 });
+
+it.each(['accept', 'conflict', 'POST denial', 'GET denial'])(
+  'handles a warm Enter send on %s',
+  async (outcome) => {
+    const operator = { id: 'warm-operator', name: 'Operator', avatar: '' };
+    const channelId = `warm-room-${outcome.replace(' ', '-').toLowerCase()}`;
+    const roomPath = `/api/group-channels/${channelId}`;
+    const cachedTurn = { id: 'cached', content: 'Warm transcript' };
+    const receipt = { id: 'accepted', role: 'user', content: 'Draft from warm visit' };
+    const detail = (generation: string, turns: Array<typeof cachedTurn>) => ({
+      channel: { id: channelId, name: 'Warm room', generation, participantAgentIds: [], turns },
+    });
+    const cached = detail('opaque-cached', [cachedTurn]);
+    const fresh = detail('opaque-fresh', [{ id: 'fresh', content: 'Fresh transcript' }]);
+    const page = () => (
+      <ConfirmProvider>
+        <GroupChannelsPage channelId={channelId} agents={[]} operator={operator} />
+      </ConfirmProvider>
+    );
+    vi.mocked(api).mockImplementation(async (path) =>
+      path === '/api/settings/identities' ? {} : cached,
+    );
+    const first = render(page());
+    await screen.findByText(cachedTurn.content);
+    first.unmount();
+
+    let finishInitialRead!: (response: unknown) => void;
+    let rejectInitialRead!: (error: Error) => void;
+    const initialRead = new Promise((resolve, reject) => {
+      finishInitialRead = resolve;
+      rejectInitialRead = reject;
+    });
+    let finishPost!: (response: unknown) => void;
+    let rejectPost!: (error: Error) => void;
+    const pendingPost = new Promise((resolve, reject) => {
+      finishPost = resolve;
+      rejectPost = reject;
+    });
+    const posts: unknown[] = [];
+    let reads = 0;
+    const forbidden = Object.assign(new Error('Room access denied'), { status: 403 });
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === '/api/settings/identities') return {};
+      if (path === `${roomPath}/messages` && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        return pendingPost;
+      }
+      expect(path).toBe(roomPath);
+      if (++reads === 1) return initialRead;
+      if (outcome === 'conflict') return fresh;
+      if (outcome.endsWith('denial')) throw forbidden;
+      return detail('opaque-cached', [
+        cachedTurn,
+        receipt,
+        receipt,
+        { id: 'reply', content: 'Post-send detail' },
+      ]);
+    });
+    const next = render(page());
+    expect(screen.getByText(cachedTurn.content)).toBeTruthy();
+    await waitFor(() => expect(reads).toBe(1));
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(input, { target: { value: receipt.content } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(posts).toEqual([{ expectedGeneration: 'opaque-cached', message: receipt.content }]);
+    expect(screen.getAllByText(receipt.content)).toHaveLength(1);
+    expect(input).toHaveProperty('value', '');
+
+    if (outcome === 'accept') {
+      await act(async () => finishPost({ ok: true, channelId, operatorTurn: receipt }));
+      await screen.findByText('Post-send detail');
+      await act(async () => finishInitialRead(cached));
+      expect(screen.getAllByText(receipt.content)).toHaveLength(1);
+      expect(screen.getByText('Post-send detail')).toBeTruthy();
+      expect(input).toHaveProperty('value', '');
+    } else {
+      if (outcome === 'GET denial') {
+        await act(async () => rejectInitialRead(forbidden));
+        await act(async () => finishPost({ ok: true, channelId, operatorTurn: receipt }));
+      } else {
+        const error =
+          outcome === 'POST denial'
+            ? forbidden
+            : Object.assign(new Error('group_session_changed'), {
+                status: 409,
+                code: 'group_session_changed',
+              });
+        await act(async () => rejectPost(error));
+        await act(async () => finishInitialRead(cached));
+      }
+      expect(screen.queryByText(cachedTurn.content)).toBeNull();
+      expect(screen.queryByText(receipt.content, { selector: 'p' })).toBeNull();
+      if (outcome === 'conflict') {
+        await screen.findByText('Fresh transcript');
+        expect(screen.getByText(/Review your draft/)).toBeTruthy();
+        expect(screen.getByRole('textbox', { name: 'Message' })).toHaveProperty(
+          'value',
+          receipt.content,
+        );
+      } else {
+        await screen.findByText(/Room access denied/);
+        expect(groupDrafts.get(JSON.stringify([operator.id, channelId]))?.message).toBe(
+          receipt.content,
+        );
+        next.unmount();
+        render(page());
+        expect(screen.queryByText(cachedTurn.content)).toBeNull();
+        await screen.findByText(/Room access denied/);
+      }
+    }
+    expect(posts).toHaveLength(1);
+  },
+);
+
+it('discards a pending older page when reset rotates the room generation', async () => {
+  let finishOlder!: (value: unknown) => void;
+  let generation = '0';
+  const detail = () => ({
+    channel: {
+      id: 'paging-reset',
+      name: 'Paging reset',
+      generation,
+      participantAgentIds: [],
+      turns: [{ id: generation, content: generation === '0' ? 'Before reset' : 'After reset' }],
+      olderCursor: generation === '0' ? 'older' : null,
+    },
+  });
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (path === '/api/settings/identities') return {};
+    if (path.includes('?before='))
+      return new Promise((resolve) => {
+        finishOlder = resolve;
+      });
+    if (options?.method === 'POST') generation = 'opaque-next';
+    return detail();
+  });
+  render(
+    <ConfirmProvider>
+      <GroupChannelsPage channelId="paging-reset" agents={[]} />
+    </ConfirmProvider>,
+  );
+  await screen.findByText('Before reset');
+  fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reset Session' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Reset Session'));
+  await screen.findByText('After reset');
+  await act(async () =>
+    finishOlder({
+      channel: { id: 'paging-reset', generation: '0' },
+      turns: [{ id: 'page', content: 'Archived older page' }],
+      olderCursor: 'stale-cursor',
+    }),
+  );
+  expect(screen.queryByText(/Before reset|Archived older page/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull();
+});
+
+it('keeps cached transcripts and drafts scoped to the operator on a room switch', async () => {
+  const alice = { id: 'warm-alice', name: 'Alice', avatar: '' };
+  const bob = { id: 'warm-bob', name: 'Bob', avatar: '' };
+  const detail = (content: string) => ({
+    channel: {
+      id: 'operator-room',
+      name: 'Operator room',
+      generation: '0',
+      participantAgentIds: [],
+      turns: [{ id: 'turn', content }],
+    },
+  });
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities' ? {} : detail('Alice transcript'),
+  );
+  const view = render(
+    <ConfirmProvider>
+      <GroupChannelsPage channelId="operator-room" agents={[]} operator={alice} />
+    </ConfirmProvider>,
+  );
+  await screen.findByText('Alice transcript');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Alice draft' },
+  });
+
+  let finishBob!: (value: unknown) => void;
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities'
+      ? {}
+      : new Promise((resolve) => {
+          finishBob = resolve;
+        }),
+  );
+  view.rerender(
+    <ConfirmProvider>
+      <GroupChannelsPage channelId="operator-room" agents={[]} operator={bob} />
+    </ConfirmProvider>,
+  );
+  expect(screen.queryByText('Alice transcript')).toBeNull();
+  await waitFor(() => expect(finishBob).toBeTypeOf('function'));
+  await act(async () => finishBob(detail('Bob transcript')));
+  await screen.findByText('Bob transcript');
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveProperty('value', '');
+});

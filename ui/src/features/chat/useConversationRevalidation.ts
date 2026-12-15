@@ -1,5 +1,6 @@
 import { useEffect, type MutableRefObject, type Dispatch, type SetStateAction } from 'react';
 import { api, type ChatSession, type SessionSummary, type SessionTurn } from '../../app/api';
+import { conversationAccessLost, revalidateConversation } from './conversationLifecycle';
 import { conversationCacheGeneration, conversationCacheKey } from './chatConversationCache';
 
 /** Keeps visited live snapshots fresh without granting stale reads authority over local writes. */
@@ -25,6 +26,7 @@ export function useConversationRevalidation({
     reconcileSnapshot,
     rememberLiveSnapshot,
     commitSnapshot,
+    revokeAgentAccess,
   } = authority;
   // Keep visited transcripts warm even while another agent is selected. The
   // incremental session listing is a coarse invalidation signal, never a
@@ -76,25 +78,38 @@ export function useConversationRevalidation({
                 // it in this interval must not display the obsolete snapshot.
                 staleSnapshots.current.add(key);
                 try {
-                  const session = await loadNavigationSession(agentId, summary.id);
-                  if (stopped || generation !== conversationCacheGeneration) return;
-                  if (conversationCacheRef.current[key] !== cached) continue;
-                  const next = reconcileSnapshot(key, session, cached ?? []);
-                  commitSnapshot(key, next);
-                  rememberLiveSnapshot(key, session.metadata?.updatedAt ?? summary.updatedAt ?? '');
-                  showOlderState(agentId, summary.id, session);
-                  const current = selectedChatRef.current;
-                  if (current.agentId === agentId && current.sessionId === summary.id) {
-                    setTurns(next);
-                    setIsLoadingConversation(false);
-                  }
+                  await revalidateConversation(
+                    () => loadNavigationSession(agentId, summary.id),
+                    () =>
+                      !stopped &&
+                      generation === conversationCacheGeneration &&
+                      conversationCacheRef.current[key] === cached,
+                    (session) => {
+                      const next = reconcileSnapshot(key, session, cached ?? []);
+                      commitSnapshot(key, next);
+                      rememberLiveSnapshot(
+                        key,
+                        session.metadata?.updatedAt ?? summary.updatedAt ?? '',
+                      );
+                      showOlderState(agentId, summary.id, session);
+                      const current = selectedChatRef.current;
+                      if (current.agentId === agentId && current.sessionId === summary.id) {
+                        setTurns(next);
+                        setIsLoadingConversation(false);
+                      }
+                    },
+                  );
                 } catch {
-                  // Keep invalidated entries retryable without presenting them as fresh.
-                  throw new Error('Background transcript refresh failed');
+                  // Keep this entry retryable while revalidating the other conversations.
                 }
               }
-            } catch {
-              // A failed agent read must not stall other visited conversations.
+            } catch (error) {
+              if (
+                !stopped &&
+                generation === conversationCacheGeneration &&
+                conversationAccessLost(error)
+              )
+                revokeAgentAccess(agentId, error);
             }
           }),
         );
@@ -115,5 +130,6 @@ export function useConversationRevalidation({
     reconcileSnapshot,
     showOlderState,
     rememberLiveSnapshot,
+    revokeAgentAccess,
   ]);
 }

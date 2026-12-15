@@ -55,6 +55,7 @@ import { OperatorDecisions } from './features/decisions/OperatorDecisions';
 
 import { useWorkspaceFiles } from './features/workspace/useWorkspaceFiles';
 import { useChatSession } from './features/chat/useChatSession';
+import { observeConversationOperator } from './features/chat/chatConversationCache';
 const Settings = lazy(() =>
   import('./features/settings/SettingsPage').then(({ Settings }) => ({ default: Settings })),
 );
@@ -305,6 +306,11 @@ function AppContent() {
     savedProviders,
     setOperatorProfile,
   } = useRuntimeDashboard({ setAgents, runtimeProviders, reportError });
+  const conversationOperatorId = 'id' in operatorProfile ? operatorProfile.id : undefined;
+  useLayoutEffect(
+    () => observeConversationOperator(conversationOperatorId),
+    [conversationOperatorId],
+  );
   const visibleTabs = tabs;
   const activeTab = visibleTabs.find((tab) => tab.id === activeTabId) ?? visibleTabs[0];
   // The NDJSON stream is the authority for a live run. Polling traces here used

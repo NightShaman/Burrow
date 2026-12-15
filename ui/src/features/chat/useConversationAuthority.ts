@@ -5,18 +5,29 @@ import {
   conversationCacheGeneration,
   conversationCacheKey,
   conversationCacheInvalidated,
+  suspendConversationAccess,
+  resumeConversationAccess,
   readConversationCache,
   writeConversationCache,
   type ConversationCache,
 } from './chatConversationCache';
 import { cachedTurnsForSession, reconcileSessionTurns } from './chatTurnReconciliation';
+import {
+  conversationAccessRevoked,
+  createWarmConversations,
+  type ConversationAccessScope,
+} from './conversationLifecycle';
 import { createChatSessionRepository } from './chatSessionRepository';
 
 /** Mounted-workspace read authority. Owns repository lifetime, navigation read
  * deduplication, persisted reconciliation input, pending acknowledgements and
  * bounded live freshness. Selection/UI state never grants disk snapshots freshness.
  */
-export function useConversationAuthority(onInvalidate: () => void, agentId = '', sessionId = '') {
+export function useConversationAuthority(
+  onInvalidate: (key?: string, error?: unknown) => void,
+  agentId = '',
+  sessionId = '',
+) {
   const [olderState, setOlderState] = useState({ key: '', hasMore: false, loading: false });
   const olderRequest = useRef<object | null>(null);
   const olderBySession = useRef(new Map<string, boolean>());
@@ -29,7 +40,8 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
   }
   const showOlderState = useCallback((agentId: string, id: string, session: ChatSession) => {
     const key = conversationCacheKey(agentId, id);
-    olderBySession.current.set(key, Boolean(session.hasMore));
+    if (conversationCacheRef.current[key] !== undefined)
+      olderBySession.current.set(key, Boolean(session.hasMore));
     if (selection.current.key !== key) return;
     setOlderState({
       key,
@@ -42,7 +54,16 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
   }, []);
   const invalidateRef = useRef(onInvalidate);
   invalidateRef.current = onInvalidate;
-  const sessionRepository = useMemo(() => createChatSessionRepository(), []);
+  const accessLost = useRef<(scope: ConversationAccessScope, error: unknown) => void>(() => {});
+  const denied = useMemo(() => createWarmConversations<true>(), []);
+  const hasAccess = useCallback((key: string) => !denied.entries.has(key), [denied]);
+  const sessionRepository = useMemo(
+    () =>
+      createChatSessionRepository((agent, id, error) =>
+        accessLost.current({ agentId: agent, sessionId: id }, error),
+      ),
+    [],
+  );
   // A read may finish after navigation. Only its caller, after validating its
   // scope, may change the pagination state of the displayed conversation.
   const loadSession = useCallback(
@@ -102,18 +123,14 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
   );
   // Disk snapshots are restoration/reconciliation input only. Only snapshots
   // confirmed during this mounted workspace can paint an instant return.
-  const liveSnapshots = useRef(new Map<string, string>());
-  const staleSnapshots = useRef(new Set<string>());
-  const rememberLiveSnapshot = useCallback((key: string, version: string) => {
-    liveSnapshots.current.delete(key);
-    liveSnapshots.current.set(key, version);
-    staleSnapshots.current.delete(key);
-    while (liveSnapshots.current.size > clientBudgets.conversationCacheEntries) {
-      const oldest = liveSnapshots.current.keys().next().value!;
-      liveSnapshots.current.delete(oldest);
-      staleSnapshots.current.delete(oldest);
-    }
-  }, []);
+  const warm = useMemo(() => createWarmConversations<string>(), []);
+  const liveSnapshots = useRef(warm.entries);
+  const staleSnapshots = useRef(warm.stale);
+  const restoreSnapshot = useCallback(
+    (key: string) =>
+      warm.restore(key) !== undefined ? conversationCacheRef.current[key] : undefined,
+    [warm],
+  );
   const cacheInitialized = useRef(false);
   if (!cacheInitialized.current) {
     conversationCacheRef.current = readConversationCache();
@@ -129,33 +146,79 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
     for (const key of dirty.current) writeConversationCache(conversationCacheRef.current, key);
     dirty.current.clear();
   }, []);
+  const forgetSnapshot = useCallback(
+    (key: string) => {
+      if (selection.current.key === key) {
+        olderRequest.current = null;
+        setOlderState({ key, hasMore: false, loading: false });
+      }
+      olderBySession.current.delete(key);
+      pendingTurnsRef.current.delete(key);
+      warm.forget(key);
+    },
+    [warm],
+  );
+  const rememberLiveSnapshot = useCallback(
+    (key: string, version: string) => {
+      denied.forget(key);
+      warm.remember(key, version);
+    },
+    [denied, warm],
+  );
+  accessLost.current = (scope, error) => {
+    const key = conversationCacheKey(scope.agentId, scope.sessionId);
+    denied.remember(key, true);
+    forgetSnapshot(key);
+    delete conversationCacheRef.current[key];
+    dirty.current.delete(key);
+    writeConversationCache({}, key);
+    window.dispatchEvent(new CustomEvent(conversationAccessRevoked, { detail: scope }));
+    if (selection.current.key === key) invalidateRef.current(key, error);
+  };
   useEffect(() => {
     window.addEventListener('pagehide', flush);
     const invalidate = () => {
       dirty.current.clear();
       conversationCacheRef.current = {};
       olderBySession.current.clear();
+      olderRequest.current = null;
+      setOlderState({ key: selection.current.key, hasMore: false, loading: false });
+      navigationReads.current.clear();
+      recoveryReads.current.clear();
       pendingTurnsRef.current.clear();
-      liveSnapshots.current.clear();
-      staleSnapshots.current.clear();
+      warm.clear();
+      denied.clear();
       invalidateRef.current();
     };
     window.addEventListener(conversationCacheInvalidated, invalidate);
+    window.addEventListener('burrow:auth-required', suspendConversationAccess);
+    window.addEventListener('burrow:auth-restored', resumeConversationAccess);
     return () => {
       window.removeEventListener(conversationCacheInvalidated, invalidate);
+      window.removeEventListener('burrow:auth-required', suspendConversationAccess);
+      window.removeEventListener('burrow:auth-restored', resumeConversationAccess);
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [flush]);
+  }, [denied, flush, warm]);
   const commitSnapshot = useCallback(
     (key: string, turns: SessionTurn[]) => {
-      conversationCacheRef.current[key] = turns;
+      const cache = conversationCacheRef.current;
+      delete cache[key];
+      cache[key] = turns;
       dirty.current.add(key);
+      const keys = Object.keys(cache);
+      if (keys.length > clientBudgets.conversationCacheEntries) {
+        const evicted = keys.find((candidate) => candidate !== selection.current.key)!;
+        if (dirty.current.has(evicted)) flush();
+        delete cache[evicted];
+        forgetSnapshot(evicted);
+      }
       if (!turns.length || typeof window.requestIdleCallback !== 'function') flush();
       else if (idle.current === null)
         idle.current = window.requestIdleCallback(flush, { timeout: 1000 });
     },
-    [flush],
+    [flush, forgetSnapshot],
   );
   const appendLocalTurn = useCallback(
     (key: string, turn: SessionTurn) => {
@@ -176,16 +239,23 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
     (key: string) => {
       // A successful same-session reset invalidates paging ownership, not just
       // the snapshot. Old completions (including errors) cannot repaint it.
-      if (selection.current.key === key) {
-        olderRequest.current = null;
-        setOlderState({ key, hasMore: false, loading: false });
-      }
-      olderBySession.current.delete(key);
-      pendingTurnsRef.current.delete(key);
-      liveSnapshots.current.delete(key);
+      forgetSnapshot(key);
       commitSnapshot(key, []);
     },
-    [commitSnapshot],
+    [commitSnapshot, forgetSnapshot],
+  );
+  const revokeAgentAccess = useCallback(
+    (agent: string, error: unknown) => {
+      const prefix = `${agent}:`;
+      const keys = new Set([...Object.keys(conversationCacheRef.current), selection.current.key]);
+      const ids = [...keys]
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length));
+      for (const id of ids)
+        navigationReads.current.delete(JSON.stringify([conversationCacheGeneration, agent, id]));
+      sessionRepository.revokeAgentAccess(agent, ids, error);
+    },
+    [sessionRepository],
   );
   const loadOlder = useCallback(
     async (
@@ -231,6 +301,9 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
   );
   return {
     olderState,
+    hasAccess,
+    revokeAgentAccess,
+    restoreSnapshot,
     showOlderState,
     restoreOlderState,
     loadOlder,
