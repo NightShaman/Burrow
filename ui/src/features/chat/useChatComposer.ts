@@ -19,9 +19,10 @@ export function useChatComposer(
   const draftKey = agentId && sessionId ? conversationCacheKey(agentId, sessionId) : '';
   const draft = draftKey ? (draftCache[draftKey]?.value ?? '') : '';
   const setDraft = useCallback(
-    (value: string) => {
+    (value: string, expected?: string) => {
       if (!draftKey) return;
       setDraftCache((current) => {
+        if (expected !== undefined && current[draftKey]?.value !== expected) return current;
         if (!value) {
           if (!current[draftKey]) return current;
           const { [draftKey]: _, ...remaining } = current;
@@ -60,7 +61,15 @@ export function useChatComposer(
     [attachmentKey, scope, isScopeCurrent, updateAttachments],
   );
   // A delayed send acceptance clears its captured origin, not the newly selected chat.
-  const clearAttachment = useCallback(() => updateAttachments([]), [updateAttachments]);
+  const clearAttachment = useCallback(
+    (sent?: ChatAttachment[]) =>
+      updateAttachments(
+        sent
+          ? (attachmentsRef.current[attachmentKey] ?? []).filter((file) => !sent.includes(file))
+          : [],
+      ),
+    [attachmentKey, updateAttachments],
+  );
   const removeAttachment = useCallback(
     (index: number) => {
       if (!isScopeCurrent()) return;

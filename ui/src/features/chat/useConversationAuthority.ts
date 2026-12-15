@@ -119,8 +119,20 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
     conversationCacheRef.current = readConversationCache();
     cacheInitialized.current = true;
   }
+  // Keep serialization and synchronous storage off the transcript paint path.
+  // Coalesce rapid stream completion + refresh; purges discard queued writes.
+  const dirty = useRef(new Set<string>());
+  const idle = useRef<number | null>(null);
+  const flush = useCallback(() => {
+    if (idle.current !== null) window.cancelIdleCallback(idle.current);
+    idle.current = null;
+    for (const key of dirty.current) writeConversationCache(conversationCacheRef.current, key);
+    dirty.current.clear();
+  }, []);
   useEffect(() => {
+    window.addEventListener('pagehide', flush);
     const invalidate = () => {
+      dirty.current.clear();
       conversationCacheRef.current = {};
       olderBySession.current.clear();
       pendingTurnsRef.current.clear();
@@ -129,12 +141,22 @@ export function useConversationAuthority(onInvalidate: () => void, agentId = '',
       invalidateRef.current();
     };
     window.addEventListener(conversationCacheInvalidated, invalidate);
-    return () => window.removeEventListener(conversationCacheInvalidated, invalidate);
-  }, []);
-  const commitSnapshot = useCallback((key: string, turns: SessionTurn[]) => {
-    conversationCacheRef.current[key] = turns;
-    writeConversationCache(conversationCacheRef.current, key);
-  }, []);
+    return () => {
+      window.removeEventListener(conversationCacheInvalidated, invalidate);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [flush]);
+  const commitSnapshot = useCallback(
+    (key: string, turns: SessionTurn[]) => {
+      conversationCacheRef.current[key] = turns;
+      dirty.current.add(key);
+      if (!turns.length || typeof window.requestIdleCallback !== 'function') flush();
+      else if (idle.current === null)
+        idle.current = window.requestIdleCallback(flush, { timeout: 1000 });
+    },
+    [flush],
+  );
   const appendLocalTurn = useCallback(
     (key: string, turn: SessionTurn) => {
       if (turn.runId && (turn.role === 'user' || turn.role === 'assistant'))

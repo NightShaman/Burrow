@@ -25,7 +25,7 @@ type ActiveRun = {
   runId: string;
   agentId: string;
   sessionId: string;
-  submittedMessage: string;
+  submittedMessage: string | { pendingTurn: SessionTurn; draft: string };
   stage?: ChatLiveStage;
   projection?: LiveStageProjection;
 };
@@ -57,10 +57,10 @@ type StreamToolEvent = {
 
 type ChatRunSession = {
   attached: ChatAttachment[];
-  clearAttachment: () => void;
+  clearAttachment: (sent?: ChatAttachment[]) => void;
   sessionId: string;
   draft: string;
-  setDraft: (value: string) => void;
+  setDraft: (value: string, expected?: string) => void;
   clearError: () => void;
   reportError: (message: string, agentId?: string, sessionId?: string) => void;
   leaveNewSessionForMessage: () => void;
@@ -169,7 +169,7 @@ export function useChatRun({
   // Composer acceptance follows HTTP success; the returned promise tracks run completion.
   const sendMessage = async (
     draftOverride?: string,
-    onAccepted?: () => void,
+    onAccepted?: () => void | false,
     reply?: ChatReplyReference,
   ) => {
     const message = (draftOverride ?? session.draft).trim();
@@ -223,9 +223,40 @@ export function useChatRun({
     const abortController = new AbortController();
     const targetKey = runKey(target.agentId, target.sessionId);
     streamAbortRef.current[targetKey] = abortController;
+    const pendingTurn: SessionTurn = {
+      type: 'message',
+      role: 'user',
+      content: message,
+      ts: new Date().toISOString(),
+      runId,
+      ...(attachments.length || reply
+        ? {
+            metadata: {
+              ...(reply ? { replyTo: reply } : {}),
+              ...(attachments.length
+                ? {
+                    attachments: attachments.map(({ name, type, size }, index) => ({
+                      index,
+                      name,
+                      type,
+                      size,
+                      encoding: 'data-url',
+                      ...(type.startsWith('image/') ? { preview: attachments[index].content } : {}),
+                    })),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    };
     setActiveRuns((current) => ({
       ...current,
-      [targetKey]: { runId, ...target, submittedMessage: message, stage: 'accepted' },
+      [targetKey]: {
+        runId,
+        ...target,
+        submittedMessage: { pendingTurn, draft: draftOverride ?? session.draft },
+        stage: 'accepted',
+      },
     }));
     setLiveProgressByRun((current) => ({ ...current, [targetKey]: [] }));
     setLiveAnswerByRun((current) => ({ ...current, [targetKey]: '' }));
@@ -234,42 +265,30 @@ export function useChatRun({
       ? session.appendTransientTurn
       : session.appendTurn;
     const acceptSubmission = () => {
-      if (abortController.signal.aborted || streamAbortRef.current[targetKey] !== abortController)
+      if (
+        accepted ||
+        abortController.signal.aborted ||
+        streamAbortRef.current[targetKey] !== abortController
+      )
         return;
       accepted = true;
-      if (onAccepted) onAccepted();
-      else {
+      if (onAccepted) {
+        // A retired composer cannot clear itself. Compare against the captured
+        // origin, never the visible conversation or newer edits.
+        if (onAccepted() === false) {
+          session.setDraft('', draftOverride ?? session.draft);
+          session.clearAttachment(attachments);
+        }
+      } else {
         session.setDraft('');
         session.clearAttachment();
       }
       session.leaveNewSessionForMessage();
-      appendVisibleTurn(target.agentId, target.sessionId, {
-        type: 'message',
-        role: 'user',
-        content: message,
-        ts: new Date().toISOString(),
-        runId,
-        ...(attachments.length || reply
-          ? {
-              metadata: {
-                ...(reply ? { replyTo: reply } : {}),
-                ...(attachments.length
-                  ? {
-                      attachments: attachments.map(({ name, type, size }, index) => ({
-                        index,
-                        name,
-                        type,
-                        size,
-                        encoding: 'data-url',
-                        ...(type.startsWith('image/')
-                          ? { preview: attachments[index].content }
-                          : {}),
-                      })),
-                    }
-                  : {}),
-              },
-            }
-          : {}),
+      appendVisibleTurn(target.agentId, target.sessionId, pendingTurn);
+      setActiveRuns((current) => {
+        const owner = current[targetKey];
+        if (owner?.runId !== runId) return current;
+        return { ...current, [targetKey]: { ...owner, submittedMessage: message } };
       });
     };
     performance.mark(`chat:${runId}:send`, { startTime: sentAt });

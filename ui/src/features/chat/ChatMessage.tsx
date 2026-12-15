@@ -257,59 +257,6 @@ function avatarSource(value: string) {
     : null;
 }
 
-export function LiveAssistantTurn({
-  name,
-  avatar,
-  progress,
-  activity,
-  answer,
-  stage,
-  persistentActivity,
-}: {
-  name: string;
-  avatar: string;
-  progress: ProgressEntry[];
-  activity?: ToolActivity;
-  answer: string;
-  stage?: ChatLiveStage;
-  persistentActivity?: PersistentActivity;
-}) {
-  const image = avatarSource(avatar);
-  return (
-    <article className="message agent live-assistant-turn">
-      <div className="message-avatar" aria-label={`${name} avatar`}>
-        {image ? <img src={image} alt="" /> : avatar}
-      </div>
-      <div className="message-content">
-        <small>{name.toUpperCase()} · NOW</small>
-        {persistentActivity && <PersistentRunActivity run={persistentActivity} />}
-        {activity && <ToolActivityCard activity={activity} live />}
-        {progress.some((item) => item.thoughtPartial === true) && <PartialNotice />}
-        {progress.length > 0 && <ProgressCard items={progress} live />}
-        {stage?.startsWith('compact') && (
-          <div className="live-waiting" role="status">
-            {chatLiveStageLabel(stage)}
-          </div>
-        )}
-        {answer ? (
-          <div className="message-bubble final-answer live-answer">
-            <Markdown>{answer}</Markdown>
-            <span className="stream-caret" aria-hidden="true" />
-          </div>
-        ) : (
-          !stage?.startsWith('compact') &&
-          !progress.length &&
-          !activity && (
-            <div className="live-waiting" role="status">
-              {chatLiveStageLabel(stage)}
-            </div>
-          )
-        )}
-      </div>
-    </article>
-  );
-}
-
 const MODEL_ERROR_TITLES = [
   'The model tripped over its own cloak',
   'The model misplaced its spellbook',
@@ -608,6 +555,7 @@ function GeneratedArtifactCard({
 }
 
 export const ChatMessage = memo(function ChatMessage({
+  live,
   side,
   name,
   avatar,
@@ -649,6 +597,7 @@ export const ChatMessage = memo(function ChatMessage({
   replyTo?: ChatReplyReference;
   replyTarget?: ChatReplyReference;
   onReply?: (reference: ChatReplyReference) => void;
+  live?: { stage?: ChatLiveStage; persistentActivity?: PersistentActivity };
   side: 'agent' | 'operator';
   name: string;
   avatar: string;
@@ -698,7 +647,9 @@ export const ChatMessage = memo(function ChatMessage({
   const sentQuote = replyTo?.entryId ? <ChatReplyQuote reference={replyTo} /> : null;
   const resultCount = followThroughMinions?.length ?? 0;
   return (
-    <article className={`message ${side}${hasTerminalError ? ' model-error-message' : ''}`}>
+    <article
+      className={`message ${side}${live ? ' live-assistant-turn' : ''}${hasTerminalError ? ' model-error-message' : ''}`}
+    >
       <div className="message-avatar" aria-label={`${name} avatar`}>
         {image ? <img src={image} alt="" /> : avatar}
       </div>
@@ -744,6 +695,7 @@ export const ChatMessage = memo(function ChatMessage({
           </section>
         ) : null}
         {streamedAnswer ? <StreamedAnswerCard text={streamedAnswer} /> : null}
+        {live?.persistentActivity && <PersistentRunActivity run={live.persistentActivity} />}
         {(activity || resultCount > 0) && (
           <ToolActivityCard
             activity={activity ?? {}}
@@ -766,13 +718,25 @@ export const ChatMessage = memo(function ChatMessage({
           <PartialNotice />
         )}
         {progress?.items?.length ? (
-          <ProgressCard items={progress.items} status={progress.status} />
+          <ProgressCard live={Boolean(live)} items={progress.items} status={progress.status} />
         ) : null}
+        {live &&
+          (live.stage?.startsWith('compact') ||
+            (!text && !progress?.items.length && !activity)) && (
+            <div className="live-waiting" role="status">
+              {chatLiveStageLabel(live.stage)}
+            </div>
+          )}
         {hasTerminalError && terminal ? <TerminalErrorCard terminal={terminal} /> : null}
         {(text || report) && (
-          <div className="message-bubble final-answer">
+          <div
+            className={
+              live ? 'message-bubble final-answer live-answer' : 'message-bubble final-answer'
+            }
+          >
             {sentQuote}
             {report ? <ContextCommandReport report={report} /> : <Markdown>{text}</Markdown>}
+            {live && <span className="stream-caret" aria-hidden="true" />}
           </div>
         )}
         {chatInput && side === 'operator' && (
@@ -819,7 +783,7 @@ export const ChatMessage = memo(function ChatMessage({
               Use in main conversation
             </button>
           )}
-        {(copyText || reply || actions) && (
+        {!live && (copyText || reply || actions) && (
           <div className="message-actions">
             {actions}
             {reply && (

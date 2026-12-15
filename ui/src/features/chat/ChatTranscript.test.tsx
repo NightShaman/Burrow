@@ -2090,6 +2090,13 @@ it('waits for the matching visible local submission before showing the live repl
   rerender(<ChatTranscript {...props} turns={[prior, prompt]} liveAnswer="Live answer" />);
   expect(screen.getByText('Live answer')).toBeTruthy();
 
+  const bubble = screen.getByText('Live answer').closest('.message-bubble');
+  const final = { ...prompt, role: 'assistant' as const, content: 'Live answer' };
+  for (const row of [final, { ...final, id: 'saved-answer' }]) {
+    rerender(<ChatTranscript {...props} isSending={false} turns={[prior, prompt, row]} />);
+    expect(screen.getByText('Live answer').closest('.message-bubble')).toBe(bubble);
+  }
+
   // Attachment-only sends still have an operator turn. Hidden commands and
   // background runs don't require one.
   rerender(<ChatTranscript {...props} turns={[]} submittedMessage="" />);

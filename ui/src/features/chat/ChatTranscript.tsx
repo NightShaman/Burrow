@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { JumpToLatest } from './JumpToLatest';
 import { mcpAppDescriptor } from './mcpApps';
 import {
@@ -22,13 +23,7 @@ import {
   type ToolActivity,
 } from '../../app/api';
 import type { Agent, Subagent } from '../../app/types';
-import {
-  ChatMessage,
-  formatTime,
-  A2AActivityCard,
-  ToolActivityCard,
-  LiveAssistantTurn,
-} from './ChatMessage';
+import { ChatMessage, formatTime, A2AActivityCard, ToolActivityCard } from './ChatMessage';
 
 export type OperatorProfile = { name: string; avatar: string };
 
@@ -265,6 +260,11 @@ export const ChatTranscript = memo(function ChatTranscript({
       error,
       onLoadOlder,
     });
+  // Bridge the stream, local final and saved row only for unambiguous runs.
+  const assistantCounts = new Map<string, number>();
+  for (const turn of messages)
+    if (turn.role === 'assistant' && turn.runId)
+      assistantCounts.set(turn.runId, (assistantCounts.get(turn.runId) ?? 0) + 1);
   const legacyMessageOccurrences = new Map<string, number>();
   return (
     <div className="chat-transcript">
@@ -316,188 +316,211 @@ export const ChatTranscript = memo(function ChatTranscript({
                   text={runtimeUserMessage}
                 />
               )}
-            {messages.map((turn) => {
-              // A run can emit multiple messages. Persisted entry IDs survive
-              // prepends and hydration; synthetic/legacy rows have no such ID.
-              let key: string;
-              if (turn.id) {
-                key = `entry:${turn.id}`;
-              } else {
-                const identity = JSON.stringify([turn.type, turn.role, turn.runId, turn.ts]);
-                const occurrence = legacyMessageOccurrences.get(identity) ?? 0;
-                legacyMessageOccurrences.set(identity, occurrence + 1);
-                key = `legacy:${identity}:${occurrence}`;
-              }
-              const identity = identityForTurn?.(turn);
-              const { name: userName, avatar: userAvatar } = userIdentity(turn.metadata);
-              const isAgentMessage = turn.role === 'agent';
-              const senderId = turn.metadata?.fromAgentId;
-              const fromCurrentAgent = Boolean(
-                senderId && [selected.id, selected.resourceId].includes(senderId),
-              );
-              const sender = senderId
-                ? [selected, parent, ...agents].find((agent) =>
-                    [agent.id, agent.resourceId].includes(senderId),
-                  )
-                : undefined;
-              const senderName =
-                turn.metadata?.fromAgentName ?? turn.metadata?.fromAgentId ?? 'Agent';
-              const recipientName = turn.metadata?.toAgentId ?? selected.name;
-              const messageName = isAgentMessage
-                ? `${senderName} → ${recipientName}`
-                : selected.name;
-              const text = textFromChatValue(turn.content);
-              const replyTarget =
-                onReply && turn.replyEligible === true && turn.id
-                  ? {
-                      entryId: turn.id,
-                      authorLabel:
-                        turn.role === 'user'
-                          ? userName
-                          : isAgentMessage
-                            ? senderName
-                            : (identity?.name ?? selected.name),
-                    }
-                  : undefined;
-              const persistedActivity = turn.metadata?.toolActivity;
-              const followThroughMinions = recordedMinions(turn);
-              const isPersistedTerminalTurn =
-                turn.role === 'assistant' &&
-                turn.runId === activeRunId &&
-                Boolean(
-                  turn.metadata?.progress ||
-                    persistedActivity ||
-                    turn.content ||
-                    followThroughMinions?.length ||
-                    chatTerminalMetadata(turn.metadata),
+            {[
+              ...messages.map((turn) => {
+                // A run can emit multiple messages. Persisted entry IDs survive
+                // prepends and hydration; synthetic/legacy rows have no such ID.
+                let key: string;
+                if (
+                  turn.role === 'assistant' &&
+                  turn.runId &&
+                  assistantCounts.get(turn.runId) === 1
+                ) {
+                  key = `answer:${turn.runId}`;
+                } else if (turn.id) {
+                  key = `entry:${turn.id}`;
+                } else {
+                  const identity = JSON.stringify([turn.type, turn.role, turn.runId, turn.ts]);
+                  const occurrence = legacyMessageOccurrences.get(identity) ?? 0;
+                  legacyMessageOccurrences.set(identity, occurrence + 1);
+                  key = `legacy:${identity}:${occurrence}`;
+                }
+                const identity = identityForTurn?.(turn);
+                const { name: userName, avatar: userAvatar } = userIdentity(turn.metadata);
+                const isAgentMessage = turn.role === 'agent';
+                const senderId = turn.metadata?.fromAgentId;
+                const fromCurrentAgent = Boolean(
+                  senderId && [selected.id, selected.resourceId].includes(senderId),
                 );
-              return (
+                const sender = senderId
+                  ? [selected, parent, ...agents].find((agent) =>
+                      [agent.id, agent.resourceId].includes(senderId),
+                    )
+                  : undefined;
+                const senderName =
+                  turn.metadata?.fromAgentName ?? turn.metadata?.fromAgentId ?? 'Agent';
+                const recipientName = turn.metadata?.toAgentId ?? selected.name;
+                const messageName = isAgentMessage
+                  ? `${senderName} → ${recipientName}`
+                  : selected.name;
+                const text = textFromChatValue(turn.content);
+                const replyTarget =
+                  onReply && turn.replyEligible === true && turn.id
+                    ? {
+                        entryId: turn.id,
+                        authorLabel:
+                          turn.role === 'user'
+                            ? userName
+                            : isAgentMessage
+                              ? senderName
+                              : (identity?.name ?? selected.name),
+                      }
+                    : undefined;
+                const persistedActivity = turn.metadata?.toolActivity;
+                const followThroughMinions = recordedMinions(turn);
+                const isPersistedTerminalTurn =
+                  turn.role === 'assistant' &&
+                  turn.runId === activeRunId &&
+                  Boolean(
+                    turn.metadata?.progress ||
+                      persistedActivity ||
+                      turn.content ||
+                      followThroughMinions?.length ||
+                      chatTerminalMetadata(turn.metadata),
+                  );
+                return (
+                  <ChatMessage
+                    actions={actionsForTurn?.(turn)}
+                    chatInput={turn.metadata?.chatInput}
+                    input={
+                      turn.metadata?.chatInput
+                        ? inputById.get(turn.metadata.chatInput.id)
+                        : undefined
+                    }
+                    onPromote={onPromote}
+                    onInputAction={onInputAction}
+                    inputActionPending={inputActionPending}
+                    showInputResume={showInputResume}
+                    key={key}
+                    side={
+                      turn.role === 'user' || (isAgentMessage && !fromCurrentAgent)
+                        ? 'operator'
+                        : 'agent'
+                    }
+                    name={
+                      identity?.name ??
+                      (turn.role === 'user'
+                        ? userName
+                        : isAgentMessage
+                          ? messageName
+                          : selected.name)
+                    }
+                    avatar={
+                      identity?.avatar ??
+                      (turn.role === 'user'
+                        ? userAvatar
+                        : isAgentMessage && !fromCurrentAgent
+                          ? sender?.avatar?.trim() || senderName.slice(0, 1).toUpperCase()
+                          : selected.avatar)
+                    }
+                    time={
+                      turn.metadata?.steering
+                        ? `${formatTime(turn.ts)} · ${turn.metadata.steering.status === 'pending' ? 'Pending — next model boundary' : turn.metadata.steering.status === 'delivered' ? 'Delivered to run' : 'Not delivered — retained as follow-up'}`
+                        : formatTime(turn.ts)
+                    }
+                    text={text}
+                    replyTo={turn.metadata?.replyTo}
+                    replyTarget={replyTarget}
+                    onReply={replyTarget ? onReply : undefined}
+                    activity={
+                      turn.role === 'assistant' &&
+                      (!turn.runId || activityOwner.get(turn.runId) === turn)
+                        ? (persistedActivity ??
+                          (turn.runId === activeRunId
+                            ? activeActivity
+                            : activityByRun.get(turn.runId ?? '')))
+                        : undefined
+                    }
+                    followThroughMinions={followThroughMinions}
+                    onOpenBackgroundMinion={
+                      followThroughMinions?.length ? onOpenBackgroundMinion : undefined
+                    }
+                    thoughtPartial={
+                      turn.role === 'assistant' && turn.metadata?.thoughtPartial === true
+                    }
+                    progress={turn.role === 'assistant' ? turn.metadata?.progress : undefined}
+                    terminal={
+                      turn.role === 'assistant' ? chatTerminalMetadata(turn.metadata) : undefined
+                    }
+                    streamedAnswer={
+                      turn.role === 'assistant' ? turn.metadata?.streamedAnswer : undefined
+                    }
+                    report={
+                      turn.role === 'assistant' && turn.metadata?.kind === 'context-command-report'
+                        ? contextReport(turn.metadata.contextReport)
+                        : undefined
+                    }
+                    activityLive={
+                      turn.role === 'assistant' &&
+                      turn.runId === activeRunId &&
+                      !isPersistedTerminalTurn
+                    }
+                    attachments={turn.metadata?.attachments}
+                    outputArtifacts={
+                      turn.role === 'assistant' ? turn.metadata?.outputArtifacts : undefined
+                    }
+                    attachmentAgentId={attachmentAgentId ?? parent.id}
+                    resolveAttachment={resolveAttachment}
+                  />
+                );
+              }),
+              <Fragment key="activities">
+                {a2aActivities.length > 0 && (
+                  <section className="a2a-activity-list" aria-label="Agent-to-agent activity">
+                    {a2aActivities.map((activity) => (
+                      <A2AActivityCard
+                        key={activity.id}
+                        activity={activity}
+                        selectedName={selected.name}
+                      />
+                    ))}
+                  </section>
+                )}
+                {visibleBackgroundActivities.length > 0 && (
+                  <section aria-label="Background runtime actions">
+                    {visibleBackgroundActivities.map((row) => (
+                      <BackgroundActivityCard
+                        key={row.id}
+                        row={row}
+                        onOpenMinion={onOpenBackgroundMinion}
+                      />
+                    ))}
+                  </section>
+                )}
+                {visibleRuntimeChildActivities.length > 0 && (
+                  <section className="a2a-activity-list" aria-label="Minion activity">
+                    {visibleRuntimeChildActivities.map((activity) => (
+                      <ToolActivityCard
+                        key={activity.runId}
+                        activity={activity}
+                        live={activity.status === 'running'}
+                      />
+                    ))}
+                  </section>
+                )}
+                {!showLiveAssistantTurn && persistentActivity && (
+                  <PersistentRunActivity run={persistentActivity} />
+                )}
+              </Fragment>,
+              showLiveAssistantTurn && (
                 <ChatMessage
-                  actions={actionsForTurn?.(turn)}
-                  chatInput={turn.metadata?.chatInput}
-                  input={
-                    turn.metadata?.chatInput ? inputById.get(turn.metadata.chatInput.id) : undefined
+                  key={
+                    assistantCounts.has(activeRunId)
+                      ? `live:${activeRunId}`
+                      : `answer:${activeRunId}`
                   }
-                  onPromote={onPromote}
-                  onInputAction={onInputAction}
-                  inputActionPending={inputActionPending}
-                  showInputResume={showInputResume}
-                  key={key}
-                  side={
-                    turn.role === 'user' || (isAgentMessage && !fromCurrentAgent)
-                      ? 'operator'
-                      : 'agent'
-                  }
-                  name={
-                    identity?.name ??
-                    (turn.role === 'user' ? userName : isAgentMessage ? messageName : selected.name)
-                  }
-                  avatar={
-                    identity?.avatar ??
-                    (turn.role === 'user'
-                      ? userAvatar
-                      : isAgentMessage && !fromCurrentAgent
-                        ? sender?.avatar?.trim() || senderName.slice(0, 1).toUpperCase()
-                        : selected.avatar)
-                  }
-                  time={
-                    turn.metadata?.steering
-                      ? `${formatTime(turn.ts)} · ${turn.metadata.steering.status === 'pending' ? 'Pending — next model boundary' : turn.metadata.steering.status === 'delivered' ? 'Delivered to run' : 'Not delivered — retained as follow-up'}`
-                      : formatTime(turn.ts)
-                  }
-                  text={text}
-                  replyTo={turn.metadata?.replyTo}
-                  replyTarget={replyTarget}
-                  onReply={replyTarget ? onReply : undefined}
-                  activity={
-                    turn.role === 'assistant' &&
-                    (!turn.runId || activityOwner.get(turn.runId) === turn)
-                      ? (persistedActivity ??
-                        (turn.runId === activeRunId
-                          ? activeActivity
-                          : activityByRun.get(turn.runId ?? '')))
-                      : undefined
-                  }
-                  followThroughMinions={followThroughMinions}
-                  onOpenBackgroundMinion={
-                    followThroughMinions?.length ? onOpenBackgroundMinion : undefined
-                  }
-                  thoughtPartial={
-                    turn.role === 'assistant' && turn.metadata?.thoughtPartial === true
-                  }
-                  progress={turn.role === 'assistant' ? turn.metadata?.progress : undefined}
-                  terminal={
-                    turn.role === 'assistant' ? chatTerminalMetadata(turn.metadata) : undefined
-                  }
-                  streamedAnswer={
-                    turn.role === 'assistant' ? turn.metadata?.streamedAnswer : undefined
-                  }
-                  report={
-                    turn.role === 'assistant' && turn.metadata?.kind === 'context-command-report'
-                      ? contextReport(turn.metadata.contextReport)
-                      : undefined
-                  }
-                  activityLive={
-                    turn.role === 'assistant' &&
-                    turn.runId === activeRunId &&
-                    !isPersistedTerminalTurn
-                  }
-                  attachments={turn.metadata?.attachments}
-                  outputArtifacts={
-                    turn.role === 'assistant' ? turn.metadata?.outputArtifacts : undefined
-                  }
-                  attachmentAgentId={attachmentAgentId ?? parent.id}
-                  resolveAttachment={resolveAttachment}
+                  side="agent"
+                  name={selected.name}
+                  avatar={selected.avatar}
+                  time="NOW"
+                  text={liveAnswer}
+                  progress={{ items: liveProgress }}
+                  activity={activeActivity}
+                  activityLive
+                  live={{ stage: liveStage, persistentActivity }}
                 />
-              );
-            })}
-            {a2aActivities.length > 0 && (
-              <section className="a2a-activity-list" aria-label="Agent-to-agent activity">
-                {a2aActivities.map((activity) => (
-                  <A2AActivityCard
-                    key={activity.id}
-                    activity={activity}
-                    selectedName={selected.name}
-                  />
-                ))}
-              </section>
-            )}
-            {visibleBackgroundActivities.length > 0 && (
-              <section aria-label="Background runtime actions">
-                {visibleBackgroundActivities.map((row) => (
-                  <BackgroundActivityCard
-                    key={row.id}
-                    row={row}
-                    onOpenMinion={onOpenBackgroundMinion}
-                  />
-                ))}
-              </section>
-            )}
-            {visibleRuntimeChildActivities.length > 0 && (
-              <section className="a2a-activity-list" aria-label="Minion activity">
-                {visibleRuntimeChildActivities.map((activity) => (
-                  <ToolActivityCard
-                    key={activity.runId}
-                    activity={activity}
-                    live={activity.status === 'running'}
-                  />
-                ))}
-              </section>
-            )}
-            {!showLiveAssistantTurn && persistentActivity && (
-              <PersistentRunActivity run={persistentActivity} />
-            )}
-            {showLiveAssistantTurn && (
-              <LiveAssistantTurn
-                name={selected.name}
-                avatar={selected.avatar}
-                progress={liveProgress}
-                activity={activeActivity}
-                answer={liveAnswer}
-                stage={liveStage}
-                persistentActivity={persistentActivity}
-              />
-            )}
+              ),
+            ]}
           </>
         )}
         {error && (

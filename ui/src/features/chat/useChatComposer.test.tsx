@@ -42,6 +42,26 @@ describe('conversation attachment drafts', () => {
     navigate('hatchet');
     expect(result.current.attached.map((a) => a.name)).toEqual(['other.png']);
   });
+  it('only consumes the submitted snapshot when acceptance follows navigation and edits', () => {
+    const { result, navigate } = setup();
+    act(() => {
+      result.current.setDraft('first');
+      result.current.setAttachment([image('one.png')]);
+    });
+    const origin = result.current;
+    navigate('hatchet');
+    navigate('smatchet');
+    act(() => {
+      result.current.setDraft('next');
+      result.current.setAttachment([image('two.png')]);
+    });
+    act(() => {
+      origin.setDraft('', origin.draft);
+      origin.clearAttachment(origin.attached);
+    });
+    expect(result.current.draft).toBe('next');
+    expect(result.current.attached.map((file) => file.name)).toEqual(['two.png']);
+  });
   it('isolates sessions, removal and clearing', () => {
     const { result, navigate } = setup();
     act(() => result.current.setAttachment([image('one.png'), image('two.png')]));

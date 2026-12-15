@@ -1421,3 +1421,37 @@ describe('message replies', () => {
     expect(screen.queryByRole('button', { name: replyButton })).toBeNull();
   });
 });
+
+it('projects only the current pending turn, without duplicating durable history or consuming the draft', () => {
+  const pendingTurn = {
+    type: 'message',
+    role: 'user',
+    content: 'Pending bubble',
+    runId: 'r1',
+  } as const;
+  const { props, rerender } = renderChat({
+    isSending: true,
+    activeRunId: 'r1',
+    draft: 'Next edit',
+    submittedMessage: { pendingTurn, draft: 'Pending bubble' },
+  });
+  expect(screen.getAllByText('Pending bubble')).toHaveLength(1);
+  rerender(<Chat {...props} turns={[pendingTurn]} />);
+  expect(screen.getAllByText('Pending bubble')).toHaveLength(1);
+  rerender(<Chat {...props} isSending={false} activeRunId="" submittedMessage={undefined} />);
+  expect(screen.queryByText('Pending bubble')).toBeNull();
+  expect(screen.getByDisplayValue('Next edit')).toBeTruthy();
+});
+
+it('hides the submitted draft while pending and restores it on rejection', () => {
+  const pendingTurn = { type: 'message', role: 'user', runId: 'p1', content: 'Try again' } as const;
+  const { props, rerender } = renderChat({
+    draft: 'Try again',
+    isSending: true,
+    activeRunId: 'p1',
+    submittedMessage: { pendingTurn, draft: 'Try again' },
+  });
+  expect(screen.queryByDisplayValue('Try again')).toBeNull();
+  rerender(<Chat {...props} isSending={false} activeRunId="" submittedMessage={undefined} />);
+  expect(screen.getByDisplayValue('Try again')).toBeTruthy();
+});

@@ -97,7 +97,7 @@ export function Chat({
   isSending: boolean;
   steeringReady?: boolean;
   activeRunId: string;
-  submittedMessage?: string;
+  submittedMessage?: string | { pendingTurn: SessionTurn; draft: string };
   activeToolActivity?: ToolActivity;
   runtimeChildActivities?: ToolActivity[];
   backgroundActivities?: BackgroundRuntimeActivity[];
@@ -112,7 +112,7 @@ export function Chat({
   isLoadingOlder?: boolean;
   runtimeUserMessage?: string;
   runtimeUserMessageMetadata?: SessionTurn['metadata'];
-  onSend: (draft?: string, onAccepted?: () => void, reply?: ChatReplyReference) => void;
+  onSend: (draft?: string, onAccepted?: () => void | false, reply?: ChatReplyReference) => void;
   onCancel: () => void;
   selectedAgentId?: string;
   resourceAgentId?: string;
@@ -211,12 +211,29 @@ export function Chat({
     };
   }, [persistDraft]);
 
-  const updateLocalDraft = useCallback((value: string) => {
-    localDraftRef.current = value;
-    setLocalDraft(value);
-  }, []);
+  const pending =
+    typeof submittedMessage === 'object' &&
+    isSending &&
+    submittedMessage.pendingTurn.runId === activeRunId
+      ? submittedMessage
+      : undefined;
+  // Hide only the submitted revision. Keep the underlying draft for a rejection;
+  // typing again (even identical text) starts a separate revision.
+  const editRevision = useRef(0);
+  const [editedRun, setEditedRun] = useState<string>();
+  const composerDraft =
+    pending && editedRun !== activeRunId && localDraft === pending.draft ? '' : localDraft;
+  const updateLocalDraft = useCallback(
+    (value: string) => {
+      editRevision.current++;
+      if (pending) setEditedRun(pending.pendingTurn.runId ?? undefined);
+      localDraftRef.current = value;
+      setLocalDraft(value);
+    },
+    [pending],
+  );
   const composerHistory = useComposerHistory(
-    localDraft,
+    composerDraft,
     turns.filter((turn) => turn.role === 'user').map((turn) => turn.content ?? ''),
     updateLocalDraft,
   );
@@ -234,9 +251,39 @@ export function Chat({
     composerResetGeneration,
   );
   useEffect(() => onChatInputs?.(inputs.inputs), [inputs.inputs, onChatInputs]);
+  const previousPending = useRef(pending);
+  useEffect(() => {
+    // On a return to this conversation before acceptance the original page
+    // has unmounted. Mirror its conditional cache clear, not a newer edit.
+    const prior = previousPending.current;
+    previousPending.current = pending;
+    if (
+      prior &&
+      editedRun !== prior.pendingTurn.runId &&
+      !pending &&
+      !draft &&
+      localDraftRef.current === prior.draft &&
+      turns.some((turn) => turn.role === 'user' && turn.runId === prior.pendingTurn.runId)
+    )
+      updateLocalDraft('');
+  }, [pending, draft, turns, updateLocalDraft, editedRun]);
+  const visibleTurns = useMemo(() => {
+    if (
+      !pending ||
+      turns.some(
+        (turn) =>
+          turn.role === 'user' &&
+          turn.runId === activeRunId &&
+          !turn.metadata?.chatInput &&
+          !turn.metadata?.steering,
+      )
+    )
+      return turns;
+    return [...turns, pending.pendingTurn];
+  }, [turns, pending, activeRunId]);
   const transcriptTurns = useMemo(
-    () => reconcileChatInputs(reconcileSteeringTurns(turns, steering.inputs), inputs.inputs),
-    [turns, steering.inputs, inputs.inputs],
+    () => reconcileChatInputs(reconcileSteeringTurns(visibleTurns, steering.inputs), inputs.inputs),
+    [visibleTurns, steering.inputs, inputs.inputs],
   );
   const [steeringError, setSteeringError] = useState('');
   const [intent, setIntent] = useState<BusyIntent>('queue_next');
@@ -313,9 +360,10 @@ export function Chat({
     if (submittingRef.current || (intent !== 'queue_next' && !exactTargetAvailable)) return;
     const value = localDraftRef.current;
     if (reply && (explicitDelivery || promotion || isComposerSlashCommand(value))) return;
-    const accepted = () => {
-      if (currentContext.current !== context) return;
-      if (localDraftRef.current === value) {
+    const submittedRevision = editRevision.current;
+    const accepted = (): void | false => {
+      if (currentContext.current !== context) return false;
+      if (localDraftRef.current === value && submittedRevision === editRevision.current) {
         setDraft('');
         updateLocalDraft('');
       }
@@ -415,7 +463,9 @@ export function Chat({
         onDismissError={onDismissError}
         isSending={isSending}
         activeRunId={activeRunId}
-        submittedMessage={submittedMessage}
+        submittedMessage={
+          typeof submittedMessage === 'string' ? submittedMessage : pending?.draft.trim()
+        }
         activeToolActivity={activeToolActivity}
         liveProgress={liveProgress}
         liveAnswer={liveAnswer}
@@ -467,7 +517,7 @@ export function Chat({
         reply={reply}
         replyBlockedReason={replyBlockedReason}
         onDismissReply={() => setStagedReply(null)}
-        draft={localDraft}
+        draft={composerDraft}
         setDraft={composerHistory.setDraft}
         attached={attached}
         onAttach={onAttach}
@@ -478,6 +528,7 @@ export function Chat({
         disabled={false}
         sendDisabled={
           selectionBlocked ||
+          Boolean(pending) ||
           submitting ||
           Boolean(replyBlockedReason) ||
           (explicitDelivery &&

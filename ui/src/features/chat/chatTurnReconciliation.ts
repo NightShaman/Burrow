@@ -83,23 +83,30 @@ export function reconcileConversationTurns(
   const serverTurnKeys = new Set(
     serverTurns.map((turn) => (turn.runId ? `${turn.runId}:${turn.role}` : '')),
   );
+  const byId = new Map(cachedTurns.filter((t) => t.id).map((t) => [t.id, t]));
+  const indexRuns = (turns: SessionTurn[]) => {
+    const runs = new Map<string, SessionTurn[]>();
+    for (const turn of turns)
+      if (turn.runId) {
+        const group = runs.get(turn.runId);
+        if (group) group.push(turn);
+        else runs.set(turn.runId, [turn]);
+      }
+    return runs;
+  };
+  const serverRuns = indexRuns(serverTurns),
+    cachedRuns = indexRuns(cachedTurns);
   const missingCachedTurns = cachedTurns.filter(
     (turn) =>
-      turn.runId &&
-      serverTurns.some((server) => server.runId === turn.runId) &&
-      !serverTurnKeys.has(`${turn.runId}:${turn.role}`),
+      turn.runId && serverRuns.has(turn.runId) && !serverTurnKeys.has(`${turn.runId}:${turn.role}`),
   );
   const matchingCachedTurn = (turn: SessionTurn): SessionTurn | undefined => {
     // Durable message identity wins. Multiple assistant deliveries can share a run.
-    const exact = turn.id ? cachedTurns.find((cached) => cached.id === turn.id) : undefined;
+    const exact = turn.id ? byId.get(turn.id) : undefined;
     if (exact) return exact;
     if (!turn.runId || !turn.role) return undefined;
-    const candidates = cachedTurns.filter(
-      (cached) => cached.runId === turn.runId && cached.role === turn.role,
-    );
-    const siblings = serverTurns.filter(
-      (server) => server.runId === turn.runId && server.role === turn.role,
-    );
+    const candidates = (cachedRuns.get(turn.runId) ?? []).filter((t) => t.role === turn.role);
+    const siblings = (serverRuns.get(turn.runId) ?? []).filter((t) => t.role === turn.role);
     // Legacy/optimistic turns have no persisted id. Only bridge an unambiguous
     // pair; never borrow metadata from a different durable message.
     const eligible = candidates.filter((cached) => !cached.id || !turn.id);
