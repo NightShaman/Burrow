@@ -117,7 +117,7 @@ it.each([
     expect(screen.queryByRole('button', { name: 'Submit code' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Open URL' })).toBeNull();
     const retry = screen.getByRole('button', { name: 'Start again' });
-    expect(document.activeElement).toBe(retry);
+    await waitFor(() => expect(document.activeElement).toBe(retry));
     fireEvent.click(retry);
     const freshCode = await screen.findByLabelText('Authorization code');
     expect(freshCode).toHaveProperty('value', '');
