@@ -1,7 +1,7 @@
 import { PostgresSessionStore } from './postgres-session-store.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { normalizePostgresPool, withPostgresTransaction } from './postgres-foundation.mjs';
+import { normalizePostgresPool, postgresTransactionContext, withPostgresTransaction } from './postgres-foundation.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
 
 export const POSTGRES_GROUP_CHANNEL_SCHEMA_SQL = `
@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS group_channel_legacy_import (
 );
 INSERT INTO group_channel_legacy_import(singleton) VALUES(TRUE) ON CONFLICT DO NOTHING;
 `;
-const project = row => row ? { id: row.id, name: row.name, participantAgentIds: row.participant_agent_ids, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() } : null;
+const project = row => row ? { generation: row.room_generation ?? '0', id: row.id, name: row.name, participantAgentIds: row.participant_agent_ids, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() } : null;
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9._-]{1,96}$/.test(value) && value !== '.' && value !== '..';
 function validateLegacy(channel, id) {
   if (!validId(id) || channel?.id !== id || typeof channel.name !== 'string' || !Array.isArray(channel.participantAgentIds) || !channel.participantAgentIds.length || !channel.participantAgentIds.every(validId) || ![channel.createdAt, channel.updatedAt].every(value => typeof value === 'string' && Number.isFinite(Date.parse(value)))) throw new Error(`group_channel_legacy_invalid:${id}`);
@@ -65,11 +65,11 @@ export class PostgresGroupChannelStore {
     return project(result.rows[0]);
   }
   async read(id, { signal, deadline } = {}) {
-    const read = async client => project((await client.query('SELECT * FROM group_channels WHERE id=$1 AND deleted_at IS NULL', [id])).rows[0]);
+    const read = async client => project((await client.query(`SELECT * FROM group_channels LEFT JOIN LATERAL (SELECT metadata->>'roomGeneration' AS room_generation FROM conversation_sessions WHERE agent_id='group-channel' AND session_id=group_channels.id) AS session ON true WHERE id=$1 AND deleted_at IS NULL`, [id])).rows[0]);
     return signal || deadline !== undefined ? withArchiveRead(this.pool, read, { signal, deadline }) : read(this.pool);
   }
   async list({ signal, deadline } = {}) {
-    const read = async client => (await client.query('SELECT * FROM group_channels WHERE deleted_at IS NULL ORDER BY updated_at DESC,id')).rows.map(project);
+    const read = async client => (await client.query(`SELECT * FROM group_channels LEFT JOIN LATERAL (SELECT metadata->>'roomGeneration' AS room_generation FROM conversation_sessions WHERE agent_id='group-channel' AND session_id=group_channels.id) AS session ON true WHERE deleted_at IS NULL ORDER BY updated_at DESC,id`)).rows.map(project);
     return signal || deadline !== undefined ? withArchiveRead(this.pool, read, { signal, deadline }) : read(this.pool);
   }
   async touch(id, ts) {
@@ -82,7 +82,19 @@ export class PostgresGroupChannelStore {
       updated_at = CASE WHEN participant_agent_ids @> $2::text[] THEN updated_at ELSE GREATEST(updated_at,CURRENT_TIMESTAMP) END
       WHERE id=$1 AND deleted_at IS NULL RETURNING *`, [id, participants]);
     if (!result.rowCount) throw new Error('group_channel_not_found');
-    return project(result.rows[0]);
+    return this.read(id);
+  }
+  async reset(id, generation) {
+    return withPostgresTransaction(this.pool, async client => {
+      const updated = await client.query('UPDATE group_channels SET updated_at=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL', [id]);
+      if (!updated.rowCount) throw new Error('group_channel_not_found');
+      const store = new PostgresSessionStore({ pool: postgresTransactionContext(client) });
+      const result = await store.reset({ agentId: 'group-channel', sessionId: id, metadata: { roomGeneration: generation } });
+      if ((await client.query("SELECT to_regclass('group_chat_wakes') AS relation")).rows[0].relation) {
+        await client.query(`UPDATE group_chat_wakes SET status='interrupted' WHERE channel_id=$1 AND status IN ('pending','running')`, [id]);
+      }
+      return result;
+    });
   }
   async delete(id) {
     return withPostgresTransaction(this.pool, async client => {

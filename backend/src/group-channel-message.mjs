@@ -1,5 +1,5 @@
 import { createGroupChatService, groupChatServiceForStores } from './group-chat-service.mjs';
-import { readGroupChannel, withGroupChannelAdmission } from './group-channel-store.mjs';
+import { assertRoomGeneration, readGroupChannel, withGroupChannelAdmission } from './group-channel-store.mjs';
 import { resolveGroupMentionTargets } from './group-channel-routing.mjs';
 import { persistChatAttachments } from './attachment-store.mjs';
 import { attachmentSummary } from './runtime-turn-input.mjs';
@@ -13,6 +13,7 @@ export function createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgent
     return withGroupChannelAdmission({ rootDir, channelId }, async ({ appendTurn }) => {
       const channel = await readGroupChannel({ rootDir, id: channelId });
       if (!channel) return { ok: false, error: 'group_channel_not_found' };
+      assertRoomGeneration(channel, body.expectedGeneration ?? '0');
       const message = String(body.message || '').trim();
       const attachments = Array.isArray(body.attachments) ? body.attachments.map(item => ({ name: String(item?.name || 'attachment'), type: String(item?.type || item?.mimeType || 'application/octet-stream'), ...(typeof item?.encoding === 'string' ? { encoding: item.encoding } : {}), content: String(item?.content || '') })) : [];
       if (attachments.some(item => !item.content)) return { ok: false, error: 'attachment_content_required' };
@@ -39,7 +40,7 @@ export function createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgent
       const owner = await resolveAgentRuntime(targets[0]);
       const persisted = await persistChatAttachments({ agentWorkspaceRoot: owner.agentWorkspaceRoot, attachments, retentionDays: await retentionDays() });
       lifecycle?.signal.throwIfAborted();
-      const operatorTurn = await appendTurn({ rootDir, conversationStore, channelId, role: 'user', content: message, metadata: { sender: 'operator', ...(replyToEntryId !== undefined ? { replyToEntryId } : {}), ...(persisted.length ? { attachments: attachmentSummary(persisted), attachmentAgentId: owner.agentId } : {}), recipientAgentIds: targets, delivery: requested.length || mentionTargets.length ? 'targeted' : 'broadcast', mentions: mentions.mentions } });
+      const operatorTurn = await appendTurn({ expectedGeneration: channel.generation, rootDir, conversationStore, channelId, role: 'user', content: message, metadata: { sender: 'operator', ...(replyToEntryId !== undefined ? { replyToEntryId } : {}), ...(persisted.length ? { attachments: attachmentSummary(persisted), attachmentAgentId: owner.agentId } : {}), recipientAgentIds: targets, delivery: requested.length || mentionTargets.length ? 'targeted' : 'broadcast', mentions: mentions.mentions } });
       const launches = targets.map(agentId => service.launchOperatorTurn({ rootDir, channel,
         agentId, entry: operatorTurn, attachments, abortSignal: lifecycle?.signal }));
       return { ok: true, channelId, operatorTurn, runs: launches };

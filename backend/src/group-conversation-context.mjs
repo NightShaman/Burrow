@@ -36,10 +36,10 @@ export function groupConversationAuthority({ context, store, agentId, sessionId 
   const project = entry => projectGroupEntry(entry, agentId, speakers);
   const snapshots = new WeakMap();
   let snapshotLimits = {};
-  const source = { channelId: context.channelId, createdAt: context.channelCreatedAt || null, authorshipVersion: 1 };
+  const source = { generation: context.generation ?? '0', channelId: context.channelId, createdAt: context.channelCreatedAt || null, authorshipVersion: 1 };
   const validSummary = entry => {
     const recorded = entry.metadata?.compressionSummary?.roomSource;
-    return recorded?.channelId === source.channelId && recorded?.createdAt === source.createdAt
+    return (recorded?.generation ?? '0') === source.generation && recorded?.channelId === source.channelId && recorded?.createdAt === source.createdAt
       && recorded?.authorshipVersion === source.authorshipVersion;
   };
   async function originals(entryIds, signal) {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { groupAttachments } from './group-attachments.mjs';
+import { groupSessionId, isRotatedLaneCandidate } from './group-session-id.mjs';
 import { readGroupChannel } from './group-channel-store.mjs';
 import { createGroupChannelContext } from './group-channel-a2a.mjs';
 import { validatedSourceImages } from './model-adapters/reference-image-capability.mjs';
@@ -23,16 +24,18 @@ export async function forgeReferencePreview(store, id, index, room) {
       const { agentId, sessionId, attachmentId } = original;
       let group;
       if (room?.rootDir && sessionId.startsWith('group-')) {
-        const channelId = sessionId.slice(6);
         const metadata = await room.conversationStore.getMetadata({ agentId, sessionId });
+        const rotated = isRotatedLaneCandidate(sessionId);
+        const channelId = rotated ? metadata?.groupChannelId : sessionId.slice(6);
         if (metadata?.groupChannelId && metadata.groupChannelId !== channelId) return null;
-        const channel = await readGroupChannel({ rootDir: room.rootDir, id: channelId });
+        const channel = channelId && await readGroupChannel({ rootDir: room.rootDir, id: channelId });
+        if (channel && groupSessionId({ channelId, generation: channel.generation }) !== sessionId) return null;
         if (!channel && (metadata?.sessionKind === 'group-channel' ||
             (await room.conversationStore.listLegacyGroupParticipantSessions({agentId, sessionIds:[sessionId]})).length)) return null;
         if (channel) {
           if (!(Date.parse(channel.createdAt) <= Date.parse(job.createdAt))) return null;
           group = groupAttachments({ ...room, agentId, context: createGroupChannelContext({
-            channelId, rootDir: room.rootDir, channelCreatedAt: channel.createdAt,
+            channelId, generation: channel.generation, rootDir: room.rootDir, channelCreatedAt: channel.createdAt,
             participantAgentIds: channel.participantAgentIds }) });
         }
       }

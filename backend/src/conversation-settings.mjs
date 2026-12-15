@@ -1,6 +1,7 @@
 import { ANTHROPIC_THINKING_MODES } from './anthropic-model-capabilities.mjs';
 import { resolveModelConfig } from './config.mjs';
-import { readGroupChannel, withGroupChannelAdmission } from './group-channel-store.mjs';
+import { groupSessionId, isRotatedLaneCandidate } from './group-session-id.mjs';
+import { listGroupChannels, readGroupChannel, withGroupChannelAdmission } from './group-channel-store.mjs';
 import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
@@ -11,6 +12,12 @@ const empty = () => ({ models: {} });
 async function isRoomSession({ stores, agentId, sessionId, rootDir }) {
   const metadata = await stores.conversations.getMetadata({ agentId, sessionId });
   if (metadata?.groupChannelId || metadata?.sessionKind === 'group-channel') return true;
+  if (rootDir && isRotatedLaneCandidate(sessionId)) {
+    const root = typeof rootDir === 'function' ? await rootDir() : rootDir;
+    const channels = await listGroupChannels({ rootDir: root });
+    return channels.some(({ id, generation, participantAgentIds }) => participantAgentIds.includes(agentId) &&
+      groupSessionId({ channelId: id, generation }) === sessionId);
+  }
   const channelId = sessionId.startsWith('group-') ? sessionId.slice(6) : null;
   if (!rootDir || !channelId || !/^[A-Za-z0-9._-]{1,96}$/.test(channelId) || ['.', '..'].includes(channelId)) return false;
   const root = typeof rootDir === 'function' ? await rootDir() : rootDir;

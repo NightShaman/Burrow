@@ -1,5 +1,5 @@
 import { readPersistent } from '../../src/persistent-turn.mjs';
-import { subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
+import { resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
 export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore, groupChatService } = {}) {
   return async function handleScheduledChannelRoute({ req, res, url } = {}) {
     if (req.method === 'GET' && url.pathname === '/api/scheduled-jobs') { sendJson(res, 200, await withScheduledJobs(async (store) => ({ ok: true, jobs: await store.listJobs({ agentId: url.searchParams.get('agentId'), enabled: url.searchParams.has('enabled') ? url.searchParams.get('enabled') === 'true' : null }), activeRuns: scheduler().activeRuns() }))); return true; }
@@ -73,8 +73,19 @@ export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateB
         }
         return true;
       }
-      if (req.method === 'GET' && !action) { const detail = await readGroupChannelTurns({ rootDir, conversationStore, channelId, includeDisplayActivity: true, limit: 500, before: url.searchParams.get('before') }); if (!detail) { sendJson(res, 404, { ok: false, error: 'group_channel_not_found' }); return true; } const runs = [...groupChannelRuns.values()].filter((run) => run.channelId === channelId).map(run => ({ channelId, agentId: run.agentId, runId: run.runId, sessionId: run.sessionId, startedAt: run.startedAt, phase: run.phase, persistent: readPersistent({ agentId: run.agentId, sessionId: run.sessionId, runId: run.runId }), cancelled: run.controller.signal.aborted || run.cancelled, reason: run.reason, answerText: run.answerText || '', activity: run.activity || [], progress: run.progress || [] })); sendJson(res, 200, { ok: true, ...detail, runs }); return true; }
-      if (req.method === 'POST' && action === 'messages') { sendJson(res, 202, await startGroupChannelMessage(channelId, validateBoundaryBody('group-message', await readJsonBody(req)))); return true; }
+      try {
+        const resetting = req.method === 'POST' && action === 'reset' && parts.length === 2;
+        if (resetting) {
+          const { expectedGeneration } = await readJsonBody(req);
+          await resetGroupChannel({ rootDir, channelId, expectedGeneration, groupChannelRuns });
+        }
+        if (resetting || (req.method === 'GET' && !action)) { const detail = await readGroupChannelTurns({ rootDir, conversationStore, channelId, includeDisplayActivity: true, limit: 500, before: resetting ? null : url.searchParams.get('before') }); if (!detail) { sendJson(res, 404, { ok: false, error: 'group_channel_not_found' }); return true; } const runs = [...groupChannelRuns.values()].filter((run) => run.channelId === channelId).map(run => ({ channelId, agentId: run.agentId, runId: run.runId, sessionId: run.sessionId, startedAt: run.startedAt, phase: run.phase, persistent: readPersistent({ agentId: run.agentId, sessionId: run.sessionId, runId: run.runId }), cancelled: run.controller.signal.aborted || run.cancelled, reason: run.reason, answerText: run.answerText || '', activity: run.activity || [], progress: run.progress || [] })); sendJson(res, 200, { ok: true, ...detail, runs }); return true; }
+        if (req.method === 'POST' && action === 'messages') { sendJson(res, 202, await startGroupChannelMessage(channelId, validateBoundaryBody('group-message', await readJsonBody(req)))); return true; }
+      } catch (error) {
+        if (error.statusCode !== 409 || error.message !== 'group_session_changed') throw error;
+        sendJson(res, 409, { ok: false, error: 'group_session_changed' });
+        return true;
+      }
       if (req.method === 'POST' && action === 'runs' && parts[3] === 'cancel') { sendJson(res, 200, await cancelGroupChannelRun(channelId, parts[2], await readJsonBody(req))); return true; }
     }
     return false;

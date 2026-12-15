@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Burrow API",
-    "version": "2026.12.07",
-    "description": "Stable Burrow REST surface, contract 2026.12.07. See docs/api.md for the Agent Rules migration and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
+    "version": "2026.12.15",
+    "description": "Stable Burrow REST surface, contract 2026.12.15. See docs/api.md for the group session migration and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
   },
   "servers": [
     {
@@ -1588,8 +1588,33 @@
           },
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "description": "group_session_changed: refresh room detail; do not retry automatically.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "error"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "error": {
+                      "type": "string",
+                      "const": "group_session_changed"
+                    }
+                  }
+                }
+              }
+            }
           }
-        }
+        },
+        "description": "Send the generation from room detail. Omission is compatible only before the first reset. On conflict reload without replaying."
       }
     },
     "/api/group-channels/{channelId}/runs/{runId}/cancel": {
@@ -12690,6 +12715,79 @@
           }
         }
       }
+    },
+    "/api/group-channels/{channelId}/reset": {
+      "post": {
+        "tags": [
+          "Group channels"
+        ],
+        "summary": "Archive the shared transcript and start a fresh session for all participants",
+        "description": "Preserves room identity, participants and settings. Cancels prior runs and isolates late replies. Returns current room detail.",
+        "operationId": "resetGroupChannel",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathChannelId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expectedGeneration"
+                ],
+                "properties": {
+                  "expectedGeneration": {
+                    "type": "string",
+                    "description": "Opaque room session token from channel.generation. Initially \"0\"."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Room history and current participant runs with fresh process-local Persistent Mode snapshots.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersistentGroupChannelDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "description": "group_session_changed: refresh room detail; do not retry automatically.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "error"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "error": {
+                      "type": "string",
+                      "const": "group_session_changed"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13216,6 +13314,11 @@
                     "type": "object",
                     "additionalProperties": true
                   }
+                },
+                "expectedGeneration": {
+                  "type": "string",
+                  "description": "Opaque room session token from channel.generation. Initially \"0\".",
+                  "default": "0"
                 }
               },
               "additionalProperties": false,
@@ -15296,7 +15399,16 @@
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": true
+              "additionalProperties": true,
+              "required": [
+                "generation"
+              ],
+              "properties": {
+                "generation": {
+                  "type": "string",
+                  "description": "Opaque room session token from channel.generation. Initially \"0\"."
+                }
+              }
             }
           }
         },
@@ -30192,6 +30304,19 @@
                   ],
                   "description": "Current process-local snapshot, or null when no persistent authority exists for this run."
                 }
+              }
+            }
+          },
+          "channel": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "generation"
+            ],
+            "properties": {
+              "generation": {
+                "type": "string",
+                "description": "Opaque room session token from channel.generation. Initially \"0\"."
               }
             }
           }

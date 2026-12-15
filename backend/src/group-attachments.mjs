@@ -1,3 +1,4 @@
+import { groupSessionId } from './group-session-id.mjs';
 import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { readGroupChannel } from './group-channel-store.mjs';
 import { pageSessionAttachments, readAttachmentArtifact } from './attachment-store.mjs';
@@ -11,7 +12,7 @@ export function groupAttachments({ context, agentId, conversationStore, resolveA
   async function current() {
     signal?.throwIfAborted();
     const room = await readGroupChannel({ rootDir, id: channelId, signal });
-    if (!room || !channelCreatedAt || room.createdAt !== channelCreatedAt || !room.participantAgentIds.includes(agentId)) {
+    if (!room || (room.generation ?? '0') !== (context.generation ?? '0') || !channelCreatedAt || room.createdAt !== channelCreatedAt || !room.participantAgentIds.includes(agentId)) {
       throw new Error('group_attachment_scope_unavailable');
     }
     return room;
@@ -46,7 +47,7 @@ export function groupAttachments({ context, agentId, conversationStore, resolveA
     // Forge deliveries and older participant-local copies belong to this
     // participant's room session only. Never fall back to a workspace scan.
     if (!id || !items.has(id)) {
-      const sessionId = `group-${channelId}`;
+      const sessionId = groupSessionId(context);
       const transcript = await conversationStore.exportTranscript({ agentId, sessionId });
       for (const entry of transcript?.entries || []) {
         signal?.throwIfAborted();

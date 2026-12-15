@@ -1,3 +1,4 @@
+import { groupSessionId } from './group-session-id.mjs';
 import { conversationRuntimeProject } from './conversation-settings.mjs';
 import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
@@ -38,7 +39,7 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   };
   // Room execution sessions have no private-chat conversation UUID. Keep the
   // same identity as the room continuity scope, including the first peer wake.
-  const conversationId = groupChannelContext ? `group-${groupChannelContext.channelId}` : priorSession.metadata?.conversationId || null;
+  const conversationId = groupChannelContext ? groupSessionId(groupChannelContext) : priorSession.metadata?.conversationId || null;
   const isFreshConversation = entries.length === 0;
   if (agentRuntime?.agent?.modAgent) {
     // Native mod agents own their continuity (e.g. notebooks). Do not load

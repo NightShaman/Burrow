@@ -1,3 +1,4 @@
+import { groupSessionId } from './group-session-id.mjs';
 import { providerErrorSecrets } from './model-failure.mjs';
 import { randomBytes } from 'node:crypto';
 import { workflowOrigin } from './workflow-follow-through-tools.mjs';
@@ -17,7 +18,7 @@ const nonblank = v => typeof v === 'string' && Boolean(v.trim());
 async function captureRoom({ context, action, modelConfig, agentId, sessionId, conversationId, cutoff, origin, scope }) {
   const room = context.groupChannelContext;
   assertTrustedGroupChannelContext(room);
-  if (sessionId !== `group-${room.channelId}` || !nonblank(room.channelCreatedAt) || !nonblank(room.triggerEntryId) ||
+  if (sessionId !== groupSessionId(room) || !nonblank(room.channelCreatedAt) || !nonblank(room.triggerEntryId) ||
       !Number.isFinite(cutoff) || context.workflowFollowThrough) return;
   const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000);
   const deadline = performance.now() + 5000;

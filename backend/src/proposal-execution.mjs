@@ -538,7 +538,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
 
     if (GROUP_CHAT_TOOLS.includes(action.tool)) {
       const started = await traceLogger?.toolStart?.({ tool: action.tool, toolCallId: action.toolCallId || null });
-      const result = await executeGroupChatTool({ action, agentId, sessionId: sessionId || executionContext?.sessionId,
+      const result = await executeGroupChatTool({ action, agentId, groupChannelContext: executionContext?.groupChannelContext, sessionId: sessionId || executionContext?.sessionId,
         stores: executionContext?.stores, rootDir, resolveAgentRuntime: executionContext?.resolveAgentRuntime || resolveAgentRuntime,
         runId: traceLogger?.runId || executionContext?.parentRunId, abortSignal });
       toolResults.push(result);

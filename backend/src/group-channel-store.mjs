@@ -54,6 +54,29 @@ export async function withGroupChannelAdmission({ rootDir, channelId }, operatio
   finally { if (channelOperations.get(key) === pending) channelOperations.delete(key); }
 }
 
+export function assertRoomGeneration(channel, expectedGeneration) {
+  if ((channel.generation ?? '0') !== expectedGeneration) throw Object.assign(new Error('group_session_changed'), { statusCode: 409 });
+}
+
+export async function resetGroupChannel({rootDir, channelId, expectedGeneration, groupChannelRuns = new Map()}) {
+  const id = safe(channelId, 'group_channel_id');
+  return withGroupChannelAdmission({rootDir, channelId:id}, async () => {
+    const channel = await readGroupChannel({rootDir,id});
+    if (!channel) throw Object.assign(new Error('group_channel_not_found'), {statusCode:404});
+    assertRoomGeneration(channel, expectedGeneration);
+    const result = await metadataStore(rootDir).reset(id, randomUUID());
+    for (const [key,run] of groupChannelRuns) {
+      if (run.channelId !== id) continue;
+      run.cancelled = true;
+      run.reason = 'group_session_changed';
+      run.controller.abort(new Error(run.reason));
+      groupChannelRuns.delete(key);
+    }
+    notifyGroupChannelChange({rootDir,channelId:id});
+    return result;
+  });
+}
+
 export async function deleteGroupChannel({ rootDir, conversationStore, channelId, groupChannelRuns = new Map() } = {}) {
   // Validate before any cancellation or filesystem/database mutation.
   const id = safe(channelId, 'group_channel_id');
@@ -114,10 +137,11 @@ export async function appendGroupChannelTurn(options = {}) {
   return withGroupChannelAdmission(options, ({ appendTurn }) => appendTurn(options));
 }
 
-async function appendTurnUnlocked({ rootDir, conversationStore = null, channelId, role, content, runId = null, metadata = {}, idempotencyKey = null, updateChannelMetadata = true } = {}) {
+async function appendTurnUnlocked({ rootDir, conversationStore = null, channelId, expectedGeneration = '0', role, content, runId = null, metadata = {}, idempotencyKey = null, updateChannelMetadata = true } = {}) {
   const channel = await readGroupChannel({ rootDir, id: channelId });
   if (!channel) throw new Error('group_channel_not_found');
   if (!conversationStore) throw new Error('conversation_store_required');
+  assertRoomGeneration(channel, expectedGeneration);
   const entry = await conversationAuthority({ store: conversationStore, agentId: 'group-channel' }).append({ sessionId: channelId, type: 'message', role, content, runId, metadata: { kind: 'group-channel', channelId, ...metadata }, visibility: 'chat', entersPrompt: false }, { idempotencyKey });
   // Transactional callers notify only after their transaction commits.
   if (!updateChannelMetadata) return { ...entry, persistence: { message: 'pending_transaction', metadata: 'deferred' } };

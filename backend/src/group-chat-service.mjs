@@ -1,3 +1,5 @@
+import { assertRoomGeneration } from './group-channel-store.mjs';
+import { groupSessionId } from './group-session-id.mjs';
 import { createHash } from 'node:crypto';
 import { createBackgroundLifecycle } from './background-lifecycle.mjs';
 import { createChatTurnRunId } from './chat-turn-run-id.mjs';
@@ -45,12 +47,13 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
   async function currentChannel(rootDir, channel, agentId, senderAgentId) {
     const fresh = await readGroupChannel({ rootDir, id: channel.id });
     assertMember(fresh, agentId);
+    assertRoomGeneration(fresh, channel.generation ?? '0');
     if (fresh.createdAt !== channel.createdAt) throw new Error('group_channel_replaced');
     if (senderAgentId) assertMember(fresh, senderAgentId);
     return fresh;
   }
   function launch({ rootDir, channel, agentId, entry, senderAgentId = null, runId = null, abortSignal = null, job = null, wake = null, attachments = [] }) {
-    const sessionId = `group-${channel.id}`;
+    const sessionId = groupSessionId({channelId:channel.id,generation:channel.generation});
     runId ||= createChatTurnRunId({ sessionId, prefix: `group-${agentId}` });
     const run = { agentId, runId, sessionId };
     if (wake && (wake.status !== 'pending' || launchedWakes.has(wake.id))) return { run, completion: Promise.resolve() };
@@ -70,7 +73,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
     notify();
     const inRoom = work => withGroupChannelAdmission({ rootDir, channelId: channel.id }, async ({ appendTurn }) => {
       const fresh = await currentChannel(rootDir, channel, agentId, senderAgentId);
-      return work({ fresh, appendTurn });
+      return work({ fresh, appendTurn: turn => appendTurn({...turn, expectedGeneration:fresh.generation}) });
     });
     let claimState = 'pending';
     const onAdmitted = wake ? () => inRoom(async () => {
@@ -107,7 +110,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               senderAgentName: senderRuntime.agent?.name || senderAgentId, sourceSessionId: sessionId,
               messageMode: 'group', roomEntryId: entry.id } : null;
             return createGroupChannelContext({ rootDir, channelId: channel.id, channelName: fresh.name,
-              channelCreatedAt: fresh.createdAt, participantAgentIds: fresh.participantAgentIds,
+              generation: fresh.generation, channelCreatedAt: fresh.createdAt, participantAgentIds: fresh.participantAgentIds,
               turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true), peerMessage,
               triggerEntryId: entry.id, onAdmitted,
               ...(wake && entry.metadata?.sender === 'mod' && entry.metadata.projectBinding &&
@@ -184,7 +187,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
     return lifecycle.track(() => admitSend(options), 'send_admission');
   }
   async function admitSend({ channelId, senderAgentId, content, recipientAgentIds, wake = true,
-    sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, projectBinding = null, assertCallerActive = null } = {}) {
+    expectedGeneration, sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, projectBinding = null, assertCallerActive = null } = {}) {
     abortSignal?.throwIfAborted();
     lifecycle.signal.throwIfAborted();
     assertCallerActive?.();
@@ -211,6 +214,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
             abortSignal?.throwIfAborted(); lifecycle.signal.throwIfAborted(); assertCallerActive?.();
             const channel = await readGroupChannel({ rootDir, id: channelId });
             assertMember(channel, senderRuntime.agentId);
+            if (expectedGeneration !== undefined) assertRoomGeneration(channel,expectedGeneration);
             let targets;
             if (recipientAgentIds !== undefined) {
               if (!Array.isArray(recipientAgentIds) || !recipientAgentIds.length) throw new Error('group_chat_recipients_required');
@@ -228,7 +232,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
             // commit while silently losing its promised recipient wakes.
             const accepted = await conversationStore.withSessionLock({ agentId: 'group-channel', sessionId: channelId, signal: abortSignal }, async (transactionStore, transaction) => {
               assertCallerActive?.(); abortSignal?.throwIfAborted();
-              const entry = await appendTurn({ conversationStore: transactionStore, role: 'agent', content: message, runId: sourceRunId,
+              const entry = await appendTurn({ expectedGeneration:channel.generation, conversationStore: transactionStore, role: 'agent', content: message, runId: sourceRunId,
                 idempotencyKey: `group-chat-send:${identity}`, updateChannelMetadata: false,
                 metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, ...(projectBinding ? {projectBinding} : {}), sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
                   recipientAgentIds: targets, delivery: 'group-chat', audience: recipientAgentIds === undefined ? 'broadcast' : 'targeted', wake, deliveryId: identity } });
@@ -237,7 +241,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
                 runId: wakeRunId(identity, agentId),
               })), { pool: transaction }) : [];
               const result = { ok: true, channelId, deliveryId: identity, entryId: entry.id, deliveredAt: entry.ts,
-                status: wake ? 'accepted' : 'delivered', runs: wakes.map(item => ({ agentId: item.agentId, runId: item.runId, sessionId: `group-${channelId}` })) };
+                status: wake ? 'accepted' : 'delivered', runs: wakes.map(item => ({ agentId: item.agentId, runId: item.runId, sessionId: groupSessionId({channelId,generation:channel.generation}) })) };
               await conversationStore.completeAgentMessageDelivery({ ...ownership, result }, { pool: transaction });
               return { entry, wakes, result };
             });
@@ -313,7 +317,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
       assertMember(channel, runtime.agentId);
       if (job.jobKind !== 'prompt' || job.sessionId !== `group-${channel.id}` || job.contextMode !== 'continue') throw new Error('scheduled_job_group_destination_invalid');
       lifecycle.signal.throwIfAborted(); abortSignal?.throwIfAborted();
-      const entry = await appendTurn({ conversationStore, role: 'system', content: job.prompt, runId,
+      const entry = await appendTurn({ expectedGeneration: channel.generation, conversationStore, role: 'system', content: job.prompt, runId,
         idempotencyKey: `group-chat-schedule:${scheduledRunId || runId}`,
         metadata: { sender: 'scheduler', scheduledJobId: job.id, scheduledRunId, recipientAgentIds: [job.agentId], delivery: 'scheduled' } });
       return launch({ rootDir, channel, agentId: job.agentId, entry, runId, abortSignal, job });

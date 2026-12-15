@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { addGroupChannelParticipants, createGroupChannel, listGroupChannels, readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission } from './group-channel-store.mjs';
+import { assertRoomGeneration, addGroupChannelParticipants, createGroupChannel, listGroupChannels, readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission } from './group-channel-store.mjs';
 import { groupChatServiceForStores } from './group-chat-service.mjs';
 
 import { validateGroupChatArguments } from './group-chat-contract.mjs';
 
-export async function executeGroupChatTool({ action, agentId, sessionId, stores, rootDir, resolveAgentRuntime, runId, abortSignal } = {}) {
+export async function executeGroupChatTool({ action, groupChannelContext, agentId, sessionId, stores, rootDir, resolveAgentRuntime, runId, abortSignal } = {}) {
   const tool = action.tool;
   try {
     const args = action.groupArguments || {};
@@ -17,6 +17,7 @@ export async function executeGroupChatTool({ action, agentId, sessionId, stores,
       const channel = await readGroupChannel({ rootDir: dataRoot, id });
       if (!channel) throw new Error('group_channel_not_found');
       if (!channel.participantAgentIds.includes(actor.agentId)) throw new Error('group_chat_membership_required');
+      if (groupChannelContext?.channelId === id) assertRoomGeneration(channel, groupChannelContext.generation ?? '0');
       return channel;
     };
     if (tool === 'group_chats_list') {
@@ -64,6 +65,7 @@ export async function executeGroupChatTool({ action, agentId, sessionId, stores,
     }
     if (tool === 'group_chats_send') return { tool, ...await service.send({ channelId: args.channelId, senderAgentId: actor.agentId,
       content: args.content, recipientAgentIds: args.recipientAgentIds, wake: args.wake ?? true,
+      expectedGeneration: groupChannelContext?.channelId === args.channelId ? groupChannelContext.generation ?? '0' : undefined,
       sourceRunId: runId, sourceSessionId: sessionId, toolCallId: action.toolCallId, abortSignal }) };
     throw new Error('group_chat_tool_unsupported');
   } catch (error) { return { tool, ok: false, error: String(error?.message || error) }; }

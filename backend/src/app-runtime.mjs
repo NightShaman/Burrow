@@ -1,3 +1,4 @@
+import { groupSessionId } from './group-session-id.mjs';
 import { checkoutRoute, openTaskCheckout } from './task-checkout.mjs';
 import { startPersistent } from './persistent-turn.mjs';
 import { conversationRuntimeArgs } from './conversation-settings.mjs';
@@ -119,7 +120,7 @@ async function admitGroupRuntimeTurn(options) {
     }
   }
   if (!options.incomingAgentMessage) {
-    if (options.sessionId !== `group-${groupChannelContext.channelId}`) throw new Error('group_chat_session_mismatch');
+    if (options.sessionId !== groupSessionId(groupChannelContext)) throw new Error('group_chat_session_mismatch');
     await options.stores.conversations.updateMetadata({ agentId: actor, sessionId: options.sessionId, update: metadata => {
       if (metadata.groupChannelCreatedAt && groupChannelContext.channelCreatedAt && metadata.groupChannelCreatedAt !== groupChannelContext.channelCreatedAt) throw new Error('group_chat_session_incarnation_mismatch');
       return { ...metadata, sessionKind: 'group-channel', groupChannelId: groupChannelContext.channelId,

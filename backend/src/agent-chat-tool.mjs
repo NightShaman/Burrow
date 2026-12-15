@@ -173,7 +173,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   const requestedSession = sessionId(explicitSession || implicitReplySession || incomingSession);
   // Room replies have their own history lane: broadcast participants may both
   // be running and must never wait for each other's operator session to drain.
-  const session = room ? `room-a2a-${createHash('sha256').update(JSON.stringify([room.rootDir, room.channelId])).digest('hex')}`
+  const session = room ? `room-a2a-${createHash('sha256').update(JSON.stringify([room.rootDir, room.channelId, ...(room.generation && room.generation !== '0' ? [room.generation] : [])])).digest('hex')}`
     : separateInbox && requestedSession === 'default' ? incomingSession : requestedSession;
   if (!room) await assertPrivateGroupSession({ conversationStore, agentId: recipient, sessionId: session, groupRoot: groupSessionRoot });
   const peerInbox = !room && separateInbox && ((!explicitSession && !implicitReplySession) || requestedSession === 'default');
@@ -195,7 +195,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   const citations = citationEntryIds == null ? null
     : await resolveCitations(conversationStore, sender, source, citationEntryIds, abortSignal);
   const citationFields = citations ? { citationEntryIds: citations.entries.map(entry => entry.entryId) } : {};
-  const deliveryId = createHash('sha256').update(JSON.stringify([sender, recipient, source, session, runId || null, resolvedMode, body, ...(citations ? [citations] : []), ...(room ? [room.rootDir, room.channelId] : [])])).digest('hex');
+  const deliveryId = createHash('sha256').update(JSON.stringify([sender, recipient, source, session, runId || null, resolvedMode, body, ...(citations ? [citations] : []), ...(room ? [room.rootDir, room.channelId, ...(room.generation && room.generation !== '0' ? [room.generation] : [])] : [])])).digest('hex');
   // A runtime-attested return is part of the original conversation, not a
   // new independent A2A ingress (even when that agent has a dedicated inbox).
   const contextBoundary = room ? { key: `room-a2a:${sender}:${source}:${runId || deliveryId}` } : session !== implicitReplySession && session !== 'default' && recipientRuntime.agent?.contextConfig?.a2aInDefault === false
