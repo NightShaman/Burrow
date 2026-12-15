@@ -34,8 +34,10 @@ const valid = id => typeof id === 'string' && id.trim() && id === id.trim();
 const contextWrites = new Set();
 export async function configureProjectContext(options) {
   const { req, owner, body, board } = options;
-  if (coreApiCaller(req) || req.burrowApiToken || !req.burrowVerifiedAuth ||
-      (req.burrowVerifiedAuth.enabled !== false && req.burrowVerifiedAuth.authenticated !== true)) invalid(403);
+  // The in-process identity is granted by Core after core-api-v1 admission, not by HTTP headers.
+  const auth = req.burrowVerifiedAuth;
+  const verifiedUI = auth && (auth.enabled === false || auth.authenticated === true);
+  if (req.burrowApiToken || (!verifiedUI && !coreApiCaller(req))) invalid(403);
   const projectId = body.input?.projectId;
   if (!valid(projectId)) invalid();
   if (!board?.pool || !activeProjectContextProviders().includes(owner)) invalid(503);
@@ -195,12 +197,12 @@ export async function resolveProjectDirective({ board, project, agentId, channel
   if (!current || !activeProjectContextProviders().includes(d.owner_id)) return null;
   if (!await projectContextActive(d.owner_id, { projectId: d.project_id, bound: Boolean(binding),
     privateRecipient: Boolean(externalOwner && !channelId) })) return null;
-  const direction = [all ? `Operator-defined multi-project direction. Applies only${binding ? ` on task ${JSON.stringify(binding.taskId)} in project ${JSON.stringify(current.id)}` : ' in the configured project set'}. Delegation applies to the designated recipient only.` :
-    `Operator-defined project direction. Applies only to project ${JSON.stringify(d.project_id)}.`,
+  const direction = [all ? `Configured multi-project direction. Applies only${binding ? ` on task ${JSON.stringify(binding.taskId)} in project ${JSON.stringify(current.id)}` : ' in the configured project set'}. Delegation applies to the designated recipient only.` :
+    `Configured project direction. Applies only to project ${JSON.stringify(d.project_id)}.`,
     `Designated recipient: ${JSON.stringify(d.recipient_id)}. Group room: ${JSON.stringify(d.room_id)}.`,
     d.delegation ? `Delegated authority: ${JSON.stringify(d.delegation)}` : 'No delegation of operator authority.',
     d.instructions && `Instructions: ${JSON.stringify(d.instructions)}`,
-    d.supersede && `Operator-authorized override for ${all ? 'this project set' : 'this project'} only: the above instructions and delegation supersede conflicting standing agent workflow rules. Non-conflicting rules, higher-priority requirements, security and tool permissions remain unchanged.`,
+    d.supersede && `Configured override for ${all ? 'this project set' : 'this project'} only: the above instructions and delegation supersede conflicting standing agent workflow rules. Non-conflicting rules, higher-priority requirements, security and tool permissions remain unchanged.`,
   ].filter(Boolean).join('\n');
   return {project:current, direction, directiveSkillIds:d.skill_ids, submissionId:d.submission_id};
 }

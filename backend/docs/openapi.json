@@ -14735,7 +14735,7 @@
           },
           "skillIds": {
             "type": "array",
-            "description": "Existing Settings skill IDs to associate with the project. Operator-owned: Core API callers are rejected with project_skills_operator_only. Omit to leave associations unchanged; [] clears them; duplicates are deduplicated and unknown IDs are rejected.",
+            "description": "Existing Settings skill IDs to associate with the project. Operator UI and authorized Full Core API requests can set these associations. Scoped API tokens are rejected with project_skills_operator_only. Omit to leave associations unchanged; [] clears them; duplicates are deduplicated and unknown IDs are rejected.",
             "items": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"

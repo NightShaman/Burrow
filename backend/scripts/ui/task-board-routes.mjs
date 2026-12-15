@@ -3,12 +3,9 @@ import { artifactResponseHeaders } from '../../src/artifact-response-policy.mjs'
 
 function operatorAudit(req) { const actor = coreApiCaller(req); return actor ? { actor: { type: 'agent', id: actor.caller.agentId }, runId: actor.caller.runId, sessionId: actor.caller.sessionId } : { actor: { type: 'operator', id: 'default' } }; }
 function statusCode(error) { return Number(error?.statusCode) || 400; }
-// Project skill associations are an operator decision made in the Task Board
-// and PM settings UI. Core API callers (native agent tools and mod/Backdoor
-// HTTP) may still create and edit projects; they just cannot carry the field,
-// and omitting it leaves the stored associations untouched.
-function operatorOwnedProjectSkills(req, body) {
-  if (body && typeof body === 'object' && Object.hasOwn(body, 'skillIds') && (coreApiCaller(req) || req.burrowApiToken))
+// Full Core API dispatch is administrative; scoped tokens remain restricted.
+function checkProjectSkills(req, body) {
+  if (body && typeof body === 'object' && Object.hasOwn(body, 'skillIds') && req.burrowApiToken)
     throw Object.assign(new Error('project_skills_operator_only'), { statusCode: 403 });
   return body;
 }
@@ -55,13 +52,13 @@ export function createTaskBoardRoutes({ readJsonBody, sendJson, validateBoundary
       sendJson(res, 200, await withTaskBoard(async (store) => ({ ok: true, projects: await store.listProjects() }))); return true;
     }
     if (req.method === 'POST' && url.pathname === '/api/task-board/projects') {
-      const body = operatorOwnedProjectSkills(req, validateBoundaryBody('project-create', await readJsonBody(req)));
+      const body = checkProjectSkills(req, validateBoundaryBody('project-create', await readJsonBody(req)));
       sendJson(res, 201, await withTaskBoard(async (store) => ({ ok: true, project: await store.createProject(body) }))); return true;
     }
     if (url.pathname.startsWith('/api/task-board/projects/')) {
       const projectId = decodeURIComponent(url.pathname.slice('/api/task-board/projects/'.length));
       if (req.method === 'PATCH') {
-        const body = operatorOwnedProjectSkills(req, await readJsonBody(req));
+        const body = checkProjectSkills(req, await readJsonBody(req));
         const project = await withTaskBoard(async (store) => store.updateProject(projectId, body));
         sendJson(res, project ? 200 : 404, project ? { ok: true, project } : { ok: false, error: 'project_not_found' }); return true;
       }
