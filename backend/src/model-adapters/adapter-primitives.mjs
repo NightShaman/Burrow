@@ -278,6 +278,7 @@ function nativeToolReceipt(result = {}) {
   // provider-native continuation can reason about the actual response rather
   // than a misleading transport-only { ok: true } receipt.
   if (result?.tool === 'mcp_call' && result?.output !== undefined) {
+    if (result.projectGuidance) receipt.projectGuidance = result.projectGuidance;
     receipt.output = typeof result.output === 'string' ? result.output : JSON.stringify(result.output);
     if (Array.isArray(result.protectedValues) && result.protectedValues.length) {
       receipt.protectedValues = result.protectedValues.map((item) => ({ ref: item?.ref || null, field: item?.field || null }));

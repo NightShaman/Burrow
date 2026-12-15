@@ -1,3 +1,4 @@
+import { inlineProjectSkills } from './inline-project-skills.mjs';
 import { isCoreResponseOverflow } from './core-api-dispatch.mjs';
 import { captureCallingThread } from './calling-thread-evidence.mjs';
 import { mcpAppActivity, mcpAppDescriptor, mcpCallToolResult, mcpConnectionValues, mcpObject, modelMcpOutput,
@@ -148,6 +149,15 @@ export async function executeMcpTool({ action, modelConfig = null, executionCont
       ...(withheld ? { error: 'mcp_sensitive_response_withheld' } : {}),
       ...(protectedValues.length ? { protectedValues } : {}),
     };
+    if (surface === 'model' && result.ok && selected.connection.transport === 'mod' &&
+        output?.ok === true && output.projectSkillBinding && selected.connection.mod.contributions?.taskBoard?.projectContext) {
+      // Do not turn a committed operation into a retry on guidance failure.
+      try {
+        const guidance = await inlineProjectSkills({ stores:executionContext.stores, owner:selected.connection.mod.id,
+          agentId,sessionId,binding:output.projectSkillBinding });
+        if (guidance) result.projectGuidance = guidance;
+      } catch { result.projectGuidance = {error:'project_guidance_unavailable'}; }
+    }
     // A model-only tool may still attach its view. App visibility controls
     // calls *from* the View, not this already-completed model invocation.
     if (mcpAppResult && surface === 'model') {

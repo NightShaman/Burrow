@@ -72,7 +72,25 @@ async function resetContext({ owner, body, board, invoke }) {
   return result;
 }
 
-async function saveContext({ owner, body, board, invoke, delegated, recipientId, directiveSkillIds = [] }) {
+// Scope is a fact Core can verify. Role names and eligibility policy belong to the caller.
+function assignmentsFor(directiveSkillIds, assignments) {
+  if (!Array.isArray(assignments)) invalid();
+  const links = [];
+  for (const row of [{ scope:'recipient', skillIds:directiveSkillIds }, ...assignments]) {
+    if (!row || !['recipient','participant','assignee'].includes(row.scope) ||
+        Object.keys(row).some(k => !['scope','skillIds','agentId'].includes(k)) ||
+        (Object.hasOwn(row,'agentId') && !valid(row.agentId)) ||
+        !Array.isArray(row.skillIds) || !row.skillIds.every(valid)) invalid();
+    for (const id of row.skillIds) links.push({skill_id:id, audience:row.scope, agent_id:row.agentId ?? null});
+  }
+  return links;
+}
+async function insertAssignments(c, key, links) {
+  await c.query(`INSERT INTO project_directive_skills(owner_id,project_id,skill_id,audience,agent_id)
+    SELECT DISTINCT $1::text,$2::text,skill_id,audience,agent_id FROM jsonb_to_recordset($3::jsonb)
+    AS x(skill_id text,audience text,agent_id text)`, [...key,JSON.stringify(links)]);
+}
+async function saveContext({ owner, body, board, invoke, delegated, recipientId, directiveSkillIds = [], skillAssignments = [] }) {
   const { projectId, channelId, instructions = '', scope = '',
     overrideStandingRules = false } = body.input ?? {};
   if (![projectId, recipientId, channelId].every(valid) || typeof delegated !== 'boolean' ||
@@ -99,17 +117,23 @@ async function saveContext({ owner, body, board, invoke, delegated, recipientId,
       const submitted = new Set(members);
       if (rows.length !== submitted.size || rows.some(row => !submitted.has(row.id))) invalid(409);
     }
-    const ids = [...new Set(directiveSkillIds)];
+    const links = assignmentsFor(directiveSkillIds, skillAssignments);
+    const agents = [...new Set(links.map(x=>x.agent_id).filter(Boolean))];
+    if (agents.length && (await c.query(`SELECT a.id FROM agents a JOIN group_channels g ON g.id=$2
+        WHERE a.enabled AND a.id=ANY(g.participant_agent_ids) AND a.id=ANY($1::text[]) FOR KEY SHARE OF a`,
+        [agents,channelId])).rowCount !== agents.length) invalid();
+    const ids = [...new Set(links.map(x=>x.skill_id))];
     if ((await c.query('SELECT id FROM skills WHERE id=ANY($1::text[]) FOR KEY SHARE',[ids])).rowCount !== ids.length) invalid();
     await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`project-context:${owner}`]);
     const {rows:[prior]} = await c.query(`SELECT d.*,d.room_created_at::text,d.submitted_at::text,
       ARRAY(SELECT project_id FROM project_directive_members WHERE owner_id=$1 AND scope_id=$2) members,
-      ARRAY(SELECT skill_id FROM project_directive_skills WHERE owner_id=$1 AND project_id=$2) ids
+      ARRAY(SELECT jsonb_build_object('skill_id',skill_id,'audience',audience,'agent_id',agent_id)
+        FROM project_directive_skills WHERE owner_id=$1 AND project_id=$2) links
       FROM project_directives d WHERE owner_id=$1 AND project_id=$2 FOR UPDATE`,key);
     await c.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2', key);
     await c.query(`INSERT INTO project_directives(owner_id,project_id,room_id,room_created_at,recipient_id,session_id,instructions,delegation,supersede,submission_id,native_project_id)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($2,'@all'))`,[...key,channelId,room.created_at,recipientId,session,instructions,scope,overrideStandingRules,token]);
-    await c.query('INSERT INTO project_directive_skills SELECT $1,$2,unnest($3::text[])',[...key,ids]);
+    await insertAssignments(c, key, links);
     if (all) await c.query('INSERT INTO project_directive_members SELECT $1,$2,unnest($3::text[])',[...key,members]);
     return prior;
   });
@@ -122,23 +146,28 @@ async function saveContext({ owner, body, board, invoke, delegated, recipientId,
     await withPostgresTransaction(board.pool, async c => {
       const {rowCount} = await c.query('DELETE FROM project_directives WHERE owner_id=$1 AND project_id=$2 AND submission_id=$3',[...key,token]);
       if (!rowCount || !previous?.confirmed) return;
-      const {ids,members,...fields} = previous;
+      const {links,members,...fields} = previous;
       await c.query('INSERT INTO project_directives SELECT * FROM jsonb_populate_record(NULL::project_directives,$1)',[fields]);
       if (all) await c.query('INSERT INTO project_directive_members SELECT $1,$2,unnest($3::text[])',[...key,members]);
-      await c.query('INSERT INTO project_directive_skills SELECT $1,$2,unnest($3::text[])',[...key,ids]);
+      await insertAssignments(c, key, links);
     });
   }
   return result;
 }
 
-export async function resolveProjectDirective({ board, project, agentId, channelId, externalOwner, sessionId, binding }) {
+export async function resolveProjectDirective({ board, project, agentId, channelId, externalOwner, sessionId, binding, inline = false }) {
   const owners = activeProjectContextProviders();
   if (!owners.length || !board?.pool || !agentId || !(channelId || (externalOwner && sessionId))) return null;
   // Only a verified trigger may select an aggregate directive in a room.
   // The private recipient session has directive skills but no implicit card.
   if (binding && (!channelId || externalOwner || !valid(binding.senderId) || !valid(binding.owner) || !valid(binding.projectId) || !valid(binding.taskId))) return null;
   const {rows} = await board.pool.query(`SELECT d.*,
-      ARRAY(SELECT skill_id FROM project_directive_skills s WHERE (s.owner_id,s.project_id)=(d.owner_id,d.project_id) AND d.recipient_id=$2) skill_ids
+      ARRAY(SELECT DISTINCT s.skill_id FROM project_directive_skills s
+        WHERE (s.owner_id,s.project_id)=(d.owner_id,d.project_id) AND (s.agent_id IS NULL OR s.agent_id=$2)
+          AND ((s.audience='recipient' AND d.recipient_id=$2 AND NOT $12) OR ($7::text IS NOT NULL AND
+            (s.audience='participant' OR (s.audience='assignee' AND EXISTS
+              (SELECT 1 FROM task_board_tasks t WHERE t.id=$8 AND t.project_id=$3 AND t.assigned_agent_id=$2 AND t.status='in_progress')))))
+        ORDER BY s.skill_id) skill_ids
     FROM project_directives d
     JOIN mod_lifecycle m ON m.mod_id=d.owner_id AND m.enabled
     JOIN group_channels g ON g.id=d.room_id AND g.created_at=d.room_created_at AND g.deleted_at IS NULL
@@ -151,12 +180,13 @@ export async function resolveProjectDirective({ board, project, agentId, channel
         AND EXISTS (SELECT 1 FROM task_board_tasks t WHERE t.id=$8 AND t.project_id=$3
           AND (d.project_id=t.project_id OR (d.project_id='@all' AND EXISTS (
             SELECT 1 FROM project_directive_members m WHERE m.owner_id=d.owner_id AND m.scope_id=d.project_id AND m.project_id=t.project_id)))
+          AND (NOT $12 OR (t.assigned_agent_id=$2 AND t.status='in_progress'))
           AND ($10::text=d.recipient_id OR $10=t.assigned_agent_id) AND $10=ANY(g.participant_agent_ids))
       ELSE (d.project_id<>'@all' OR ($5::text IS NOT NULL AND $4::text IS NULL))
         AND ($3::text IS NULL OR d.project_id=$3) END
       AND ($5::text IS NULL OR (d.owner_id=$5 AND d.session_id=$6 AND d.recipient_id=$2))`,
     [owners,agentId,binding?.projectId ?? project?.id ?? null,channelId ?? null,externalOwner ?? null,sessionId,
-      binding?.owner ?? null,binding?.taskId ?? null,binding?.submissionId ?? null,binding?.senderId ?? null,binding?.directiveScope ?? '@all']);
+      binding?.owner ?? null,binding?.taskId ?? null,binding?.submissionId ?? null,binding?.senderId ?? null,binding?.directiveScope ?? '@all',inline]);
   if (rows.length !== 1) return null;
   const d = rows[0];
   const all = d.project_id === '@all';

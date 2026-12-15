@@ -548,6 +548,7 @@ export function createModRoute({ board = null, mods = [], getMods = null, readJs
         auth: Object.freeze({
           enabled: req.burrowVerifiedAuth?.enabled === true,
           authenticated: req.burrowVerifiedAuth?.authenticated === true,
+          ...(contextWrite?.skillAssignments !== undefined ? { projectSkillAssignments: true } : {}),
           ...(contextWrite?.revoke ? { projectContextReset: true } : {}),
         }),
         body, query: Object.fromEntries(url.searchParams), params, method: req.method, path: routePath,

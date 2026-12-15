@@ -609,4 +609,10 @@ CREATE TABLE mod_conversation_cleanup (
   owner_mod_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
   PRIMARY KEY(owner_mod_id, conversation_id)
 );` },
+  { version: 147, name: 'scoped-project-skill-assignments', sql: `
+ALTER TABLE project_directive_skills
+  DROP CONSTRAINT project_directive_skills_pkey,
+  ADD COLUMN audience TEXT NOT NULL DEFAULT 'recipient' CHECK (audience IN ('recipient','participant','assignee')),
+  ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
+  ADD UNIQUE NULLS NOT DISTINCT (owner_id,project_id,skill_id,audience,agent_id);` },
 ]);
