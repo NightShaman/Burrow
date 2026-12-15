@@ -218,8 +218,8 @@ process.once('unhandledRejection', error => fatalRuntimeFailure('unhandled_rejec
 const healthBuildIdentity = await buildIdentity(sourceRoot);
 const healthReleaseProvenance = await releaseProvenance(sourceRoot);
 const projectRoot = path.resolve(process.env.BURROW_SOURCE_ROOT || sourceRoot);
-// Group room metadata belongs to the default runtime's data workspace, not the install root.
-const groupChannelRoot = resolveRuntimeStateConfig({ rootDir: projectRoot, args: { agent_id: 'hatchet' } }).agentDataRoot;
+// Shared room state never belongs to a participant's private workspace.
+const groupChannelRoot = resolveRuntimeStateConfig({ rootDir: projectRoot, args: { runtime_root: runtimeRoot, agent_id: '' } }).sharedRoot;
 const uiDistRoot = path.join(projectRoot, 'public', 'ui');
 const apiDocsRoot = path.join(sourceRoot, 'public', 'api-docs');
 const port = Number(process.env.BURROW_UI_PORT || process.argv.find((arg) => arg.startsWith('--port='))?.split('=')[1] || 42817);
@@ -444,7 +444,7 @@ function retentionPolicyScheduler() {
       const policy = await stores.albdruck.readRetention();
       await stores.workingMemory.pruneExpiredWorkingMemory();
       const globalRuntime = await runtimeConfig();
-      await runRetentionCleanup({ mcpAppStore: stores.mcpApps, dataRoot: globalRuntime.runtimeState.agentDataRoot, traceRoot: path.join(globalRuntime.runtimeState.cacheRoot, 'traces'), retention: { traceMaxAgeDays: policy.operationalDays }, confirm: true });
+      await runRetentionCleanup({ mcpAppStore: stores.mcpApps, dataRoot: globalRuntime.runtimeState.sharedRoot, traceRoot: path.join(globalRuntime.runtimeState.cacheRoot, 'traces'), retention: { traceMaxAgeDays: policy.operationalDays }, confirm: true });
       for (const agent of await stores.agents.list({ includeDisabled: true })) {
         const runtime = await resolveAgentContext(agent.id);
         if (!runtime) continue;
@@ -484,7 +484,8 @@ async function selectedAgentRuntime(agentId = null) {
 }
 
 async function dataRootForAgent(agentRuntime = null) {
-  return agentRuntime?.agentDataRoot || runtimeDataRoot();
+  if (!agentRuntime?.agentDataRoot) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
+  return agentRuntime.agentDataRoot;
 }
 
 function agentRuntimeArgs(agentRuntime, dataRoot) {
@@ -607,19 +608,20 @@ async function saveCuratorSettings(body = {}) {
 
 const { readUiAuthRecord, uiAuthSettings, saveUiAuthSettings } = createUiAuthService({ metadataStore, uiAuthSecretStore, runtimeConfig });
 
-async function runtimeConfig(agentId = 'hatchet') {
+async function runtimeConfig(agentId = null) {
   // HTTP authorization, identity, status and context inspect model metadata,
   // not execution credentials. Actual turns resolve those in app-runtime.
-  const runtime = await loadRuntimeConfig({ rootDir: projectRoot, args: { agent_id: String(agentId || 'hatchet') }, stores: postgresApplication.stores, tolerateModelResolutionError: true, resolveModelCredentials: false });
+  const runtime = await loadRuntimeConfig({ rootDir: projectRoot, args: { runtime_root: runtimeRoot, agent_id: String(agentId || '') }, stores: postgresApplication.stores, tolerateModelResolutionError: true, resolveModelCredentials: false });
   observeAuthEnvironmentOverride(runtime);
   return runtime;
 }
 
 // Settings and retention maintenance need identity/context, not permission to execute a turn.
 async function resolveAgentContext(agentId = null) {
+  const id = typeof agentId === 'string' ? agentId.trim() : '';
+  if (!id) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
   const runtime = await runtimeConfig();
-  const id = String(agentId || runtime.runtimeState.agentId || 'hatchet').trim();
-  const agent = await agentsStore().resolve(id) || (id === 'hatchet' ? await agentsStore().bootstrap() : null);
+  const agent = await agentsStore().resolve(id);
   if (!agent) {
     const error = new Error('agent_not_found');
     error.statusCode = 404;
@@ -654,7 +656,7 @@ async function createAgent(body = {}) {
     const runtime = await runtimeConfig();
     const context = await ensureAgentRoots({ runtimeState: runtime.runtimeState, agent });
     const dreamStore = dreamSettingsStore();
-    try { await dreamStore.save(agent.id, { enabled: true }); } finally { await dreamStore.close(); }
+    try { await dreamStore.get(agent.id); } finally { await dreamStore.close(); }
     // Every agent starts with a real default conversation scope. Without this
     // metadata record, the first /api/sessions request returns an empty list
     // until some later action happens to materialize the session.
@@ -771,16 +773,6 @@ function authSecretToken(auth = {}) {
 }
 
 async function runtimeDataRoot() { return groupChannelRoot; }
-
-async function runtimeAgentWorkspaceRoot() {
-  const runtime = await runtimeConfig();
-  return runtime.runtimeState.agentWorkspaceRoot || path.join(runtime.runtimeState.workspaceRoot, runtime.runtimeState.agentId || 'hatchet');
-}
-
-async function runtimeAgentDataRoot() {
-  const runtime = await runtimeConfig();
-  return runtime.runtimeState.agentDataRoot;
-}
 
 async function runtimeSessionRoot(sessionId, agentId = null) {
   // Paths remain artifact locations, not session persistence authorities.
@@ -1049,7 +1041,7 @@ function boundedInteger(value, { fallback = 100, min = 1, max = 500 } = {}) {
 async function listSessions({ rootDir, rootDirs = null, agentId = null, includeArchived = false, query = '', updatedSince = null, summaryFields = null, limit = null } = {}) {
   const resolvedLimit = limit == null ? null : Number(limit);
   if (resolvedLimit !== null && (!Number.isSafeInteger(resolvedLimit) || resolvedLimit < 1)) throw new RangeError('session_list_limit_invalid');
-  agentId ||= (await resolveAgentRuntime()).agentId;
+  if (!agentId) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
   const since = updatedSince && !Number.isNaN(Date.parse(updatedSince)) ? String(updatedSince) : null;
   // Only canonical UTC millisecond cursors have the same ordering in the
   // original string comparison and the indexed timestamp column. Keep the
@@ -1077,14 +1069,13 @@ function runtimeTraceRoot(runtime, sessionId = 'default', agentId = runtime.runt
 }
 
 async function sessionDetail(id, { rootDir, agentId = null, limit, before } = {}) {
-  agentId ||= (await resolveAgentRuntime()).agentId;
+  if (!agentId) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
   return activeSessionDetail({ store: postgresApplication.stores.conversations, agentId, sessionId: id,
     cursorSecret: settingsKeyFromEnvironment(), limit, before, summarizeSessionTurns });
 }
 
 async function listTraces(sessionId = 'default', agentId = null, cursor = null, limit = 100) {
   const runtime = await runtimeConfig();
-  agentId ||= runtime.runtimeState.agentId;
   return runtimeDiagnosticTraces({ traceRoot: runtimeTraceRoot(runtime, sessionId, agentId), agentId, sessionId, limit, cursor });
 }
 
@@ -1159,7 +1150,7 @@ async function runtimeStatus(agentId = null) {
       runtime: 'burrow',
       version: releaseVersion,
       config: { ownership: 'retired', path: null, exists: false, warnings: [] },
-      state: { sourceRoot: runtime.runtimeState.sourceRoot, workspaceRoot: runtime.runtimeState.workspaceRoot, agentWorkspaceRoot: runtime.runtimeState.agentWorkspaceRoot, agentDataRoot: runtime.runtimeState.agentDataRoot, dataRoot: runtime.runtimeState.dataRoot },
+      state: { sourceRoot: runtime.runtimeState.sourceRoot, workspaceRoot: runtime.runtimeState.workspaceRoot, agentWorkspaceRoot: agentRuntime?.agentWorkspaceRoot ?? null, agentDataRoot: agentRuntime?.agentDataRoot ?? null, dataRoot: agentRuntime?.agentDataRoot ?? null },
       ui: { host, port, authEnabled: runtime.ui.authEnabled, authMode: runtime.ui.authMode, authSource: runtime.ui.authSource },
       memory: { configured: false, owner: 'local_session_and_mcp' },
       model: selectedRuntime.modelConfig ? { configured: Boolean(selectedRuntime.modelConfig.model), selectionRequired: !selectedRuntime.modelConfig.model, provider: selectedRuntime.modelConfig.provider, providerName: selectedRuntime.modelConfig.providerName || selectedRuntime.modelConfig.provider, api: selectedRuntime.modelConfig.api, baseUrl: selectedRuntime.modelConfig.baseUrl, model: selectedRuntime.modelConfig.model, selectedProfile: selectedRuntime.modelConfig.selectedProfile || null, profiles: selectedRuntime.modelConfig.availableProfiles || [], hasApiKey: selectedRuntime.modelConfig.hasApiKey ?? Boolean(selectedRuntime.modelConfig.apiKey), reasoningEffort: selectedRuntime.modelConfig.reasoningEffort ?? selectedRuntime.modelConfig.extra?.reasoning?.effort ?? 'off', thinkingMode: selectedRuntime.modelConfig.thinkingMode ?? null, temperature: selectedRuntime.modelConfig.temperature ?? 0.2, thinkingModes: selectedRuntime.modelConfig.availableModels?.find(m => m.id === selectedRuntime.modelConfig.model)?.thinkingModes, thinkingEfforts: selectedRuntime.modelConfig.availableModels?.find(m => m.id === selectedRuntime.modelConfig.model)?.thinkingEfforts, reasoningEfforts: selectedRuntime.modelConfig.reasoningEfforts || ['off', 'minimal', 'low', 'medium', 'high'], contextWindow: selectedRuntime.modelConfig.contextWindow || null, contextTokens: selectedRuntime.modelConfig.contextTokens || null, selectionSource: selectedRuntime.modelConfig.selectionSource || null, agentId: agentRuntime?.agentId || null } : { configured: false, selectionRequired: true, selectedProfile: null, profiles: [], reasoningEfforts: ['off', 'minimal', 'low', 'medium', 'high'], contextWindow: null, contextTokens: null },
@@ -1174,9 +1165,11 @@ async function runtimeStatus(agentId = null) {
 
 function selectedWorkspaceRoot(runtime, scope = 'workspaces', agentRuntime = null) {
   const workspaceContainer = path.resolve(runtime.runtimeState.workspaceRoot || runtime.runtimeState.sourceCopyRoot || runtime.runtimeState.sourceRoot || projectRoot);
-  const agentRoot = path.resolve(agentRuntime?.agentWorkspaceRoot || runtime.runtimeState.agentWorkspaceRoot || path.join(workspaceContainer, runtime.runtimeState.agentId || 'hatchet'));
   const normalizedScope = String(scope || 'workspaces').toLowerCase();
-  if (normalizedScope === 'agent') return { workspaceRoot: agentRoot, workspaceScope: 'agent' };
+  if (normalizedScope === 'agent') {
+    if (!agentRuntime?.agentWorkspaceRoot) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
+    return { workspaceRoot: agentRuntime.agentWorkspaceRoot, workspaceScope: 'agent' };
+  }
   // The workspace container is ordinary local context. Selecting an agent
   // changes automatic prompt/session state, not what files may be inspected.
   return { workspaceRoot: workspaceContainer, workspaceScope: 'workspaces' };
@@ -1323,7 +1316,7 @@ async function retentionCleanup(body = {}) {
   const policy = body.policy ? normalizeRetentionPolicy(body.policy, savedPolicy) : savedPolicy;
   if (body.confirm === true && !policy.enabled && body.requireEnabled !== false) return { ok: false, status: 409, error: 'retention_policy_disabled', policy };
   try {
-    const result = await runRetentionCleanup({ mcpAppStore: postgresApplication.stores.mcpApps, taskStore: postgresApplication.stores.tasks, conversationStore: postgresApplication.stores.conversations, agentId: runtime.runtimeState.agentId, dataRoot: runtime.runtimeState.agentDataRoot, traceRoot: path.join(runtime.runtimeState.cacheRoot, 'traces'), retention: policy, confirm: body.confirm === true });
+    const result = await runRetentionCleanup({ mcpAppStore: postgresApplication.stores.mcpApps, dataRoot: runtime.runtimeState.sharedRoot, traceRoot: path.join(runtime.runtimeState.cacheRoot, 'traces'), retention: policy, confirm: body.confirm === true });
     const attachments = body.confirm === true && body.includeAttachments === true ? await cleanupAgentAttachments({ agentStore: postgresApplication.stores.agents, retentionDays: (await postgresApplication.stores.albdruck.readRetention()).attachmentDays, resolveAgentWorkspaceRoot: async (agentId) => (await resolveAgentContext(agentId))?.agentWorkspaceRoot || null }) : null;
     const state = body.confirm === true ? await writeRetentionPolicyState(retentionPolicySuccessState({ policy, result, previous: await readRetentionPolicyState({ store: postgresApplication.stores.retentionSettings }) }), { store: postgresApplication.stores.retentionSettings }) : await readRetentionPolicyState({ store: postgresApplication.stores.retentionSettings });
     return { ok: true, policy, state, ...result, attachments };
@@ -1529,7 +1522,7 @@ async function agentOverview(body = {}) {
 }
 
 async function agentStatusForSession(sessionId = 'default', agentRuntime = null, { minionScope = 'session', includeSubagents = true } = {}) {
-  agentRuntime ||= await resolveAgentRuntime();
+  if (!agentRuntime) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
   const [records, metadata, settings, activitySnapshot] = await Promise.all([
     includeSubagents ? listSubagentSummaries(agentRuntime) : [],
     postgresApplication.stores.conversations.getMetadata({ agentId: agentRuntime.agentId, sessionId }),
@@ -1586,7 +1579,7 @@ async function agentStatusForSession(sessionId = 'default', agentRuntime = null,
     agents: [
       child ? { ...rowFor(child), ...ancestry } : {
         ...ancestry,
-        label: agentRuntime.agent?.name || agentRuntime.agentId || 'Hatchet',
+        label: agentRuntime.agent?.name || agentRuntime.agentId,
         status: liveStatusFor(active) || 'IDLE',
         since: active?.startedAt || null,
       },
@@ -1605,7 +1598,7 @@ async function continueWorkbenchItem(id, body = {}, agentRuntime = null) {
     rootDir: projectRoot,
     stores: postgresApplication.stores,
     resolveAgentRuntime,
-    ...(agentRuntime ? { agentRuntime } : (await runtimeAgentDataRoot() ? { agentDataRoot: await runtimeAgentDataRoot() } : { dataRoot })),
+    agentRuntime,
   });
   return chatTurnResponse(result);
 }
@@ -1674,14 +1667,14 @@ const operatorDecisionRoute = createOperatorDecisionRoutes({
   decisions: () => postgresApplication.stores.operatorDecisions,
   readJsonBody, sendJson, operatorIdentity: req => req.burrowOperatorId, decisionStreams,
 });
-const sessionRoute = createSessionRoutes({ resolveArchiveAgentRuntime: archiveAgentContext.resolveAgentRuntime, rootDir: projectRoot, readJsonBody, sendJson, resolveAgentRuntime, runtimeAgentWorkspaceRoot, runtimeDataRoot, runtimeSessionRoot, runtimeConfig, activeConversationLimits, inspectSessionContext, inspectSessionContextStatus, activeChatRuns, searchSessionEvidence, searchBurrowSessionEvidence, agentsStore, agentRuntimeContext, archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail, listSessions, sessionDetail, sessionWriteHandoff, sessionContinuityScope, setSessionContinuityScope, clearSessionContinuityScope, sessionReadHandoff, sessionWriteHandoffCandidate, archiveSummaryForReset, archiveSummaryForSession, supersedeSessionRuns, beginSessionAdmissionsReset, finishSessionAdmissionsReset, latestAuthorityExplanationForSession, listAuthorityExplanationsForSession, conversationStore: postgresApplication.stores.conversations });
+const sessionRoute = createSessionRoutes({ resolveArchiveAgentRuntime: archiveAgentContext.resolveAgentRuntime, rootDir: projectRoot, readJsonBody, sendJson, resolveAgentRuntime, runtimeDataRoot, runtimeSessionRoot, runtimeConfig, activeConversationLimits, inspectSessionContext, inspectSessionContextStatus, activeChatRuns, searchSessionEvidence, searchBurrowSessionEvidence, agentsStore, agentRuntimeContext, archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail, listSessions, sessionDetail, sessionWriteHandoff, sessionContinuityScope, setSessionContinuityScope, clearSessionContinuityScope, sessionReadHandoff, sessionWriteHandoffCandidate, archiveSummaryForReset, archiveSummaryForSession, supersedeSessionRuns, beginSessionAdmissionsReset, finishSessionAdmissionsReset, latestAuthorityExplanationForSession, listAuthorityExplanationsForSession, conversationStore: postgresApplication.stores.conversations });
 const brainRoute = createBrainRoutes({ store: postgresApplication.stores.brains, metadata: metadataStore(), embeddings: postgresApplication.stores.brainEmbeddings, readJsonBody, sendJson });
 const generalSettingsRoute = createGeneralSettingsRoutes({ readJsonBody, sendJson, chatIdentities, saveChatIdentity, curatorSettings, saveCuratorSettings, tiddleSettings: async (agentId) => tiddleStatus({ agentId, stores: postgresApplication.stores, }), tiddleCards: async (query) => listTiddleCards({ ...query, stores: postgresApplication.stores, }), tiddleHistory: async (query) => tiddleHistory({ ...query, stores: postgresApplication.stores, }), uiAuthSettings, saveUiAuthSettings, uiPreferences: () => uiPreferences({ metadata: metadataStore() }), saveUiPreferences: body => saveUiPreferences(body, { metadata: metadataStore() }), browserTabSettings: () => browserTabSettings({ metadata: metadataStore() }), saveBrowserTabSettings: body => saveBrowserTabSettings(body, { metadata: metadataStore() }), otelSettings: () => otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }), saveOtelSettings: async body => { let result = await saveOtelSettings(body, { store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); if (result.ok) { try { const config = await readOtelRuntimeConfig({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore() }); await withProviderErrorScope(otelDiagnosticSecrets(config), async () => { await otelRuntime.apply(config); await applyOtelConfigurationToNodeGoblins(); }); } catch (error) { serverLogger.event('otel_configuration_apply_failed', { error }); return { ok: false, status: 500, error: 'opentelemetry_configuration_apply_failed', message: classifyModelFailure(error).message }; } result = await otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); } return result; }, executionBoundarySettings, saveExecutionBoundarySettings, retentionPolicySettings, saveRetentionPolicySettings, retentionCleanup });
 const observabilityRoute = createObservabilityRoutes({ providerPoolMetrics: () => postgresApplication.stores.models.providerPoolMetrics.summary(), readJsonBody, sendJson, validateBoundaryBody, runtimeStatus, runtimeMetrics, anthropicOauthUsage, anthropicResetInventory, activateAnthropicFullReset, openaiOauthUsage, openaiResetCredits, consumeOpenaiResetCredit, currentActiveChatRunSummaries, selectedAgentRuntime, resolveAgentRuntime, listWorkspaceFiles, readWorkspaceFile, writeWorkspaceFile, listTraces, runtimeConfig, traceRootForRun, readProviderRequestHistory, resolveAgentContext, conversationStore: postgresApplication.stores.conversations, summarizeTrace, authorityExplanationFromTraceSummary, projectRoot });
 const scheduledChannelRoute = createScheduledChannelRoutes({ groupChatService, readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore: postgresApplication.stores.conversations });
 const authRoute = createAuthRoutes({ serverLogger, runtimeConfig, oidcLoginUrl, setOidcStateCookie, completeOidcCallback, sendOidcSessionCookie, clearOidcCookies, oidcCookieClearHeader, oidcSessionFromRequest, sendJson });
 const reportingRoute = createReportingRoutes({ reporting: createPostgresReporting(postgresApplication.pool), sendJson, authorizeRequest, bearerToken, serverLogger });
-const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs });
+const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime: resolveAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs });
 const modsRuntimeRoot = process.env.BURROW_RUNTIME_ROOT || process.env.BURROW_DATA_ROOT || '/mnt/local/burrow';
 const coreOnly = process.env.BURROW_CORE_ONLY === '1';
 let modStartupStatus = coreOnly ? { status: 'disabled', reason: 'core_only' } : { status: 'starting', phase: 'journal_recovery' };
@@ -1751,7 +1744,7 @@ const runtimeDiagnostics = Object.freeze({
       const runtime = await agentRuntime(input.agentId); const runId = String(input.runId || '');
       if (!validTraceRunId(runId)) throw Object.assign(new Error('trace_run_id_invalid'), { statusCode: 400 });
       const config = await runtimeConfig(runtime.agentId);
-      const trace = await summarizeTrace({ conversationStore: postgresApplication.stores.conversations, agentId: runtime.agentId, rootDir: await traceRootForRun({ rootDir: runtime.agentWorkspaceRoot, sessionId: sessionId(), runId, runtime: config, agentId: runtime.agentId, legacyLookup: input.sessionId == null }), runId, requestedSessionId: input.sessionId == null ? undefined : sessionId(),
+      const trace = await summarizeTrace({ conversationStore: postgresApplication.stores.conversations, agentDataRoot: runtime.agentDataRoot, agentId: runtime.agentId, rootDir: await traceRootForRun({ rootDir: runtime.agentWorkspaceRoot, sessionId: sessionId(), runId, runtime: config, agentId: runtime.agentId, legacyLookup: input.sessionId == null }), runId, requestedSessionId: input.sessionId == null ? undefined : sessionId(),
         workItemsCursor: operation === 'trace' ? input.workItemsCursor : undefined,
         includeToolOutput: operation === 'trace' && input.includeToolOutput === true });
       return operation === 'trace' ? { ok: true, trace } : { ok: true, runId, authority: authorityExplanationFromTraceSummary(trace) };

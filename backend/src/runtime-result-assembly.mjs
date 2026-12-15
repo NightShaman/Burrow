@@ -283,7 +283,7 @@ function runtimeContextStates({ receipt = {}, sessionId, logger } = {}) {
   return states;
 }
 
-export async function appendRuntimeReceipt({ stores = null, agentId = 'hatchet', sessionRoot, dataRoot = null, sessionId, logger, receipt, subjectScope = null } = {}) {
+export async function appendRuntimeReceipt({ stores = null, agentId, sessionRoot, dataRoot = null, sessionId, logger, receipt, subjectScope = null } = {}) {
   const rootDir = sessionRoot || dataRoot;
   if (!rootDir || !sessionId || !receipt) return null;
   const receiptRef = compactPersistedReceipt({ receipt, logger });

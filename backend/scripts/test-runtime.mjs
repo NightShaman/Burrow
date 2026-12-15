@@ -70,7 +70,7 @@ export async function contentManifest(root) {
 export async function deployedRuntimeManifests({ rootDir = process.cwd() } = {}) {
   const runtimeRoot = process.env.BURROW_RUNTIME_ROOT || '/mnt/local/burrow';
   const workspace = process.env.BURROW_WORKSPACE_ROOT || path.join(runtimeRoot, 'workspace');
-  const agentWorkspace = process.env.BURROW_AGENT_WORKSPACE_ROOT || path.join(workspace, 'hatchet');
+  const agentWorkspace = process.env.BURROW_AGENT_WORKSPACE_ROOT || workspace;
   const agentData = agentWorkspace;
   const cache = process.env.BURROW_CACHE_ROOT || path.join(runtimeRoot, 'cache');
   const roots = {
@@ -93,11 +93,9 @@ export async function createTestRuntime({ prefix = TEST_ROOT_PREFIX } = {}) {
     root,
     tmp: path.join(root, 'tmp'),
     workspace: path.join(root, 'workspace'),
-    agentWorkspace: path.join(root, 'workspace', 'hatchet'),
-    agentData: path.join(root, 'workspace', 'hatchet'),
     cache: path.join(root, 'cache'),
   };
-  await Promise.all([paths.tmp, paths.workspace, paths.agentWorkspace, paths.agentData, paths.cache].map((dir) => fs.mkdir(dir, { recursive: true })));
+  await Promise.all([paths.tmp, paths.workspace, paths.cache].map((dir) => fs.mkdir(dir, { recursive: true })));
   ownedRuntimes.add(paths);
   return Object.freeze(paths);
 }
@@ -123,11 +121,11 @@ export function testRuntimeEnv(runtime, baseEnv = process.env) {
   for (const key of Object.keys(env)) {
     if (/(?:API_KEY|TOKEN|CLIENT_SECRET|PASSWORD)$/.test(key)) delete env[key];
   }
-  for (const key of ['BURROW_CONFIG', 'BURROW_RUNTIME_ROOT', 'BURROW_DATA_ROOT', 'BURROW_WORKSPACE_ROOT', 'BURROW_AGENT_WORKSPACE_ROOT', 'BURROW_AGENT_DATA_ROOT', 'BURROW_CACHE_ROOT', 'BURROW_ARCHIVE_ROOT', 'BURROW_SETTINGS_KEY', 'TMPDIR', 'TMP', 'TEMP']) delete env[key];
+  for (const key of ['BURROW_AGENT_ID', 'BURROW_BOOTSTRAP_SAMPLE_IDENTITIES', 'BURROW_CONFIG', 'BURROW_RUNTIME_ROOT', 'BURROW_DATA_ROOT', 'BURROW_WORKSPACE_ROOT', 'BURROW_AGENT_WORKSPACE_ROOT', 'BURROW_AGENT_DATA_ROOT', 'BURROW_CACHE_ROOT', 'BURROW_ARCHIVE_ROOT', 'BURROW_SETTINGS_KEY', 'TMPDIR', 'TMP', 'TEMP']) delete env[key];
   // Isolated settings stores still encrypt connection secrets. This fixed test-only
   // key never reaches a deployed runtime and avoids inheriting host credentials.
   const disabledSocket = path.join(runtime.root, 'no-postgres-socket');
-  return { ...env, PGHOST: disabledSocket, PGPORT: '5432', PGDATABASE: 'burrow_test_disabled', PGUSER: 'burrow_test_disabled', BURROW_POSTGRES_HOST: disabledSocket, BURROW_POSTGRES_DATABASE: 'burrow_test_disabled', BURROW_POSTGRES_USER: 'burrow_test_disabled', TMPDIR: runtime.tmp, TMP: runtime.tmp, TEMP: runtime.tmp, BURROW_RUNTIME_ROOT: runtime.root, BURROW_WORKSPACE_ROOT: runtime.workspace, BURROW_AGENT_WORKSPACE_ROOT: runtime.agentWorkspace, BURROW_CACHE_ROOT: runtime.cache, BURROW_TRACE_ISOLATION: '1', BURROW_SETTINGS_KEY: Buffer.alloc(32, 7).toString('base64') };
+  return { ...env, PGHOST: disabledSocket, PGPORT: '5432', PGDATABASE: 'burrow_test_disabled', PGUSER: 'burrow_test_disabled', BURROW_POSTGRES_HOST: disabledSocket, BURROW_POSTGRES_DATABASE: 'burrow_test_disabled', BURROW_POSTGRES_USER: 'burrow_test_disabled', TMPDIR: runtime.tmp, TMP: runtime.tmp, TEMP: runtime.tmp, BURROW_RUNTIME_ROOT: runtime.root, BURROW_WORKSPACE_ROOT: runtime.workspace, BURROW_CACHE_ROOT: runtime.cache, BURROW_TRACE_ISOLATION: '1', BURROW_SETTINGS_KEY: Buffer.alloc(32, 7).toString('base64') };
 }
 
 export async function removeTestRuntime(runtime) {

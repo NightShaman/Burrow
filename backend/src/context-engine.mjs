@@ -75,7 +75,7 @@ export async function buildTurnContext({
   agentDataRoot = null,
   cacheRoot = null,
   stores = null,
-  agentId = 'hatchet',
+  agentId = agentRuntime?.agentId,
 } = {}) {
   assertContextBoundary({ rootDir, dataRoot, agentWorkspaceRoot, agentDataRoot, cacheRoot });
   const resolvedTranscript = Array.isArray(transcript)
@@ -393,7 +393,7 @@ export function inspectContextEngineResult({ sessionId = 'default', context, tra
   };
 }
 
-export async function inspectSessionContext({ rootDir, dataRoot = rootDir, sessionId = 'default', limits = {}, includeProfileFiles = false, agentRuntime = null, contextWindow = null, contextTokens = null, agentWorkspaceRoot = null, agentDataRoot = null, cacheRoot = null, stores = null, conversationStore = stores?.conversations || null, agentId = agentRuntime?.agentId || 'hatchet' } = {}) {
+export async function inspectSessionContext({ rootDir, dataRoot = rootDir, sessionId = 'default', limits = {}, includeProfileFiles = false, agentRuntime = null, contextWindow = null, contextTokens = null, agentWorkspaceRoot = null, agentDataRoot = null, cacheRoot = null, stores = null, conversationStore = stores?.conversations || null, agentId = agentRuntime?.agentId } = {}) {
   assertContextBoundary({ rootDir, dataRoot, agentWorkspaceRoot, agentDataRoot, cacheRoot });
   const authority = conversationAuthority({ store: conversationStore, agentId });
   const snapshot = await authority.sessionSnapshot(sessionId);
@@ -427,7 +427,7 @@ function compactCompressionSummary(summary = {}) {
 
 // A deliberately small projection for status bars and agent cards. Unlike the
 // inspection endpoint it contains no transcript, prompt text, or provider body.
-export async function inspectSessionContextStatus({ rootDir, dataRoot = rootDir, sessionId = 'default', limits = {}, contextConfig = {}, contextWindow = null, contextTokens = null, liveContext = null, agentRuntime = null, agentWorkspaceRoot = null, agentDataRoot = null, cacheRoot = null, stores = null, conversationStore = stores?.conversations || null, agentId = agentRuntime?.agentId || 'hatchet' } = {}) {
+export async function inspectSessionContextStatus({ rootDir, dataRoot = rootDir, sessionId = 'default', limits = {}, contextConfig = {}, contextWindow = null, contextTokens = null, liveContext = null, agentRuntime = null, agentWorkspaceRoot = null, agentDataRoot = null, cacheRoot = null, stores = null, conversationStore = stores?.conversations || null, agentId = agentRuntime?.agentId } = {}) {
   assertContextBoundary({ rootDir, dataRoot, agentWorkspaceRoot, agentDataRoot, cacheRoot });
   const authority = conversationAuthority({ store: conversationStore, agentId });
   const snapshot = await authority.sessionSnapshot(sessionId);

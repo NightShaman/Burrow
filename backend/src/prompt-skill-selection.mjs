@@ -1,16 +1,19 @@
 import path from 'node:path';
 import { buildSkillCapabilitySnapshot, loadEffectiveSkillCatalog, promptEligibleSkills } from './skill-catalog.mjs';
-import { resolveSkillsConfig } from './config.mjs';
+import { requireAgentId, resolveSkillsConfig } from './config.mjs';
 
 export async function resolvePromptSkillPlan({ rootDir, workspaceContext = {}, skillConfig = null, availableSkills = null, turnPlan = null } = {}) {
   const resolvedSkillConfig = skillConfig || resolveSkillsConfig({});
-  const catalog = availableSkills
-    ? availableSkills
-    : (await loadEffectiveSkillCatalog({
+  // Standalone routing can run before setup, but cannot discover private skills.
+  const { agentId } = resolvedSkillConfig;
+  let catalog = availableSkills ?? [];
+  if (!availableSkills && agentId != null) {
+    catalog = (await loadEffectiveSkillCatalog({
       workspaceRoot: resolvedSkillConfig.workspaceRoot || workspaceContext.workspaceRoot || path.join(rootDir, 'workspace'),
-      agentId: resolvedSkillConfig.agentId || 'hatchet',
+      agentId: requireAgentId(agentId),
       overrides: resolvedSkillConfig,
     })).skills;
+  }
 
   // A planner does not select skills. It may observe a catalog, but only an
   // explicit load or operator project binding includes a body at rendering.

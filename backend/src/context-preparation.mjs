@@ -105,7 +105,7 @@ export async function prepareSessionTurnContext({
   cacheRoot = null,
   compressionRunner = runSessionCompression,
   stores = null,
-  agentId = agentRuntime?.agentId || 'hatchet',
+  agentId = agentRuntime?.agentId,
   signal = null,
 } = {}) {
   signal?.throwIfAborted();
@@ -194,7 +194,7 @@ export async function compressContextForPromptPressure({
   agentDataRoot = null,
   cacheRoot = null,
   stores = null,
-  agentId = agentRuntime?.agentId || 'hatchet',
+  agentId = agentRuntime?.agentId,
   signal = null,
   includeProfileFiles = true,
   conversation = null,

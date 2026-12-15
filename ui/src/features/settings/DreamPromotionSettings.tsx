@@ -7,8 +7,8 @@ type PromotionSettings = { promoteDreamsToMemory?: boolean };
 const path = '/api/settings/brain-memory';
 
 export function DreamPromotionSettings() {
-  const [value, setValue] = useState(true);
-  const [saved, setSaved] = useState(true);
+  const [value, setValue] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'error'>('loading');
   const [error, setError] = useState('');
   const busy = useRef(false);
@@ -21,8 +21,8 @@ export function DreamPromotionSettings() {
     api<PromotionSettings>(path, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
-        setValue(result.promoteDreamsToMemory ?? true);
-        setSaved(result.promoteDreamsToMemory ?? true);
+        setValue(result.promoteDreamsToMemory ?? false);
+        setSaved(result.promoteDreamsToMemory ?? false);
         setState('idle');
       })
       .catch((cause) => {

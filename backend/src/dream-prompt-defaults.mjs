@@ -1,4 +1,5 @@
-export const DEFAULT_DREAM_PROMPT = `Write a dream diary entry in first person, in your own voice, drawing on the supplied memories and fragments.`;
+export const DEFAULT_DREAM_PROMPT = `Write a dream diary entry in first person, in your own voice, drawing on the supplied memories and fragments.
+Use the fragments as atmosphere or metaphor. Write 100-250 words of flowing prose without headings, bullets, date announcements, preamble or sign-off. Avoid technical self-reference and commentary about dreaming.`;
 
 export const PREVIOUS_DEFAULT_DREAM_PROMPT = `You are keeping Burrow's dream diary. Write one short first-person entry from historical session evidence for the current Dream phase.
 

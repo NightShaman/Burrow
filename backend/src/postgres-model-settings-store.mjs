@@ -95,7 +95,7 @@ function waitForAuth(pending, signal) {
 const json = (value, fallback = {}) => { try { return JSON.parse(value); } catch { return fallback; } };
 
 export class PostgresModelSettingsStore {
-  constructor({ pool, key, ownsPool = false, clock = now, logger = null, bootstrapSampleIdentities = process.env.BURROW_BOOTSTRAP_SAMPLE_IDENTITIES } = {}) {
+  constructor({ pool, key, ownsPool = false, clock = now, logger = null } = {}) {
     if (!pool?.query || !pool?.connect) throw new Error('model_settings_postgres_pool_required');
     if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error('settings_encryption_key_invalid');
     this.pool = normalizePostgresPool(pool); this.key = key; this.ownsPool = ownsPool; this.clock = clock;
@@ -103,7 +103,6 @@ export class PostgresModelSettingsStore {
     this.oauthRefreshes = new Map();
     this.usageRecorder = new PostgresModelUsage(this.pool);
     this.providerPoolMetrics = new PostgresProviderPoolMetrics(this.pool);
-    this.bootstrapSampleIdentities = ["1", "true", "yes", "on"].includes(String(bootstrapSampleIdentities ?? "0").trim().toLowerCase());
   }
   async close() {
     // A canceled caller may have left a rotation queued for checkout or still
@@ -111,23 +110,27 @@ export class PostgresModelSettingsStore {
     while (this.oauthRefreshes.size) await Promise.allSettled([...this.oauthRefreshes.values()]);
     if (this.ownsPool) await closePostgresPool(this.pool);
   }
-  defaultIdentityName(kind) { return this.bootstrapSampleIdentities ? (kind === 'operator' ? 'Rob' : 'Hatchet') : ''; }
   async identitySnapshot(client = this.pool) {
     const [agents, operator] = await Promise.all([
-      client.query("SELECT id, name, avatar, updated_at AS \"updatedAt\" FROM chat_identities WHERE kind='agent' ORDER BY CASE id WHEN 'hatchet' THEN 0 ELSE 1 END, id COLLATE \"C\""),
+      client.query("SELECT id, name, avatar, updated_at AS \"updatedAt\" FROM chat_identities WHERE kind='agent' ORDER BY id COLLATE \"C\""),
       client.query("SELECT id, name, avatar, updated_at AS \"updatedAt\" FROM chat_identities WHERE kind='operator' AND id='default'")
     ]);
     const listed = agents.rows.slice();
-    if (this.bootstrapSampleIdentities && !listed.some((agent) => agent.id === 'hatchet')) listed.unshift({ id: 'hatchet', name: 'Hatchet', avatar: '', updatedAt: null });
-    return { operator: operator.rows[0] || { id: 'default', name: this.defaultIdentityName('operator'), avatar: '', updatedAt: null }, agents: listed };
+    return { operator: operator.rows[0] || { id: 'default', name: '', avatar: '', updatedAt: null }, agents: listed };
   }
   async identities() { return this.identitySnapshot(); }
   async saveIdentity(input = {}) {
     const identity = assertIdentity(input);
     return withPostgresTransaction(this.pool, async (client) => {
+      let registeredName = '';
+      if (identity.kind === 'agent') {
+        const { rows } = await client.query('SELECT name FROM agents WHERE id=$1 FOR KEY SHARE', [identity.id]);
+        if (!rows.length) throw new Error('agent_not_found');
+        registeredName = rows[0].name;
+      }
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${IDENTITY_WRITE_LOCK}:${identity.kind}:${identity.id}`]);
       const existing = await client.query('SELECT name, avatar FROM chat_identities WHERE kind=$1 AND id=$2 FOR UPDATE', [identity.kind, identity.id]);
-      const name = identity.name === undefined ? (existing.rows[0]?.name || this.defaultIdentityName(identity.kind)) : identity.name;
+      const name = identity.name === undefined ? (existing.rows[0]?.name || registeredName) : identity.name;
       const avatar = identity.avatar === undefined ? (existing.rows[0]?.avatar || '') : identity.avatar;
       const timestamp = this.clock();
       await client.query(`INSERT INTO chat_identities (kind,id,name,avatar,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5)

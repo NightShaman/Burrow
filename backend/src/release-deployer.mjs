@@ -162,6 +162,15 @@ export async function buildReleaseArtifact({ sourceRoot, releasesRoot, releaseId
       if (!(await exists(sourcePath))) throw new Error(`release_source_missing:${file}`);
       await fs.copyFile(sourcePath, path.join(stagingRoot, file));
     }
+    const snapshots = 'MANAGED_SKILL_SNAPSHOTS.json';
+    const sourceManifest = path.join(resolvedSource, snapshots);
+    const manifestStat = await fs.lstat(sourceManifest).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (manifestStat) {
+      if (!manifestStat.isFile()) throw new Error(`release_source_entry_unsupported:${sourceManifest}`);
+      await fs.copyFile(sourceManifest, path.join(stagingRoot, snapshots));
+    }
     await fs.writeFile(path.join(stagingRoot, 'RELEASE_ID'), `${safeId}\n`, { mode: 0o444 });
     await fs.writeFile(path.join(stagingRoot, 'BUILD_SOURCE'), `${String(sourceRevision || 'unknown').trim()}\n`, { mode: 0o444 });
     // The deployed artifact—not the source checkout that happened to build it—is

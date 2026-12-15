@@ -12,7 +12,12 @@ export const MODEL_REASONING_EFFORT_VALUES = ['off', 'minimal', 'low', 'medium',
 const MODEL_REASONING_EFFORTS = new Set(MODEL_REASONING_EFFORT_VALUES);
 export const DEFAULT_RUNTIME_ROOT = '/mnt/local/burrow';
 export const DEFAULT_WORKSPACE_ID = 'workspace';
-export const DEFAULT_AGENT_ID = 'hatchet';
+export function requireAgentId(value) {
+  const id = typeof value === 'string' ? value.trim() : '';
+  if (!id) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
+  if (!/^[a-zA-Z0-9._-]{1,96}$/.test(id) || id === '.' || id === '..') throw Object.assign(new Error('agent_id_invalid'), { statusCode: 400 });
+  return id;
+}
 
 const text = (value) => String(value ?? '').trim();
 const absolute = (value, fallback) => path.resolve(text(value) || fallback);
@@ -282,7 +287,7 @@ export async function resolveUiConfig(args = {}) {
 
 export function defaultRuntimeRoot() { return env('BURROW_RUNTIME_ROOT', DEFAULT_RUNTIME_ROOT); }
 export function defaultRuntimeWorkspaceRoot() { return path.join(defaultRuntimeRoot(), DEFAULT_WORKSPACE_ID); }
-export function defaultRuntimeAgentWorkspaceRoot() { return path.join(defaultRuntimeWorkspaceRoot(), DEFAULT_AGENT_ID); }
+export function defaultRuntimeAgentWorkspaceRoot() { return resolveRuntimeStateConfig().agentWorkspaceRoot; }
 export function defaultRuntimeAgentDataRoot() { return defaultRuntimeAgentWorkspaceRoot(); }
 export function defaultRuntimeDataRoot() { return defaultRuntimeAgentDataRoot(); }
 export function defaultRuntimeCacheRoot() { return path.join(defaultRuntimeRoot(), 'cache'); }
@@ -291,24 +296,48 @@ export function defaultRuntimeSourceRoot() { return env('BURROW_SOURCE_ROOT', pr
 
 /** Deployment paths are service-environment owned; CLI flags are explicit one-shot overrides. */
 export function resolveRuntimeStateConfig({ rootDir, args = {} } = {}) {
-  const agentId = text(args.agent_id ?? env('BURROW_AGENT_ID', DEFAULT_AGENT_ID)) || DEFAULT_AGENT_ID;
+  const requested = args.agent_id ?? args.agentId ?? env('BURROW_AGENT_ID');
+  const agentId = text(requested) ? requireAgentId(requested) : null;
   const runtimeRoot = absolute(args.runtime_root ?? env('BURROW_RUNTIME_ROOT'), DEFAULT_RUNTIME_ROOT);
   const sourceRoot = absolute(args.source_root ?? env('BURROW_SOURCE_ROOT'), rootDir || process.cwd());
   const workspaceRoot = absolute(args.workspace_root ?? env('BURROW_WORKSPACE_ROOT'), path.join(runtimeRoot, DEFAULT_WORKSPACE_ID));
   // An explicit workspace root defines the complete per-agent tree for this
   // invocation. Do not let an ambient service-level agent path redirect it.
-  const configuredAgentWorkspaceRoot = args.agent_workspace_root ?? (args.workspace_root === undefined ? env('BURROW_AGENT_WORKSPACE_ROOT') : undefined);
-  const agentWorkspaceRoot = absolute(configuredAgentWorkspaceRoot, path.join(workspaceRoot, agentId));
+  const matchesEnvironment = args.workspace_root === undefined && agentId === text(env('BURROW_AGENT_ID'));
+  const configuredAgentWorkspaceRoot = args.agent_workspace_root ?? (matchesEnvironment ? env('BURROW_AGENT_WORKSPACE_ROOT') : undefined);
+  const agentWorkspaceRoot = agentId ? absolute(configuredAgentWorkspaceRoot, path.join(workspaceRoot, agentId)) : null;
+  const sharedRoot = path.join(runtimeRoot, 'shared');
   const agentDataRoot = agentWorkspaceRoot;
   const dataRoot = agentWorkspaceRoot;
   const cacheRoot = absolute(args.cache_root ?? env('BURROW_CACHE_ROOT'), path.join(runtimeRoot, 'cache'));
   const archiveRoot = absolute(args.archive_root ?? env('BURROW_ARCHIVE_ROOT'), path.join(runtimeRoot, 'archive'));
-  return { runtimeRoot, sourceRoot, workspaceRoot, workspaceRootSource: 'environment', agentId, agentWorkspaceRoot, agentWorkspaceRootSource: 'environment', agentDataRoot, agentDataRootSource: 'workspace', filesystemBoundaries: [], sourceCopyRoot: sourceRoot, skillsRoot: absolute(args.skills_root ?? env('BURROW_SKILLS_ROOT'), path.join(agentWorkspaceRoot, 'skills')), skillsRootSource: 'environment', dataRoot, dataRootSource: 'workspace', cacheRoot, cacheRootSource: 'environment', archiveRoot, archiveRootSource: 'environment' };
+  const configuredSkillsRoot = args.skills_root ?? (matchesEnvironment ? env('BURROW_SKILLS_ROOT') : undefined);
+  const skillsRoot = agentId ? absolute(configuredSkillsRoot, path.join(agentWorkspaceRoot, agentId === 'global' ? 'agent-skills' : 'skills')) : null;
+  return {
+    runtimeRoot, sharedRoot, sourceRoot, workspaceRoot, workspaceRootSource: 'environment',
+    agentId, agentWorkspaceRoot, agentWorkspaceRootSource: 'environment', agentDataRoot, agentDataRootSource: 'workspace',
+    filesystemBoundaries: [], sourceCopyRoot: sourceRoot, skillsRoot, skillsRootSource: 'environment',
+    dataRoot, dataRootSource: 'workspace', cacheRoot, cacheRootSource: 'environment', archiveRoot, archiveRootSource: 'environment',
+  };
 }
-function safe(value, fallback) { return text(value || fallback).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 120) || fallback; }
-export function resolveRuntimeTracePath({ cacheRoot, workspaceRoot, agentId = DEFAULT_AGENT_ID, sessionId = 'default', runId = null, testIsolation = null } = {}) { const resolvedCacheRoot = path.resolve(cacheRoot); const tracedWorkspace = safe(path.basename(path.resolve(workspaceRoot || DEFAULT_WORKSPACE_ID)), DEFAULT_WORKSPACE_ID); const parts = [resolvedCacheRoot, testIsolation ? 'test-traces' : 'traces', tracedWorkspace, safe(agentId, DEFAULT_AGENT_ID), safe(sessionId, 'default')]; if (runId) parts.push(safe(runId, 'run')); return path.join(...parts); }
+function safe(value, fallback) {
+  const id = text(value || fallback).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 120);
+  return !id || id === '.' || id === '..' ? fallback : id;
+}
+export function resolveRuntimeTracePath({ cacheRoot, workspaceRoot, agentId, sessionId = 'default', runId = null, testIsolation = null } = {}) {
+  const tracedWorkspace = safe(path.basename(path.resolve(workspaceRoot || DEFAULT_WORKSPACE_ID)), DEFAULT_WORKSPACE_ID);
+  const parts = [path.resolve(cacheRoot), testIsolation ? 'test-traces' : 'traces', tracedWorkspace, requireAgentId(agentId), safe(sessionId, 'default')];
+  if (runId) parts.push(safe(runId, 'run'));
+  return path.join(...parts);
+}
 function runtimeTestIsolation(args = {}) { const explicit = args.test_isolation ?? args.testIsolation ?? env('BURROW_TRACE_ISOLATION'); return explicit === undefined || explicit === null ? Boolean(process.env.NODE_V8_COVERAGE || process.env.TEST || process.env.NODE_TEST_CONTEXT || process.env.npm_lifecycle_event === 'test' || process.execArgv.includes('--test')) : /^(?:1|true|yes)$/i.test(String(explicit)); }
-export async function resolveRuntimeTraceRoot(rootDir, args = {}) { return resolveRuntimeTracePath({ ...resolveRuntimeStateConfig({ rootDir, args }), sessionId: 'default', testIsolation: runtimeTestIsolation(args) }); }
+export async function resolveRuntimeTraceRoot(rootDir, args = {}) {
+  const state = resolveRuntimeStateConfig({ rootDir, args });
+  const testIsolation = runtimeTestIsolation(args);
+  // Standalone harness and doctor probes have no private conversation owner.
+  if (!state.agentId) return path.join(state.cacheRoot, testIsolation ? 'test-operational-traces' : 'operational-traces');
+  return resolveRuntimeTracePath({ ...state, sessionId: args.session_id || 'default', testIsolation });
+}
 export function resolveSubjectScopes() { return []; }
 export function resolveDreamSchedulerConfig() { return { enabled: false }; }
 export function resolveRetentionConfig() {

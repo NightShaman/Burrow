@@ -83,7 +83,7 @@ export function createObservabilityRoutes({ readJsonBody, sendJson, validateBoun
       const agent = await resolveAgentRuntime(url.searchParams.get('agentId'));
       const rootDir = await traceRootForRun({ rootDir: agent.agentWorkspaceRoot, sessionId, runId, runtime, agentId: agent.agentId, legacyLookup });
       try {
-        const trace = await summarizeTrace({ conversationStore, agentId: agent.agentId, rootDir, runId,
+        const trace = await summarizeTrace({ conversationStore, agentDataRoot: agent.agentDataRoot, agentId: agent.agentId, rootDir, runId,
           requestedSessionId: legacyLookup ? undefined : sessionId, workItemsCursor: authority ? undefined : url.searchParams.get('workItemsCursor'),
           includeToolOutput: !authority && url.searchParams.get('output') === 'true' });
         sendJson(res, 200, authority ? { ok: true, runId, authority: authorityExplanationFromTraceSummary(trace) } : { ok: true, trace });

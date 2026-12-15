@@ -2,7 +2,6 @@ import { validTraceRunId } from './trace-run-id.mjs';
 export { validTraceRunId };
 import { mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { archiveReadCheckpoint, archiveReadTasks } from './archive-read-scope.mjs';
-import { existsSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactAndTruncateText, redactText } from './redaction.mjs';
@@ -46,16 +45,6 @@ function byType(records) {
   return counts;
 }
 
-
-function dataRootFromTraceRoot(traceRoot) {
-  const resolved = path.resolve(traceRoot);
-  if (path.basename(resolved) === 'traces' && path.basename(path.dirname(resolved)) === 'cache') {
-    const runtimeRoot = path.dirname(path.dirname(resolved));
-    const deployedDataRoot = path.join(runtimeRoot, 'workspace', 'hatchet');
-    return existsSync(deployedDataRoot) ? deployedDataRoot : runtimeRoot;
-  }
-  return resolved;
-}
 
 async function containedTraceDirectory(traceRoot, runId, options = {}) {
   archiveReadCheckpoint(options);
@@ -323,7 +312,7 @@ async function linkedWorkItems({ rootDir, runId, sessionId, agentId, requestedSe
   }
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
-  const dataRoot = dataRootFromTraceRoot(rootDir);
+  const dataRoot = path.resolve(rootDir);
   const candidateDirs = [path.join(dataRoot, 'sessions', '_work-items'), path.join(dataRoot, 'work-items')];
   let workItemsDir = candidateDirs[0];
   let entries = [];
@@ -554,7 +543,7 @@ export async function summarizeProofTrace({ rootDir, runId, signal, deadline, on
   };
 }
 
-export async function summarizeTrace({ rootDir, conversationStore, agentId, runId, includeToolOutput = false, maxOutputChars = 1000, includeRelatedWorkTrace = true, workItemsCursor, requestedSessionId, signal, deadline } = {}) {
+export async function summarizeTrace({ rootDir, agentDataRoot = null, conversationStore, agentId, runId, includeToolOutput = false, maxOutputChars = 1000, includeRelatedWorkTrace = true, workItemsCursor, requestedSessionId, signal, deadline } = {}) {
   if (!rootDir) throw new Error('rootDir is required');
   if (!runId) throw new Error('runId is required');
   if (!validTraceRunId(runId)) throw new Error('trace_run_id_invalid');
@@ -619,7 +608,7 @@ export async function summarizeTrace({ rootDir, conversationStore, agentId, runI
     return { runId, exists: false, workItems: [], workItemsNextCursor: null };
   }
   const [workPage, authorityEvidence] = await archiveReadTasks([
-    readOptions => linkedWorkItems({ rootDir: traceRoot, runId, agentId, requestedSessionId, workItemsCursor, sessionId: resolvedSessionId, ...readOptions }),
+    readOptions => linkedWorkItems({ rootDir: agentDataRoot || traceRoot, runId, agentId, requestedSessionId, workItemsCursor, sessionId: resolvedSessionId, ...readOptions }),
     readOptions => latestReceiptAuthorityEvidence({ conversationStore, agentId, runId, sessionId: resolvedSessionId || requestedSessionId, ...readOptions }),
   ], options);
 
@@ -627,7 +616,7 @@ export async function summarizeTrace({ rootDir, conversationStore, agentId, runI
   if (includeRelatedWorkTrace && !runId.endsWith('-work')) {
     const relatedRunId = `${runId}-work`;
     const related = await summarizeTrace({
-      rootDir: traceRoot,
+      rootDir: traceRoot, agentDataRoot,
       runId: relatedRunId,
       requestedSessionId,
       conversationStore, agentId,

@@ -1,9 +1,10 @@
+import { requireAgentId } from './config.mjs';
 import { loadEffectiveSkillCatalog, loadSelectedSkillText, skillManifest, selectCatalogSkills } from './skill-catalog.mjs';
 
 // Implementation family only. Review, cancellation, immutable IDs and receipts
 // remain in proposal-executor. Publish the result before closing its trace row.
 export async function executeSkillTool({ action, skillsWorkspace, agentId, agentRuntime = null, overrides = {}, skillStore = null, traceLogger = null } = {}) {
-  const catalog = await loadEffectiveSkillCatalog({ workspaceRoot: skillsWorkspace, agentId: agentId || 'hatchet', agentRuntime, overrides, skillStore });
+  const catalog = await loadEffectiveSkillCatalog({ workspaceRoot: skillsWorkspace, agentId: requireAgentId(agentRuntime ? agentRuntime.agentId : agentId), agentRuntime, overrides, skillStore });
   const started = await traceLogger?.toolStart?.({ tool: action.tool, skillId: action.skillId || null, catalogCount: catalog.availableSkills.length });
   let result;
   if (action.tool === 'list_skills') {

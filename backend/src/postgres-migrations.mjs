@@ -1,3 +1,4 @@
+import { POSTGRES_BRAIN_V46_IMPORT_SQL, POSTGRES_BRAIN_LEGACY_IMPORT_SQL } from './postgres-brain-store.mjs';
 import { applyOperatorInstantMigration } from './postgres-operator-backfill.mjs';
 import { applyLogicalMemberMigration } from './postgres-logical-metadata-migration.mjs';
 import { POSTGRES_LOSSLESS_NATIVE_CATALOGS_SQL } from './postgres-remaining-json.mjs';
@@ -65,7 +66,18 @@ export async function migratePostgres(pool, { migrations = POSTGRES_MIGRATIONS, 
       if ([18,26].includes(migration.version) && migration === POSTGRES_MIGRATIONS[migration.version-1]) await applyLegacyContinuity(client, migration);
       else if (migration.version === 38 && migration === POSTGRES_MIGRATIONS[37]) await applyLogicalMemberMigration(client, migration);
       else if (migration.version === 32 && migration === POSTGRES_MIGRATIONS[31]) await client.query(POSTGRES_LOSSLESS_NATIVE_CATALOGS_SQL);
+      // Keep the published v46 checksum and complete global snapshots. A pending
+      // upgrade can project those snapshots into a private brain only when the
+      // original owner actually exists; never assign them to another agent.
+      else if (migration.version === 46 && migration === POSTGRES_MIGRATIONS[45]) {
+        await client.query(migration.sql.replace(POSTGRES_BRAIN_V46_IMPORT_SQL, POSTGRES_BRAIN_LEGACY_IMPORT_SQL));
+      }
       else if (migration.version === 48 && migration === POSTGRES_MIGRATIONS[47]) await applyOperatorInstantMigration(client);
+      else if (migration.version === 149 && migration === POSTGRES_MIGRATIONS[148]) {
+        // The ledger already contains v1–148 at this point even on a fresh install.
+        await client.query("SELECT set_config('burrow.upgrading', $1, true)", [applied.length ? 'yes' : 'no']);
+        await client.query(migration.sql);
+      }
       else await client.query(migration.sql);
       await client.query('INSERT INTO burrow_schema_migrations(version,name,checksum) VALUES($1,$2,$3)', [migration.version, migration.name, checksum]);
     }

@@ -40,7 +40,7 @@ export async function runWorkbenchStep({ rootDir, configPath, step = 'inspect', 
   if (agentRuntime) {
     for (const key of authorityKeys) if (args[key] !== undefined) throw new Error(`agent_runtime_override_forbidden:${key}`);
   }
-  const runtime = await loadRuntimeConfig({ rootDir, configPath, args, stores });
+  const runtime = await loadRuntimeConfig({ rootDir, configPath, args: agentRuntime ? { ...args, agent_id: agentRuntime.agentId } : args, stores, resolveModelCredentials: step === 'propose', tolerateModelResolutionError: step !== 'propose' });
   if (agentRuntime) {
     runtime.runtimeState = {
       ...runtime.runtimeState,
@@ -53,6 +53,7 @@ export async function runWorkbenchStep({ rootDir, configPath, step = 'inspect', 
     // Private agent roots are state context, not a forced execution cwd.
     // Preserve the selected workbench/project root when one was supplied.
   }
+  const { agentId, agentDataRoot, workspaceRoot: catalogRoot } = runtime.runtimeState;
   const resolvedRunId = runId || `workbench-${step}`;
   const cwd = workbenchCwd(rootDir, workspaceRoot);
   const inheritedPermissions = parentPermissions || legacyOptions['parent' + 'Authority'] || args.parentPermissions || args['parent' + 'Authority'] || null;
@@ -65,13 +66,13 @@ export async function runWorkbenchStep({ rootDir, configPath, step = 'inspect', 
 
   if (step === 'inspect') {
     const result = await runBurrow({
-      rootDir,
+      rootDir, agentId, dataRoot: agentDataRoot,
       message,
       mode: 'dry-run',
       runId: resolvedRunId,
       workspaceRoot,
       action: 'plan',
-      skillConfig: runtime.skillsConfig,
+      skillConfig: { ...runtime.skillsConfig, workspaceRoot: catalogRoot, agentId },
       contextThreshold: runtime.contextConfig.contextThreshold,
     });
     return { ok: result.ok, step, decision: result.decision, mayMutateInline: false, mayCommitInline: false, result: compactRun(result) };
@@ -79,7 +80,7 @@ export async function runWorkbenchStep({ rootDir, configPath, step = 'inspect', 
 
   if (step === 'propose') {
     const result = await runBurrow({
-      rootDir,
+      rootDir, agentId, dataRoot: agentDataRoot,
       message,
       mode: 'model',
       runId: resolvedRunId,
@@ -87,7 +88,7 @@ export async function runWorkbenchStep({ rootDir, configPath, step = 'inspect', 
       // A proposal preview is planning, not an executed mutation.
       action: 'plan',
       modelConfig: runtime.modelConfig,
-      skillConfig: runtime.skillsConfig,
+      skillConfig: { ...runtime.skillsConfig, workspaceRoot: catalogRoot, agentId },
       contextThreshold: runtime.contextConfig.contextThreshold,
       executeProposals: false,
       allowMutationProposals: false,
@@ -120,6 +121,6 @@ export async function runWorkbenchStep({ rootDir, configPath, step = 'inspect', 
     mayMutateInline: false,
     mayCommitInline: false,
     workflow: workbenchWorkflow({ session: { ...session, kind: 'factory' }, actionRoute: { ...actionRoute, kind: 'factory' }, workspaceRoot }),
-    escalationCommand: 'burrow factory --root DIR --workspace-root WORKSPACE --message TEXT',
+    escalationCommand: 'burrow factory --root DIR --agent-id ID --workspace-root WORKSPACE --message TEXT',
   };
 }

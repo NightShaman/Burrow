@@ -6,14 +6,16 @@ import { assemblePrompt } from '../src/prompt-assembler.mjs';
 import { plainChatKernel } from '../src/plain-chat-kernel.mjs';
 import { createTraceLogger } from '../src/trace-logger.mjs';
 import { runBurrow } from '../src/runner.mjs';
-import { loadBurrowConfig, resolveModelConfig, resolveExecutionConfig, configDefaults, resolveRuntimeStateConfig, resolveRuntimeTracePath, resolveSkillsConfig, resolveContextConfig } from '../src/config.mjs';
+import { resolveExecutionConfig, configDefaults, resolveRuntimeTracePath, resolveSkillsConfig, resolveContextConfig } from '../src/config.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { runCliTrace, runCliRetention } from '../src/cli-authority-commands.mjs';
 import { parseActionProposal } from '../src/action-proposal.mjs';
 import { reviewProposalActions } from '../src/action-safety.mjs';
 import { runExec } from '../src/harness/exec.mjs';
 import { createOpenAICompatibleModelAdapter } from '../src/model-adapter.mjs';
-import { loadRuntimeConfig, runAskChat } from '../src/app-runtime.mjs';
+import { withCliPostgres } from '../src/cli-postgres.mjs';
+import { agentRuntimeContext } from '../src/agent-registry.mjs';
+import { runAskChat } from '../src/app-runtime.mjs';
 import { runCliSessionSearch } from '../src/cli-session-search.mjs';
 import { translateBlockers } from '../src/workbench-status.mjs';
 import { ensureDefaultGlobalWorkspace } from '../src/runtime-workspace-defaults.mjs';
@@ -24,16 +26,16 @@ import { runCliPostgresAccess } from '../src/managed-postgres-access.mjs';
 function usage() {
   return `Usage:
   burrow postgres-access create|rotate|revoke|list [--name NAME] [--json]
-  burrow ask --root DIR --message TEXT [--session-id ID] [--call-model] [--json]
-  burrow chat --root DIR --message TEXT [--session-id ID] [--call-model] [--json]
-  burrow plan --root DIR --message TEXT [--json]
-  burrow trace --root DIR --run-id ID|--latest [--json] [--tool-output]
-  burrow session-search --root DIR --session-id ID [--query TEXT] [--role any|user|assistant|summary] [--json]
-  burrow run --root DIR --message TEXT --dry-run|--call-model
-  burrow factory --root DIR --workspace-root DIR --message TEXT [--max-turns N]
+  burrow ask --root DIR --agent-id ID --message TEXT [--session-id ID] [--call-model] [--json]
+  burrow chat --root DIR --agent-id ID --message TEXT [--session-id ID] [--call-model] [--json]
+  burrow plan --root DIR --agent-id ID --message TEXT [--json]
+  burrow trace --root DIR --agent-id ID --run-id ID|--latest [--json] [--tool-output]
+  burrow session-search --root DIR --agent-id ID --session-id ID [--query TEXT] [--role any|user|assistant|summary] [--json]
+  burrow run --root DIR --agent-id ID --message TEXT --dry-run|--call-model
+  burrow factory --root DIR --agent-id ID --workspace-root DIR --message TEXT [--max-turns N]
   burrow review-proposal --root DIR --message JSON|--proposal-file PATH
   burrow doctor --root DIR [--check-memory]
-  burrow retention --root DIR [--confirm] [--summary]
+  burrow retention --root DIR --agent-id ID [--confirm] [--summary]
   burrow serve --root DIR [--host HOST] [--port PORT] [--context-threshold RATIO]
   burrow install-backup --output FILE [--root DIR] [--confirm] [--json]
   burrow install-restore --archive FILE [--home DIR] [--replace] [--confirm] [--json]
@@ -47,7 +49,7 @@ Options:
   --session-id ID         Persistent ask/chat session id
   --latest                Summarize the most recently modified trace run
   --tool-output           Include compact tool stdout/stderr previews in trace summary
-  --agent-id ID           PostgreSQL conversation owner (default: hatchet)
+  --agent-id ID           Registered owner (required for private commands, or set BURROW_AGENT_ID)
   --query TEXT            Search query for session-search
   --role ROLE             Role filter for session-search: any, user, assistant, summary
   --source-id ID          Find raw/source evidence related to a compression source entry id
@@ -81,8 +83,7 @@ Options:
   --port PORT             Serve port for burrow serve
   --context-threshold RATIO Temporary context compression threshold for this serve process
   --confirm              Actually delete retention cleanup candidates; omitted means dry-run
-  --summary              Print only the retention plan summary; omit individual candidate paths
-  --agent-id ID          Agent id for agent-scoped commands; defaults to hatchet
+  --summary              Counts only; without an agent, audit shared traces only (dry-run)
   --mode MODE            Dream mode: light (recent sessions to PostgreSQL) or deep (durable Brain candidates)
   --days N               Dream evidence window: defaults to 5 for light, 30 for deep
   --apply                Apply curated Dream candidates; omitted is a read-only dry run
@@ -339,8 +340,6 @@ async function main() {
     if (args.port) process.env.BURROW_UI_PORT = args.port;
     if (args.data_root) process.env.BURROW_DATA_ROOT = args.data_root;
     if (args.context_threshold) process.env.BURROW_CONTEXT_THRESHOLD = args.context_threshold;
-    const loaded = await loadBurrowConfig({ rootDir });
-    const runtimeState = resolveRuntimeStateConfig({ rootDir, args, loadedConfig: loaded.config });
     await import('../scripts/burrow-ui.mjs');
     return;
   }
@@ -400,17 +399,22 @@ async function main() {
   const message = args.message || args._.join(' ');
   if (!message) throw new Error('--message is required');
 
-  const loaded = await loadBurrowConfig({ rootDir,  });
+  return withCliPostgres({ rootDir, args, execution: true, resolveModelCredentials: command === 'factory' || (command === 'run' && Boolean(args.call_model)) }, ({ application, runtime, agent }) =>
+    runAgentCommand({ rootDir, args, command, message, stores: application.stores, runtime, agent }));
+}
+
+async function runAgentCommand({ rootDir, args, command, message, stores, runtime, agent }) {
+  const { loaded, modelConfig, runtimeState } = runtime;
+  const agentRuntime = agentRuntimeContext({ runtimeState, agent });
   const defaults = configDefaults(loaded.config);
-  const modelConfig = await resolveModelConfig(args, loaded.config);
   const executionConfig = resolveExecutionConfig(args, loaded.config);
   const contextConfig = resolveContextConfig(args, loaded.config);
-  const skillsConfig = resolveSkillsConfig(loaded.config);
-  const runtimeState = resolveRuntimeStateConfig({ rootDir, args, loadedConfig: loaded.config });
+  const skillsConfig = { ...resolveSkillsConfig(loaded.config), agentId: agent.id, workspaceRoot: runtimeState.workspaceRoot };
 
   if (command === 'ask' || command === 'chat') {
+    const { agent_id: selectedId, ...turnArgs } = args;
     const result = await runAskChat({
-      rootDir,
+      rootDir, stores, agentRuntime,
       command,
       message,
       sessionId: args.session_id || args.run_id || 'default',
@@ -420,7 +424,7 @@ async function main() {
       json: Boolean(args.json),
       noCallModel: Boolean(args.no_call_model),
       callModel: Boolean(args.call_model),
-      args,
+      args: turnArgs,
     });
     if (args.json) console.log(JSON.stringify(result, null, 2));
     else console.log(compactAskChatText(result));
@@ -432,7 +436,8 @@ async function main() {
     if (!factoryMode && !args.dry_run && !args.call_model) throw new Error('run requires --dry-run or --call-model');
     const maxTurns = factoryMode ? parsePositiveInt(args.max_turns, 1) : 1;
     const runOptions = {
-      rootDir,
+      rootDir, agentId: agent.id, dataRoot: runtimeState.dataRoot, sessionId: args.session_id || 'default',
+      traceRoot: resolveRuntimeTracePath({ ...runtimeState, sessionId: args.session_id || 'default' }),
       mode: factoryMode || args.call_model ? 'model' : 'dry-run',
       runId: args.run_id || (factoryMode ? 'manual-factory' : 'manual-run'),
       workspaceRoot: args.workspace_root,
@@ -507,7 +512,7 @@ async function main() {
     return;
   }
 
-  const logger = createTraceLogger({ rootDir: resolveRuntimeTracePath({ ...runtimeState, sessionId: 'default' }), runId: args.run_id || defaults.runId || 'manual-plan' });
+  const logger = createTraceLogger({ rootDir: resolveRuntimeTracePath({ ...runtimeState, sessionId: args.session_id || 'default' }), runId: args.run_id || defaults.runId || 'manual-plan' });
   const route = await routeRequest({
     rootDir,
     message,

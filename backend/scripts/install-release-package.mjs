@@ -16,7 +16,8 @@ const INSTALL_REPORT_DIR = 'deployments';
 const DEFAULT_INSTALL_PORT = 42817;
 const DEFAULT_SMOKE_PORT = 8788;
 const APP_DIRECTORIES = Object.freeze(['bin', 'deploy', 'docs', 'global-skills', 'scripts', 'src', 'public', 'node_modules']);
-const APP_FILES = Object.freeze(['package.json', 'package-lock.json', 'README.md', 'RELEASE_ID', 'BUILD_SOURCE', 'MANIFEST.sha256']);
+const SNAPSHOTS = 'MANAGED_SKILL_SNAPSHOTS.json';
+const APP_FILES = Object.freeze([SNAPSHOTS, 'package.json', 'package-lock.json', 'README.md', 'RELEASE_ID', 'BUILD_SOURCE', 'MANIFEST.sha256']);
 const RUNTIME_DIRECTORIES = Object.freeze(['config', 'workspace', path.join('workspace', 'global'), path.join('workspace', 'global', 'skills'), path.join('workspace', 'global', 'tools'), 'cache', 'reports', 'integrations', 'deployments', 'packages']);
 
 export function parseArgs(argv = []) {
@@ -298,14 +299,16 @@ export async function installReleasePackage(args = {}) {
     };
     report.rollbackPath = backup;
     for (const name of [...APP_DIRECTORIES, ...APP_FILES, 'burrow.env']) {
-      if (name !== 'burrow.env' && !(await exists(path.join(staged, name)))) continue;
+      // Journal even an absent manifest so a prior release cannot pin this one.
+      const incoming = name !== 'burrow.env' && await exists(path.join(staged, name));
+      if (!incoming && name !== 'burrow.env' && name !== SNAPSHOTS) continue;
       const existed = await exists(path.join(installDir, name));
       if (existed) {
         if (name === 'burrow.env') await fs.copyFile(envPath, path.join(backup, name));
         else await fs.rename(path.join(installDir, name), path.join(backup, name));
       }
       journal.push({ name, existed });
-      if (name !== 'burrow.env') await fs.rename(path.join(staged, name), path.join(installDir, name));
+      if (incoming) await fs.rename(path.join(staged, name), path.join(installDir, name));
     }
     report.globalWorkspace = await ensureDefaultGlobalWorkspace({ installDir, filesystemOnly: true });
     report.stages.push('installed-files', 'global-workspace');

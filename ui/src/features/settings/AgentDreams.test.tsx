@@ -113,7 +113,7 @@ it('keeps quiet-day settings owned by the selected agent across delayed saves an
   ).toBe(false);
 });
 
-it('defaults legacy settings to promotion dreaming and persists explicit opt-out and opt-in', async () => {
+it('defaults missing promotion to off and persists both choices', async () => {
   const settings = { enabled: true, cron: '0 4 * * *', timezone: null, prompt: 'Dream diary' };
   vi.mocked(api).mockImplementation(async (path, init) =>
     path.includes('dream-settings')
@@ -125,8 +125,8 @@ it('defaults legacy settings to promotion dreaming and persists explicit opt-out
     name: 'Promote Dreams to memory',
   }) as HTMLInputElement;
   await waitFor(() => expect(toggle.disabled).toBe(false));
-  expect(toggle.checked).toBe(true);
-  for (const value of [false, true]) {
+  expect(toggle.checked).toBe(false);
+  for (const value of [true, false]) {
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.disabled).toBe(false));
     expect(toggle.checked).toBe(value);

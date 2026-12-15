@@ -33,7 +33,7 @@ import { POSTGRES_SKILL_SOURCES_SQL } from './postgres-skill-sources.mjs';
 import { POSTGRES_LIVE_RUN_STEERING_SQL } from './postgres-live-run-steering.mjs';
 import { POSTGRES_OPERATOR_INSTANT_SQL } from './postgres-operator-instant.mjs';
 import { POSTGRES_BRAIN_EMBEDDINGS_SQL } from './postgres-brain-embeddings.mjs';
-import { POSTGRES_BRAIN_SCHEMA_SQL, POSTGRES_BRAIN_LEGACY_IMPORT_SQL } from './postgres-brain-store.mjs';
+import { POSTGRES_BRAIN_SCHEMA_SQL, POSTGRES_BRAIN_V46_IMPORT_SQL } from './postgres-brain-store.mjs';
 import { POSTGRES_DREAM_WINDOW_SQL } from './postgres-dream-window.mjs';
 import { POSTGRES_LOGICAL_MEMBER_SQL, POSTGRES_ARCHIVE_RELATIONAL_ID_SQL, POSTGRES_CATALOG_SCALAR_ID_SQL, POSTGRES_LOGICAL_LOOKUP_INDEX_SQL } from './postgres-lexical-identity.mjs';
 import { POSTGRES_HISTORY_KEYSET_SQL } from './postgres-history-keyset.mjs';
@@ -145,7 +145,7 @@ ALTER TABLE scheduled_jobs ADD COLUMN IF NOT EXISTS effective_timezone TEXT;` },
   { version: 43, name: 'durable-agent-message-deliveries', sql: POSTGRES_AGENT_DELIVERY_SCHEMA_SQL },
   { version: 44, name: 'dream-quiet-day-setting', sql: 'ALTER TABLE dream_settings ADD COLUMN IF NOT EXISTS quiet_day_dreams BOOLEAN NOT NULL DEFAULT TRUE;' },
   { version: 45, name: 'agent-owned-deliberate-brains', sql: POSTGRES_BRAIN_SCHEMA_SQL },
-  // Non-destructive snapshot; legacy globals belong to hatchet, never fan out.
+  // Preserve the exact published checksum; the v46 adapter guards legacy ownership.
   { version: 46, name: 'legacy-albdruck-brain-snapshot', sql: `
 ALTER TABLE brain_memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'explicit_saved_memory';
 ALTER TABLE brain_memories ADD COLUMN legacy_status TEXT;
@@ -153,7 +153,7 @@ ALTER TABLE brain_memories ADD COLUMN legacy_snapshot JSONB;
 CREATE TABLE brain_legacy_albdruck (
  legacy_id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot JSONB NOT NULL
 );
-` + POSTGRES_BRAIN_LEGACY_IMPORT_SQL },
+` + POSTGRES_BRAIN_V46_IMPORT_SQL },
   { version: 47, name: 'optional-brain-embeddings', sql: POSTGRES_BRAIN_EMBEDDINGS_SQL },
   { version: 48, name: 'indexed-operator-message-instants', sql: POSTGRES_OPERATOR_INSTANT_SQL },
   { version: 49, name: 'live-run-steering', sql: POSTGRES_LIVE_RUN_STEERING_SQL },
@@ -616,4 +616,13 @@ ALTER TABLE project_directive_skills
   ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
   ADD UNIQUE NULLS NOT DISTINCT (owner_id,project_id,skill_id,audience,agent_id);` },
   { version: 148, name: "forge-archive-inputs", sql: POSTGRES_FORGE_INPUTS_SQL },
+  { version: 149, name: 'dream-opt-in-defaults', sql: `
+ALTER TABLE dream_settings ALTER COLUMN enabled SET DEFAULT FALSE,
+  ALTER COLUMN promote_to_memory SET DEFAULT FALSE;
+-- Preserve the formerly implicit global opt-in only on upgrade, never overwrite a choice.
+INSERT INTO settings_meta(key,value_json,updated_at)
+SELECT 'brain-memory:promote-dreams','true',CURRENT_TIMESTAMP
+WHERE current_setting('burrow.upgrading', true) = 'yes'
+ON CONFLICT (key) DO NOTHING;
+` },
 ]);

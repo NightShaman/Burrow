@@ -86,9 +86,16 @@ export async function createPostgresApplication({
   const common = { pool: sharedPool, ownsPool: false };
   try {
     await migratePostgres(sharedPool);
-    const metadataRoot = typeof groupChannelRoot === 'function' ? await groupChannelRoot() : groupChannelRoot
-      || resolveRuntimeStateConfig({ args: { agent_id: 'hatchet', ...(runtimeRoot ? { runtime_root: runtimeRoot } : {}) } }).agentDataRoot;
-    await configureGroupChannelStore({ rootDir: metadataRoot, store: new PostgresGroupChannelStore({ pool: sharedPool }) });
+    const state = resolveRuntimeStateConfig({ args: { agent_id: '', ...(runtimeRoot ? { runtime_root: runtimeRoot } : {}) } });
+    const metadataRoot = (typeof groupChannelRoot === 'function' ? await groupChannelRoot() : groupChannelRoot) || state.sharedRoot;
+    const rooms = new PostgresGroupChannelStore({ pool: sharedPool });
+    // Only the checkpointed, read-only legacy importer uses the original directory.
+    // The live store, admission gates and scheduler all share one neutral key.
+    const legacyRoot = metadataRoot === state.sharedRoot
+      ? process.env.BURROW_AGENT_WORKSPACE_ROOT || path.join(state.workspaceRoot, 'hatchet')
+      : metadataRoot;
+    await rooms.importLegacy(legacyRoot);
+    await configureGroupChannelStore({ rootDir: metadataRoot, store: rooms, importLegacy: false });
     const workingMemoryRetention = new PostgresWorkingMemoryRetentionSettingsStore({ ...common, ...(clock ? { clock } : {}) });
     const referenceImages = new PostgresAgentReferenceImageStore({ pool: sharedPool, runtimeRoot, logger });
     const modStoreFactory = postgresModStoreFactory({ pool: sharedPool, key: encryptionKey });
@@ -99,7 +106,7 @@ export async function createPostgresApplication({
     brains: new PostgresBrainStore(common),
     agents: new PostgresAgentRegistryStore({ ...common, bootstrapSampleIdentities, referenceImages }),
     profiles: new PostgresAgentProfileStore({ ...common, ...(clock ? { clock } : {}) }),
-    models: new PostgresModelSettingsStore({ ...common, key: encryptionKey, logger, ...(clock ? { clock } : {}), ...(bootstrapSampleIdentities !== undefined ? { bootstrapSampleIdentities } : {}) }),
+    models: new PostgresModelSettingsStore({ ...common, key: encryptionKey, logger, ...(clock ? { clock } : {}) }),
     mcpProviderStates: new PostgresMcpProviderStateStore(common),
     mcp: new PostgresMcpSettingsStore({ ...common, key: encryptionKey }),
     mcpApps: new PostgresMcpAppStore(common),
@@ -110,7 +117,7 @@ export async function createPostgresApplication({
     minions: new PostgresModMinionStore({ ...common, ...(clock ? { clock } : {}) }),
     followThrough: new PostgresModFollowThroughStore(common),
     externalTurns: new PostgresModExternalTurnStore({ ...common, ...(clock ? { clock } : {}) }),
-    scheduledJobs: new PostgresScheduledJobStore({ ...common, rootDir: groupChannelRoot || (() => resolveRuntimeStateConfig({ args: { agent_id: 'hatchet', ...(runtimeRoot ? { runtime_root: runtimeRoot } : {}) } }).agentDataRoot), ...(clock ? { clock } : {}) }),
+    scheduledJobs: new PostgresScheduledJobStore({ ...common, rootDir: metadataRoot, ...(clock ? { clock } : {}) }),
     groupChatWakes: new PostgresGroupChatWakeStore(common),
     dreamSettings: new PostgresDreamSettingsStore(common),
     dreamExtractions: new PostgresDreamExtractionStore(common),
@@ -146,6 +153,7 @@ export async function createPostgresApplication({
     stores.sessionRecallBackfill = createSessionRecallBackfillWorker({pool:sharedPool,onError:({code})=>logger?.warn?.('session_recall_backfill_unavailable',{code})});
     stores.brainEmbeddings.lexical = stores.sessionRecallBackfill;
     stores.albdruck = new PostgresAlbdruckStore({ pool: sharedPool, resolveOriginal: (ref, client) => stores.conversations.resolveOriginal(ref, client), searchHistory: input => stores.conversations.history(input) });
+    await stores.agents.bootstrap();
     await stores.forge.init();
     stores.brainEmbeddings.start();
     stores.sessionRecallBackfill.start();

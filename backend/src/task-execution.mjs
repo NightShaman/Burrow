@@ -47,7 +47,7 @@ export function createBoardTaskExecutor({
       if (options.validate) await options.validate();
       options.abortSignal?.throwIfAborted();
       const agentRuntime = await resolveAgentRuntime(task.assignedAgentId);
-      // Board tasks deliberately execute where Rob works: the assigned agent's
+      // Board tasks deliberately execute in the assigned agent's
       // main/default conversation. The task record, not a task-specific session,
       // is the durable execution owner.
       const sessionId = 'default';

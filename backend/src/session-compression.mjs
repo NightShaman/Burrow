@@ -253,7 +253,7 @@ export async function runSessionCompression(options = {}) {
   }
 }
 
-async function compressSession({ rootDir, sessionId = 'default', config = {}, contextBudget = null, force = false, maxChars = null, logger = null, stores = null, agentId = 'hatchet', conversation = null, transcriptSnapshot = null, transcriptGeneration = null, expectedGeneration = null, signal = null } = {}, observe) {
+async function compressSession({ rootDir, sessionId = 'default', config = {}, contextBudget = null, force = false, maxChars = null, logger = null, stores = null, agentId, conversation = null, transcriptSnapshot = null, transcriptGeneration = null, expectedGeneration = null, signal = null } = {}, observe) {
   signal?.throwIfAborted();
   if (!conversation && !stores?.conversations) throw new Error('conversation_store_required');
   if (force) contextBudget = { ...contextBudget, pressure: 'compress', reason: 'manual' };

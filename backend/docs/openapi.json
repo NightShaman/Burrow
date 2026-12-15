@@ -8711,7 +8711,7 @@
                   "properties": {
                     "promoteDreamsToMemory": {
                       "type": "boolean",
-                      "default": true
+                      "default": false
                     }
                   }
                 }
@@ -8742,7 +8742,7 @@
                   "properties": {
                     "promoteDreamsToMemory": {
                       "type": "boolean",
-                      "default": true
+                      "default": false
                     }
                   }
                 }
@@ -21158,7 +21158,7 @@
         "properties": {
           "enabled": {
             "type": "boolean",
-            "default": true
+            "default": false
           },
           "quietDayDreams": {
             "type": "boolean",
@@ -21166,7 +21166,7 @@
           },
           "promoteToMemory": {
             "type": "boolean",
-            "default": true
+            "default": false
           },
           "cron": {
             "type": "string",
@@ -21240,7 +21240,7 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "default": false
           },
           "quietDayDreams": {
             "type": "boolean",
@@ -21248,7 +21248,7 @@
           },
           "promoteToMemory": {
             "type": "boolean",
-            "default": true
+            "default": false
           },
           "cron": {
             "type": "string",

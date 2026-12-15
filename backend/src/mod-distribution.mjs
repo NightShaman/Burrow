@@ -1,5 +1,6 @@
 import { boundaryFailure, boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { operationalEvent, infrastructureErrorCode, operationalId } from './operational-log.mjs';
+import { knownExecutionProvider } from './execution-provider-policy.mjs';
 import { approveOperatorExecutionProvider, executionProviderEligibility, isOperatorModAction } from './execution-provider-approval.mjs';
 import { coreApiCaller } from './core-api-dispatch.mjs';
 import crypto, { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -711,7 +712,7 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       let metadataCommitted = false;
       const candidate = { ...prepared, systemCapabilities: prepared.manifest.systemCapabilities };
       const candidateInstallation = { source_url: source.url, version: prepared.manifest.version === version ? version : null, archive_sha256: digest };
-      const executionApprovalEligible = operatorInitiated && prepared.id === 'node-goblin'
+      const executionApprovalEligible = operatorInitiated && knownExecutionProvider(prepared.id)
         && (await executionProviderEligibility(db, candidate, candidateInstallation)).eligible;
       let installationApproval = null;
       try {
@@ -783,7 +784,7 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       const previous = await db.previousLifecycle(id);
       let approval = null;
       let reactivate = false;
-      if (enabled && operatorInitiated && id === 'node-goblin') {
+      if (enabled && operatorInitiated && knownExecutionProvider(id)) {
         await db.transaction(async tx => {
           reactivate = (await executionProviderEligibility(tx, discovered.find(entry => entry.id === id))).eligible;
           approval = await approveOperatorExecutionProvider(tx, discovered.find(entry => entry.id === id), { restoreRevoked: true });

@@ -9,7 +9,7 @@ afterEach(() => {
 });
 const toggle = () =>
   screen.getByRole('checkbox', { name: 'Promote Dreams to memory' }) as HTMLInputElement;
-it('defaults missing values to true and persists both values across remount', async () => {
+it('defaults missing values to false and persists both values across remount', async () => {
   let settings = {};
   vi.mocked(api).mockImplementation(async (_path, init) => {
     if (init?.method === 'PUT') settings = JSON.parse(init.body as string);
@@ -17,8 +17,8 @@ it('defaults missing values to true and persists both values across remount', as
   });
   let view = render(<DreamPromotionSettings />);
   await waitFor(() => expect(toggle().disabled).toBe(false));
-  expect(toggle().checked).toBe(true);
-  for (const value of [false, true]) {
+  expect(toggle().checked).toBe(false);
+  for (const value of [true, false]) {
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle().disabled).toBe(false));
     expect(settings).toEqual({ promoteDreamsToMemory: value });

@@ -87,7 +87,9 @@ export class PostgresBrainStore {
 
 // Repeat-safe by original identity, not mutable fingerprints or claim text.
 // DO NOTHING protects operator edits and tombstones. Legacy tables remain intact.
-export const POSTGRES_BRAIN_LEGACY_IMPORT_SQL = `
+// Published v46 is immutable. Replays and pending upgrades use the guarded
+// projection below, with the complete original snapshot retained either way.
+export const POSTGRES_BRAIN_V46_IMPORT_SQL = `
 INSERT INTO brain_legacy_albdruck(legacy_id,scope,snapshot)
 SELECT k.id,k.scope,jsonb_build_object('knowledge',to_jsonb(k),
  'evidence',coalesce((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.evidence_key) FROM albdruck_evidence e WHERE e.knowledge_id=k.id),'[]'::jsonb),
@@ -105,3 +107,8 @@ SELECT CASE WHEN a.scope='global' THEN 'hatchet' ELSE substring(a.scope FROM 7) 
 FROM brain_legacy_albdruck a WHERE a.scope='global' OR (starts_with(a.scope,'agent:') AND length(a.scope)>6)
 ON CONFLICT(agent_id,id) DO NOTHING;
 `;
+
+export const POSTGRES_BRAIN_LEGACY_IMPORT_SQL = POSTGRES_BRAIN_V46_IMPORT_SQL.replace(
+  "WHERE a.scope='global' OR",
+  "WHERE (a.scope='global' AND EXISTS (SELECT 1 FROM agents WHERE id='hatchet')) OR",
+);

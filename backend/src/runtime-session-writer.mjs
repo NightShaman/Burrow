@@ -2,14 +2,14 @@ import { normalizeSessionContextState } from './session-context-state.mjs';
 import { isCurrentTurnSupport } from './provider-turn-replay.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 
-function resolveAuthority({ conversationStore = null, stores = null, agentId = 'hatchet', sessionRoot = null, dataRoot = null } = {}) {
+function resolveAuthority({ conversationStore = null, stores = null, agentId, sessionRoot = null, dataRoot = null } = {}) {
   const store = conversationStore || stores?.conversations || null;
   if (!store) throw new Error('conversation_store_required');
   return conversationAuthority({ store, agentId });
 }
 
 export async function appendRuntimeSessionTurn({
-  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId = 'hatchet',
+  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId,
   sessionId, role, content, runId, traceDir, metadata = {}, visibility, entersPrompt, parentId,
 } = {}) {
   const authority = resolveAuthority({ conversationStore, stores, agentId, sessionRoot, dataRoot });
@@ -18,7 +18,7 @@ export async function appendRuntimeSessionTurn({
 }
 
 export async function appendRuntimeSessionEntry({
-  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId = 'hatchet',
+  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId,
   sessionId, type, role, content, runId, traceDir, metadata = {}, visibility, entersPrompt, parentId, maxContentChars,
 } = {}) {
   const authority = resolveAuthority({ conversationStore, stores, agentId, sessionRoot, dataRoot });
@@ -27,7 +27,7 @@ export async function appendRuntimeSessionEntry({
 }
 
 export async function appendRuntimeSessionContextState({
-  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId = 'hatchet',
+  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId,
   sessionId, runId = null, traceDir = null, state,
 } = {}) {
   const authority = resolveAuthority({ conversationStore, stores, agentId, sessionRoot, dataRoot });
@@ -36,7 +36,7 @@ export async function appendRuntimeSessionContextState({
 }
 
 export async function appendRuntimeActivity({
-  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId = 'hatchet', sessionId,
+  sessionRoot, dataRoot = null, stores = null, conversationStore = null, agentId, sessionId,
   logger, runId = null, traceDir = null, sequence = 0, content, metadata = {},
 } = {}) {
   if (!(sessionRoot || dataRoot || stores?.conversations || conversationStore) || !sessionId || !content) return null;

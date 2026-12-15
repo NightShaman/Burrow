@@ -41,7 +41,7 @@ export async function executeTaskBoardCreateTool({ focusScope, arguments: args =
     const task = await store.createTask({
       projectId: await resolveProjectId(store, args.projectId), title: args.title, description: args.description,
       status: args.status, priority: args.priority, metadata: args.metadata, prerequisiteTaskId: args.prerequisiteTaskId,
-      assignedAgentId: args.assignedAgentId === undefined ? agentId : (text(args.assignedAgentId) || null),
+      assignedAgentId: text(args.assignedAgentId) || null,
     }, { actor: { type: 'agent', id: agentId }, sessionId, runId, ...(focusScope ? { focusScope } : {}) });
     return { tool: 'tasks_create', ok: true, task: compactTask(task), error: null };
   } catch (error) { return { tool: 'tasks_create', ok: false, error: error?.message || 'task_board_create_failed' }; }

@@ -28,14 +28,14 @@ type DreamSettingsResponse = {
 const normalizeSettings = (settings: DreamSettings): DreamSettings => ({
   ...settings,
   quietDayDreams: settings.quietDayDreams ?? true,
-  promoteToMemory: settings.promoteToMemory ?? true,
+  promoteToMemory: settings.promoteToMemory ?? false,
   memoryEmphasis: settings.memoryEmphasis ?? 50,
   memoryPromptOverride: settings.memoryPromptOverride ?? null,
 });
 const editableSettings = (settings: DreamSettings) => ({
   enabled: settings.enabled,
   quietDayDreams: settings.quietDayDreams ?? true,
-  promoteToMemory: settings.promoteToMemory ?? true,
+  promoteToMemory: settings.promoteToMemory ?? false,
   cron: settings.cron,
   prompt: settings.prompt,
   modelConnectionId: settings.modelConnectionId ?? null,
@@ -168,7 +168,7 @@ export function AgentDreams({
   const [settings, setSettings] = useState<DreamSettings>({
     enabled: false,
     quietDayDreams: true,
-    promoteToMemory: true,
+    promoteToMemory: false,
     cron: '0 4 * * *',
     timezone: null,
     prompt: '',
@@ -264,7 +264,7 @@ export function AgentDreams({
     const empty: DreamSettings = {
       enabled: false,
       quietDayDreams: true,
-      promoteToMemory: true,
+      promoteToMemory: false,
       cron: '0 4 * * *',
       timezone: null,
       prompt: '',
@@ -663,6 +663,7 @@ export function AgentDreams({
                 />
                 <span>Enable scheduled dreaming</span>
               </label>
+              <p className="settings-description">Scheduled model requests may incur charges.</p>
               <div className="skill-compact-field">
                 <Field label="Cron">
                   <input

@@ -27,7 +27,6 @@ export function createSessionRoutes({
   sendJson,
   resolveAgentRuntime,
   resolveArchiveAgentRuntime = resolveAgentRuntime,
-  runtimeAgentWorkspaceRoot,
   runtimeDataRoot,
   runtimeSessionRoot,
   runtimeConfig,

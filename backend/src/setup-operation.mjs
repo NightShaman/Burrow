@@ -45,7 +45,7 @@ export async function completeSetupOperation({ pool, encryptionKey, body, afterS
       ? { ...item, kind: 'AGENT_RULES' } : item);
     await new PostgresAgentProfileStore(common).replace(agent.id, documents); await afterStage('profiles');
     if (input.modelSelection) await models.saveModelSelection({ ...input.modelSelection, agentId: agent.id }); await afterStage('model');
-    await new PostgresDreamSettingsStore(common).save(agent.id, { enabled: true });
+    await new PostgresDreamSettingsStore(common).get(agent.id);
     await new PostgresSessionStore(common).updateMetadata({ agentId: agent.id, sessionId: 'default', update: value => value }); await afterStage('defaults');
     const setup = await new PostgresSetupStateStore(common).completeSetup();
     if (!setup.ok) throw new Error(setup.error); await afterStage('completion');

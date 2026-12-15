@@ -95,37 +95,31 @@ export class PostgresAgentRegistryStore {
     if (this.ownsPool) await closePostgresPool(this.pool);
   }
   async bootstrap() {
+    if (!this.bootstrapSampleIdentities) return null;
     return withPostgresTransaction(this.pool, async (c) => {
-      const existing = await c.query(
-        "SELECT * FROM agents WHERE id=$1 FOR UPDATE",
-        ["hatchet"],
-      );
-      if (existing.rows[0]) return row(existing.rows[0]);
-      if (!this.bootstrapSampleIdentities) return null;
+      // Explicit demo installs only. A populated, imported or previously deleted
+      // identity must never be overwritten or resurrected by a restart.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext('setup-state:default'))");
+      const occupied = await c.query(`SELECT 1 WHERE EXISTS (SELECT FROM agents)
+        OR EXISTS (SELECT FROM chat_identities) OR EXISTS (SELECT FROM identity_deletion_events)
+        OR EXISTS (SELECT FROM agent_identity_registry WHERE agent_id='hatchet')`);
+      if (occupied.rowCount) return null;
       const at = now();
-      const r = await c.query(
-        "INSERT INTO agents (id,name,enabled,available_capabilities,context_config_json,execution_environment_json,created_at,updated_at) VALUES ($1,$2,TRUE,$3::jsonb,$4::jsonb,NULL,$5,$5) ON CONFLICT (id) DO NOTHING RETURNING *",
-        [
-          "hatchet",
-          "Hatchet",
-          json(DEFAULT_CAPABILITIES),
-          json(normalizeAgentContextConfig({})),
-          at,
-        ],
-      );
-      if (r.rows[0]) return row(r.rows[0]);
-      const selected = await c.query(
-        "SELECT * FROM agents WHERE id=$1 FOR UPDATE",
-        ["hatchet"],
-      );
-      return row(selected.rows[0]);
+      const result = await c.query(`INSERT INTO agents (id,name,enabled,available_capabilities,context_config_json,created_at,updated_at)
+        VALUES ($1,$2,TRUE,$3::jsonb,$4::jsonb,$5,$5) ON CONFLICT (id) DO NOTHING RETURNING *`,
+        ['hatchet', 'Hatchet', json(DEFAULT_CAPABILITIES), json(normalizeAgentContextConfig({})), at]);
+      if (!result.rowCount) return null;
+      const agent = row(result.rows[0]);
+      await c.query(`INSERT INTO chat_identities (kind,id,name,created_at,updated_at) VALUES
+        ('operator','default','Rob',$3,$3), ('agent',$1,$2,$3,$3) ON CONFLICT DO NOTHING`, [agent.id, agent.name, at]);
+      return agent;
     });
   }
   // Page-owned reads never bootstrap identities or lock the registry row.
   async listArchiveAgents({ includeDisabled = true, signal, deadline } = {}) {
     return withArchiveRead(this.pool, async client => {
       const result = await client.query(`SELECT * FROM agents ${includeDisabled ? "" : "WHERE enabled=TRUE"}
-        ORDER BY CASE id WHEN 'hatchet' THEN 0 ELSE 1 END,
+        ORDER BY
         translate(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE "C", id COLLATE "C"`);
       return result.rows.map(row);
     }, { signal, deadline });
@@ -150,9 +144,8 @@ export class PostgresAgentRegistryStore {
     return row(r.rows[0]);
   }
   async list({ includeDisabled = true } = {}) {
-    await this.bootstrap();
     const r = await this.pool.query(
-      `SELECT * FROM agents ${includeDisabled ? "" : "WHERE enabled=TRUE"} ORDER BY CASE id WHEN 'hatchet' THEN 0 ELSE 1 END, translate(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE "C", id COLLATE "C"`,
+      `SELECT * FROM agents ${includeDisabled ? "" : "WHERE enabled=TRUE"} ORDER BY translate(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE "C", id COLLATE "C"`,
     );
     return r.rows.map(row);
   }
@@ -168,7 +161,6 @@ export class PostgresAgentRegistryStore {
     return r.rows.length === 1 ? row(r.rows[0]) : null;
   }
   async create(input = {}, { activeAgentRuns = null } = {}) {
-    await this.bootstrap();
     const a = assertAgent(input);
     return withPostgresTransaction(this.pool, async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);
@@ -245,9 +237,6 @@ export class PostgresAgentRegistryStore {
   async restorePortable(input = {}, { conflictPolicy = 'replace' } = {}) {
     const a = assertAgent(input, { requireName: false, allowReserved: true });
     const metadata = input.modAgent == null ? null : normalizeModAgent(input.modAgent);
-    // Keep regular import's existing bootstrap behavior, but never create a
-    // sample identity as a fallback for a missing mod or reserve its ID.
-    if (!metadata && this.bootstrapSampleIdentities && !await this.get(a.id)) await this.bootstrap();
     return withPostgresTransaction(this.pool, async c => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);
       if ((await c.query("SELECT 1 FROM identity_deletion_events WHERE agent_id=$1 AND state<>'complete' LIMIT 1", [a.id])).rows[0]) throw Object.assign(new Error('agent_deletion_cleanup_pending'),{statusCode:409});
@@ -295,7 +284,6 @@ export class PostgresAgentRegistryStore {
   // interface. Ownership is supplied by Core and checked under the row lock;
   // neither regular identities nor another mod's identities can be adopted.
   async createOwned(input, { ownerModId, modelConnectionId, model } = {}) {
-    await this.bootstrap();
     const a = assertAgent(input);
     const metadata = normalizeModAgent(input.modAgent, { ownerModId });
     return withPostgresTransaction(this.pool, async c => {

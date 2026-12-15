@@ -25,7 +25,7 @@ async function syncBundledTextSkill({ skillRoot, skillId, skillStore = null }) {
   const content = await fs.readFile(path.join(skillRoot, 'SKILL.md'), 'utf8');
   const metadata = frontmatterMetadata(content);
   const store = skillStore;
-  const existing = skillId === 'burrow-runtime' && store.adoptOfficialRuntime ? null : await store.get(skillId);
+  const existing = await store.get(skillId);
   const shipped = {
     id: skillId,
     name: metadata.name || skillId,
@@ -34,7 +34,6 @@ async function syncBundledTextSkill({ skillRoot, skillId, skillStore = null }) {
     lifecycle: 'available',
     global: true,
   };
-  if (skillId === 'burrow-runtime' && store.adoptOfficialRuntime) return store.adoptOfficialRuntime(shipped);
   if (existing) {
     // Shipped IDs are release-owned. Preserve operator availability/assignments,
     // but publish the complete current release text and metadata.
@@ -64,6 +63,7 @@ export async function ensureDefaultGlobalWorkspace({ installDir, workspaceRoot, 
     fs.mkdir(toolsRoot, { recursive: true, mode: 0o755 }),
   ]);
 
+  if (!filesystemOnly) await skillStore.retireLegacyRuntimeSource?.();
   const source = path.resolve(defaultsRoot || path.join(root, 'global-skills'));
   const seededSkills = [];
   const seededDatabaseSkills = [];
@@ -71,6 +71,8 @@ export async function ensureDefaultGlobalWorkspace({ installDir, workspaceRoot, 
   try { entries = await fs.readdir(source, { withFileTypes: true }); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    // Never re-seed the old manual from a stale install tree.
+    if (entry.name === 'burrow-runtime') continue;
     const sourceSkill = path.join(source, entry.name);
     if (!(await exists(path.join(sourceSkill, 'SKILL.md')))) continue;
     if (await bundledSkillKind(sourceSkill) === 'text') {

@@ -89,7 +89,7 @@ function continuationWorkResult({ eligibility = null, continuedResult = null, ba
 }
 
 export async function finalizeContinuationRuntimeResult({
-  stores = null, agentId = 'hatchet',
+  stores = null, agentId,
   sessionRoot,
   dataRoot,
   logger,

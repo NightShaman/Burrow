@@ -1,7 +1,7 @@
 import { appendRuntimeSessionTurn } from './runtime-session-writer.mjs';
 
 export async function finalizeBlockedRuntimeResult({
-  stores = null, agentId = 'hatchet',
+  stores = null, agentId,
   sessionRoot,
   dataRoot,
   logger,

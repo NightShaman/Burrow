@@ -8,7 +8,7 @@ import { finalizeContinuationRuntimeResult } from './runtime-continuation-finali
 export async function runContinuationBranch({
   rootDir,
   stores = null,
-  agentId = 'hatchet',
+  agentId,
   sessionRoot,
   dataRoot,
   logger,

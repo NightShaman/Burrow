@@ -138,19 +138,31 @@ export async function loadEffectiveSkillCatalog({ workspaceRoot, agentId, agentR
   ]);
   let databaseSkills = [];
   if (skillStore) {
-    databaseSkills = (await skillStore.effective(resolvedAgentId)).map((skill) => ({
-      ...skill, priority: 0, path: skill.storage === 'filesystem' ? 'SKILL.md' : null, sourcePath: null, absolutePath: skill.storage === 'filesystem' && skill.installedPath ? path.join(skill.installedPath,'SKILL.md') : null,
-      sourceExists: true, owner: { scope: skill.global ? 'global' : 'agent', agentId: skill.global ? null : resolvedAgentId },
-      ownership: { scope: skill.storage || 'postgres', agentId: skill.global ? null : resolvedAgentId, contentOwner: skill.contentOwner, storage: skill.storage || 'postgres' },
-      portability: { memoryIndexable: true, memoryStoresBody: false },
-    }));
+    databaseSkills = (await skillStore.effective(resolvedAgentId))
+      .filter(skill => !(skill.id === 'burrow-runtime' && skill.contentOwner === 'bundled'))
+      .map((skill) => ({
+        ...skill,
+        ...(asArray(overrides.disabledSkillIds).includes(skill.id) ? { lifecycle: 'disabled', available: false } : {}),
+        priority: 0, path: skill.storage === 'filesystem' ? 'SKILL.md' : null, sourcePath: null,
+        absolutePath: skill.storage === 'filesystem' && skill.installedPath ? path.join(skill.installedPath,'SKILL.md') : null,
+        sourceExists: true, owner: { scope: skill.global && !skill.agentAssigned ? 'global' : 'agent', agentId: skill.global && !skill.agentAssigned ? null : resolvedAgentId },
+        ownership: { scope: skill.storage || 'postgres', agentId: skill.global && !skill.agentAssigned ? null : resolvedAgentId, contentOwner: skill.contentOwner, storage: skill.storage || 'postgres' },
+        portability: { memoryIndexable: true, memoryStoresBody: false },
+      }));
   }
-  // Managed IDs are authoritative and read-only. Ordinary agent/global skills keep
-  // their existing precedence for every ID not reserved by an active managed source.
-  const effective = new Map(databaseSkills.map((skill) => [skill.id, skill]));
-  for (const skill of globalSkills) effective.set(skill.id, skill);
-  for (const skill of agentSkills) effective.set(skill.id, skill);
+  // Only operator content can shadow managed instructions. Never elevate a
+  // Git/bundled row by assignment or a Mod by its declared name. Workspace
+  // files break ties within one scope; scope outranks storage.
+  const effective = new Map(databaseSkills.map(skill => [skill.id, skill]));
   for (const skill of managedSkills) effective.set(skill.id, skill);
+  for (const [scope, files] of [['global', globalSkills], ['agent', agentSkills]]) {
+    for (const skill of databaseSkills) {
+      if (skill.owner.scope === scope && skill.contentOwner === 'operator' && skill.available !== false) {
+        effective.set(skill.id, skill);
+      }
+    }
+    for (const skill of files) effective.set(skill.id, skill);
+  }
   const skills = [...effective.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
   return {
     workspaceRoot: workspace,

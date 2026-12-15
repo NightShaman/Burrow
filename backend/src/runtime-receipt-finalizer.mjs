@@ -20,7 +20,7 @@ export function validateCompletedRuntimeInvariantsBeforeSideEffects(invariantInp
 
 export async function appendValidatedRuntimeReceipt({
   stores = null,
-  agentId = 'hatchet',
+  agentId,
   sessionRoot = null,
   dataRoot = null,
   sessionId,

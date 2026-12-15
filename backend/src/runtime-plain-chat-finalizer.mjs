@@ -1,3 +1,4 @@
+import { requireAgentId } from './config.mjs';
 import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { sanitizeProviderMessage } from './model-failure.mjs';
 import { chatResultMetadata } from './chat-result-metadata.mjs';
@@ -178,7 +179,7 @@ export function enforcePlainChatTerminalIntegrity({ modelOk = false, answerText 
   };
 }
 
-export async function appendChatToolLoopEntries({ stores = null, agentId = 'hatchet', sessionRoot, dataRoot = null, sessionId, logger, loop = null } = {}) {
+export async function appendChatToolLoopEntries({ stores = null, agentId, sessionRoot, dataRoot = null, sessionId, logger, loop = null } = {}) {
   if (!loop?.iterations?.length && !loop?.toolResults?.length) return;
   const iterations = loop.iterations?.length ? loop.iterations : [{ iteration: null, toolCalls: [], proposalExecution: { toolResults: loop.toolResults || [] } }];
   for (const iteration of iterations.slice(-PERSISTED_CHAT_LOOP_ITERATIONS)) {
@@ -246,7 +247,7 @@ export async function appendChatToolLoopEntries({ stores = null, agentId = 'hatc
 }
 
 export async function finalizePlainChatRuntimeResult({
-  stores = null, agentId = 'hatchet',
+  stores = null, agentId,
   sessionRoot,
   dataRoot,
   logger,
@@ -282,6 +283,7 @@ export async function finalizePlainChatRuntimeResult({
   // Unknown/legacy failures get a fixed safe code, not provider/error prose.
   if (model && !model.ok && !modelTurn?.budgetExhausted && !recoveryMetadata.modelFailure) recoveryMetadata.modelFailure = projectModelFailure({});
   validateRuntimeInvariantsBeforeSideEffects({ runtimeTurn, canonicalTurnEnvelope, chatToolLoop });
+  requireAgentId(agentId);
 
   // Persistence is all-or-error and precedes assistant-turn storage. Never
   // serialize adapter sources: only returned normalized metadata with a runtime
@@ -360,7 +362,7 @@ export async function finalizePlainChatRuntimeResult({
     chatToolLoop,
   });
   const runEvidence = deriveRunEvidence({
-    agentId: executionContext?.agentId || session?.agentId || null,
+    agentId,
     sessionId,
     runId: logger.runId,
     traceDir: logger.traceDir,

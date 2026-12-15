@@ -132,6 +132,8 @@ export const RUNNER_COMPATIBILITY_CONTRACT = Object.freeze({
 
 export async function runBurrow({
   rootDir,
+  agentId = null,
+  traceRoot = null,
   message,
   mode = 'dry-run',
   runId,
@@ -174,10 +176,10 @@ export async function runBurrow({
   // supplied test/embedded adapter is already a concrete model dependency.
   if (mode === 'model' && !modelAdapter && !modelConfig?.model) throw new Error('model selection required');
 
-  const logger = traceLogger || createTraceLogger({ rootDir: await resolveRuntimeTraceRoot(rootDir), runId, sessionId });
+  const logger = traceLogger || createTraceLogger({ rootDir: traceRoot || await resolveRuntimeTraceRoot(rootDir, { agent_id: agentId, session_id: sessionId }), runId, sessionId });
   const resolvedTarget = target ? await resolveExecutionTarget(target) : null;
   const executionContext = createExecutionContext({
-    sessionId,
+    agentId, sessionId,
     conversationId,
     workspaceRoot,
     target: resolvedTarget,
@@ -213,17 +215,19 @@ export async function runBurrow({
   const preparedContext = contextEngine
     ? preparedContextFromEngine(contextEngine)
     : await prepareContextForTurn({
-      rootDir,
+      rootDir, agentId,
       dataRoot,
       sessionId,
       contextConfig: {},
       modelConfig,
       selectedSkills: route.promptPlan.promptSkills.map((skill) => skill.id),
-      transcript,
+      // Standalone plan/factory work owns its supplied transcript. A private
+      // artifact directory is not permission to read the default chat.
+      transcript, transcriptSnapshotSupplied: true,
       logger,
     });
   const contextBuild = await buildContextForTurn({
-    rootDir,
+    rootDir, agentId,
     dataRoot,
     sessionId,
     preparedContext,
