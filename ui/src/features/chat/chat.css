@@ -291,6 +291,14 @@
 .message-bubble > *:last-child {
   margin-bottom: 0;
 }
+.message-bubble a:any-link {
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.message-bubble a:any-link:is(:hover, :focus-visible) {
+  color: color-mix(in srgb, var(--accent) 50%, var(--text));
+}
 .message-bubble p {
   margin: 0 0 8px;
 }
