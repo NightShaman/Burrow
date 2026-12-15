@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { PersistentRunActivity } from './PersistentRunActivity';
 import type { PersistentActivity } from './persistentRun';
 import { McpAppCard } from './McpAppCard';
@@ -21,7 +22,16 @@ import {
 } from './chatTerminal';
 import { chatLiveStageLabel, type ChatLiveStage } from './chatLiveStage';
 import { ImagePreview } from '../../app/ImagePreview';
-import { cloneElement, isValidElement, memo, useEffect, useState } from 'react';
+import {
+  useId,
+  useRef,
+  useLayoutEffect,
+  cloneElement,
+  isValidElement,
+  memo,
+  useEffect,
+  useState,
+} from 'react';
 import type { HTMLAttributes, ReactNode, SyntheticEvent } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import { markdownPlugins, MarkdownTable, MarkdownImage } from '../../app/markdownTables';
@@ -554,7 +564,69 @@ function GeneratedArtifactCard({
   );
 }
 
+function MessageText({ text, foldable }: { text: string; foldable: boolean }) {
+  const id = useId();
+  const body = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!node || !foldable || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry)
+        setLong(entry.contentRect.height > 12 * parseFloat(getComputedStyle(node).lineHeight) + 1);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [foldable]);
+  const collapsed = foldable && long && !expanded;
+  return (
+    <>
+      <div
+        id={id}
+        className={collapsed ? 'message-preview' : undefined}
+        onFocusCapture={() => {
+          if (collapsed) setExpanded(true);
+        }}
+      >
+        <div className="message-text" ref={body}>
+          <Markdown>{text}</Markdown>
+        </div>
+      </div>
+      {foldable && long && (
+        <button
+          type="button"
+          className="message-fold"
+          aria-controls={id}
+          aria-expanded={expanded}
+          onClick={(event) => {
+            const panel = event.currentTarget.closest('.chat-messages');
+            const top = panel?.scrollTop;
+            flushSync(() => setExpanded(!expanded));
+            if (panel && top !== undefined) {
+              panel.scrollTop = top;
+              if (
+                expanded &&
+                event.currentTarget.getBoundingClientRect().bottom <
+                  panel.getBoundingClientRect().top
+              )
+                body.current?.scrollIntoView({ block: 'start' });
+              // Update follow-latest before the transcript resize observer runs.
+              panel.dispatchEvent(new Event('scroll'));
+            }
+          }}
+        >
+          {collapsed && <span aria-hidden="true">…</span>}
+          {expanded ? 'Show less' : 'Show more'}
+          <span aria-hidden="true">{expanded ? ' ⌃' : ' ⌄'}</span>
+        </button>
+      )}
+    </>
+  );
+}
+
 export const ChatMessage = memo(function ChatMessage({
+  foldable = false,
   live,
   side,
   name,
@@ -597,6 +669,7 @@ export const ChatMessage = memo(function ChatMessage({
   replyTo?: ChatReplyReference;
   replyTarget?: ChatReplyReference;
   onReply?: (reference: ChatReplyReference) => void;
+  foldable?: boolean;
   live?: { stage?: ChatLiveStage; persistentActivity?: PersistentActivity };
   side: 'agent' | 'operator';
   name: string;
@@ -735,7 +808,11 @@ export const ChatMessage = memo(function ChatMessage({
             }
           >
             {sentQuote}
-            {report ? <ContextCommandReport report={report} /> : <Markdown>{text}</Markdown>}
+            {report ? (
+              <ContextCommandReport report={report} />
+            ) : (
+              <MessageText text={text} foldable={foldable} />
+            )}
             {live && <span className="stream-caret" aria-hidden="true" />}
           </div>
         )}

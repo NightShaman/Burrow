@@ -261,6 +261,15 @@ export const ChatTranscript = memo(function ChatTranscript({
       onLoadOlder,
     });
   // Bridge the stream, local final and saved row only for unambiguous runs.
+  const userCounts = new Map<string, number>();
+  for (const turn of messages)
+    if (turn.role === 'user' && turn.runId)
+      userCounts.set(turn.runId, (userCounts.get(turn.runId) ?? 0) + 1);
+  const newerCount = showLiveAssistantTurn && liveAnswer ? 1 : 0;
+  const latestAnswer = messages.reduce(
+    (last, t, i) => (t.role === 'assistant' || t.role === 'agent' ? i : last),
+    -1,
+  );
   const assistantCounts = new Map<string, number>();
   for (const turn of messages)
     if (turn.role === 'assistant' && turn.runId)
@@ -317,7 +326,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 />
               )}
             {[
-              ...messages.map((turn) => {
+              ...messages.map((turn, index) => {
                 // A run can emit multiple messages. Persisted entry IDs survive
                 // prepends and hydration; synthetic/legacy rows have no such ID.
                 let key: string;
@@ -327,6 +336,8 @@ export const ChatTranscript = memo(function ChatTranscript({
                   assistantCounts.get(turn.runId) === 1
                 ) {
                   key = `answer:${turn.runId}`;
+                } else if (turn.role === 'user' && turn.runId && userCounts.get(turn.runId) === 1) {
+                  key = `prompt:${turn.runId}`;
                 } else if (turn.id) {
                   key = `entry:${turn.id}`;
                 } else {
@@ -392,6 +403,11 @@ export const ChatTranscript = memo(function ChatTranscript({
                     inputActionPending={inputActionPending}
                     showInputResume={showInputResume}
                     key={key}
+                    foldable={
+                      turn.role === 'user' ||
+                      (messages.length - index - 1 + newerCount >= 2 &&
+                        (newerCount > 0 || index < latestAnswer))
+                    }
                     side={
                       turn.role === 'user' || (isAgentMessage && !fromCurrentAgent)
                         ? 'operator'

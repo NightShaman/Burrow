@@ -2224,3 +2224,40 @@ it('keeps completed empty assistant rows hidden when there is no renderable prog
   expect(container.querySelector('.final-answer')).toBeNull();
   expect(screen.queryByLabelText('Hatchet avatar')).toBeNull();
 });
+it('folds tall prompts and older replies without truncating message content', () => {
+  class Measure {
+    observe(node: Element) {
+      if (node.matches('.message-text')) this.callback([{ contentRect: { height: 600 } }]);
+    }
+    disconnect() {}
+    constructor(private callback: (entries: unknown[]) => void) {}
+  }
+  vi.stubGlobal('ResizeObserver', Measure);
+  const styles = vi
+    .spyOn(window, 'getComputedStyle')
+    .mockReturnValue({ lineHeight: '24px' } as CSSStyleDeclaration);
+  try {
+    show(
+      ['assistant', 'user', 'assistant'].map(
+        (role, i) =>
+          ({
+            type: 'message',
+            role,
+            content: 'Full message ' + i,
+            ts: '2026-12-15',
+          }) as SessionTurn,
+      ),
+      parent,
+    );
+    const buttons = screen.getAllByText('Show more');
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByText('Show less'));
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('Full message 2').closest('.message-preview')).toBeNull();
+  } finally {
+    styles.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

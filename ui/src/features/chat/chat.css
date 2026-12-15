@@ -1845,3 +1845,33 @@
   flex-basis: 100%;
   overflow-wrap: anywhere;
 }
+.message-text {
+  display: flow-root;
+}
+.message-text > :first-child {
+  margin-top: 0;
+}
+.message-text > :last-child {
+  margin-bottom: 0;
+}
+.message-preview {
+  max-height: 12lh;
+  overflow: clip;
+  mask-image: linear-gradient(black calc(100% - 1lh), transparent);
+}
+.message-bubble .message-fold {
+  display: block;
+  text-align: left;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.message-fold[aria-expanded='false'] > span:first-child {
+  display: block;
+}
+.message-fold:hover {
+  text-decoration: underline;
+}
