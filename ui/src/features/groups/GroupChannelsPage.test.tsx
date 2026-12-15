@@ -1,3 +1,4 @@
+import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, fetchApi } from '../../app/api';
@@ -541,4 +542,56 @@ it('sends Unicode mention recipient IDs only while the nonliteral token remains'
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
   await waitFor(() => expect(bodies.length).toBe(2));
   expect(bodies[1]).not.toHaveProperty('agentIds');
+});
+
+it.each(['reset', 'conflict'])('isolates room generations on %s', async (mode) => {
+  let generation = '0';
+  const posts: unknown[] = [];
+  const detail = () => ({
+    channel: { id: 'room', name: 'Design', generation, participantAgentIds: [] },
+    turns: [
+      {
+        id: generation,
+        type: 'message',
+        role: 'user',
+        content: generation === '0' ? 'Archived prose' : 'Fresh prose',
+      },
+    ],
+    olderCursor: generation === '0' ? 'old' : null,
+  });
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (path === '/api/settings/identities') return {};
+    if (options?.method === 'POST') {
+      posts.push(JSON.parse(String(options.body)));
+      generation = 'opaque-next';
+      if (mode === 'conflict')
+        throw Object.assign(new Error('group_session_changed'), {
+          status: 409,
+          code: 'group_session_changed',
+        });
+    }
+    return detail();
+  });
+  render(
+    <ConfirmProvider>
+      <GroupChannelsPage channelId="room" agents={[]} />
+    </ConfirmProvider>,
+  );
+  await screen.findByText('Archived prose');
+  const input = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(input, { target: { value: 'draft' } });
+  if (mode === 'reset') {
+    const reset = screen.getByRole('button', { name: 'Reset Session' });
+    fireEvent.click(reset);
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(posts).toEqual([]);
+    fireEvent.click(reset);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Reset Session'));
+  } else fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByText('Fresh prose');
+  expect(screen.queryByText('Archived prose')).toBeNull();
+  expect(posts).toEqual([
+    mode === 'reset' ? { expectedGeneration: '0' } : { expectedGeneration: '0', message: 'draft' },
+  ]);
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveProperty('value', 'draft');
 });
