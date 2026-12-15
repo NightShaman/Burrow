@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { removeDevelopmentSkillPayload, setBurrowReleaseAuthority, setNodeGoblinReleaseAuthority, stampBurrow, stampSkills, PUBLIC_SKILL_IDS, TARGETS, validateInputs } from './stage-snapshots.mjs';
+import { pinPublicRuntimeSkill, removeDevelopmentSkillPayload, setBurrowReleaseAuthority, setNodeGoblinReleaseAuthority, stampBurrow, stampSkills, PUBLIC_SKILL_IDS, TARGETS, validateInputs } from './stage-snapshots.mjs';
 
 const sha = 'a'.repeat(40);
 const sources = { burrowMenagerie: sha, burrow: sha, burrowBackend: sha, burrowUi: sha, nodeGoblin: sha, goblinSecretStore: sha, burrowSkills: sha, burrowBackdoor: sha, burrowTutor: sha, burrowTheater: sha, burrowSwitchboard: sha, burrowAuditor: sha, burrowPlug: sha };
@@ -206,4 +206,25 @@ test('Menagerie snapshot allowlists standalone tests, their fixtures, and public
   }
   const { burrowMenagerie, ...incomplete } = sources;
   assert.throws(() => validateInputs({ releaseDate: '2026.10.17', sources: incomplete }), /promotion_source_missing:burrowMenagerie/);
+});
+
+test('pinning targets only Core and fails closed on stale, missing or ambiguous declarations', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-pin-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'backend/scripts/ui/mod-lifecycle-service.mjs');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const core = "{ id: 'burrow-runtime', repository: 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git', path: 'burrow-runtime/SKILL.md' }";
+  const mod = core.replaceAll('burrow-runtime', 'burrow-auditor');
+  const pin = () => pinPublicRuntimeSkill(root, '2026.12.02');
+  for (const body of ['', core + core, core.replace('GoblinKing-Burrow', 'NightShaman')]) {
+    fs.writeFileSync(file, body);
+    assert.throws(pin, /declaration_mismatch/);
+  }
+  fs.writeFileSync(file, core + mod);
+  pin();
+  assert.equal(fs.readFileSync(file, 'utf8'), core.replace(' }', ", ref: 'refs/tags/v2026.12.02' }") + mod);
+  const bundle = path.join(root, 'backend/global-skills/burrow-runtime/SKILL.md');
+  fs.mkdirSync(path.dirname(bundle), { recursive: true });
+  fs.writeFileSync(bundle, 'old');
+  assert.throws(pin, /bundled_runtime_skill/);
 });

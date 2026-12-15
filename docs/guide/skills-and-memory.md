@@ -12,6 +12,8 @@ Burrow's official operating skills have their own [repository and user guide](ht
 
 The historical 2026.10.19 runtime adopted the official `burrow-runtime` Git source automatically. Current Core supplies Core and loaded mods' declared skills automatically from a dedicated read-only catalog, synchronizes at startup and mod lifecycle changes, and checks again every six hours by default. These managed copies are not edited or individually assigned through the ordinary skill editor. Customize a separate operator-owned skill instead.
 
+Public Core fetches `burrow-runtime/SKILL.md` from the [public Skills repository](https://github.com/GoblinKing-Burrow/Burrow-Skills) at the matching release tag (`vYYYY.MM.DD`). A fresh install needs GitHub access for the first sync. Refreshes use that same tag; upgrade Core to advance the runtime instructions. Development builds use a packaged snapshot instead. Mods keep their own declared sources and refs.
+
 The manual and Git-import controls below describe ordinary operator-managed skills. See [release status](../project/release-status.md) before expecting the newer mod-managed catalog on an older Core.
 
 ## Create a text skill

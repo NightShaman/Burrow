@@ -118,6 +118,22 @@ export function stampBurrow(root, version, sources) {
   writeJson(path.join(root, 'PUBLIC_RELEASE.json'), { schemaVersion: 1, releaseDate: version, sources });
 }
 
+// This tag is published from the independently frozen, date-stamped Skills
+// tree before Burrow. A Development commit is not a public Git ref. Change
+// only the Core declaration; Mod declarations keep their own update policy.
+export function pinPublicRuntimeSkill(root, version) {
+  if (!DATE.test(version)) throw new Error('promotion_release_date_invalid');
+  if (fs.existsSync(path.join(root, 'backend/global-skills/burrow-runtime/SKILL.md'))) {
+    throw new Error('promotion_bundled_runtime_skill');
+  }
+  const file = path.join(root, 'backend/scripts/ui/mod-lifecycle-service.mjs');
+  const source = fs.readFileSync(file, 'utf8');
+  const fields = "id: 'burrow-runtime', repository: 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git', path: 'burrow-runtime/SKILL.md'";
+  const declaration = `{ ${fields} }`;
+  if (source.split(declaration).length !== 2) throw new Error('promotion_runtime_skill_declaration_mismatch');
+  fs.writeFileSync(file, source.replace(declaration, `{ ${fields}, ref: 'refs/tags/v${version}' }`));
+}
+
 export function removeDevelopmentSkillPayload(root) {
   fs.rmSync(path.join(root, 'backend/MANAGED_SKILL_SNAPSHOTS.json'), { force: true });
   const versions = path.join(root, 'SOURCE_VERSIONS');
@@ -202,6 +218,7 @@ export function stageSnapshots({ roots, outputRoot, releaseDate, sources }) {
   stampNodeGoblin(staged.nodeGoblin, releaseDate, sources);
   stampGss(staged.goblinSecretStore, releaseDate, sources);
   stampSkills(staged.burrowSkills, releaseDate, sources);
+  pinPublicRuntimeSkill(staged.burrow, releaseDate);
   stampModWithLockfile(staged.burrowBackdoor, releaseDate, sources);
   stampSimpleMod(staged.burrowTutor, releaseDate, sources);
   stampSimpleMod(staged.burrowTheater, releaseDate, sources);

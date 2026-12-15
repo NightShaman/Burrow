@@ -148,6 +148,7 @@ jobs:
           rm -rf backend ui Dockerfile docker-entrypoint.sh compose.yml .dockerignore install.sh install-node-goblin.sh SOURCE_VERSIONS
           mkdir backend ui
           for path in bin global-skills public scripts src; do cp -a "../backend-source/$path" "backend/$path"; done
+          test ! -e backend/global-skills/burrow-runtime/SKILL.md
           install -d backend/deploy/installer
           cp -a ../backend-source/deploy/installer/burrow backend/deploy/installer/burrow
           cp -a ../backend-source/package.json ../backend-source/package-lock.json backend/

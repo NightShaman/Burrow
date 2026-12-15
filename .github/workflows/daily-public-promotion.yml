@@ -316,6 +316,10 @@ jobs:
             --label org.opencontainers.image.url=https://github.com/GoblinKing-Burrow/Burrow \
             --label org.opencontainers.image.version="${{ steps.plan.outputs.release_date }}" \
             -t burrow-public-candidate staged/Burrow
+          docker run --rm --network none --entrypoint node \
+            -v "$PWD/orchestrator/scripts/promotion/check-runtime-skill.mjs:/check-runtime-skill.mjs:ro" \
+            -v "$PWD/staged/Burrow-Skills/burrow-runtime/SKILL.md:/SKILL.md:ro" \
+            burrow-public-candidate /check-runtime-skill.mjs /opt/burrow /SKILL.md "${{ steps.plan.outputs.release_date }}"
           node staged/Burrow/scripts/assembly/packaged-smoke.mjs burrow-public-candidate staged/Burrow
           # Persist the exact image just smoked, including its immutable local ID.
           image_id=$(docker image inspect --format '{{.Id}}' burrow-public-candidate)
@@ -413,6 +417,16 @@ jobs:
             orchestrator/scripts/promotion/publish-snapshot.sh Burrow-Auditor staged/Burrow-Auditor "$VERSION" "Release Burrow Auditor $VERSION"
             orchestrator/scripts/promotion/publish-snapshot.sh Burrow-Plug staged/Burrow-Plug "$VERSION" "Release Burrow Plug-ins $VERSION"
           fi
+      - name: Verify anonymous runtime skill from the published tag before releasing Burrow
+        env:
+          VERSION: ${{ needs.stage.outputs.release_date }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -eu
+          git init -q --bare "$RUNNER_TEMP/skills.git"
+          git -C "$RUNNER_TEMP/skills.git" fetch --depth=1 --no-tags https://github.com/GoblinKing-Burrow/Burrow-Skills.git "refs/tags/v$VERSION"
+          git -C "$RUNNER_TEMP/skills.git" show FETCH_HEAD:burrow-runtime/SKILL.md > "$RUNNER_TEMP/runtime.md"
+          cmp staged/Burrow-Skills/burrow-runtime/SKILL.md "$RUNNER_TEMP/runtime.md"
       - name: Publish component releases with coordinated notes
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_PROMOTION_DESTINATION_TOKEN }}

@@ -11,6 +11,7 @@ const sources = { burrowMenagerie: sha('7'), burrow:sha('f'), burrowBackend:sha(
 test('assigns one atomic UTC calendar release to every target', () => {
   const plan = createPromotionPlan({ config, sources, now:new Date('2026-10-18T01:02:03Z') });
   assert.equal(plan.releaseDate, '2026.10.18');
+  assert.equal(plan.targets.find(target => target.id === 'burrow').sources.burrowSkills, sources.burrowSkills);
   assert.equal(plan.publishable, true);
   assert.deepEqual(plan.targets.map(target => target.version), Array(11).fill('2026.10.18'));
   assert(plan.targets.every(target => target.action === 'stage'));

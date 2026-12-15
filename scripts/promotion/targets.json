@@ -12,7 +12,8 @@
       "dependsOn": [
         "burrow",
         "burrowBackend",
-        "burrowUi"
+        "burrowUi",
+        "burrowSkills"
       ]
     },
     "nodeGoblin": {

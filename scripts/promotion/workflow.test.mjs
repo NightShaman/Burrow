@@ -142,3 +142,11 @@ test('Menagerie is frozen, validated and published from the staged promotion art
   const guardedPublication = workflow.match(/if .*steps\.restore\.outputs\.publish_menagerie.*; then\n\s+orchestrator\/scripts\/promotion\/publish-(?:snapshot|release)\.sh .*Burrow-Menagerie/g);
   assert.equal(guardedPublication?.length, 2);
 });
+
+test('checks the staged Core skill offline, then reads the public tag before image publication', () => {
+  const smoke = workflow.indexOf('burrow-public-candidate /check-runtime-skill.mjs');
+  const publish = workflow.indexOf('publish-snapshot.sh Burrow-Skills');
+  const fetch = workflow.indexOf('https://github.com/GoblinKing-Burrow/Burrow-Skills.git "refs/tags/v$VERSION"');
+  const compare = workflow.indexOf('cmp staged/Burrow-Skills/burrow-runtime/SKILL.md');
+  assert.ok(smoke > 0 && smoke < publish && publish < fetch && fetch < compare && compare < workflow.indexOf('publish-tested-image.mjs'));
+});
