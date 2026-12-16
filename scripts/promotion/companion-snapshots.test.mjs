@@ -84,7 +84,8 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
       });
       if (key === 'burrowPlug') Object.assign(files, {
         '.gitattributes': 'connectors/outlook-calendar.json export-ignore\n',
-        'server/legacy.mjs': "export const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/NightShaman/Burrow-Plug-Connectors/v2026.11.25/catalog/index.json';\n",
+        'server/result-pages.mjs': 'export const page = 1;\n',
+        'server/legacy.mjs': "import './result-pages.mjs';\nexport const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/NightShaman/Burrow-Plug-Connectors/v2026.11.25/catalog/index.json';\n",
         'server/index.mjs': "export { DEFAULT_CATALOG_URL } from './legacy.mjs';\nexport function activate() {}\n",
         'ui/settings.js': 'export function mountSettings() {}\nexport const title = "Burrow Plug-ins";',
         'connectors/outlook-calendar.json': connector, 'catalog/index.json': catalog

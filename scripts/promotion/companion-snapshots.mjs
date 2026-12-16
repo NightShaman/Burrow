@@ -16,7 +16,7 @@ export const COMPANION_SNAPSHOTS = {
     paths: [...publicFiles, 'catalog/index.json', 'connectors/outlook-calendar.json',
       'server/broker-catalog.mjs', 'server/broker-logos.mjs', 'server/broker.mjs', 'server/composio.mjs',
       'server/eligibility.mjs', 'server/errors.mjs', 'server/http.mjs', 'server/index.mjs',
-      'server/legacy.mjs', 'server/manifest.mjs', 'server/microsoft.mjs',
+      'server/legacy.mjs', 'server/manifest.mjs', 'server/microsoft.mjs', 'server/result-pages.mjs',
       'server/vendor/ajv-formats.LICENSE', 'server/vendor/ajv.LICENSE', 'server/vendor/schema-validator.mjs',
       'ui/access-settings.js', 'ui/broker-settings.js', 'ui/control.css', 'ui/control.js',
       'ui/legacy.js', 'ui/settings.js', 'ui/view.js'],
