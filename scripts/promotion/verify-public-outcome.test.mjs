@@ -166,7 +166,7 @@ test('missing, malformed, ambiguous or checksum-unbound saved image metadata fai
 function nativeResult(intent, status = 'verified') {
   const urls = {
     github_release: `https://api.github.com/repos/${intent.repository}/releases/tags/v${intent.version}`,
-    github_commit: `https://api.github.com/repos/${intent.repository}/commits/v${intent.version}`,
+    github_commit: `https://api.github.com/repos/${intent.repository}/commits/v${intent.version}?per_page=1`,
     ghcr_token: 'https://ghcr.io/token?service=ghcr.io&scope=repository%3Agoblinking-burrow%2Fburrow%3Apull',
     ghcr_manifest: `https://ghcr.io/v2/goblinking-burrow/burrow/manifests/${intent.version}`,
   };
@@ -534,7 +534,7 @@ test('all mod CLI receipts use the canonical verifier and each failed exact chec
     assert.notEqual(stagedSourceTree(payload), intent.expectedArtifact.sourceTreeSha);
     const api = `https://api.github.com/repos/${intent.repository}`;
     const releaseUrl = `${api}/releases/tags/v${intent.version}`;
-    const commitUrl = `${api}/commits/v${intent.version}`;
+    const commitUrl = `${api}/commits/v${intent.version}?per_page=1`;
     const preload = path.join(f.root, 'mock-fetch.mjs');
     const calls = path.join(f.root, 'fetch.log');
     fs.writeFileSync(preload, `
