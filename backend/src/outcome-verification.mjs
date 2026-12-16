@@ -97,7 +97,8 @@ function endpoints(repository, version, imageRepository) {
   const base = `https://api.github.com/repos/${repository}`;
   const result = {
     github_release: `${base}/releases/tags/v${version}`,
-    github_commit: `${base}/commits/v${version}`,
+    // GitHub repeats commit.tree on every page. Avoid downloading the full changed-file diff.
+    github_commit: `${base}/commits/v${version}?per_page=1`,
   };
   if (imageRepository) {
     const path = imageRepository.slice('ghcr.io/'.length);
@@ -172,7 +173,9 @@ export function normalizeOutcomeCheck(value) {
       const statusCode = field(item, 'statusCode');
       const childPrefix = expectedArtifact.imageRepository ? `https://ghcr.io/v2/${expectedArtifact.imageRepository.slice('ghcr.io/'.length)}/manifests/` : null;
       const childSource = kind === 'ghcr_image_manifest' && childPrefix && typeof url === 'string' && url.startsWith(childPrefix) && fullMatch(IMAGE_ID, url.slice(childPrefix.length));
-      assert(typeof kind === 'string' && !seen.has(kind) && (childSource || (has(urls, kind) && url === urls[kind])) && isoTimestamp(time));
+      // Preserve exact evidence URLs recorded before changed-file pagination.
+      const legacyCommit = kind === 'github_commit' && url === urls.github_commit.split('?')[0];
+      assert(typeof kind === 'string' && !seen.has(kind) && (legacyCommit || childSource || (has(urls, kind) && url === urls[kind])) && isoTimestamp(time));
       assert(statusCode === null || (Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599));
       seen.add(kind);
       return { kind, url, checkedAt: time, statusCode };
