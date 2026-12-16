@@ -167,7 +167,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
   // Only runtime-attested exchange context supplies an implicit return address.
   // Resolve agent aliases first, and never infer routes from transcript/prose.
   const implicitReplySession = replyTo?.recipientAgentId === recipient ? replyTo.sessionId : null;
-  const separateInbox = recipientRuntime.agent?.contextConfig?.a2aInDefault === false;
+  const separateInbox = !self && recipientRuntime.agent?.contextConfig?.a2aInDefault === false;
   const incomingSession = separateInbox ? `a2a-${sender}` : 'default';
   const explicitSession = text(targetSessionId);
   const requestedSession = sessionId(explicitSession || implicitReplySession || incomingSession);
@@ -185,7 +185,6 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
     const destination = await conversationStore.getMetadata({ agentId: recipient, sessionId: session });
     if ([source, sourceSessionId].includes(requestedSession) || [source, sourceSessionId].includes(session)
         || destination?.contextIsolation?.historySessionId) throw new Error('agent_message_self_send_forbidden');
-    if (session !== requestedSession) throw new Error('agent_message_default_inbox_disabled');
     await assertPrivateGroupSession({ conversationStore, agentId: sender, sessionId: source, groupRoot: groupSessionRoot });
     if (replyTo && resolvedMode !== 'deliver') throw new Error('agent_message_reply_cycle');
   }
@@ -368,10 +367,10 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
       const replyStatus = chatTerminalStatus({ ...reply, ok: reply?.ok !== false });
       const failedPartial = replyDecision !== 'blocked' && replyStatus !== 'completed';
       if (failedPartial) recovery.modelFailure ||= projectModelFailure({ code: replyDecision || 'model_failed' });
-      // Mirrored final answers are incoming A2A too, not an exception to the
-      // sender's inbox preference. Resolve afresh: the owner may toggle mid-run.
+      // Only peer answers follow the current inbox preference. A self exchange
+      // returns to its own originating history, including default.
       const replyRecipientRuntime = await resolveRecipientRuntime(sender);
-      const replySession = source === 'default' && replyRecipientRuntime?.agent?.contextConfig?.a2aInDefault === false
+      const replySession = !self && source === 'default' && replyRecipientRuntime?.agent?.contextConfig?.a2aInDefault === false
         ? `a2a-${recipient}` : source;
       if (replySession !== source) {
         await conversationStore.updateMetadata({ agentId: sender, sessionId: replySession,
