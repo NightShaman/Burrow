@@ -7,6 +7,7 @@ import type { SavedProvider } from '../../app/types';
 import { useAccountRailPreferences } from '../../app/useAccountRailPreferences';
 import { mergeVisibleOrder } from '../../app/useAgentRailPreferences';
 import { oauthAccounts, orderAccountStatusCards } from '../panels/AccountStatus';
+import { RailOrderList } from './RailOrderList';
 import { SettingSection } from './SettingsPrimitives';
 import './accountRailSettings.css';
 
@@ -27,9 +28,21 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
       {accounts.length ? (
         <>
           <p className="hint">Visibility and order apply to Accounts and Accounts V2.</p>
-          <ol className="account-rail-settings-list" role="list" aria-label="Account order">
-            {accounts.map(({ id, name, vendor }, index) => (
-              <li key={id}>
+          {accounts.length > 1 && (
+            <p className="hint">Drag to reorder, or focus a row and press Alt+Up or Alt+Down.</p>
+          )}
+          <RailOrderList
+            label="Accounts"
+            className="account-rail-settings-list"
+            items={accounts}
+            onReorder={(ids) =>
+              writeAccountRailPreferences({
+                ...preferences,
+                order: mergeVisibleOrder(order, ids),
+              })
+            }
+            renderItem={({ id, name, vendor }) => (
+              <>
                 <label className="account-rail-visibility">
                   <input
                     type="checkbox"
@@ -48,29 +61,6 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                     <b>{name}</b>
                     {name !== vendor && <small>{vendor}</small>}
                   </span>
-                </label>
-                <label className="field account-rail-position">
-                  Position
-                  <select
-                    aria-label={`Position for ${name}`}
-                    value={index}
-                    disabled={accounts.length === 1}
-                    onChange={(event) => {
-                      const ids = accounts.map((account) => account.id);
-                      ids.splice(index, 1);
-                      ids.splice(Number(event.target.value), 0, id);
-                      writeAccountRailPreferences({
-                        ...preferences,
-                        order: mergeVisibleOrder(order, ids),
-                      });
-                    }}
-                  >
-                    {accounts.map((account, position) => (
-                      <option key={account.id} value={position}>
-                        {position + 1}
-                      </option>
-                    ))}
-                  </select>
                 </label>
                 {vendor === 'Antigravity' && (
                   <div className="account-rail-groups">
@@ -96,9 +86,9 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                     ))}
                   </div>
                 )}
-              </li>
-            ))}
-          </ol>
+              </>
+            )}
+          />
         </>
       ) : (
         <p className="hint">No OAuth accounts connected.</p>

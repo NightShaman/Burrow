@@ -1,19 +1,5 @@
-.account-rail-settings-list {
-  display: grid;
-  gap: 6px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.account-rail-settings-list > li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-raised);
+.account-rail-settings-list.agent-sidebar-order-list > div {
+  grid-template-columns: 18px minmax(0, 1fr);
 }
 .account-rail-visibility {
   display: flex;
@@ -25,19 +11,9 @@
   display: block;
   color: var(--muted);
 }
-.field.account-rail-position {
-  display: flex;
-  align-items: center;
-  margin: 0;
-}
-.account-rail-position select {
-  width: auto;
-}
-
 .account-rail-groups {
-  grid-column: 1 / -1;
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 6px 16px;
-  padding-inline-start: 16px;
 }

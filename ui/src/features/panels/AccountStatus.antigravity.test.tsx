@@ -89,9 +89,9 @@ it.each([AccountStatus, AccountStatusV2])(
     const first = render(view());
     await act(async () => {});
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Gemini Models for Personal' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Position for Work' }), {
-      target: { value: '0' },
-    });
+    const work = screen.getByRole('listitem', { name: /^Work,/ });
+    work.focus();
+    fireEvent.keyDown(work, { altKey: true, key: 'ArrowUp' });
     first.unmount();
     render(view());
     await act(async () => {});
