@@ -59,19 +59,55 @@ export function createManagedSkillSnapshotFetcher({ manifestPath = fileURLToPath
       }
       sources.set(source.repository, { revision: source.revision, skills });
     }
+    if (manifest.development !== undefined) {
+      const dev = manifest.development;
+      if (!/^https:\/\/github\.com\/[\w-]+\/Burrow-Skills\.git$/.test(dev?.repository) ||
+          !dev.credentialLabel || typeof dev.credentialLabel !== 'string') invalid('development');
+      sources.development = dev;
+    }
     return sources;
   }).catch(error => {
     if (error?.code === 'ENOENT') return null;
     throw error;
   });
-  return async ({ repository, ref = 'HEAD', path: skillPath } = {}) => {
+  const snapshot = async ({ repository, ref = 'HEAD', path: skillPath } = {}) => {
     const sources = await load();
     if (!sources?.has(repository)) return fetchSkill({ repository, ref, path: skillPath });
     const source = sources.get(repository);
+    // Official fallback revisions identify packaged bytes, not upstream Git pins.
+    if (ref !== 'HEAD' && (repository === 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git' || ref !== source.revision)) {
+      return fetchSkill({ repository, ref, path: skillPath });
+    }
     const skill = source.skills.get(skillPath);
     if (!skill) invalid('matched_repository_path_missing');
     const fetched = validateSnapshot(skill, source.revision);
-    if (ref !== 'HEAD' && ref !== source.revision) invalid('revision_mismatch');
     return fetched;
   };
+
+  // Only the release manifest can select a private upstream. A mod declaration
+  // supplies neither a credential selector nor a destination for credentials.
+  snapshot.forRefresh = async (declarations, resolveToken) => {
+    const sources = await load();
+    if (!sources) return declarations;
+    const dev = sources.development;
+    let token;
+    return declarations.map(declaration => {
+      const { repository, path, ref = 'HEAD' } = declaration;
+      if (repository !== 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git' ||
+          !sources.has(repository) || ref !== 'HEAD') return declaration;
+      const upstream = dev?.repository ?? repository;
+      if (dev && upstream === repository) invalid('development');
+      return { ...declaration, channelSource: upstream, refresh: async () => {
+        if (!sources.get(repository).skills.has(path)) invalid('matched_repository_path_missing');
+        const request = { repository: upstream, ref: 'refs/heads/main', path };
+        if (!dev) return fetchSkill(request);
+        try {
+          const secret = await (token ??= resolveToken(dev.credentialLabel));
+          if (!secret) throw new Error();
+          return await fetchSkill(request, secret);
+        } catch { throw new Error('managed_skill_private_fetch_failed'); }
+      } };
+    });
+  };
+  return snapshot;
 }

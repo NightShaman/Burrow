@@ -51,7 +51,7 @@ function validateRef(ref) {
 
 // One wall-clock deadline covers network fetch AND object extraction, rather than imposing
 // arbitrary file/skill size caps. Increase timeoutMs for slow links or large legitimate assets.
-function gitRunner(bare, deadline) {
+function gitRunner(bare, deadline, token) {
   const flags = ['-c', 'core.hooksPath=/dev/null', '-c', 'uploadpack.packObjectsHook=', '-c', 'credential.helper=',
     '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
     '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always'];
@@ -59,8 +59,15 @@ function gitRunner(bare, deadline) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) fail('Git skill fetch timed out');
     return await new Promise((resolve, reject) => {
+      const env = gitEnvironment();
+      // Supply the header only to the authenticated fetch, never argv or repository config.
+      if (token && args[0] === 'fetch') Object.assign(env, {
+        GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
+        GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+        GIT_CONFIG_KEY_1: 'http.followRedirects', GIT_CONFIG_VALUE_1: 'false',
+      });
       const child = spawn('git', [...flags, '--git-dir', bare, ...args], {
-        env: gitEnvironment(), stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32',
+        env, stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32',
       });
       const chunks = [];
       let timedOut = false;
@@ -118,8 +125,9 @@ function metadata(text, fallback) {
  */
 export function validateGitSkillSource({repository,ref='HEAD',path:skillPath}={}) { validateRepository(repository); validateRef(ref); validatePath(skillPath); }
 
-export async function fetchGitSkill({ repository, ref = 'HEAD', path: skillPath, timeoutMs = 120_000 } = {}) {
+export async function fetchGitSkill({ repository, ref = 'HEAD', path: skillPath, timeoutMs = 120_000 } = {}, token = null) {
   const source = validateRepository(repository);
+  if (token && !/^https:\/\/github\.com\/[\w-]+\/Burrow-Skills\.git$/.test(source)) fail('Invalid authenticated skill source');
   const selected = validatePath(skillPath);
   validateRef(ref);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) fail('Invalid Git fetch timeout');
@@ -128,10 +136,10 @@ export async function fetchGitSkill({ repository, ref = 'HEAD', path: skillPath,
     const bare = path.join(temporary, 'repo.git');
     const template = path.join(temporary, 'empty-template');
     await fs.mkdir(template);
-    const git = gitRunner(bare, Date.now() + timeoutMs);
+    const git = gitRunner(bare, Date.now() + timeoutMs, token);
     await git('init', '--bare', '--template=' + template, bare);
     // FETCH_HEAD is exactly the fetched ref, including tags and detached commits.
-    await git('fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', '--filter=blob:none', '--', source, ref);
+    await git('fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', ...(token ? [] : ['--filter=blob:none']), '--', source, ref);
     const revision = (await git('rev-parse', '--verify', 'FETCH_HEAD^{commit}')).toString('ascii').trim();
     if (!objectId.test(revision)) fail('Invalid Git revision');
     let tree = (await git('rev-parse', '--verify', `${revision}^{tree}`)).toString('ascii').trim();

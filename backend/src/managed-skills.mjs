@@ -59,6 +59,7 @@ async function writeTree(root, fetched, declaration) {
     owner: declaration.owner ?? null,
     ownerType: ownerType(declaration),
     repository: declaration.repository,
+    channelSource: declaration.channelSource,
     path: declaration.path,
     ref: declaration.ref || 'HEAD',
     revision: fetched.revision || null,
@@ -124,7 +125,7 @@ async function publishOwner(targetRoot, stage, ids, installed) {
 /** A tick reconciles a complete active inventory. Intentional removals are
  * independent of refresh; only a still-declared, same-owner copy can survive
  * a failed refresh. Owners stage independently, then publish their complete trees. */
-export async function reconcileManagedSkills({ root, declarations = [], fetchSkill = fetchGitSkill, preserveUnclaimed = false } = {}) {
+export async function reconcileManagedSkills({ root, declarations = [], fetchSkill = fetchGitSkill, preserveUnclaimed = false, bootstrap = false } = {}) {
   if (!root) throw new Error('managed_skill_root_required');
   const targetRoot = path.resolve(root);
   const owners = new Map();
@@ -158,6 +159,7 @@ export async function reconcileManagedSkills({ root, declarations = [], fetchSki
   try {
     let cleanupFailed = false;
     const installed = new Map();
+    const channel = declarations.find(item => item.channelSource && ownerType(item) === 'core');
     const retired = path.join(stagingRoot, '.retired');
     await fs.mkdir(retired);
     await withManagedSkillSnapshot(targetRoot, async () => {
@@ -165,10 +167,13 @@ export async function reconcileManagedSkills({ root, declarations = [], fetchSki
         if (entry.name.startsWith('.staging-') || entry.name.startsWith('.backup-')) continue;
         const candidates = eligible.get(entry.name);
         // An unavailable mod inventory cannot establish that a skill was retired.
-        if (preserveUnclaimed && !candidates) continue;
         try {
-          const metadata = candidates && entry.isDirectory() ? await readMetadata(targetRoot, entry.name) : null;
-          if (candidates?.some(declaration => ownsInstalledSkill(declaration, metadata))) installed.set(entry.name, metadata);
+          const metadata = entry.isDirectory() ? await readMetadata(targetRoot, entry.name) : null;
+          if (preserveUnclaimed && !candidates && (!channel || metadata?.repository !== channel.repository
+              || metadata.channelSource === channel.channelSource)) continue;
+          if (candidates?.some(declaration => ownsInstalledSkill(declaration, metadata)
+              && metadata.channelSource === declaration.channelSource
+              && (!declaration.channelSource || metadata.path === declaration.path))) installed.set(entry.name, metadata);
           else await fs.rename(path.join(targetRoot, entry.name), path.join(retired, entry.name));
         } catch {
           // Unreadable metadata or a failed retirement must not allow this ID to
@@ -190,12 +195,25 @@ export async function reconcileManagedSkills({ root, declarations = [], fetchSki
       const retainedIds = ids.filter(id => declarations.some(declaration => declaration.id === id
         && ownsInstalledSkill(declaration, installed.get(id))));
       if (conflicts) return { ...identity, status: 'failed', retainedIds, failures: [...conflicts].map(([skillId, reason]) => ({ skillId, reason })) };
+      // Startup is local: retain same-channel updates; the post-activation tick refreshes them.
+      if (bootstrap && declarations.every(item => item.refresh && installed.has(item.id))) {
+        return { ...identity, status: 'synced', ids };
+      }
       // Only uncontested IDs stage, so independently fetched trees are disjoint.
       let failure = { reason: 'managed_skill_stage_failed' };
       try {
         for (const declaration of declarations) {
           failure = { skillId: declaration.id, reason: 'managed_skill_fetch_failed' };
-          const fetched = await fetchSkill({ repository: declaration.repository, ref: declaration.ref || 'HEAD', path: declaration.path });
+          const request = { repository: declaration.repository, ref: declaration.ref || 'HEAD', path: declaration.path };
+          let fetched;
+          if (declaration.refresh && !bootstrap) {
+            try { fetched = await declaration.refresh(); }
+            catch (error) {
+              // Do not roll back an installed update to the packaged baseline.
+              if (installed.has(declaration.id)) throw error;
+              fetched = await fetchSkill(request);
+            }
+          } else fetched = await fetchSkill(request);
           failure = { skillId: declaration.id, reason: 'managed_skill_stage_failed' };
           await writeTree(path.join(stagingRoot, declaration.id), fetched, declaration);
         }

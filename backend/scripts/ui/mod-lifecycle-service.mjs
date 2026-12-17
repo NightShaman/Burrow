@@ -1,3 +1,4 @@
+import { listSecretReferences, resolveSecretReference } from '../../src/secret-references.mjs';
 import { openCoreOperationHolds } from '../../src/core-operation-holds.mjs';
 import { cleanupMods as cleanupModHosts, loadMods as loadModHosts } from '../../src/mod-runtime.mjs';
 import { publishModTools as publishLoadedModTools } from '../../src/mod-agent-tools.mjs';
@@ -41,16 +42,27 @@ export function createModLifecycleService({
   const deletionDispatch = modLoadOptions.stores?.agents?.pendingIdentityDeletions
     ? createAgentDeletionDispatch({ agents: modLoadOptions.stores.agents, getHosts: () => loadedMods, logger }) : null;
   let starting = true;
+  let bootstrapSkills = true;
   let initializationStarted = false;
   let initialized = false;
   let managedSkillCoreDeclarations = [...coreManagedSkills];
 
   async function reconcileRuntimeManagedSkills(mods = loadedMods) {
     const preserveUnclaimed = starting;
+    const bootstrap = bootstrapSkills && starting;
+    bootstrapSkills = false;
     const root = await getManagedSkillRoot();
+    const active = activeManagedSkillDeclarations(mods, managedSkillCoreDeclarations);
+    const declarations = managedSkillFetcher.forRefresh ? await managedSkillFetcher.forRefresh(active, async label => {
+      const { references } = await listSecretReferences(mods, { scheme: 'gss' });
+      const matches = references.filter(entry => entry.label === `${label} — token` && entry.type === 'token');
+      if (matches.length !== 1) throw new Error('managed_skill_credential_unavailable');
+      return resolveSecretReference(mods, matches[0].reference);
+    }) : active;
     return reconcileManagedSkillFiles({
+      bootstrap,
       root,
-      declarations: activeManagedSkillDeclarations(mods, managedSkillCoreDeclarations),
+      declarations,
       fetchSkill: managedSkillFetcher,
       preserveUnclaimed,
     });
