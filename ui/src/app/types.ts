@@ -139,6 +139,7 @@ export type PanelId =
   | 'agents'
   | 'workspace'
   | 'accounts'
+  | 'accounts-v2'
   | 'system'
   | `owner-agents:${string}`;
 export type PanelSlot = 'top' | 'bottom';

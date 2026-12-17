@@ -11,12 +11,13 @@ import {
 
 describe('panelRegistry', () => {
   it('exposes exactly the supported panel ids', () => {
-    expect(panelIds).toEqual(['none', 'agents', 'workspace', 'accounts', 'system']);
+    expect(panelIds).toEqual(['none', 'agents', 'workspace', 'accounts', 'accounts-v2', 'system']);
     expect(panelRegistry.map(({ label }) => label)).toEqual([
       'None',
       'Agents',
       'Workspace',
       'Accounts',
+      'Accounts V2',
       'System',
     ]);
   });

@@ -37,7 +37,7 @@ import {
   WorkspaceRail,
 } from './features/workspace/WorkspaceRail';
 import { RightRail } from './features/panels/RightRail';
-import { AccountStatus } from './features/panels/AccountStatus';
+import { AccountStatus, AccountStatusV2 } from './features/panels/AccountStatus';
 import { Chat } from './features/chat/ChatPage';
 import type { BackgroundMinion } from './features/chat/chatActivityProjection';
 import { ChatModelSelector } from './features/chat/ChatModelSelector';
@@ -731,6 +731,7 @@ function AppContent() {
           listingStale={workspaceListingStale}
         />
       );
+    if (panel === 'accounts-v2') return <AccountStatusV2 providers={savedProviders} />;
     if (panel === 'accounts') return <AccountStatus providers={savedProviders} />;
     return (
       <div className="panel-body">

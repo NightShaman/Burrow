@@ -397,3 +397,36 @@
 [data-theme='violet-grove'] .account-status .account-meter .usage i {
   background: var(--ok);
 }
+
+.accounts-v2 > section {
+  flex: none;
+}
+.accounts-v2 h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--accent);
+  font-size: 13px;
+}
+.accounts-v2 h3::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border, currentColor);
+  opacity: 0.45;
+}
+.accounts-v2 .account-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 9px 0;
+}
+.accounts-v2 .account-line + .account-line {
+  border-top: 1px solid color-mix(in srgb, var(--muted) 22%, transparent);
+}
+.accounts-v2 .account-resets-row {
+  flex-wrap: wrap;
+}
+.accounts-v2 .account-resets-row button {
+  margin-inline-start: auto;
+}

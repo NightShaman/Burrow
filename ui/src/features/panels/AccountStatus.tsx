@@ -451,7 +451,7 @@ export function orderAccountStatusCards(cards: AccountUsageCard[], order: string
   );
 }
 
-export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
+function useStatusData(providers: SavedProvider[]) {
   const [revision, setRevision] = useState(0);
   const cards = useAccountUsage(providers, ACCOUNT_REFRESH_MS, revision);
   const [now, setNow] = useState(performance.now());
@@ -459,6 +459,91 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
     const timer = window.setInterval(() => setNow(performance.now()), ACCOUNT_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, []);
+  return { cards, now, refresh: () => setRevision((value) => value + 1) };
+}
+
+function AccountDetails({
+  card,
+  now,
+  refresh,
+}: {
+  card: AccountUsageCard;
+  now: number;
+  refresh: () => void;
+}) {
+  return (
+    <>
+      {' '}
+      {card.state === 'loading' && <small className="hint">Loading usage</small>}
+      {card.vendor !== 'Antigravity' && card.state === 'ready' && !card.bars.length && (
+        <small className="hint">No usage windows reported.</small>
+      )}
+      {card.bars.length > 0 && (
+        <div className={`account-meters ${card.bars.length === 2 ? 'two-up' : ''}`}>
+          {card.bars.map((bar, index) => (
+            <UsageMeter
+              key={bar.key}
+              bar={bar}
+              tone={index === 0 ? 'primary' : 'secondary'}
+              now={serverNow(card.clock, now)}
+            />
+          ))}
+        </div>
+      )}
+      {card.vendor === 'Anthropic' && (
+        <AnthropicResets connectionId={card.id} name={card.name} onUsageRefresh={refresh}>
+          <AnthropicResetInventory inventory={card.fullResets} now={serverNow(card.clock, now)} />
+        </AnthropicResets>
+      )}
+      {card.vendor === 'OpenAI' && (
+        <OpenAiResets connectionId={card.id} name={card.name} onUsageRefresh={refresh} />
+      )}
+    </>
+  );
+}
+
+export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
+  const { cards, now, refresh } = useStatusData(providers);
+  if (!cards.length)
+    return (
+      <div className="panel-body">
+        <p className="hint">No OAuth accounts connected.</p>
+      </div>
+    );
+  return (
+    <section className="accounts-content account-status accounts-v2">
+      {(['OpenAI', 'Anthropic', 'Antigravity'] as const).map((vendor) => {
+        const accounts = cards.filter((card) => card.vendor === vendor);
+        if (!accounts.length) return null;
+        return (
+          <section key={vendor} aria-label={vendor}>
+            <h3>{vendor}</h3>
+            {accounts.map((card) => {
+              const status = accountUsageStatus(card, now);
+              return (
+                <div className="account-line" key={card.id}>
+                  <div className="account-top">
+                    <b>{card.name}</b>
+                    <span
+                      className={`account-connection-status ${status.tone}`}
+                      title={status.detail}
+                    >
+                      {status.label}
+                    </span>
+                  </div>
+                  <AccountDetails card={card} now={now} refresh={refresh} />
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </section>
+  );
+}
+
+export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
+  const { cards, now, refresh } = useStatusData(providers);
   const [order, setOrder] = useState(() => readAccountOrder(accountStatusOrderKey));
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -537,41 +622,7 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
               onDrop={(event) => handleDrop(event, card.id)}
               onDragEnd={clearDrag}
             >
-              {card.state === 'loading' && <small className="hint">Loading usage</small>}
-              {card.vendor !== 'Antigravity' && card.state === 'ready' && !card.bars.length && (
-                <small className="hint">No usage windows reported.</small>
-              )}
-              {card.bars.length > 0 && (
-                <div className={`account-meters ${card.bars.length === 2 ? 'two-up' : ''}`}>
-                  {card.bars.map((bar, index) => (
-                    <UsageMeter
-                      key={bar.key}
-                      bar={bar}
-                      tone={index === 0 ? 'primary' : 'secondary'}
-                      now={serverNow(card.clock, now)}
-                    />
-                  ))}
-                </div>
-              )}
-              {card.vendor === 'Anthropic' && (
-                <AnthropicResets
-                  connectionId={card.id}
-                  name={card.name}
-                  onUsageRefresh={() => setRevision((value) => value + 1)}
-                >
-                  <AnthropicResetInventory
-                    inventory={card.fullResets}
-                    now={serverNow(card.clock, now)}
-                  />
-                </AnthropicResets>
-              )}
-              {card.vendor === 'OpenAI' && (
-                <OpenAiResets
-                  connectionId={card.id}
-                  name={card.name}
-                  onUsageRefresh={() => setRevision((value) => value + 1)}
-                />
-              )}
+              <AccountDetails card={card} now={now} refresh={refresh} />
             </AccountCard>
           );
         })}
