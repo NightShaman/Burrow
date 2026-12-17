@@ -13,19 +13,6 @@
 .group-room-list {
   display: none;
 }
-.group-transcript {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 12px;
-  overflow: hidden;
-  padding: 18px;
-  background: transparent;
-}
 .group-agent-overlay {
   position: absolute;
   z-index: 2;
@@ -99,15 +86,6 @@
 .group-agent:focus-within .group-cancel {
   display: block;
 }
-.group-messages {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 20px;
-  overflow: auto;
-  padding: 0;
-}
 .group-error {
   margin: 0;
   padding: 9px 11px;
@@ -131,18 +109,6 @@
 }
 .group-empty p {
   margin: 0;
-}
-.group-composer {
-  flex: 0 0 auto;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-}
-.group-composer .composer {
-  flex: 0 0 auto;
-}
-.group-composer textarea {
-  min-height: 0;
 }
 .group-mention-menu {
   position: relative;
@@ -183,9 +149,6 @@
   color: var(--text-strong);
 }
 @media (max-width: 640px) {
-  .group-transcript {
-    padding: 12px;
-  }
   .group-agent-overlay {
     top: 12px;
     left: 12px;
@@ -199,47 +162,11 @@
   height: 100%;
   overflow: hidden;
 }
-.group-transcript {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-  padding: 0;
-}
-.group-messages {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 18px 24px 26px;
-}
-.group-messages .message {
-  max-width: min(820px, 88%);
-}
-.group-composer {
-  flex: 0 0 auto;
-  padding: 12px 24px 18px;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
-}
 .group-agent-overlay {
   z-index: 2;
   top: 12px;
   right: auto;
   left: 18px;
-}
-@media (max-width: 720px) {
-  .group-messages {
-    padding: 14px 14px 20px;
-  }
-  .group-composer {
-    padding: 10px 14px 14px;
-  }
-  .group-messages .message {
-    max-width: 94%;
-  }
 }
 
 .group-members {
@@ -248,9 +175,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 24px;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
 }
 .group-members .group-agent {
   display: flex;
@@ -271,30 +195,7 @@
   height: 24px;
   flex: 0 0 auto;
 }
-.group-members + .group-composer {
-  border-top: 0;
-  padding-top: 2px;
-}
-@media (max-width: 720px) {
-  .group-members {
-    padding: 10px 14px;
-  }
-}
 
-.group-message-viewport {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-@media (max-width: 600px) {
-  /* The mobile workspace grows with content. Keep long rooms scrollable inside it. */
-  .group-message-viewport {
-    flex: 1 1 auto;
-    max-height: 65dvh;
-  }
-}
 .group-members select {
   max-width: 200px;
   min-width: 0;
@@ -436,4 +337,10 @@
   padding: 5px 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
+}
+
+.group-transcript {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }

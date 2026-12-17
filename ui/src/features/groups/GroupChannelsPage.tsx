@@ -1,6 +1,7 @@
+import { ChatView } from '../chat/ChatView';
 import { beginComposerSend, composerSubmission } from '../chat/composerSend';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { TranscriptSurface, type TranscriptRow } from '../chat/TranscriptSurface';
+import type { TranscriptRow } from '../chat/TranscriptSurface';
 import { isAgentEnabled } from '../../app/agentCatalog';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -18,9 +19,7 @@ import type {
   ToolActivity,
 } from '../../app/api';
 import { isPersistentRun } from '../chat/persistentRun';
-import { ChatComposer } from '../chat/ChatComposer';
 import { formatTime } from '../chat/ChatMessage';
-import { useTranscriptScroll } from '../chat/useTranscriptScroll';
 import { chatTerminalMetadata } from '../chat/chatTerminal';
 import { projectBackgroundMinions } from '../chat/chatActivityProjection';
 import { watchGroupChannel } from './groupChannelEvents';
@@ -41,7 +40,6 @@ import {
   createWarmConversations,
   revalidateConversation,
 } from '../chat/conversationLifecycle';
-import { useComposerHistory } from '../chat/useComposerHistory';
 import { admitAttachments, useAttachmentAdmission } from '../chat/useAttachmentAdmission';
 
 type GroupTurn = {
@@ -652,13 +650,7 @@ export function GroupChannelsPage({
   }
   const composerDraft =
     visit.session.pending?.draftRevision === draftRevision.current ? '' : message;
-  const composerHistory = useComposerHistory(
-    composerDraft,
-    (channel?.turns ?? [])
-      .filter((turn) => ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase()))
-      .map((turn) => turn.content),
-    updateMessage,
-  );
+
   function chooseMention(agent: Agent) {
     if (mentionStart < 0) return;
     updateMessage(insertMention(message, mentionStart, mentionQuery?.length || 0, agent.name));
@@ -680,7 +672,6 @@ export function GroupChannelsPage({
       setMentionIndex((index) => (index + mentionCandidates.length - 1) % mentionCandidates.length);
     }
     if (event.key === 'Escape') setMentionQuery(null);
-    composerHistory.onKeyDown(event);
   }
   async function refreshSentMessage() {
     const owner = visit.session;
@@ -937,22 +928,6 @@ export function GroupChannelsPage({
       }
     }
   }
-  const { messagesRef, showJumpToLatest, updateScrollIntent, loadOlder, jumpToLatest } =
-    useTranscriptScroll({
-      isLoading: !channel,
-      isNewSession: false,
-      messageCount:
-        (channel?.turns.length ?? 0) +
-        visit.session.receipts.size +
-        Number(!!visit.session.pending),
-      isSending: sending,
-      liveProgress: [],
-      liveAnswer: channel?.runs.map((run) => run.answerText).join('') ?? '',
-      chatInputs: [],
-      error,
-      onLoadOlder: fetchOlder,
-    });
-
   async function cancel(run: GroupRun) {
     const owner = visit.session;
     if (!visit.detail || !isCurrentSession(owner)) return;
@@ -1047,6 +1022,7 @@ export function GroupChannelsPage({
         </div>
       </div>
     );
+
   const eligibleParticipants = agents.filter(
     (agent) =>
       isAgentEnabled(agent) && !channel.participantAgentIds.includes(agent.resourceId ?? agent.id),
@@ -1110,46 +1086,70 @@ export function GroupChannelsPage({
           />,
           sessionControlsHost,
         )}
-      <section className="group-transcript" aria-labelledby={roomHeadingId}>
-        <h1 id={roomHeadingId} className="sr-only">
-          {channel.name}
-        </h1>
-        {[olderError, cancelError].filter(Boolean).map((message) => (
-          <p className="group-error" role="alert" key={message}>
-            {message}
-          </p>
-        ))}
-        {error && (
-          <p className="group-error" role="alert">
-            {error}
-          </p>
-        )}
-        {syncError && (
-          <p className="group-error" role="alert">
-            {syncError}
-          </p>
-        )}
-        {attachmentError && (
-          <p className="group-error" role="alert">
-            {attachmentError}
-          </p>
-        )}
-        {refreshError && (
-          <div className="group-error" role="alert">
-            <span>{refreshError}</span>{' '}
-            <button type="button" className="secondary" onClick={() => void refreshSentMessage()}>
-              Retry refresh
-            </button>
-          </div>
-        )}
-        <TranscriptSurface
-          mode="group"
-          onReply={setReply}
-          scroll={{ messagesRef, showJumpToLatest, updateScrollIntent, loadOlder, jumpToLatest }}
-          busy={Boolean(activeRuns.length)}
-          hasOlder={Boolean(channel.olderCursor)}
-          isLoadingOlder={loadingOlder}
-          rows={[
+      <ChatView
+        mode="group"
+        scope={channelId}
+        labelledBy={roomHeadingId}
+        beforeTranscript={
+          <>
+            <h1 id={roomHeadingId} className="sr-only">
+              {channel.name}
+            </h1>
+            {[olderError, cancelError].filter(Boolean).map((message) => (
+              <p className="group-error" role="alert" key={message}>
+                {message}
+              </p>
+            ))}
+            {error && (
+              <p className="group-error" role="alert">
+                {error}
+              </p>
+            )}
+            {syncError && (
+              <p className="group-error" role="alert">
+                {syncError}
+              </p>
+            )}
+            {attachmentError && (
+              <p className="group-error" role="alert">
+                {attachmentError}
+              </p>
+            )}
+            {refreshError && (
+              <div className="group-error" role="alert">
+                <span>{refreshError}</span>{' '}
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void refreshSentMessage()}
+                >
+                  Retry refresh
+                </button>
+              </div>
+            )}
+          </>
+        }
+        onMentionKeyDown={handleComposerKeyDown}
+        transcript={{
+          onReply: setReply,
+          scroll: {
+            isLoading: !channel,
+            isNewSession: false,
+            messageCount:
+              (channel?.turns.length ?? 0) +
+              visit.session.receipts.size +
+              Number(!!visit.session.pending),
+            isSending: sending,
+            liveProgress: [],
+            liveAnswer: channel?.runs.map((run) => run.answerText).join('') ?? '',
+            chatInputs: [],
+            error,
+            onLoadOlder: fetchOlder,
+          },
+          busy: Boolean(activeRuns.length),
+          hasOlder: Boolean(channel.olderCursor),
+          isLoadingOlder: loadingOlder,
+          rows: [
             ...[
               ...channel.turns,
               ...visit.session.receipts.values(),
@@ -1262,119 +1262,121 @@ export function GroupChannelsPage({
                   ) : undefined,
                 },
               })),
-          ]}
-        />
-        <div className="group-members" aria-label="Group members">
-          {channel.participantAgentIds
-            .filter((id) => {
-              const agent = agentById.get(id);
-              return agent && isAgentEnabled(agent);
-            })
-            .map((id) => {
-              const agent = agentById.get(id);
-              const run = activeRuns.find((item) => item.agentId === id);
-              const image = avatarImage(identityAvatars[id] || agent?.avatar);
-              return (
-                <div
-                  className="group-agent"
-                  key={id}
-                  title={`${agent?.name || id}${run ? ` · ${run.status || 'Working'}` : ''}`}
-                >
-                  <span className="group-agent-icon">
-                    <span className="group-avatar">
-                      {image ? <img src={image} alt="" /> : agent?.name.slice(0, 1) || '?'}
-                    </span>
-                    {run && <span className="group-agent-state" aria-label="Working" />}
-                    {run && (
-                      <button
-                        className="group-cancel"
-                        onClick={() => void cancel(run)}
-                        aria-label={`Stop ${agent?.name || id}`}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </span>
-                  {onParticipantSettings ? (
-                    <button
-                      type="button"
-                      onClick={() => onParticipantSettings(id)}
-                      aria-label={`Settings for ${agent?.name || id}`}
+          ],
+        }}
+        beforeComposer={
+          <>
+            <div className="group-members" aria-label="Group members">
+              {channel.participantAgentIds
+                .filter((id) => {
+                  const agent = agentById.get(id);
+                  return agent && isAgentEnabled(agent);
+                })
+                .map((id) => {
+                  const agent = agentById.get(id);
+                  const run = activeRuns.find((item) => item.agentId === id);
+                  const image = avatarImage(identityAvatars[id] || agent?.avatar);
+                  return (
+                    <div
+                      className="group-agent"
+                      key={id}
+                      title={`${agent?.name || id}${run ? ` · ${run.status || 'Working'}` : ''}`}
                     >
-                      {agent?.name || id}
-                    </button>
-                  ) : (
-                    <span>{agent?.name || id}</span>
-                  )}
-                </div>
-              );
-            })}
-          {participantControlsHost === undefined && participantControls}
-        </div>
-        <div className="group-composer">
-          {mentionCandidates.length > 0 && (
-            <div className="group-mention-menu" role="listbox" aria-label="Mention an agent">
-              {mentionCandidates.map((agent, index) => (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={index === mentionIndex}
-                  className={index === mentionIndex ? 'is-active' : ''}
-                  key={agent.id}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    chooseMention(agent);
-                  }}
-                >
-                  <span>@{agent.name}</span>
-                  <small>Tab to insert</small>
-                </button>
-              ))}
+                      <span className="group-agent-icon">
+                        <span className="group-avatar">
+                          {image ? <img src={image} alt="" /> : agent?.name.slice(0, 1) || '?'}
+                        </span>
+                        {run && <span className="group-agent-state" aria-label="Working" />}
+                        {run && (
+                          <button
+                            className="group-cancel"
+                            onClick={() => void cancel(run)}
+                            aria-label={`Stop ${agent?.name || id}`}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                      {onParticipantSettings ? (
+                        <button
+                          type="button"
+                          onClick={() => onParticipantSettings(id)}
+                          aria-label={`Settings for ${agent?.name || id}`}
+                        >
+                          {agent?.name || id}
+                        </button>
+                      ) : (
+                        <span>{agent?.name || id}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              {participantControlsHost === undefined && participantControls}
             </div>
-          )}
-          <ChatComposer
-            onChatSettings={onChatSettings}
-            chatSettingsOpen={chatSettingsOpen}
-            activeProjectId={projectId}
-            onProjectChange={onProjectChange}
-            sendDisabled={selectionBlocked || resetting}
-            key={channelId}
-            commandsEnabled={false}
-            projectContextEnabled={Boolean(onProjectChange)}
-            reply={reply}
-            onDismissReply={() => setReply(undefined)}
-            draft={composerDraft}
-            setDraft={composerHistory.setDraft}
-            onKeyDown={handleComposerKeyDown}
-            attached={attached}
-            onAttach={attachImage}
-            onRemoveAttachment={(index) => {
-              const next = attachedRef.current.filter(
-                (_, attachmentIndex) => attachmentIndex !== index,
-              );
-              attachedRef.current = next;
-              setAttached(next);
-            }}
-            disabled={sending || resetting}
-            onSend={() => void send()}
-            conversationTurns={channel.turns.map(
-              (turn): SessionTurn => ({
-                role: turn.role,
-                content: turn.content,
-                ts: turn.createdAt,
-                metadata: {
-                  ...turn.metadata,
-                  ...(turn.authorId ? { fromAgentId: turn.authorId } : {}),
-                  ...(turn.authorName ? { fromAgentName: turn.authorName } : {}),
-                },
-              }),
+
+            {mentionCandidates.length > 0 && (
+              <div className="group-mention-menu" role="listbox" aria-label="Mention an agent">
+                {mentionCandidates.map((agent, index) => (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={index === mentionIndex}
+                    className={index === mentionIndex ? 'is-active' : ''}
+                    key={agent.id}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      chooseMention(agent);
+                    }}
+                  >
+                    <span>@{agent.name}</span>
+                    <small>Tab to insert</small>
+                  </button>
+                ))}
+              </div>
             )}
-            operatorName={operatorIdentity?.name || operator?.name || 'You'}
-            agentNames={new Map(Array.from(agentById, ([id, agent]) => [id, agent.name]))}
-            placeholder="Message the group…"
-          />
-        </div>
-      </section>
+          </>
+        }
+        history={(channel?.turns ?? [])
+          .filter((turn) => ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase()))
+          .map((turn) => turn.content)}
+        composer={{
+          draft: composerDraft,
+          setDraft: updateMessage,
+          onChatSettings,
+          chatSettingsOpen,
+          activeProjectId: projectId,
+          onProjectChange,
+          sendDisabled: sending || resetting || selectionBlocked,
+          reply,
+          onDismissReply: () => setReply(undefined),
+          attached,
+          onAttach: attachImage,
+          onRemoveAttachment: (index) => {
+            const next = attachedRef.current.filter(
+              (_, attachmentIndex) => attachmentIndex !== index,
+            );
+            attachedRef.current = next;
+            setAttached(next);
+          },
+          disabled: resetting,
+          onSend: () => void send(),
+          conversationTurns: channel.turns.map(
+            (turn): SessionTurn => ({
+              role: turn.role,
+              content: turn.content,
+              ts: turn.createdAt,
+              metadata: {
+                ...turn.metadata,
+                ...(turn.authorId ? { fromAgentId: turn.authorId } : {}),
+                ...(turn.authorName ? { fromAgentName: turn.authorName } : {}),
+              },
+            }),
+          ),
+          operatorName: operatorIdentity?.name || operator?.name || 'You',
+          agentNames: new Map(Array.from(agentById, ([id, agent]) => [id, agent.name])),
+          placeholder: 'Message the group…',
+        }}
+      />
     </div>
   );
 }

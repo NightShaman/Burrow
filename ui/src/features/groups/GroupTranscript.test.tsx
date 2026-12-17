@@ -63,7 +63,7 @@ it('keeps the other participant’s live row when one participant’s answer is 
     wrapper: ConfirmProvider,
   });
   await screen.findByText('Alpha streaming');
-  const viewport = within(view.container.querySelector<HTMLElement>('.group-messages')!);
+  const viewport = within(view.container.querySelector<HTMLElement>('.chat-messages')!);
   const betaRow = viewport.getByText('Beta streaming').closest('.message');
   expect(betaRow).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Stop alpha' })).toBeTruthy();

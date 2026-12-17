@@ -67,7 +67,7 @@ it('restores room drafts, staged files and replies without leaking mention sugge
   await screen.findByText('Room one');
   expect((textbox() as HTMLTextAreaElement).value).toBe('@alpha room one');
   expect(screen.getByRole('button', { name: 'Remove draft.txt' })).toBeTruthy();
-  expect(document.querySelector('.group-composer .chat-reply-quote')).toBeTruthy();
+  expect(document.querySelector('.group-transcript .chat-reply-quote')).toBeTruthy();
 });
 
 it('sends quoted reply IDs and preserves failed-send errors through background refresh', async () => {
@@ -124,7 +124,7 @@ it('merges cursor pages once, retains them on SSE refresh and offers Jump to lat
   });
   render(<GroupChannelsPage channelId="one" agents={[]} />);
   await screen.findByText('Latest message');
-  const messages = document.querySelector('.group-messages')!;
+  const messages = document.querySelector('.chat-messages')!;
   Object.defineProperties(messages, {
     scrollHeight: { configurable: true, value: 1000 },
     clientHeight: { configurable: true, value: 200 },
@@ -188,6 +188,9 @@ it('projects live answers, private activity metadata, terminal diagnostics, deci
   expect(screen.getAllByText('Read file').length).toBeGreaterThan(0);
   expect(screen.queryByText('PRIVATE ROW')).toBeNull();
   expect(screen.getByText('Decision: blocked')).toBeTruthy();
+  expect(screen.queryByLabelText('Delivery intent')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
+  expect(document.querySelector('.chat-view .chat-transcript .chat-messages')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Stop alpha' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Stop beta' })).toBeNull();
   expect(document.querySelector('.model-error-card')).toBeTruthy();
