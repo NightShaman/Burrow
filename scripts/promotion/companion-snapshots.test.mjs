@@ -120,7 +120,8 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
   assert.equal(manifest.sources.length, 1);
   const [source] = manifest.sources;
   assert.equal(source.repository, AUDITOR_SKILL.repository);
-  assert.equal(source.revision, sources.burrowSkills);
+  assert.match(source.revision, /^[a-f0-9]{40}$/);
+  assert.ok(!JSON.stringify(manifest).includes(sources.burrowSkills));
   assert.equal(source.skills.length, PUBLIC_SKILL_IDS.length * 2);
   for (const id of PUBLIC_SKILL_IDS) {
     for (const name of [id, `${id}/SKILL.md`]) {

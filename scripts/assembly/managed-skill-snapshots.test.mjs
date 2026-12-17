@@ -37,7 +37,7 @@ test('packages real Git skill directory and SKILL.md declarations at one immutab
   fs.writeFileSync(path.join(root, 'burrow-runtime/assets/example.txt'), 'https://github.com/NightShaman/Burrow-Skills.git');
   execFileSync('git', ['commit', '-qam', 'private asset'], { cwd: root });
   const changed = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-  await assert.rejects(packageSnapshots({ skillsRoot: root, backendRoot, outputFile, revision: changed, publicSourceRevision: revision }), /managed_skill_private_source/);
+  await assert.rejects(packageSnapshots({ skillsRoot: root, backendRoot, outputFile, revision: changed, publicRelease: true }), /managed_skill_private_source/);
 });
 
 test('assembly workflow checks out the pinned Development repository and packages before payload validation', async () => {

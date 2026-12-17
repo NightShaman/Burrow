@@ -133,9 +133,8 @@ export function checkPublicRuntimeSkill(root) {
 }
 
 // Use the same Git package reader as Development without putting .git in a
-// publishable tree. Only the frozen source revision, not the temporary commit,
-// belongs in the manifest. Content hashes cover the stamped Public bytes.
-async function packagePublicSkills(staged, publicSourceRevision) {
+// publishable tree. Identify the stamped files by their deterministic tree ID.
+async function packagePublicSkills(staged) {
   const skillsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'public-skills-'));
   try {
     for (const id of PUBLIC_SKILL_IDS) {
@@ -147,7 +146,7 @@ async function packagePublicSkills(staged, publicSourceRevision) {
     git('-c', 'user.name=Promotion', '-c', 'user.email=promotion@example.invalid', 'commit', '-qm', 'Staged Public skills');
     await packageSnapshots({ skillsRoot, backendRoot: process.env.BURROW_BACKEND_SOURCE || 'backend',
       outputFile: path.join(staged.burrow, 'backend/MANAGED_SKILL_SNAPSHOTS.json'),
-      revision: git('rev-parse', 'HEAD'), publicSourceRevision });
+      revision: git('rev-parse', 'HEAD'), publicRelease: true });
   } finally {
     fs.rmSync(skillsRoot, { recursive: true, force: true });
   }
@@ -253,7 +252,7 @@ export async function stageSnapshots({ roots, outputRoot, releaseDate, sources }
       }
     }
   }
-  await packagePublicSkills(staged, sources.burrowSkills);
+  await packagePublicSkills(staged);
   return staged;
 }
 

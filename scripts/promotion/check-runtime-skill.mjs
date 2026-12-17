@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 const [backend, stagedFile, version] = process.argv.slice(2);
 const load = file => import(pathToFileURL(path.resolve(backend, file)));
 const { createModLifecycleService } = await load('scripts/ui/mod-lifecycle-service.mjs');
+const { createManagedSkillSnapshotFetcher } = await load('src/managed-skill-snapshots.mjs');
 const { fetchGitSkill } = await load('src/git-skill-fetch.mjs');
 assert.match(version, /^\d{4}\.\d{2}\.\d{2}$/);
 assert.equal(fs.existsSync(path.join(backend, 'global-skills/burrow-runtime/SKILL.md')), false);
@@ -32,6 +33,7 @@ try {
     const catalog = path.join(root, name);
     const service = createModLifecycleService({ modLoadOptions: {}, getManagedSkillRoot: () => catalog, managedSkillFetch });
     await service.reconcileManagedSkills();
+    if (managedSkillFetch) await service.reconcileManagedSkills();
     const meta = JSON.parse(fs.readFileSync(path.join(catalog, 'burrow-runtime/.burrow-managed-skill.json')));
     assert.equal(meta.revision, revision);
     assert.equal(meta.ref, ref);
@@ -39,10 +41,13 @@ try {
     assert.deepEqual(fs.readFileSync(path.join(catalog, file)), fs.readFileSync(stagedFile));
   }
   await reconcile('offline', source.revision);
-  await reconcile('online', git('rev-parse', ref), request => {
-    assert.deepEqual(request, { repository, ref, path: file });
-    return fetchGitSkill({ ...request, repository: root });
-  });
+  await reconcile('online', git('rev-parse', ref), createManagedSkillSnapshotFetcher({
+    fetchSkill: (request, credential) => {
+      assert.equal(credential, undefined);
+      assert.deepEqual(request, { repository, ref: 'refs/heads/main', path: file });
+      return fetchGitSkill({ ...request, repository: root });
+    }
+  }));
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

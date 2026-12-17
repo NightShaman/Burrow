@@ -33,7 +33,7 @@ promotion workflow publishes reviewed, allowlisted snapshots to the public
   Staging removes the Development manifest and rebuilds the Public fallback
   from the allowlisted, stamped Skills tree using the frozen backend parser
   (`BURROW_BACKEND_SOURCE`, default `backend`, dependencies installed).
-  The manifest records `sources.burrowSkills` for provenance, not as a fetch
+  The manifest records the stamped skill directories’ Git tree ID, not a fetch
   ref. Only Development includes a separate repository and credential label.
   The network-disabled candidate checks both offline startup and a local
   `main`. After publishing Skills, anonymous `HEAD` must match the staged
