@@ -136,7 +136,7 @@ const group = (id: string, before = false) => ({
   name: roomNames[id],
   participantAgentIds: members[id],
   turns: config.has('empty') ? [] : before ? makeTurns(16, 0) : makeTurns(20, 16),
-  olderCursor: before ? null : 'older-fixture',
+  olderCursor: before || config.has('empty') ? null : 'older-fixture',
   runs: persistentFixture && id === 'room-a' ? [groupRun] : [],
 });
 const evidence: Array<{ path: string; method: string; body: any }> = [];

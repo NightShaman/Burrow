@@ -234,17 +234,6 @@ export const ChatTranscript = memo(function ChatTranscript({
         originRunId === activeRunId
       ),
   );
-  // An externally started task run can reach this destination session before
-  // its first durable turn. Keep the live run visible instead of replacing it
-  // with the empty-session watermark.
-  const isEmptySession =
-    !isLoading &&
-    !isSending &&
-    !runtimeUserMessage &&
-    !a2aActivities.length &&
-    !visibleRuntimeChildActivities.length &&
-    !visibleBackgroundActivities.length &&
-    (isNewSession || !messages.length);
   const scroll = {
     isLoading,
     isNewSession,
@@ -278,7 +267,6 @@ export const ChatTranscript = memo(function ChatTranscript({
       onReply={onReply}
       scroll={scroll}
       busy={isLoading || isSending}
-      empty={isEmptySession}
       hasOlder={Boolean(hasOlder && onLoadOlder)}
       isLoadingOlder={isLoadingOlder}
       beforeRows={
@@ -438,7 +426,12 @@ export const ChatTranscript = memo(function ChatTranscript({
             },
           };
         }),
-        {
+        Boolean(
+          a2aActivities.length ||
+            visibleRuntimeChildActivities.length ||
+            visibleBackgroundActivities.length ||
+            (!showLiveAssistantTurn && persistentActivity),
+        ) && {
           key: 'activities',
           content: (
             <>

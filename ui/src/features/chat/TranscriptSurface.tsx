@@ -13,7 +13,6 @@ type TranscriptSurfaceProps = {
   busy: boolean;
   hasOlder?: boolean;
   isLoadingOlder?: boolean;
-  empty?: boolean;
   beforeRows?: ReactNode;
   rows: readonly (TranscriptRow | false)[];
   afterRows?: ReactNode;
@@ -25,13 +24,15 @@ export function TranscriptSurface({
   busy,
   hasOlder,
   isLoadingOlder,
-  empty,
   beforeRows,
   rows,
   afterRows,
 }: TranscriptSurfaceProps) {
   const { messagesRef, showJumpToLatest, updateScrollIntent, loadOlder, jumpToLatest } =
     useTranscriptScroll(scroll);
+
+  // Live activity may arrive before the first saved message in either mode.
+  const empty = !busy && !scroll.isLoading && !scroll.isSending && !hasOlder && !rows.some(Boolean);
 
   return (
     <div className="chat-transcript">

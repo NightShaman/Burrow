@@ -120,6 +120,7 @@ try {
     });
     await c('Page.navigate', { url: `${base}?empty` });
     await wait("!!document.querySelector('.chat-view .composer-wrap')");
+    await wait("document.querySelector('.new-session-empty img')?.naturalWidth > 0");
     await assertComposerAtBottom(`Empty Private (${width}×${height})`);
     await evaluate(
       `Array.from(document.querySelectorAll('.document-tab-select')).find(button => button.textContent.includes('Release planning')).click()`,
@@ -127,6 +128,7 @@ try {
     await wait(
       "!!document.querySelector('.group-page .composer-wrap') && document.querySelector('.group-transcript h1')?.textContent === 'Release planning'",
     );
+    await wait("document.querySelector('.new-session-empty img')?.naturalWidth > 0");
     await assertComposerAtBottom(`Empty Group (${width}×${height})`);
     await screenshot(`empty-group-${width}`);
   }

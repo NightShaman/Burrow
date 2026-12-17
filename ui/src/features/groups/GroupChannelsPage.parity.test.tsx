@@ -41,6 +41,21 @@ const room = (id = 'one', extra = {}) => ({
 });
 const textbox = () => screen.getByRole('textbox', { name: 'Message' });
 
+it('shows the shared watermark only in an empty room', async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities'
+      ? {}
+      : path.includes('/two')
+        ? room('two', { turns: [{ id: 'first', role: 'agent', content: 'Welcome' }] })
+        : room(),
+  );
+  const view = render(<GroupChannelsPage channelId="one" agents={[agent('alpha')]} />);
+  expect((await screen.findByAltText('Burrow')).closest('.new-session-empty')).toBeTruthy();
+  view.rerender(<GroupChannelsPage channelId="two" agents={[agent('alpha')]} />);
+  await screen.findByText('Welcome');
+  expect(screen.queryByAltText('Burrow')).toBeNull();
+});
+
 it('restores room drafts, staged files and replies without leaking mention suggestions', async () => {
   vi.mocked(api).mockImplementation(async (path) =>
     path === '/api/settings/identities'
