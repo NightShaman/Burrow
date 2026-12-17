@@ -8,7 +8,7 @@ const publicFiles = ['LICENSE', 'burrow.mod.json', 'package.json', 'docs/assets/
 export const COMPANION_SNAPSHOTS = {
   burrowAuditor: {
     paths: [...publicFiles, 'docs/api.md',
-      'server/index.mjs', 'server/policy.mjs', 'server/prompt.mjs', 'server/report.mjs', 'server/verdict.mjs',
+      'server/index.mjs', 'server/policy.mjs', 'server/prompt.mjs', 'server/report.mjs', 'server/telemetry.mjs', 'server/verdict.mjs',
       'ui/archive.js', 'ui/control.css', 'ui/control.js', 'ui/decision-dialog.js', 'ui/exception-dialog.js', 'ui/run-dialog.js', 'ui/settings.js', 'ui/shared.js'],
     excludes: []
   },
@@ -16,7 +16,7 @@ export const COMPANION_SNAPSHOTS = {
     paths: [...publicFiles, 'catalog/index.json', 'connectors/outlook-calendar.json',
       'server/broker-catalog.mjs', 'server/broker-logos.mjs', 'server/broker.mjs', 'server/composio.mjs',
       'server/eligibility.mjs', 'server/errors.mjs', 'server/http.mjs', 'server/index.mjs',
-      'server/legacy.mjs', 'server/manifest.mjs', 'server/microsoft.mjs', 'server/result-pages.mjs',
+      'server/legacy.mjs', 'server/manifest.mjs', 'server/microsoft.mjs', 'server/result-pages.mjs', 'server/telemetry.mjs',
       'server/vendor/ajv-formats.LICENSE', 'server/vendor/ajv.LICENSE', 'server/vendor/schema-validator.mjs',
       'ui/access-settings.js', 'ui/broker-settings.js', 'ui/control.css', 'ui/control.js',
       'ui/legacy.js', 'ui/settings.js', 'ui/view.js'],

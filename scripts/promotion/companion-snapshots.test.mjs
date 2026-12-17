@@ -71,6 +71,7 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
         'server/index.mjs': 'export function activate() {}'
       });
       for (const file of spec.paths.filter(file => /\.(mjs|js)$/.test(file) && files[file] === 'fixture\n')) files[file] = 'export {};';
+      files['server/telemetry.mjs'] = 'export const observer = () => {};';
       files['ui/control.js'] = 'export function mountControl() {}';
       files['ui/settings.js'] = 'export function mountSettings() {}';
       if (key === 'burrowAuditor') Object.assign(files, {
@@ -79,13 +80,13 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
         'ui/decision-dialog.js': 'export function decisionDialog() {}\nexport const decisionLabels = {};\n',
         // Model the runtime dependency independently of the file allowlist so
         // an omitted transitive module fails the staged loader check.
-        'server/index.mjs': "import { auditPolicy } from './policy.mjs';\nexport function activate() { return auditPolicy; }\n",
+        'server/index.mjs': "import './telemetry.mjs';\nimport { auditPolicy } from './policy.mjs';\nexport function activate() { return auditPolicy; }\n",
         'server/policy.mjs': 'export const auditPolicy = Object.freeze({ version: 1 });\n'
       });
       if (key === 'burrowPlug') Object.assign(files, {
         '.gitattributes': 'connectors/outlook-calendar.json export-ignore\n',
         'server/result-pages.mjs': 'export const page = 1;\n',
-        'server/legacy.mjs': "import './result-pages.mjs';\nexport const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/NightShaman/Burrow-Plug-Connectors/v2026.11.25/catalog/index.json';\n",
+        'server/legacy.mjs': "import './telemetry.mjs';\nimport './result-pages.mjs';\nexport const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/NightShaman/Burrow-Plug-Connectors/v2026.11.25/catalog/index.json';\n",
         'server/index.mjs': "export { DEFAULT_CATALOG_URL } from './legacy.mjs';\nexport function activate() {}\n",
         'ui/settings.js': 'export function mountSettings() {}\nexport const title = "Burrow Plug-ins";',
         'connectors/outlook-calendar.json': connector, 'catalog/index.json': catalog
