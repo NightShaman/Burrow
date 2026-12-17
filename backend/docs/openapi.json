@@ -5309,9 +5309,9 @@
         "tags": [
           "Mods"
         ],
-        "summary": "Read current mod capability operations",
+        "summary": "Read pending and recent mod operations",
         "operationId": "getModPendingOperations",
-        "description": "All current Core-hosted capability operation types, pending status and elapsed milliseconds only; elapsed does not prove progress. Requires diagnostics:read bearer token.",
+        "description": "Current Core-hosted capability operations and recent Core Mod telemetry metadata. Pending elapsed time does not prove progress. Recent history remains available for failed or disabled Mods. Preserves diagnostics:read HTTP authorization and global diagnostics authority for Backdoor.",
         "parameters": [
           {
             "name": "modId",
@@ -5324,7 +5324,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Sanitized pending operations"
+            "description": "Pending operations and recent telemetry, including unavailable Mods.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModPendingOperationsResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -12785,6 +12792,65 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/mods/{modId}/_core/telemetry": {
+      "post": {
+        "tags": [
+          "Mods"
+        ],
+        "summary": "Record browser Mod telemetry",
+        "operationId": "recordModTelemetry",
+        "description": "Core-owned operator HTTP transport, authenticated through the configured UI authorization just like the shared conversation route. Requires a loaded Mod; rejects API tokens and internal agent Core API callers. Accepts only phase, status and bounded correlation identifiers; no arbitrary text, content or tokens. Records browser.submit, browser.stream or browser.render.",
+        "parameters": [
+          {
+            "name": "modId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModTelemetryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Telemetry recorded; no response body."
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "405": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "408": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
           }
         }
       }
@@ -30573,6 +30639,170 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ModTelemetryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "phase",
+          "status"
+        ],
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "submit",
+              "stream",
+              "render"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ]
+          },
+          "turnId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "inputId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "conversationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        }
+      },
+      "ModRecentOperation": {
+        "type": "object",
+        "description": "Recent Core Mod telemetry metadata from the bounded observability history.",
+        "properties": {
+          "modId": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "elapsedMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turnId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ModPendingOperationsResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "modId",
+          "diagnostics",
+          "recent"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "modId": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "unavailable"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "operation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "elapsedMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModRecentOperation"
+            }
           }
         }
       }

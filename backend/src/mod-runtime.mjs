@@ -1,6 +1,7 @@
 import { projectContextRoute, projectContextWrite } from './project-context-route.mjs';
 import { configureProjectContext } from './project-directives.mjs';
 import { coreApiCaller } from './core-api-dispatch.mjs';
+import { recordMod } from './mod-observability.mjs';
 import { boundaryFailure, boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { createAgentDeletionDispatch } from './agent-deletion-dispatch.mjs';
 import { publishModAgentProvider, unpublishModAgentProvider, revokeModAgentProvider } from './mod-agent-runtime.mjs';
@@ -508,6 +509,30 @@ export function createModRoute({ board = null, mods = [], getMods = null, readJs
     }
     if (!mod || mod.status !== 'loaded') { sendJson(res, 404, { ok: false, error: 'mod_not_found' }); return true; }
     const relative = parts.filter(Boolean).join('/');
+    if (relative === '_core/telemetry') {
+      if (coreApiCaller(req) || req.burrowApiToken) { sendJson(res, 403, { ok: false, error: 'boss_authorization_required' }); return true; }
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method_not_allowed' }); return true; }
+      try {
+        const body = await readJsonBody(req);
+        const idKeys = ['turnId', 'inputId', 'conversationId'];
+        if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => !['phase', 'status', ...idKeys].includes(key)) ||
+          !['submit', 'stream', 'render'].includes(body.phase) || !['ok', 'error'].includes(body.status) ||
+          idKeys.some(key => Object.hasOwn(body, key) && (typeof body[key] !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(body[key])))) {
+          sendJson(res, 400, { ok: false, error: 'mod_telemetry_input_invalid' }); return true;
+        }
+        const ids = Object.fromEntries(idKeys.filter(key => Object.hasOwn(body, key)).map(key => [key, body[key]]));
+        recordMod(id, `browser.${body.phase}`, body.status, ids);
+        res.writeHead(204);
+        res.end();
+      } catch (error) {
+        const code = String(error?.message || '');
+        if (['invalid_json', 'json_structure_too_large', 'request_body_too_large', 'request_body_timeout', 'request_body_aborted'].includes(code)) {
+          sendJson(res, error.statusCode, { ok: false, error: code });
+        } else sendJson(res, 500, { ok: false, error: 'mod_telemetry_record_failed' });
+      }
+      return true;
+    }
     // Core-owned control transport. HTTP is operator authority; hosted Mods use
     // their owner-bound capability. Never let an agent's Core API grant choose
     // another installed Mod's fictional conversation namespace.

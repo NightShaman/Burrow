@@ -87,12 +87,16 @@ export function ModPanelHost({
             mount: (chatRoot, options) => {
               if (disposed || !node.contains(chatRoot))
                 throw new Error('Chat root must belong to this Mod panel.');
-              const mount = mountFictionChat(chatRoot, options, (input) =>
-                api(`/api/mods/${panel.modId}/_core/conversations/v1`, {
-                  method: 'POST',
-                  headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify(input),
-                }),
+              const mount = mountFictionChat(
+                chatRoot,
+                options,
+                (input) =>
+                  api(`/api/mods/${panel.modId}/_core/conversations/v1`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify(input),
+                  }),
+                panel.modId,
               );
               const wrapped = {
                 update: mount.update,

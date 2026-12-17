@@ -1,6 +1,7 @@
+import { chatTelemetry } from './telemetry';
 import { admissionRefusal } from '../../admission';
 import { fingerprint, readReceipt, forgetReceipt } from './sendReceipt';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { secureUuid } from '../../../app/secureUuid';
 import { fetchApi } from '../../../app/api';
@@ -24,11 +25,18 @@ import {
 function FictionChat({
   options,
   request,
+  telemetry,
 }: {
+  telemetry: ReturnType<typeof chatTelemetry>;
   options: FictionChatOptions;
   request: ConversationRequest;
 }) {
-  const [conversation] = useState(() => new FictionConversation(options.conversationId, request));
+  const [conversation] = useState(
+    () =>
+      new FictionConversation(options.conversationId, telemetry.observe(request), telemetry.stream),
+  );
+  const frame = telemetry.frame;
+  useLayoutEffect(() => telemetry.committed(frame), [telemetry, frame]);
   const [, repaint] = useState(0);
   const draftKey = `fiction-draft:${options.conversationId}`;
   const [draft, setDraft] = useState(() => {
@@ -271,12 +279,13 @@ function FictionChat({
     setSending(true);
     let accepted = false;
     try {
-      await options.send({
+      const result = await options.send({
         message: input.message,
         attachments: input.attachments,
         idempotencyKey: input.idempotencyKey,
       });
       accepted = true;
+      telemetry.submit('ok', result);
       if (alive.current) {
         forgetReceipt(receiptKey, admission);
         setReceipt(null);
@@ -287,6 +296,7 @@ function FictionChat({
       await conversation.sync();
       refresh();
     } catch (cause) {
+      if (!accepted) telemetry.submit('error');
       if (!alive.current) return;
       if (accepted) {
         setError('Message accepted. Could not refresh the conversation.');
@@ -499,10 +509,26 @@ export function mountFictionChat(
   root: HTMLElement,
   options: FictionChatOptions,
   request: ConversationRequest,
+  modId?: string,
 ) {
-  const reactRoot = createRoot(root);
-  const render = (next: FictionChatOptions) =>
-    reactRoot.render(<FictionChat key={next.conversationId} options={next} request={request} />);
+  let id = options.conversationId;
+  let telemetry = chatTelemetry(modId, id);
+  const reactRoot = createRoot(root, {
+    onUncaughtError(error) {
+      telemetry.failed();
+      if (typeof reportError === 'function') reportError(error);
+      else console.error(error);
+    },
+  });
+  const render = (next: FictionChatOptions) => {
+    if (id !== next.conversationId) {
+      id = next.conversationId;
+      telemetry = chatTelemetry(modId, id);
+    }
+    reactRoot.render(
+      <FictionChat key={id} options={next} request={request} telemetry={telemetry} />,
+    );
+  };
   render(options);
   return { update: render, unmount: () => reactRoot.unmount() };
 }

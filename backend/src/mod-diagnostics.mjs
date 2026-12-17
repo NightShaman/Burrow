@@ -1,3 +1,5 @@
+import { readModOperations } from './mod-observability.mjs';
+
 // Diagnostics are a separate opt-in contract, never a proxy for mod HTTP routes.
 const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 const token = value => typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,80}$/.test(value) ? value : null;
@@ -48,6 +50,7 @@ export function pendingModOperations(mods, modId) {
   if (!idPattern.test(modId || '')) throw Object.assign(new Error('invalid_mod_id'), { statusCode: 400 });
   const mod = mods.find(item => item.id === modId);
   if (!mod) throw Object.assign(new Error('mod_not_found'), { statusCode: 404 });
-  if (mod.status !== 'loaded' || !mod.host) return { modId, diagnostics: 'unavailable', status: mod.status };
-  return { modId, diagnostics: 'supported', operations: mod.host.pendingDiagnostics().map(({ kind, operation, status, elapsedMs }) => ({ kind: token(kind), operation: token(operation), status: token(status), elapsedMs: count(elapsedMs) })) };
+  const recent = readModOperations(modId).operations;
+  if (mod.status !== 'loaded' || !mod.host) return { modId, diagnostics: 'unavailable', status: mod.status, recent };
+  return { modId, diagnostics: 'supported', operations: mod.host.pendingDiagnostics().map(({ kind, operation, status, elapsedMs }) => ({ kind: token(kind), operation: token(operation), status: token(status), elapsedMs: count(elapsedMs) })), recent };
 }

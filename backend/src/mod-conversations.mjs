@@ -1,3 +1,4 @@
+import { observeMod, recordMod } from './mod-observability.mjs';
 import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { imageReference } from './mod-conversation-images.mjs';
 import { executeChatCommand } from './chat-command-execution.mjs';
@@ -107,6 +108,8 @@ export function fictionalConversationPrompt({ conversation, turn, transcript, mo
 
 export function createModConversationService({ store, conversations, models, fetchImpl = fetch, resolveModel = null, modelAdapter = null, runtimeRoot = process.env.BURROW_RUNTIME_ROOT || null, contextConfig = {}, getContextConfig = null, getAttachmentRetentionDays = async () => ATTACHMENT_RETENTION_DAYS, logger = console } = {}) {
   if (!store || !conversations || !models) throw new Error('mod_conversation_dependencies_required');
+  const ids = value => ({ conversationId: value.conversationId, turnId: value.id, inputId: value.inputId });
+  const observe = (owner, phase, value, fn) => observeMod(owner, phase, fn, ids(value));
   const lifecycle = createBackgroundLifecycle({ name: 'mod_conversations', logger });
   const commandBarriers = new Map();
   const dispatches = new Map();
@@ -116,12 +119,12 @@ export function createModConversationService({ store, conversations, models, fet
   async function flush(id) {
     const receipt = receipts.get(id);
     if (!receipt) return;
-    receipt.writing ||= store.complete(...receipt.args).then(async value => { receipts.delete(id); if (!controllers.has(id)) await pump(receipt.args[0],receipt.args[1]); return value; }).finally(() => { receipt.writing = null; });
+    receipt.writing ||= observe(receipt.args[0], 'conversation.persistence', { conversationId: receipt.args[1], id: receipt.args[2], inputId: receipt.inputId }, () => store.complete(...receipt.args)).then(async value => { receipts.delete(id); if (!controllers.has(id)) await pump(receipt.args[0],receipt.args[1]); return value; }).finally(() => { receipt.writing = null; });
     return receipt.writing;
   }
   async function terminal(owner, value, patch) {
     if (deletedConversations.has(value.conversationId)) return;
-    receipts.set(value.id, { args: [owner, value.conversationId, value.id, patch] });
+    receipts.set(value.id, { inputId: value.inputId, args: [owner, value.conversationId, value.id, patch] });
     return flush(value.id);
   }
   async function execute(owner, admitted, controller) {
@@ -130,7 +133,7 @@ export function createModConversationService({ store, conversations, models, fet
     let traceLogger;
     try {
       signal.throwIfAborted();
-      value = await store.claim(owner, admitted.conversationId, admitted.id);
+      value = await observe(owner, 'conversation.claim', admitted, () => store.claim(owner, admitted.conversationId, admitted.id));
       if (!value) return;
       const conversation = await store.owned(owner, value.conversationId);
       const config = await (resolveModel ? resolveModel(conversation, signal) : resolveModelConfig({ modelConnectionId: conversation.connectionId, model: conversation.model, modelSettings: models, reasoningEffort: conversation.reasoningEffort, temperature: conversation.temperature, fetchImpl, abortSignal: signal }));
@@ -140,12 +143,12 @@ export function createModConversationService({ store, conversations, models, fet
       const scope = fictionalTranscriptIdentity(owner,value.conversationId);
       const boundedConversations = await store.contextStore(owner, value.conversationId, value, conversations);
       const preparationOptions = {sessionId:value.conversationId,agentId:scope.agentId,stores:{conversations:boundedConversations},modelConfig:config,contextConfig:getContextConfig ? await getContextConfig() : contextConfig,signal};
-      let prepared = await prepareSessionTurnContext(preparationOptions);
+      let prepared = await observe(owner, 'conversation.context', value, () => prepareSessionTurnContext(preparationOptions));
       let prompt = fictionalConversationPrompt({conversation,turn:value,transcript:[],context:prepared.conversationContext,modelConfig:config,modelAdapter:adapter});
       const pressurePrompt = {...prompt,modelMessages:modelInputForPlainTurn({promptMessages:prompt.modelMessages,attachments:value.attachments,modelConfig:config,modelAdapter:adapter}).messages};
-      const pressure = await compressContextForPromptPressure({...preparationOptions,prompt:pressurePrompt,tools:[],includeProfileFiles:false});
+      const pressure = await observe(owner, 'conversation.context', value, () => compressContextForPromptPressure({...preparationOptions,prompt:pressurePrompt,tools:[],includeProfileFiles:false}));
       if (pressure.compressed) {
-        prepared = await prepareSessionTurnContext(preparationOptions);
+        prepared = await observe(owner, 'conversation.context', value, () => prepareSessionTurnContext(preparationOptions));
         prompt = fictionalConversationPrompt({conversation,turn:value,transcript:[],context:prepared.conversationContext,modelConfig:config,modelAdapter:adapter});
       }
       if (prompt.budget.capacityKnown && prompt.budget.estimatedTokens > prompt.budget.contextTokens) throw new Error('mod_conversation_context_over_budget');
@@ -155,20 +158,25 @@ export function createModConversationService({ store, conversations, models, fet
         if (error.message === 'request_body_too_large') throw new Error('mod_conversation_request_body_too_large');
         throw error;
       }
-      prompt.persistProviderTurn = messages => store.providerTurn(owner, value.conversationId, value.id, messages);
-      const delta = type => async event => { signal.throwIfAborted(); await store.delta(owner, value.conversationId, value.id, { ...event, type }); };
-      await store.delta(owner, value.conversationId, value.id, { type: 'context', budget: prompt.budget });
+      prompt.persistProviderTurn = messages => observe(owner, 'conversation.persistence', value, () => store.providerTurn(owner, value.conversationId, value.id, messages));
+      const delta = type => async event => { signal.throwIfAborted(); await observe(owner, 'conversation.streaming', value, () => store.delta(owner, value.conversationId, value.id, { ...event, type })); };
+      await observe(owner, 'conversation.streaming', value, () => store.delta(owner, value.conversationId, value.id, { type: 'context', budget: prompt.budget }));
       if (traceRoot(owner,value.conversationId)) traceLogger=createTraceLogger({rootDir:traceRoot(owner,value.conversationId),runId:value.runId,sessionId:value.conversationId});
-      const result = await runPlainModelTurn({ traceLogger, prompt, message: value.message, modelConfig: config, modelAdapter: adapter,
+      const result = await observe(owner, 'conversation.provider', value, async () => {
+        const result = await runPlainModelTurn({ traceLogger, prompt, message: value.message, modelConfig: config, modelAdapter: adapter,
         sessionId: value.conversationId, conversationId: value.conversationId,
         enableChatToolLoop: false, executionContext: { toolSchemas: [] }, attachments: value.attachments,
         abortSignal: signal, onTextDelta: delta('text'), onThoughtDelta: delta('thought'), onContextUsage: delta('context') });
       signal.throwIfAborted();
       if (result.model?.choice?.toolCalls?.length || result.model?.choice?.tool_calls?.length || result.model?.toolCalls?.length || result.model?.tool_calls?.length) throw new Error('mod_conversation_tool_call_rejected');
       if (!result.model?.ok || typeof result.model?.choice?.text !== 'string') throw new Error('mod_conversation_model_failed');
+      return result;
+      });
       // Raw provider speech, not action-proposal parsing, is fictional output.
       await terminal(owner, value, { status: 'succeeded', answerText: result.model.choice.text });
+      recordMod(owner, 'conversation.execution', 'ok', ids(value));
     } catch (error) {
+      recordMod(owner, 'conversation.execution', 'error', ids(value));
       if (receipts.has(admitted.id)) throw error; // Keep failed terminal writes for status/replay repair.
       await terminal(owner, admitted, { status: signal.aborted ? 'interrupted' : 'failed', error: signal.aborted ? lifecycle.stopped ? 'service_shutdown' : 'cancelled_by_mod' : /^(mod_conversation_|context_)[a-z_]+$/.test(error?.message || '') ? error.message : 'mod_conversation_model_failed' });
     } finally {
@@ -179,12 +187,12 @@ export function createModConversationService({ store, conversations, models, fet
   }
   async function pump(owner,id) {
     if (lifecycle.stopped || deletedConversations.has(id) || commandBarriers.has(id)) return;
-    try { const snapshot=await store.snapshot(owner,id); if (!snapshot.activeAttempt && snapshot.queue.length) launch(owner,snapshot.queue[0]); } catch { /* Deletion or temporary database loss: admission/status can retry the pump. */ }
+    try { const snapshot=await store.snapshot(owner,id); if (!snapshot.activeAttempt && snapshot.queue.length) launch(owner,snapshot.queue[0], true); } catch { /* Deletion or temporary database loss: admission/status can retry the pump. */ }
   }
-  function launch(owner, value) {
+  function launch(owner, value, pumped = false) {
     if (controllers.has(value.id) || deletedConversations.has(value.conversationId)) return;
     const controller = new AbortController(); controllers.set(value.id, controller);
-    const done = lifecycle.track(() => execute(owner, value, controller), 'dispatch')
+    const done = lifecycle.track(() => observeMod(owner, 'conversation.dispatch', () => execute(owner, value, controller), ids(value), pumped ? null : undefined), 'dispatch')
       .catch(() => {}).finally(() => dispatches.delete(value.id));
     dispatches.set(value.id, {conversationId:value.conversationId, controller, done});
   }
@@ -306,7 +314,7 @@ export function createModConversationService({ store, conversations, models, fet
             const attachments=normalizeExternalTurnAttachments(input.attachments).map(item=>({...item,id:randomUUID()}));
             if (!input.message.trim() && !attachments.length) invalid();
             // Persistence is owner-scoped; clients never supply artifact paths.
-            value=await store.admit(owner,conversationId,input.idempotencyKey,{message:input.message,attachments},async payload => ({...payload,attachments:await persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),attachments:payload.attachments,retentionDays:await getAttachmentRetentionDays()})}));
+            value=await observe(owner, 'conversation.admission', input, () => store.admit(owner,conversationId,input.idempotencyKey,{message:input.message,attachments},async payload => ({...payload,attachments:await persistChatAttachments({agentWorkspaceRoot:attachmentWorkspace(owner,conversationId),attachments:payload.attachments,retentionDays:await getAttachmentRetentionDays()})})));
           }
           else if (operation==='attachment') {
             const operator=await store.operatorInput(owner,conversationId,input.inputId,undefined,true);
@@ -348,11 +356,11 @@ export function createModConversationService({ store, conversations, models, fet
           }
           else if (operation === 'read') value = { conversation: await store.owned(owner, conversationId) };
           else if (operation === 'turns' || operation === 'deltas' || operation==='history') value = await store.page(owner, conversationId, { ...input, turnId });
-          else if (operation === 'submit' || operation === 'retry' || operation==='attempt') value = await submit(owner, input);
+          else if (operation === 'submit' || operation === 'retry' || operation==='attempt') value = await observe(owner, 'conversation.admission', { ...input, id: input.turnId }, () => submit(owner, input));
           else {
             const current = await store.status(owner, conversationId, turnId);
             if (operation === 'cancel') {
-              value = { turn: await store.complete(owner, conversationId, turnId, { status: 'interrupted', error: 'cancelled_by_mod' }) };
+              value = { turn: await observe(owner, 'conversation.persistence', current, () => store.complete(owner, conversationId, turnId, { status: 'interrupted', error: 'cancelled_by_mod' })) };
               controllers.get(turnId)?.abort(new Error('cancelled_by_mod'));
               receipts.delete(turnId);
             } else value = { turn: await flush(turnId) || current };

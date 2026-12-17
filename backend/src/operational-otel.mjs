@@ -1,4 +1,4 @@
-import { context, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
+import { ROOT_CONTEXT, context, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import { performance } from 'node:perf_hooks';
 import { configuredProviderId } from './model-adapters/provider-responsiveness.mjs';
 
@@ -17,6 +17,7 @@ export function createOperationalProjection({ tracer, meter, clock, stateForRun 
   const counter = name => meter.createCounter(name);
   const histogram = (name, unit = 'ms') => meter.createHistogram(name, { unit });
   const instruments = {
+    modCount: counter('burrow.mod.operations'), modDuration: histogram('burrow.mod.duration'),
     contextUsage: histogram('burrow.context.usage', '{token}'), contextBudget: histogram('burrow.context.budget', '{token}'), contextRatio: histogram('burrow.context.pressure', '1'),
     compactions: counter('burrow.context.compactions'), compactionDuration: histogram('burrow.context.compaction.duration'), compactionTokens: histogram('burrow.context.compaction.tokens', '{token}'),
     queueWait: histogram('burrow.queue.wait'), interruptions: counter('burrow.run.interruptions'), recoveryAttempts: counter('burrow.recovery.attempts'), recoveryOutcomes: counter('burrow.recovery.outcomes'), recoveryDuration: histogram('burrow.recovery.duration'),
@@ -74,6 +75,20 @@ export function createOperationalProjection({ tracer, meter, clock, stateForRun 
   }
   function recordTokens(instrument, value, labels) { if (nonnegative(value) !== null) instrument.record(value, labels); }
   function observe(record = {}) {
+    if (record.type === 'mod-start' || record.type === 'mod-finish') {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(record.modId) || !/^[a-zA-Z0-9.]{1,80}$/.test(record.phase)) return;
+      const attributes = {'burrow.mod.id':record.modId,'burrow.mod.phase':record.phase};
+      if (record.type === 'mod-finish') {
+        attributes['burrow.mod.outcome'] = pick(record.status,['ok','error','warn']);
+        instruments.modCount.add(1,attributes);
+        instruments.modDuration.record(nonnegative(record.durationMs) ?? 0,attributes);
+        return;
+      }
+      const parent = record.parentId ? trace.setSpanContext(context.active(), {traceId:record.traceId,spanId:record.parentId,traceFlags:1}) : record.phase === "conversation.dispatch" ? ROOT_CONTEXT : context.active();
+      for (const key of ['turnId','inputId','conversationId']) if (/^[a-f0-9]{32}$/.test(record[key])) attributes[`burrow.mod.${key}`] = record[key];
+      record.accept(tracer.startSpan(`burrow.mod.${record.phase}`, {attributes, startTime: Date.now() - (record.durationMs || 0)},parent));
+      return;
+    }
     const elapsed = nonnegative(record.durationMs);
     if (record.type === 'run-drain-overdue' && ['deadline_exceeded','drained'].includes(record.outcome)) {
       const token = record.operationToken;

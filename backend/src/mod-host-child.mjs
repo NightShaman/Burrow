@@ -280,6 +280,19 @@ async function activate(message) {
       scheduledCallbacks.set(input.id, { input: { ...input }, handler });
     }, list: (input = {}) => capabilityRequest("listScheduledJobs", input), read: (jobId) => capabilityRequest("readScheduledJob", { jobId }), create: (input) => capabilityRequest("createScheduledJob", input), update: (jobId, patch) => capabilityRequest("updateScheduledJob", { jobId, patch }), delete: (jobId) => capabilityRequest("deleteScheduledJob", { jobId }), runs: (jobId, input = {}) => capabilityRequest("listScheduledJobRuns", { ...input, jobId }), trigger: (jobId) => capabilityRequest("triggerScheduledJob", { jobId }) }),
     logger: logger(modId),
+    telemetry: Object.freeze({ async observe(phase, fn) {
+      const start = performance.now();
+      let status = 'error';
+      try {
+        const result = await fn();
+        status = 'ok';
+        try { if (result?.ok === false || (typeof result?.status === 'number' && result.status >= 400)) status = 'error'; } catch {}
+        return result;
+      } finally {
+        try { send({type:'mod-observation', parentInvocationId:invocationScope.getStore()?.invocationId,
+          phase, status, duration: Math.round(performance.now()-start)}, () => {}); } catch {}
+      }
+    }}),
   };
   if (message.continuity === true) {
     context.continuity = Object.freeze({

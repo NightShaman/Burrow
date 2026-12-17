@@ -185,14 +185,26 @@ export class FictionConversation {
   }
   private syncing: Promise<void> | null = null;
   private tail = Promise.resolve();
-  private enqueue(action: () => Promise<void>) {
-    const queued = this.tail.then(action);
+  private enqueue(action: () => Promise<void>, stream = false) {
+    const queued = this.tail.then(async () => {
+      try {
+        await action();
+      } catch (cause) {
+        this.observe?.(this, 'error');
+        throw cause;
+      }
+      this.observe?.(this, stream ? 'sync' : 'history');
+    });
     this.tail = queued.catch(() => undefined);
     return queued;
   }
   constructor(
     readonly id: string,
     readonly request: ConversationRequest,
+    private readonly observe?: (
+      chat: FictionConversation,
+      event: 'sync' | 'history' | 'error',
+    ) => void,
   ) {}
   private call<T>(operation: string, fields: Record<string, unknown> = {}) {
     return this.request<T>({ operation, conversationId: this.id, ...fields });
@@ -379,10 +391,12 @@ export class FictionConversation {
   sync(): Promise<void> {
     // Polling and post-send catch-up share one cursor consumer.
     if (!this.syncing) {
-      this.syncing = this.enqueue(() =>
-        this.commandsSupported
-          ? this.readGeneration((draft) => draft.synchronize())
-          : this.synchronize(),
+      this.syncing = this.enqueue(
+        () =>
+          this.commandsSupported
+            ? this.readGeneration((draft) => draft.synchronize())
+            : this.synchronize(),
+        true,
       ).finally(() => {
         this.syncing = null;
       });
@@ -391,10 +405,12 @@ export class FictionConversation {
   }
   /** Post-write catch-up must start after any polling read already in flight. */
   syncAfterWrite() {
-    return this.enqueue(() =>
-      this.commandsSupported
-        ? this.readGeneration((draft) => draft.synchronize())
-        : this.synchronize(),
+    return this.enqueue(
+      () =>
+        this.commandsSupported
+          ? this.readGeneration((draft) => draft.synchronize())
+          : this.synchronize(),
+      true,
     );
   }
   private async readGeneration(read: (draft: FictionConversation) => Promise<void>) {

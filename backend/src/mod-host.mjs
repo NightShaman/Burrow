@@ -1,3 +1,4 @@
+import { observeMod, recordMod, modScope, childObservation } from './mod-observability.mjs';
 import { executionHostRows, validRemoteTargetId } from './execution-host-identity.mjs';
 import { checkPromptEnvelope } from './request-resource-budgets.mjs';
 import { redactThreadRefs } from './calling-thread-grants.mjs';
@@ -392,7 +393,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         const assertCallerActive = () => {
           if (controller.signal.aborted || !parent || pending.get(String(message.parentInvocationId || '')) !== parent) throw hostError(regularWrite ? 'mod_tool_caller_required' : coreApi ? 'core_api_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_management_caller_required');
         };
-        return capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed, onContinuityRecall: invocation?.onContinuityRecall });
+        return observeMod(modId, `capability.${message.method}`, () => capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed, onContinuityRecall: invocation?.onContinuityRecall }), undefined, invocation?.observation);
       })]);
       if (result === undefined) throw hostError("mod_capability_output_invalid");
       if (!controller.signal.aborted && !closing && child.connected) child.send({ type: "capability-result", requestId, result }, () => {});
@@ -623,9 +624,14 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       serviceStoreRequest(message);
       return;
     }
+    if (message?.type === 'mod-observation') {
+      childObservation(modId, message, pending.get(message.parentInvocationId)?.observation);
+      return;
+    }
     if (message?.type === 'log') {
       if (!MOD_LOG_LEVELS.has(message.level) || !Array.isArray(message.args)) return;
       const fields = { modId, ...projectModLog(message.args, [...logProtectedValues]) };
+      if (['warn','error'].includes(message.level)) recordMod(modId, 'host.log', message.level);
       emitModEvent(logger, 'mod_log', fields, message.level);
       return;
     }
@@ -847,6 +853,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     if (!stopped && !closing) disconnectTimer = setTimeout(() => { if (!stopped) child.kill('SIGKILL'); }, 100);
   });
   child.once('exit', (code, signal) => {
+    if (!closing) recordMod(modId, 'host.exit', 'error');
     stopped = true;
     // Controller exit cannot prove a remote operation terminated. Preserve
     // dispatch-aware holds; legacy controllers retain their prior exit boundary.
@@ -1144,7 +1151,11 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     });
   }
 
-  async function invoke(routeId, request, { abortSignal = null, onContinuityRecall = null } = {}) {
+  function invoke(routeId, request, options) {
+    const phase = routeId?.startsWith('tool:') ? 'host.tool' : routeId?.startsWith('route-') ? 'host.route' : 'host.invoke';
+    return observeMod(modId, phase, () => invokeObserved(routeId, request, options));
+  }
+  async function invokeObserved(routeId, request, { abortSignal = null, onContinuityRecall = null } = {}) {
     if (admissionsPaused) throw Object.assign(hostError('mod_busy'), { statusCode: 409 });
     if (abortSignal?.aborted) throw hostError('mod_tool_cancelled');
     if (stopped || closing || !child.connected) throw hostError('mod_host_unavailable', mod.id);
@@ -1177,7 +1188,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       const contextRecipient = routeId === 'shared-context' && typeof request?.agentId === 'string' && request.agentId
         ? Object.freeze({ agentId: request.agentId, sessionId: typeof request?.sessionId === 'string' ? request.sessionId : null })
         : null;
-      pending.set(requestId, { resolve: succeed, reject: fail, completed, timer, routeId, abortSignal, cancel, onContinuityRecall, contextRecipient, trustedCaller: routeId?.startsWith('tool:') ? Object.freeze({ ...(request?.caller || {}) }) : null });
+      pending.set(requestId, { observation: modScope(), resolve: succeed, reject: fail, completed, timer, routeId, abortSignal, cancel, onContinuityRecall, contextRecipient, trustedCaller: routeId?.startsWith('tool:') ? Object.freeze({ ...(request?.caller || {}) }) : null });
       if (abortSignal?.aborted) { cancel(); return; }
       child.send({ type: 'invoke', requestId, routeId, request }, (error) => {
         if (!error || !pending.has(requestId)) return;
