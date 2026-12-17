@@ -232,21 +232,50 @@ describe('Minion owning-session banner', () => {
     ).toBeNull();
   });
 
-  it('shows the contributed label on the owning Minion session without changing its address', () => {
+  it('requires Core ownership before labeling the parent of a Minion', async () => {
     const rootSessionId = 'external:opaque';
-    const result = renderChat({
-      selected: { ...child, rootSessionId },
-      sessionLabels: new Map([[rootSessionId, 'Workshop']]),
-      sessionId: 'child',
-      turns: [{ type: 'message', role: 'assistant', content: 'Result' }],
-    });
-    expect(screen.getByText('Workspace remains attached to Smatchet · Workshop').title).toBe(
-      rootSessionId,
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) =>
+        Response.json(
+          path === '/api/sessions?agentId=smatchet'
+            ? {
+                sessions: [
+                  {
+                    id: rootSessionId,
+                    agentId: 'smatchet',
+                    label: 'Recorded',
+                    externalModOwnerId: 'owner',
+                  },
+                ],
+              }
+            : { inputs: [], generation: 1 },
+        ),
+      ),
     );
-    result.rerender(<Chat {...result.props} sessionLabels={undefined} />);
-    expect(
-      screen.getByText(`Workspace remains attached to Smatchet · ${rootSessionId}`),
-    ).toBeTruthy();
+    try {
+      const result = renderChat({
+        selected: { ...child, rootSessionId },
+        sessionLabels: new Map([[rootSessionId, { modId: 'wrong-owner', label: 'Unowned' }]]),
+        sessionId: 'child',
+        turns: [{ type: 'message', role: 'assistant', content: 'Result' }],
+      });
+      await screen.findByText('Workspace remains attached to Smatchet · Recorded');
+      expect(screen.queryByText(/Unowned/)).toBeNull();
+      result.rerender(
+        <Chat
+          {...result.props}
+          sessionLabels={new Map([[rootSessionId, { modId: 'owner', label: 'Workshop' }]])}
+        />,
+      );
+      expect(screen.getByText('Workspace remains attached to Smatchet · Workshop').title).toBe(
+        rootSessionId,
+      );
+      result.rerender(<Chat {...result.props} sessionLabels={undefined} />);
+      expect(screen.getByText('Workspace remains attached to Smatchet · Recorded')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -360,7 +389,15 @@ describe('Chat session picker', () => {
       selected: agent,
       savedProviders: [],
       updateAgent: vi.fn(),
-      sessions: [{ id: 'default' }, { id: 'external:opaque', label: 'Recorded' }],
+      sessions: [
+        { id: 'default' },
+        {
+          id: 'external:opaque',
+          agentId: agent.id,
+          label: 'Recorded',
+          externalModOwnerId: 'owner',
+        },
+      ],
       sessionId: 'external:opaque',
       onSessionChange,
       onNewSession: vi.fn(),
@@ -369,7 +406,7 @@ describe('Chat session picker', () => {
     const view = render(
       <ChatModelSelector
         {...props}
-        sessionLabels={new Map([['external:opaque', '<b>Workshop</b>']])}
+        sessionLabels={new Map([['external:opaque', { modId: 'owner', label: '<b>Workshop</b>' }]])}
       />,
     );
     const option = screen.getByRole('option', { name: '<b>Workshop</b>' });

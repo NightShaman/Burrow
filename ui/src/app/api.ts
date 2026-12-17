@@ -258,6 +258,8 @@ export type MemoryConnection = {
 
 export type SessionSummary = {
   id: string;
+  agentId?: string;
+  externalModOwnerId?: string;
   label?: string;
   a2aPeerAgentId?: string;
   summary?: string;

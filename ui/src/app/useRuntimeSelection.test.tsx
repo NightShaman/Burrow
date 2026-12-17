@@ -11,6 +11,20 @@ describe('single local runtime selection', () => {
     expect(result.current.selectedStreamId).toBe('agent');
   });
 
+  it('keeps a runtime fallback out of persisted selection until explicitly picked', () => {
+    const initial = renderHook(() => useRuntimeSelection());
+    act(() => initial.result.current.selectParentStream('saved-mod-agent'));
+    const saved = localStorage.getItem('hc.selectedAgentId');
+    act(() => initial.result.current.setSelectedAgentId('core'));
+    expect(initial.result.current.selectedAgentId).toBe('core');
+    expect(localStorage.getItem('hc.selectedAgentId')).toBe(saved);
+    initial.unmount();
+    const reopened = renderHook(() => useRuntimeSelection());
+    expect(reopened.result.current.selectedAgentId).toBe('saved-mod-agent');
+    act(() => reopened.result.current.selectParentStream('core'));
+    expect(localStorage.getItem('hc.selectedAgentId')).not.toBe(saved);
+  });
+
   it('namespaces equal child session IDs by owning agent', () => {
     const { result } = renderHook(() => useRuntimeSelection());
     act(() => result.current.selectChildStream('alpha', 'shared'));

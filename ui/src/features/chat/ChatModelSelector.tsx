@@ -410,7 +410,7 @@ export function ChatModelSelector({
             >
               {visibleSessions.map((session) => (
                 <option key={session.id} value={session.id} title={session.id}>
-                  {sessionDisplayLabel(session.id, session.label, sessionLabels)}
+                  {sessionDisplayLabel(session, selected.resourceId ?? selected.id, sessionLabels)}
                 </option>
               ))}
             </select>

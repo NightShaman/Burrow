@@ -3,12 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { loadModSessionLabels, sessionDisplayLabel, useModSessionLabels } from './modSessionLabels';
 
 afterEach(() => vi.unstubAllGlobals());
-const endpoint = '/api/mods/catalog-provider/session-labels';
+const provider = 'catalog-provider';
+const endpoint = { modId: provider, path: '/api/mods/catalog-provider/session-labels' };
 const row = { sessionId: 'shared:id', agentId: 'a', label: 'Workshop' };
 
 it('scopes claims by exact agent and session, disambiguates duplicate names, and ignores conflicting claims', async () => {
   const fetch = vi.fn(async (url: string) =>
-    url === endpoint
+    url === endpoint.path
       ? Response.json({
           labels: [
             row,
@@ -23,22 +24,28 @@ it('scopes claims by exact agent and session, disambiguates duplicate names, and
         : Response.json({ labels: [{ ...row, sessionId: 'conflict', label: 'Competing' }] }),
   );
   vi.stubGlobal('fetch', fetch);
-  const other = '/api/mods/independent/labels';
-  const offline = '/api/mods/unavailable/offline';
+  const other = { modId: 'independent', path: '/api/mods/independent/labels' };
+  const offline = { modId: 'unavailable', path: '/api/mods/unavailable/offline' };
   const labels = await loadModSessionLabels(
     [endpoint, other, offline],
     new AbortController().signal,
   );
   expect(labels.get('a')).toEqual(
     new Map([
-      ['shared:id', 'Workshop · shared:id'],
-      ['another', 'Workshop · West'],
+      ['shared:id', { modId: provider, label: 'Workshop · shared:id' }],
+      ['another', { modId: provider, label: 'Workshop · West' }],
     ]),
   );
-  expect(labels.get('b')?.get('shared:id')).toBe('Other owner');
-  expect(sessionDisplayLabel('conflict', 'Recorded', labels.get('a'))).toBe('Recorded');
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpoint, other, offline]);
-  expect(fetch).toHaveBeenCalledWith(endpoint, expect.objectContaining({ redirect: 'error' }));
+  expect(labels.get('b')?.get('shared:id')?.label).toBe('Other owner');
+  expect(
+    sessionDisplayLabel(
+      { id: 'conflict', agentId: 'a', label: 'Recorded', externalModOwnerId: provider },
+      'a',
+      labels.get('a'),
+    ),
+  ).toBe('Recorded');
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpoint.path, other.path, offline.path]);
+  expect(fetch).toHaveBeenCalledWith(endpoint.path, expect.objectContaining({ redirect: 'error' }));
   expect(fetch.mock.calls.every(([, init]: unknown[]) => !(init as RequestInit).body)).toBe(true);
 });
 
@@ -53,10 +60,10 @@ it('withdraws labels immediately when discovery removes the provider and rejects
     .mockReturnValueOnce(pending);
   vi.stubGlobal('fetch', fetch);
   const { result, rerender, unmount } = renderHook(
-    ({ paths }: { paths: string[] }) => useModSessionLabels(paths),
+    ({ paths }: { paths: (typeof endpoint)[] }) => useModSessionLabels(paths),
     { initialProps: { paths: [endpoint] } },
   );
-  await waitFor(() => expect(result.current.get('a')?.get('shared:id')).toBe('Workshop'));
+  await waitFor(() => expect(result.current.get('a')?.get('shared:id')?.label).toBe('Workshop'));
   rerender({ paths: [endpoint] });
   expect(fetch).toHaveBeenCalledTimes(2);
   rerender({ paths: [] });
@@ -64,4 +71,46 @@ it('withdraws labels immediately when discovery removes the provider and rejects
   await act(async () => finish(Response.json({ labels: [{ ...row, label: 'Stale' }] })));
   expect(result.current.size).toBe(0);
   unmount();
+});
+
+it('requires exact ownership and address from Core rather than a payload-supplied owner', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        labels: [{ ...row, modId: 'some-other-owner', externalModOwnerId: 'some-other-owner' }],
+      }),
+    ),
+  );
+  const labels = (await loadModSessionLabels([endpoint], new AbortController().signal)).get('a');
+  const session = { id: row.sessionId, agentId: 'a', label: 'Recorded' };
+  expect(sessionDisplayLabel({ ...session, externalModOwnerId: provider }, 'a', labels)).toBe(
+    'Workshop',
+  );
+  expect(sessionDisplayLabel(session, 'a', labels)).toBe('Recorded');
+  expect(
+    sessionDisplayLabel({ ...session, externalModOwnerId: 'some-other-owner' }, 'a', labels),
+  ).toBe('Recorded');
+  expect(sessionDisplayLabel({ ...session, externalModOwnerId: provider }, 'b', labels)).toBe(
+    'Recorded',
+  );
+  expect(sessionDisplayLabel({ id: row.sessionId }, 'a', labels)).toBe(row.sessionId);
+  expect(
+    sessionDisplayLabel({ ...session, id: 'unclaimed', externalModOwnerId: provider }, 'a', labels),
+  ).toBe('Recorded');
+});
+
+it('treats omitted discovery endpoints like an empty catalog without calling a provider', () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const { result } = renderHook(() => useModSessionLabels());
+  expect(result.current.size).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('keeps the reserved Core inbox presentation outside provider label resolution', () => {
+  const labels = new Map([['a2a', { modId: provider, label: 'Provider display' }]]);
+  const inbox = { id: 'a2a', agentId: 'a', externalModOwnerId: provider };
+  expect(sessionDisplayLabel(inbox, 'a', labels)).toBe('A2A');
+  expect(sessionDisplayLabel({ ...inbox, label: 'Saved inbox' }, 'a', labels)).toBe('Saved inbox');
 });

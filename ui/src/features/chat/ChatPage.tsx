@@ -10,6 +10,7 @@ import type {
   ChatAttachment,
   ChatReplyReference,
   ProgressEntry,
+  SessionSummary,
   SessionTurn,
   ToolActivity,
 } from '../../app/api';
@@ -134,24 +135,20 @@ export function Chat({
       : undefined;
   const parentAgentId = parent.resourceId ?? parent.id;
   const [recordedParent, setRecordedParent] = useState<{
-    agentId: string;
-    id: string;
-    label?: string | null;
+    requestedAgentId: string;
+    session: SessionSummary;
   }>();
   useEffect(() => {
     if (!parentSessionId) return;
     const controller = new AbortController();
-    void api<{ sessions: import('../../app/api').SessionSummary[] }>(
+    void api<{ sessions: SessionSummary[] }>(
       `/api/sessions?agentId=${encodeURIComponent(parentAgentId)}`,
       { signal: controller.signal },
     )
       .then((detail) => {
+        const session = detail?.sessions?.find((row) => row.id === parentSessionId);
         if (!controller.signal.aborted)
-          setRecordedParent({
-            agentId: parentAgentId,
-            id: parentSessionId,
-            label: detail?.sessions?.find((session) => session.id === parentSessionId)?.label,
-          });
+          setRecordedParent(session ? { requestedAgentId: parentAgentId, session } : undefined);
       })
       .catch(() => {});
     return () => controller.abort();
@@ -159,10 +156,11 @@ export function Chat({
   const parentSessionName =
     parentSessionId &&
     sessionDisplayLabel(
-      parentSessionId,
-      recordedParent?.agentId === parentAgentId && recordedParent.id === parentSessionId
-        ? recordedParent.label
-        : undefined,
+      recordedParent?.requestedAgentId === parentAgentId &&
+        recordedParent.session.id === parentSessionId
+        ? recordedParent.session
+        : { id: parentSessionId },
+      parentAgentId,
       sessionLabels,
     );
   const draftContext = `${selectedAgentId ?? ''}:${sessionId ?? ''}`;

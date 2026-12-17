@@ -7,24 +7,28 @@ export const childStreamId = (agentId: string, sessionId: string) =>
   JSON.stringify(['child', agentId, sessionId]);
 
 export function useRuntimeSelection() {
-  const [selectedAgentId, setSelectedAgentId] = usePersistedAgentSelection();
+  const [savedAgentId, setSavedAgentId] = usePersistedAgentSelection();
+  // A runtime fallback keeps Core chat usable without overwriting the operator's choice.
+  const [selectedAgentId, setSelectedAgentId] = useState(savedAgentId);
   const [selectedStreamId, setSelectedStreamId] = useState('');
   const [expandedAgents, setExpandedAgents] = useState<Set<string>>(() => new Set());
 
   const selectParentStream = useCallback(
     (agentId: string) => {
+      setSavedAgentId(agentId);
       setSelectedAgentId(agentId);
       setSelectedStreamId(agentId);
     },
-    [setSelectedAgentId],
+    [setSavedAgentId],
   );
 
   const selectChildStream = useCallback(
     (agentId: string, sessionId: string) => {
+      setSavedAgentId(agentId);
       setSelectedAgentId(agentId);
       setSelectedStreamId(childStreamId(agentId, sessionId));
     },
-    [setSelectedAgentId],
+    [setSavedAgentId],
   );
 
   const showParentStream = useCallback(() => {

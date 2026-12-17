@@ -142,7 +142,9 @@ it('discovers owner and label contributions only from active same-owner declarat
       'invalid',
       'normalized',
     ]);
-    expect(discovery.sessionLabelEndpoints).toEqual(['/api/mods/arbitrary/presentation/sessions']);
+    expect(discovery.sessionLabelEndpoints).toEqual([
+      { modId: 'arbitrary', path: '/api/mods/arbitrary/presentation/sessions' },
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

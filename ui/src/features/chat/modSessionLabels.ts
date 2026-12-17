@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { api } from '../../app/api';
+import { api, type SessionSummary } from '../../app/api';
+import type { SessionLabelEndpoint } from '../../app/modPanels';
 
 type Claim = { agentId: string; sessionId: string; label: string; disambiguator?: string };
-export type SessionLabels = ReadonlyMap<string, string>;
+type OwnedLabel = { modId: string; label: string };
+export type SessionLabels = ReadonlyMap<string, OwnedLabel>;
 type AgentSessionLabels = ReadonlyMap<string, SessionLabels>;
+const noEndpoints: readonly SessionLabelEndpoint[] = [];
 const emptyLabels: AgentSessionLabels = new Map();
 
 function parseClaims(value: unknown): Claim[] {
@@ -30,25 +33,28 @@ function parseClaims(value: unknown): Claim[] {
 }
 
 export async function loadModSessionLabels(
-  paths: readonly string[],
+  endpoints: readonly SessionLabelEndpoint[],
   signal: AbortSignal,
 ): Promise<AgentSessionLabels> {
   const responses = await Promise.all(
-    [...new Set(paths)].map(async (path) => {
-      try {
-        // The catalog provided a same-owner path. Never send the active agent,
-        // session IDs, or any conversation data to a label provider.
-        return parseClaims(
-          (await api<{ labels?: unknown }>(path, { signal, redirect: 'error' }))?.labels,
-        );
-      } catch {
-        return [];
-      }
-    }),
+    [...new Map(endpoints.map((endpoint) => [endpoint.path, endpoint])).values()].map(
+      async ({ modId, path }) => {
+        try {
+          // The catalog provided a same-owner path. Never send the active agent,
+          // session IDs, or any conversation data to a label provider.
+          return parseClaims(
+            (await api<{ labels?: unknown }>(path, { signal, redirect: 'error' }))?.labels,
+          ).map((row) => ({ ...row, modId }));
+        } catch {
+          return [];
+        }
+      },
+    ),
   );
-  const claims = new Map<string, Map<string, Claim | null>>();
+  type OwnedClaim = Claim & { modId: string };
+  const claims = new Map<string, Map<string, OwnedClaim | null>>();
   for (const row of responses.flat()) {
-    const bySession = claims.get(row.agentId) ?? new Map<string, Claim | null>();
+    const bySession = claims.get(row.agentId) ?? new Map<string, OwnedClaim | null>();
     // A conflicting claim is not an override. Only Core's saved metadata
     // or the exact address can represent the session in that case.
     bySession.set(row.sessionId, bySession.has(row.sessionId) ? null : row);
@@ -67,9 +73,13 @@ export async function loadModSessionLabels(
               ? [
                   [
                     id,
-                    (counts.get(row.label) ?? 0) > 1
-                      ? `${row.label} · ${row.disambiguator || id}`
-                      : row.label,
+                    {
+                      modId: row.modId,
+                      label:
+                        (counts.get(row.label) ?? 0) > 1
+                          ? `${row.label} · ${row.disambiguator || id}`
+                          : row.label,
+                    },
                   ] as const,
                 ]
               : [],
@@ -80,11 +90,12 @@ export async function loadModSessionLabels(
   );
 }
 
-export function useModSessionLabels(paths: readonly string[] | undefined): AgentSessionLabels {
-  const pathKey = JSON.stringify(paths ?? []);
+export function useModSessionLabels(
+  endpoints: readonly SessionLabelEndpoint[] = noEndpoints,
+): AgentSessionLabels {
+  const pathKey = JSON.stringify(endpoints);
   const [snapshot, setSnapshot] = useState<{ pathKey: string; labels: AgentSessionLabels }>();
   useEffect(() => {
-    const endpoints: string[] = JSON.parse(pathKey);
     if (!endpoints.length) {
       setSnapshot(undefined);
       return;
@@ -94,11 +105,29 @@ export function useModSessionLabels(paths: readonly string[] | undefined): Agent
       if (!controller.signal.aborted) setSnapshot({ pathKey, labels });
     });
     return () => controller.abort();
-  }, [pathKey, paths]);
+  }, [pathKey, endpoints]);
   // A disabled provider's previous result cannot flash while the new set loads.
-  return snapshot?.pathKey === pathKey ? snapshot.labels : emptyLabels;
+  return snapshot && snapshot.pathKey === pathKey ? snapshot.labels : emptyLabels;
 }
 
-export function sessionDisplayLabel(id: string, saved?: string | null, labels?: SessionLabels) {
-  return id === 'a2a' ? (saved ?? 'A2A') : (labels?.get(id) ?? saved ?? id);
+export function sessionDisplayLabel(
+  session: SessionSummary,
+  agentId: string,
+  labels?: SessionLabels,
+) {
+  const { id, label, externalModOwnerId } = session;
+  // Core’s reserved inbox predates provider labels and is not an external route.
+  if (id === 'a2a') return label ?? 'A2A';
+  const claim = labels?.get(id);
+  // The catalog binds the contribution to its provider; only Core's summary
+  // can bind that provider to this exact conversation.
+  if (
+    claim &&
+    externalModOwnerId &&
+    claim.modId === externalModOwnerId &&
+    session.agentId === agentId
+  ) {
+    return claim.label;
+  }
+  return label ?? id;
 }

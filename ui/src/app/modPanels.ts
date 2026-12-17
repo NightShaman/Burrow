@@ -62,12 +62,14 @@ export function isModOwnedPath(modId: string, url: unknown): url is string {
 const modName = (mod: ActiveMod) =>
   typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id;
 
+export type SessionLabelEndpoint = { modId: string; path: string };
+
 export const emptyModDiscovery = {
   modPanels: [] as ModPanel[],
   taskViews: [] as ModPanel[],
   modArchives: [] as ModArchive[],
   activeMods: [] as { modId: string; name: string }[],
-  sessionLabelEndpoints: [] as string[],
+  sessionLabelEndpoints: [] as SessionLabelEndpoint[],
 };
 
 export async function loadModDiscovery(signal?: AbortSignal) {
@@ -81,7 +83,7 @@ export async function loadModDiscovery(signal?: AbortSignal) {
     activeMods: mods.map((mod) => ({ modId: mod.id, name: modName(mod) })),
     sessionLabelEndpoints: mods.flatMap((mod) => {
       const path = mod.contributions?.sessionLabels;
-      return isModOwnedPath(mod.id, path) ? [path] : [];
+      return isModOwnedPath(mod.id, path) ? [{ modId: mod.id, path }] : [];
     }),
   };
 }
