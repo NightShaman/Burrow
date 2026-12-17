@@ -10092,6 +10092,144 @@
         }
       }
     },
+    "/api/forge/gallery/folders/{id}": {
+      "patch": {
+        "tags": [
+          "Forge"
+        ],
+        "operationId": "updateForgeGalleryFolder",
+        "summary": "Rename a folder or move it to another parent (null for root)",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "folder": {
+                      "$ref": "#/components/schemas/ForgeGalleryFolder"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, unavailable owner, or missing gallery image/folder"
+          },
+          "404": {
+            "description": "Invalid request, unavailable owner, or missing gallery image/folder"
+          },
+          "503": {
+            "description": "Invalid request, unavailable owner, or missing gallery image/folder"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                    "description": "Nonblank folder name, trimmed before storage."
+                  },
+                  "parent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                    "description": "Existing destination folder ID, or null for root."
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1,
+                "maxProperties": 1
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Forge"
+        ],
+        "operationId": "deleteForgeGalleryFolder",
+        "summary": "Remove a folder and promote direct media and subfolders to its parent",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "parentId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, unavailable owner, or missing gallery image/folder"
+          },
+          "404": {
+            "description": "Invalid request, unavailable owner, or missing gallery image/folder"
+          },
+          "503": {
+            "description": "Invalid request, unavailable owner, or missing gallery image/folder"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S"
+            }
+          }
+        ]
+      }
+    },
     "/api/forge/gallery/images/{jobId}/{artifactId}": {
       "put": {
         "tags": [

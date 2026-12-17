@@ -3,6 +3,12 @@ import { imageValidationMessage } from '../../src/model-adapters/image-generatio
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 import { artifactResponseHeaders } from '../../src/artifact-response-policy.mjs';
 import { promises as fs } from 'node:fs';
+
+function galleryFolderId(url) {
+  try { return decodeURIComponent(url.pathname.split('/').at(-1)); }
+  catch { throw Object.assign(new Error('forge_gallery_request_invalid'), { statusCode: 400 }); }
+}
+
 export function createForgeRoutes({ store, room, readJsonBody, sendJson }) {
   return async ({ req, res, url }) => {
     if (!url.pathname.startsWith('/api/forge/') && url.pathname !== '/api/archive/forge') return false;
@@ -11,6 +17,14 @@ export function createForgeRoutes({ store, room, readJsonBody, sendJson }) {
       if (req.method === 'GET' && url.pathname === '/api/archive/forge') sendJson(res, 200, { records: await forge.archive() });
       else if (req.method === 'GET' && url.pathname === '/api/forge/gallery') sendJson(res, 200, { ok: true, ...await forge.gallery() });
       else if (req.method === 'POST' && url.pathname === '/api/forge/gallery/folders') sendJson(res, 201, { ok: true, folder: await forge.createGalleryFolder(await readJsonBody(req)) });
+      else if (req.method === 'PATCH' && /^\/api\/forge\/gallery\/folders\/[^/]+$/.test(url.pathname)) {
+        const id = galleryFolderId(url);
+        sendJson(res, 200, { ok: true, folder: await forge.updateGalleryFolder(id, await readJsonBody(req)) });
+      }
+      else if (req.method === 'DELETE' && /^\/api\/forge\/gallery\/folders\/[^/]+$/.test(url.pathname)) {
+        const id = galleryFolderId(url);
+        sendJson(res, 200, { ok: true, ...await forge.deleteGalleryFolder(id) });
+      }
       else if (req.method === 'PUT' && /^\/api\/forge\/gallery\/images\/[^/]+\/[^/]+$/.test(url.pathname)) {
         const [, , , , , jobId, artifactId] = url.pathname.split('/');
         sendJson(res, 200, { ok: true, ...await forge.moveGalleryImage(decodeURIComponent(jobId), decodeURIComponent(artifactId), await readJsonBody(req)) });
