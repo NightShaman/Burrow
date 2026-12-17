@@ -246,7 +246,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
     // even a compact blocked behind another producer.
     const manualCompact = command.command === 'compact' && command.definition && !command.args && !command.error;
     const owner = manualCompact ? registerActiveAgentRun(activeChatRuns, {
-      agentId: agentRuntime.agentId, sessionId, runId, message: '/compact', source: coreApiCaller(req) ? 'backdoor-api' : 'operator-chat',
+      agentId: agentRuntime.agentId, sessionId, runId, message: '/compact', source: coreApiCaller(req) ? 'mod-core-api' : 'operator-chat',
     }) : null;
     if (owner) { owner.record.phase = 'compacting'; owner.record.detached = false; }
     const detached = () => { if (owner && !res.writableEnded) owner.record.detached = true; };
@@ -281,7 +281,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
   correlateHttpRun(res, { runId, sessionId, agentId: agentRuntime.agentId });
   if (activeChatRuns.has(activeChatRunKey(agentRuntime.agentId, runId))) throw Object.assign(new Error('chat_run_id_already_used'), { statusCode: 409 });
   const controller = new AbortController();
-  getCompletionDispatch()?.trackHttp(agentRuntime.agentId, runId, res, { sessionId, source: coreApiCaller(req) ? 'backdoor-api' : 'operator-chat', startedAt: new Date().toISOString() });
+  getCompletionDispatch()?.trackHttp(agentRuntime.agentId, runId, res, { sessionId, source: coreApiCaller(req) ? 'mod-core-api' : 'operator-chat', startedAt: new Date().toISOString() });
   const record = { agentId: agentRuntime.agentId, runId, sessionId, controller, startedAt: new Date().toISOString(), phase: 'thinking', latestUserMessage: String(body.message || '').trim().slice(0, 16_000), objective: String(body.message || '').trim().slice(0, 16_000), progress: [], contextUsage: null, cancelled: false, reason: null, detached: false, steeringReady: false };
   const headKey = sessionContinuityHeadKey(agentRuntime.agentId, sessionId);
   sessionContinuityHeads.set(headKey, record);
@@ -310,7 +310,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
       latencyTiming,
       onChatReplyValidated: startStream,
       telemetry: otelRuntime,
-      runSource: coreApiCaller(req) ? 'backdoor-api' : 'operator-chat',
+      runSource: coreApiCaller(req) ? 'mod-core-api' : 'operator-chat',
       cancellationGraceMs: RUN_CANCELLATION_GRACE_MS,
       onCancellationDeadline: () => retireCancelledRun(record),
       registerNestedAgentRun: ({ agentRuntime: nestedRuntime, sessionId: nestedSessionId, runId: nestedRunId, message, source, ...a2a }) => registerRuntimeActiveRun({ agentId: nestedRuntime.agentId, sessionId: nestedSessionId, runId: nestedRunId, message, source, a2a: source === 'a2a' ? a2a : null }),

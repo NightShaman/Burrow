@@ -1,3 +1,4 @@
+import { hasActiveAgentOwner } from './mod-agent-runtime.mjs';
 import { remoteHostId } from './execution-host-identity.mjs';
 import { admitPrompt, admissionAdapter } from './prompt-admission.mjs';
 import { assertRequestBytes } from './request-resource-budgets.mjs';
@@ -569,8 +570,10 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       // Panel visibility is presentation, not an identity/history access boundary.
       // Existing consumers keep the visible directory unless they opt in.
       return await withStore('agents', async (store) => (await store.list())
-        .filter(agent => value.includeHidden || !agent.modAgent || agent.modAgent.visibility.agents)
-        .map(({ id, name, enabled, modAgent }) => ({ id, name, enabled,
+        // Retention consumers reconcile deletion against includeHidden. Never
+        // turn a temporary outage into a missing identity in that inventory.
+        .filter(agent => value.includeHidden || (hasActiveAgentOwner(agent) && (!agent.modAgent || agent.modAgent.visibility.agents)))
+        .map(({ id, name, enabled, modAgent }) => ({ id, name, enabled: enabled && hasActiveAgentOwner({modAgent}),
           identity: modAgent ? { type: 'mod-owned', ownerModId: modAgent.ownerModId } : { type: 'agent', ownerModId: null } })));
     },
     async getOperatorIdentity() {

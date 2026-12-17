@@ -101,6 +101,7 @@ const collection = {
     ], 'Set reportingToken in your local environment to a Burrow token scoped to reporting:read.'),
     folder('Agents', [
       req('List agents', 'GET', '/api/agents', { query: [['includeDisabled', 'true']] }),
+      req('List execution hosts', 'GET', '/api/execution/hosts'),
       req('Agent overview', 'POST', '/api/agents/overview', { body: { sessions: { '{{agentId}}': '{{sessionId}}' }, minionScope: 'agent' } }),
       req('Create agent', 'POST', '/api/agents', { body: { id: 'new-agent', name: 'New Agent', modelProfile: 'default' } }),
       req('Update agent', 'PATCH', '/api/agents/{{agentId}}', { body: { name: 'Updated name', enabled: true, contextConfig: { version: 1 } } }),

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Burrow API",
-    "version": "2026.12.15",
-    "description": "Stable Burrow REST surface, contract 2026.12.15. See docs/api.md for the group session migration and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
+    "version": "2026.12.17",
+    "description": "Stable Burrow REST surface, contract 2026.12.17. See docs/api.md for the Mod discovery migration and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
   },
   "servers": [
     {
@@ -182,6 +182,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/IncludeDisabled"
+          },
+          {
+            "name": "includeUnavailable",
+            "in": "query",
+            "description": "Include persisted agents without a live provider for history or inventory. Does not grant execution.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -191,7 +200,8 @@
           "401": {
             "$ref": "#/components/responses/ErrorResponse"
           }
-        }
+        },
+        "description": "Agent records with active owners by default. Individual agent enablement is separate from provider availability."
       },
       "post": {
         "tags": [
@@ -577,6 +587,7 @@
         ],
         "summary": "List sessions for incremental export discovery",
         "operationId": "listSessions",
+        "description": "Unscoped discovery omits agents without a live owner. Full and incremental rows can include external session ownership for display labels.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AgentId"
@@ -4515,7 +4526,7 @@
           "Agents"
         ],
         "summary": "Read bulk agent UI overview",
-        "description": "Return registered agents with identities, requested-session/descendant status, context usage, and model selections in one request. The optional sessions map selects each agent\u2019s session. Status uses the same runtime-owned ancestry as /api/agent-status, including metadata-only live descendants and honest orphans. Context inspection is bounded to the requested session plus 12 descendants per agent; contextHydration.truncated reports omitted contexts, not a truncated status tree. Opt in to agent-wide minions with minionScope: agent (session is the default). status.minionScope: agent confirms a successful all-origin scan for that agent; disabled/error entries do not claim coverage. The anchor session and its session-row status remain independent. The additive status.activity enum (working, waiting, idle) summarizes all live admitted execution and authorized durable continuations for that agent, regardless of anchor or minionScope. When working, status.workingSessionIds is the complete set of currently executing session IDs across authoritative live sources; it is omitted for waiting/idle or if a complete snapshot cannot be read. Working outranks waiting; terminal, fenced and unregistered passive waits do not contribute. Disabled agents can retain truthful activity without claiming minion-scope coverage. On a failed status read activity is omitted, not assumed idle. This summary is presentation-only and never changes composer eligibility, recovery or cancellation scope. Ordinary unrelated chats are not minions; requested child anchors retain depth and appear once. Depth-two orphans without root metadata keep unknown roots. Context hydration remains bounded to the anchor plus 12 distinct minion sessions; session recovery and cancellation stay scoped. Set includeSubagents: false for an anchor-only startup response: summary discovery, live descendant metadata reads, descendant projection and descendant context inspection are skipped entirely. Agent identity, model selection, anchor status/context and agent-wide status.activity are retained. An explicitly selected Minion anchor may read its single record by saved ID to retain durable status/label/run identity, without listing Minion history. Such entries carry status.subagentsIncluded: false and omit status.minionScope because no scan coverage is claimed; disabled and failed entries also report the opt-out without claiming coverage. The includeSubagents boolean defaults to true; omitted or true preserves the existing response shape and full discovery, and explicit/lazy Minion endpoints are unchanged.",
+        "description": "Return registered agents with identities, requested-session/descendant status, context usage, and model selections in one request. The optional sessions map selects each agent\u2019s session. Status uses the same runtime-owned ancestry as /api/agent-status, including metadata-only live descendants and honest orphans. Context inspection is bounded to the requested session plus 12 descendants per agent; contextHydration.truncated reports omitted contexts, not a truncated status tree. Opt in to agent-wide minions with minionScope: agent (session is the default). status.minionScope: agent confirms a successful all-origin scan for that agent; disabled/error entries do not claim coverage. The anchor session and its session-row status remain independent. The additive status.activity enum (working, waiting, idle) summarizes all live admitted execution and authorized durable continuations for that agent, regardless of anchor or minionScope. When working, status.workingSessionIds is the complete set of currently executing session IDs across authoritative live sources; it is omitted for waiting/idle or if a complete snapshot cannot be read. Working outranks waiting; terminal, fenced and unregistered passive waits do not contribute. Disabled agents can retain truthful activity without claiming minion-scope coverage. On a failed status read activity is omitted, not assumed idle. This summary is presentation-only and never changes composer eligibility, recovery or cancellation scope. Ordinary unrelated chats are not minions; requested child anchors retain depth and appear once. Depth-two orphans without root metadata keep unknown roots. Context hydration remains bounded to the anchor plus 12 distinct minion sessions; session recovery and cancellation stay scoped. Set includeSubagents: false for an anchor-only startup response: summary discovery, live descendant metadata reads, descendant projection and descendant context inspection are skipped entirely. Agent identity, model selection, anchor status/context and agent-wide status.activity are retained. An explicitly selected Minion anchor may read its single record by saved ID to retain durable status/label/run identity, without listing Minion history. Such entries carry status.subagentsIncluded: false and omit status.minionScope because no scan coverage is claimed; disabled and failed entries also report the opt-out without claiming coverage. The includeSubagents boolean defaults to true; omitted or true preserves the existing response shape and full discovery, and explicit/lazy Minion endpoints are unchanged. Agents without a live owning provider are omitted.",
         "operationId": "getAgentOverview",
         "requestBody": {
           "required": true,
@@ -12992,6 +13003,31 @@
           }
         }
       }
+    },
+    "/api/execution/hosts": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "List remote execution hosts advertised by active providers",
+        "description": "Empty without providers. Profile choices do not grant assignments. Provider failures are reported separately.",
+        "operationId": "listExecutionHosts",
+        "responses": {
+          "200": {
+            "description": "Available provider catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionHostCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -19437,6 +19473,10 @@
             "type": "string",
             "description": "Optional stored display label, e.g. A2A - Cipher. Routing always uses sessionId."
           },
+          "externalModOwnerId": {
+            "type": "string",
+            "description": "Core-recorded owner of a Mod-created external session, not the owner of its agent."
+          },
           "a2aPeerAgentId": {
             "type": "string",
             "description": "Canonical sending peer ID for an automatically created dedicated A2A inbox."
@@ -19451,6 +19491,10 @@
         "type": "object",
         "description": "Validated declarative host contribution contracts declared by a loaded mod. Core owns Settings rendering/layout; mods declare data capabilities and metadata.",
         "properties": {
+          "sessionLabels": {
+            "type": "string",
+            "description": "Same-owner GET endpoint contributing plain session display labels, scoped by agentId and sessionId."
+          },
           "apiTargets": {
             "type": "string",
             "pattern": "^/api/mods/[^/]+/.+",
@@ -19478,6 +19522,16 @@
           "name"
         ],
         "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Loaded and available to contribute to the current runtime."
+          },
+          "status": { "type": "string" },
+          "version": { "type": "string" },
+          "error": { "type": "string" },
+          "diagnostic": { "type": "object" },
+          "system": { "type": "boolean" },
+          "systemCapabilities": { "type": "array", "items": { "type": "string" } },
           "id": {
             "type": "string",
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
@@ -30940,6 +30994,67 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ModRecentOperation"
+            }
+          }
+        }
+      },
+      "ExecutionHostCatalog": {
+        "type": "object",
+        "required": [
+          "ok",
+          "hosts",
+          "errors"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "providerId",
+                "targetId",
+                "executionHostId",
+                "name",
+                "connected"
+              ],
+              "properties": {
+                "providerId": {
+                  "type": "string"
+                },
+                "targetId": {
+                  "type": "string"
+                },
+                "executionHostId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "connected": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "providerId",
+                "error"
+              ],
+              "properties": {
+                "providerId": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
             }
           }
         }

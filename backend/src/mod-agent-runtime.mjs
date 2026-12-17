@@ -57,9 +57,13 @@ export function activeModAgentProvider(agent) {
   const mod = providers.get(agent?.modAgent?.ownerModId);
   return mod?.status === 'loaded' && mod.agentContextSupported === true && mod.host?.isAvailable?.() ? mod : null;
 }
+// Persistence is not availability. Keep the stored enabled flag intact for
+// archive, export and the owner's next activation. Native agents pass through.
+export function hasActiveAgentOwner(agent) {
+  return !agent?.modAgent || Boolean(activeModAgentProvider(agent));
+}
 export function assertModAgentAvailable(agent) {
-  if (!agent?.modAgent) return;
-  if (!activeModAgentProvider(agent)) throw unavailable();
+  if (!hasActiveAgentOwner(agent)) throw unavailable();
 }
 
 // A provider supplies only text records, never authority, tools, or a foreign

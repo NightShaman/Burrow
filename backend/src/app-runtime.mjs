@@ -442,7 +442,7 @@ async function runAskChatUnserialized({
     expectedResetGeneration: chatInput?.generation,
     expectedFollowThroughOrigin: followThrough,
     chatInputId: chatInput?.id,
-    foregroundChat: !chatInput && ['operator-chat', 'backdoor-api'].includes(turnSourceName),
+    foregroundChat: !chatInput && ['operator-chat', 'mod-core-api'].includes(turnSourceName),
     signal: normalizedArgs.abort_signal,
     // An internally delivered agent message is persisted first so it enters
     // the recipient prompt. Its source run is trusted, bounded provenance—not

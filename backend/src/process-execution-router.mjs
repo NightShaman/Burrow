@@ -133,9 +133,10 @@ export function createExecutionProviderRegistry() {
     },
     get(providerId) { return controllers.get(String(providerId || ''))?.controller || null; },
     async discoverHosts() {
+      const snapshot = new Map(controllers);
       const hosts = [];
       const errors = [];
-      for (const [providerId, { controller }] of controllers) {
+      for (const [providerId, { controller }] of snapshot) {
         if (typeof controller.listHosts !== 'function') {
           errors.push({ providerId, error: 'remote_host_listing_unsupported' });
           continue;
@@ -148,13 +149,15 @@ export function createExecutionProviderRegistry() {
             ? code : 'remote_host_listing_failed' });
           continue;
         }
+        if (controllers.get(providerId)?.controller !== controller) continue;
         const valid = Array.isArray(rows) ? executionHostRows(rows) : null;
         if (!valid || valid[incompleteHostList]) errors.push({ providerId, error: 'remote_host_listing_invalid' });
         for (const row of valid || []) hosts.push({ providerId, ...row });
       }
       hosts.sort((a, b) => a.providerId.localeCompare(b.providerId) || a.id.localeCompare(b.id));
       errors.sort((a, b) => a.providerId.localeCompare(b.providerId));
-      return { hosts, errors };
+      const current = ({ providerId }) => controllers.get(providerId) === snapshot.get(providerId);
+      return { hosts: hosts.filter(current), errors: errors.filter(current) };
     },
     async listHosts() { return (await this.discoverHosts()).hosts; },
     async describeHost(providerId, targetId) {

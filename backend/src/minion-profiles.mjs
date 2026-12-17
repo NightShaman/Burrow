@@ -291,8 +291,12 @@ export async function resolveMinionProfileExecutionTarget({ executionContext = n
   const inherited = resolveProcessExecutionTarget(executionContext || {});
   const hostId = text(profile?.executionHostId);
   if (!hostId) return { target: inherited, inherited: true, blockers: [] };
-  const matches = (executionContext?.executionTargets || []).filter(target =>
-    target.id === hostId || (hostId === 'local' ? target.kind === 'local' : target.kind === 'remote' && target.targetId === hostId));
+  // A provider-qualified selection cannot fall through to a different provider's
+  // bare host when the selected assignment goes away.
+  const qualified = /^[a-z0-9]+(?:-[a-z0-9]+)*:/.test(hostId);
+  const matches = (executionContext?.executionTargets || []).filter(target => qualified
+    ? target.kind === 'remote' && `${target.providerId}:${target.targetId}` === hostId
+    : target.id === hostId || (hostId === 'local' ? target.kind === 'local' : target.kind === 'remote' && target.targetId === hostId));
   const unavailable = { target: null, inherited: false, blockers: [`minion_profile_execution_host_unavailable:${hostId}`] };
   if (matches.length !== 1) return unavailable;
   try {

@@ -128,6 +128,11 @@ function manifestContributions(id, value = {}, ui = {}) {
       ...(view.editor ? { editor: true } : {}),
     };
   }
+  if (value.sessionLabels !== undefined) {
+    const endpoint = modEndpoint(id, value.sessionLabels, 'mod_session_labels_invalid');
+    if (!/^\/api\/mods\/[a-z0-9-]+\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(endpoint)) throw new Error(`mod_session_labels_invalid:${id}`);
+    contributions.sessionLabels = endpoint;
+  }
   if (value.apiTargets !== undefined) {
     const endpoint = modEndpoint(id, value.apiTargets, 'mod_api_targets_invalid');
     contributions.apiTargets = endpoint;
@@ -429,9 +434,9 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
 
 export function modCatalog(mods = []) {
   return mods.map((mod) => {
-    const active = mod.status !== 'failed' && mod.status !== 'disabled';
+    const active = mod.status === 'loaded' && (!mod.host?.isAvailable || mod.host.isAvailable());
     const ui = {};
-    if (mod.status === 'loaded' && mod.uiAssets) {
+    if (active && mod.uiAssets) {
       for (const [slot, { relative }] of Object.entries(mod.ui)) {
         const url = mod.uiAssets.url(relative);
         if (url) ui[`${slot}Url`] = url;
@@ -441,6 +446,7 @@ export function modCatalog(mods = []) {
       id: mod.id,
       name: mod.name,
       status: mod.status || 'discovered',
+      active,
       ...(mod.status === 'failed' ? { error: mod.error || 'mod_failed', ...(mod.diagnostic ? { diagnostic: mod.diagnostic } : {}) } : {}),
       ...(mod.status !== 'failed' && mod.manifest?.version ? { version: String(mod.manifest.version) } : {}),
       ...(mod.status !== 'failed' && mod.manifest?.system === true ? { system: true, systemCapabilities: [...(mod.systemCapabilities || [])] } : {}),

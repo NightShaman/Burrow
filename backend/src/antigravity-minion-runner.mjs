@@ -130,7 +130,7 @@ export async function runAntigravityMinion({ id, task, reviewerView, preserveTer
       : code === 'antigravity_acp_authentication_required'
       ? 'Antigravity rejected the saved Google connection. Reconnect it in Settings → Connections → Models.'
       : code === 'antigravity_executable_unavailable'
-        ? 'Antigravity CLI unavailable on the execution host. Use Node Goblin’s --with-antigravity installer option.'
+        ? 'Antigravity CLI unavailable on the execution host. Install the official Antigravity CLI on that host.'
         : 'Antigravity minion failed.';
     return { ...base, ok: false, summary, blockers: [code], warnings: [], sideEffectsApplied: null, cancelled: Boolean(signal?.aborted), spawned };
   } finally {

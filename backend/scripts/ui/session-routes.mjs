@@ -1,9 +1,10 @@
+import { activeModAgentProvider, assertModAgentAvailable, hasActiveAgentOwner } from '../../src/mod-agent-runtime.mjs';
 import { requestReadOwner } from './request-read-owner.mjs';
 
 // Session discovery is a summary boundary, not a transport for execution evidence.
 // Keep the shared reader and detail/export routes lossless for their other callers.
 const sessionListFields = [
-  'id', 'sessionId', 'agentId', 'label', 'a2aPeerAgentId', 'summary',
+  'id', 'sessionId', 'agentId', 'label', 'externalModOwnerId', 'a2aPeerAgentId', 'summary',
   'createdAt', 'updatedAt', 'archived', 'turnCount', 'chatTurnCount',
   'parentSessionId', 'ownerTaskId', 'completedAt', 'kind', 'retentionDays', 'archivedAt',
 ];
@@ -227,14 +228,28 @@ export function createSessionRoutes({
       if (!options.query) options.summaryFields = { top: sessionListFields, nested: nestedListFields };
       if (agentId) {
         const agent = await resolveAgentRuntime(agentId);
-        sendJson(res, 200, { ok: true, sessions: (await listSessions({ rootDir: agent.agentWorkspaceRoot, agentId: agent.agentId, ...options })).map(sessionListSummary) });
+        const sessions = await listSessions({ rootDir: agent.agentWorkspaceRoot, agentId: agent.agentId, ...options });
+        assertModAgentAvailable(agent.agent);
+        sendJson(res, 200, { ok: true, sessions: sessions.map(sessionListSummary) });
         return true;
       }
-      const agents = await agentsStore().list({ includeDisabled: false });
-      const sessions = (await Promise.all(agents.map(async (agent) => {
-        const runtime = await resolveAgentRuntime(agent.id);
-        return listSessions({ rootDir: runtime.agentWorkspaceRoot, agentId: runtime.agentId, ...options });
-      }))).flat().sort((left, right) => String(right.updatedAt || '').localeCompare(String(left.updatedAt || ''))).slice(0, options.limit == null ? undefined : Number(options.limit));
+      const agents = (await agentsStore().list({ includeDisabled: false })).filter(hasActiveAgentOwner);
+      const batches = await Promise.all(agents.map(async agent => {
+        const owner = activeModAgentProvider(agent);
+        if (agent.modAgent && !owner) return null;
+        try {
+          const runtime = await resolveAgentRuntime(agent.id);
+          const rows = await listSessions({ rootDir: runtime.agentWorkspaceRoot, agentId: runtime.agentId, ...options });
+          return { agent, owner, rows };
+        } catch (error) {
+          if (owner && (error.code === 'mod_agent_unavailable' || activeModAgentProvider(agent) !== owner)) return null;
+          throw error;
+        }
+      }));
+      // A different read may still be pending when this provider retires.
+      const sessions = batches.flatMap(batch =>
+        batch && (!batch.owner || activeModAgentProvider(batch.agent) === batch.owner) ? batch.rows : []
+      ).sort((left, right) => String(right.updatedAt || '').localeCompare(String(left.updatedAt || ''))).slice(0, options.limit == null ? undefined : Number(options.limit));
       sendJson(res, 200, { ok: true, sessions: sessions.map(sessionListSummary) });
       return true;
     }

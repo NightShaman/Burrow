@@ -23,7 +23,7 @@ import { createPostgresAnthropicCoordinationStore } from '../src/anthropic-coord
 import { createPostgresOpenAiResetStore } from '../src/postgres-openai-reset-store.mjs';
 import { startOpenAiResetScheduler } from '../src/openai-reset-scheduler.mjs';
 import { activeSessionDetail } from './ui/active-session-detail.mjs';
-import { assertModAgentAvailable } from '../src/mod-agent-runtime.mjs';
+import { assertModAgentAvailable, hasActiveAgentOwner } from '../src/mod-agent-runtime.mjs';
 import { createAgentReferenceImageRoutes, createModReferenceImageContentRoute, createOperatorReferenceImageRoutes } from './ui/agent-reference-image-routes.mjs';
 import { createBoardTaskExecutor } from '../src/task-execution.mjs';
 
@@ -340,7 +340,7 @@ postgresApplication.stores.taskWorkflowWaits.wake = () => completionEventRunner.
 const followThroughRunner = createModFollowThroughRunner({ stores: postgresApplication.stores, rootDir: projectRoot, resolveAgentRuntime, telemetry: otelRuntime, logger: serverLogger });
 const workflowFollowThroughRunner = createWorkflowFollowThroughRunner({ stores: postgresApplication.stores, rootDir: projectRoot, resolveAgentRuntime, telemetry: otelRuntime, logger: serverLogger });
 const externalTurnDispatcher = createModExternalTurnDispatcher({ logger: serverLogger, store: postgresApplication.stores.externalTurns, stores: postgresApplication.stores, resolveAgentRuntime, rootDir: projectRoot, registerActiveRun: registerRuntimeActiveRun, telemetry: otelRuntime });
-const NODE_GOBLIN_OTEL_CONFIGURATION_REASONS = new Set([
+const EXECUTION_PROVIDER_OTEL_CONFIGURATION_REASONS = new Set([
   'provider_configuration_unsupported', 'configuration_failed',
   'remote_configuration_controller_unavailable', 'remote_configuration_invalid',
   'remote_configuration_failed', 'remote_configuration_send_failed', 'remote_configuration_timeout',
@@ -348,28 +348,34 @@ const NODE_GOBLIN_OTEL_CONFIGURATION_REASONS = new Set([
   'gateway_configuration_timeout', 'telemetry_configuration_invalid',
   'telemetry_endpoint_invalid', 'telemetry_headers_invalid',
 ]);
-let nodeGoblinOtelConfigurationUnavailable = false;
-async function applyOtelConfigurationToNodeGoblins() {
+const unavailableTelemetry = new Map();
+async function applyOtelConfigurationToProviders(onlyProvider) {
+  const ids = modLifecycle.getMods().filter(mod => mod.status === 'loaded' && executionProviders.get(mod.id)).map(mod => mod.id);
+  for (const id of unavailableTelemetry.keys()) if (!ids.includes(id)) unavailableTelemetry.delete(id);
+  return Promise.all(ids.filter(id => !onlyProvider || onlyProvider === id).map(configureProviderTelemetry));
+}
+async function configureProviderTelemetry(providerId) {
+  const controller = executionProviders.get(providerId);
+  if (!controller) return;
   const configuration = otelRuntime.remoteConfiguration();
-  const expected = configuration.enabled === true && Boolean(executionProviders.get('node-goblin'))
-    && modLifecycle.getMods().some(mod => mod.id === 'node-goblin' && mod.status === 'loaded');
+  const expected = configuration.enabled === true;
   // Disabling/removing a provider is not a failure or a recovery. Still send the
   // configuration below, including disabled configurations, as before.
-  if (!expected) nodeGoblinOtelConfigurationUnavailable = false;
+  if (!expected) unavailableTelemetry.delete(providerId);
   const failed = fields => {
-    if (!expected || nodeGoblinOtelConfigurationUnavailable) return;
-    nodeGoblinOtelConfigurationUnavailable = true;
-    operationalEvent(serverLogger, 'node_goblin_otel_configuration_failed', { providerId: 'node-goblin', ...fields }, { level: 'warn', component: 'opentelemetry' });
+    if (executionProviders.get(providerId) !== controller || !expected || unavailableTelemetry.get(providerId) === controller) return;
+    unavailableTelemetry.set(providerId, controller);
+    operationalEvent(serverLogger, 'execution_provider_otel_configuration_failed', { providerId, ...fields }, { level: 'warn', component: 'opentelemetry' });
   };
   try {
-    const result = await executionProviders.configure('node-goblin', configuration);
+    const result = await executionProviders.configure(providerId, configuration);
     if (result?.configured === false || (Number.isInteger(result?.failed) && result.failed > 0)
       || result?.controllerRunning === false) {
       // The controller aggregates gateway failures; retain only its known
       // classifications, never arbitrary reply text or gateway metadata.
       const failureReasons = [...new Set((Array.isArray(result.failures) ? result.failures.slice(0, 20) : [])
-        .map(failure => failure?.reason).filter(reason => NODE_GOBLIN_OTEL_CONFIGURATION_REASONS.has(reason)))];
-      failed({ reason: NODE_GOBLIN_OTEL_CONFIGURATION_REASONS.has(result.reason) ? result.reason
+        .map(failure => failure?.reason).filter(reason => EXECUTION_PROVIDER_OTEL_CONFIGURATION_REASONS.has(reason)))];
+      failed({ reason: EXECUTION_PROVIDER_OTEL_CONFIGURATION_REASONS.has(result.reason) ? result.reason
         : failureReasons.length === 1 ? failureReasons[0] : 'configuration_failed',
         ...(failureReasons.length ? { failureReasons } : {}),
         ...(Number.isSafeInteger(result?.failed) && result.failed > 0 ? { failedGateways: result.failed } : {}) });
@@ -379,9 +385,9 @@ async function applyOtelConfigurationToNodeGoblins() {
       const configured = result?.configured === true || (Number.isSafeInteger(result?.configured)
         && result.configured > 0 && result.succeeded === result.configured
         && result.failed === 0 && result.controllerRunning !== false);
-      if (expected && configured && nodeGoblinOtelConfigurationUnavailable) {
-        nodeGoblinOtelConfigurationUnavailable = false;
-        operationalEvent(serverLogger, 'node_goblin_otel_configuration_restored', { providerId: 'node-goblin' }, { level: 'info', component: 'opentelemetry' });
+      if (executionProviders.get(providerId) === controller && expected && configured && unavailableTelemetry.get(providerId) === controller) {
+        unavailableTelemetry.delete(providerId);
+        operationalEvent(serverLogger, 'execution_provider_otel_configuration_restored', { providerId }, { level: 'info', component: 'opentelemetry' });
       }
     }
     return result;
@@ -1056,7 +1062,7 @@ async function listSessions({ rootDir, rootDirs = null, agentId = null, includeA
     // A concurrent request may have repaired the scope first.
     rows = await store.listSessions(options);
   }
-  return rows.filter((item) => !isInternalContextSession(item)).filter((item) => !query || JSON.stringify(item).toLowerCase().includes(String(query).toLowerCase())).filter((item) => !since || String(item.updatedAt || "") > since).slice(0, resolvedLimit ?? undefined).map((item) => ({ ...item, id: item.sessionId }));
+  return rows.filter((item) => !isInternalContextSession(item)).filter((item) => !query || JSON.stringify(item).toLowerCase().includes(String(query).toLowerCase())).filter((item) => !since || String(item.updatedAt || "") > since).slice(0, resolvedLimit ?? undefined).map((item) => ({ ...item, agentId, id: item.sessionId }));
 }
 
 function runtimeTraceRoot(runtime, sessionId = 'default', agentId = runtime.runtimeState.agentId) {
@@ -1474,7 +1480,7 @@ async function agentOverview(body = {}) {
   const includeSubagents = body.includeSubagents !== false;
   const identities = (await chatIdentities()).agents || [];
   const identitiesByAgentId = new Map(identities.map((identity) => [identity.id, identity]));
-  const agents = await agentsStore().list({ includeDisabled: true });
+  const agents = (await agentsStore().list({ includeDisabled: true })).filter(hasActiveAgentOwner);
   const overview = await Promise.all(agents.map(async (agent) => {
     const sessionId = typeof body.sessions?.[agent.id] === 'string' && body.sessions[agent.id].trim()
       ? body.sessions[agent.id].trim()
@@ -1518,7 +1524,7 @@ async function agentOverview(body = {}) {
       return { ...base, status: { agents: [], ...(!includeSubagents ? { subagentsIncluded: false } : {}) }, contexts: {}, error: String(error?.message || error) };
     }
   }));
-  return { ok: true, agents: overview };
+  return { ok: true, agents: overview.filter(({ agent }) => hasActiveAgentOwner(agent)) };
 }
 
 async function agentStatusForSession(sessionId = 'default', agentRuntime = null, { minionScope = 'session', includeSubagents = true } = {}) {
@@ -1646,7 +1652,7 @@ const settingsRoute = createSettingsRoutes({ antigravityOAuth: createAntigravity
 const modReferenceImageRoute = createModReferenceImageContentRoute({ store: () => postgresApplication.stores.referenceImages, sendJson });
 const agentReferenceImageRoute = createAgentReferenceImageRoutes({ store: () => postgresApplication.stores.referenceImages, readJsonBody, sendJson });
 const operatorReferenceImageRoute = createOperatorReferenceImageRoutes({ store: () => postgresApplication.stores.referenceImages, readJsonBody, sendJson });
-const agentRoute = createAgentRoutes({ readJsonBody, sendJson, validateBoundaryBody, agentsStore, createAgent, updateAgent, deleteAgent, agentProfileDocuments, selectedAgentRuntime, agentStatusForSession, agentOverview, listDeletionCleanup: options => postgresApplication.stores.agents.listIdentityDeletionCleanup(options) });
+const agentRoute = createAgentRoutes({ executionProviders, readJsonBody, sendJson, validateBoundaryBody, agentsStore, createAgent, updateAgent, deleteAgent, agentProfileDocuments, selectedAgentRuntime, agentStatusForSession, agentOverview, listDeletionCleanup: options => postgresApplication.stores.agents.listIdentityDeletionCleanup(options) });
 const archiveAgentContext = createArchiveAgentContext({ agentsStore, rootDir: projectRoot });
 const { archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail } = createArchiveService({
   groupChannelRoot, stores: () => postgresApplication.stores, agentsStore: archiveAgentContext.agentsStore, dreamDiaryStore,
@@ -1669,7 +1675,7 @@ const operatorDecisionRoute = createOperatorDecisionRoutes({
 });
 const sessionRoute = createSessionRoutes({ resolveArchiveAgentRuntime: archiveAgentContext.resolveAgentRuntime, rootDir: projectRoot, readJsonBody, sendJson, resolveAgentRuntime, runtimeDataRoot, runtimeSessionRoot, runtimeConfig, activeConversationLimits, inspectSessionContext, inspectSessionContextStatus, activeChatRuns, searchSessionEvidence, searchBurrowSessionEvidence, agentsStore, agentRuntimeContext, archiveSessions, archiveCalendar, archiveSessionDetail, archiveRuns, archiveRunDetail, archiveDreams, archiveDreamDetail, archiveDreamGroups, archiveDreamGroupDetail, archiveWorkflowEvents, archiveWorkflowEventDetail, archiveContinuityCards, archiveContinuityCardDetail, listSessions, sessionDetail, sessionWriteHandoff, sessionContinuityScope, setSessionContinuityScope, clearSessionContinuityScope, sessionReadHandoff, sessionWriteHandoffCandidate, archiveSummaryForReset, archiveSummaryForSession, supersedeSessionRuns, beginSessionAdmissionsReset, finishSessionAdmissionsReset, latestAuthorityExplanationForSession, listAuthorityExplanationsForSession, conversationStore: postgresApplication.stores.conversations });
 const brainRoute = createBrainRoutes({ store: postgresApplication.stores.brains, metadata: metadataStore(), embeddings: postgresApplication.stores.brainEmbeddings, readJsonBody, sendJson });
-const generalSettingsRoute = createGeneralSettingsRoutes({ readJsonBody, sendJson, chatIdentities, saveChatIdentity, curatorSettings, saveCuratorSettings, tiddleSettings: async (agentId) => tiddleStatus({ agentId, stores: postgresApplication.stores, }), tiddleCards: async (query) => listTiddleCards({ ...query, stores: postgresApplication.stores, }), tiddleHistory: async (query) => tiddleHistory({ ...query, stores: postgresApplication.stores, }), uiAuthSettings, saveUiAuthSettings, uiPreferences: () => uiPreferences({ metadata: metadataStore() }), saveUiPreferences: body => saveUiPreferences(body, { metadata: metadataStore() }), browserTabSettings: () => browserTabSettings({ metadata: metadataStore() }), saveBrowserTabSettings: body => saveBrowserTabSettings(body, { metadata: metadataStore() }), otelSettings: () => otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }), saveOtelSettings: async body => { let result = await saveOtelSettings(body, { store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); if (result.ok) { try { const config = await readOtelRuntimeConfig({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore() }); await withProviderErrorScope(otelDiagnosticSecrets(config), async () => { await otelRuntime.apply(config); await applyOtelConfigurationToNodeGoblins(); }); } catch (error) { serverLogger.event('otel_configuration_apply_failed', { error }); return { ok: false, status: 500, error: 'opentelemetry_configuration_apply_failed', message: classifyModelFailure(error).message }; } result = await otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); } return result; }, executionBoundarySettings, saveExecutionBoundarySettings, retentionPolicySettings, saveRetentionPolicySettings, retentionCleanup });
+const generalSettingsRoute = createGeneralSettingsRoutes({ readJsonBody, sendJson, chatIdentities, saveChatIdentity, curatorSettings, saveCuratorSettings, tiddleSettings: async (agentId) => tiddleStatus({ agentId, stores: postgresApplication.stores, }), tiddleCards: async (query) => listTiddleCards({ ...query, stores: postgresApplication.stores, }), tiddleHistory: async (query) => tiddleHistory({ ...query, stores: postgresApplication.stores, }), uiAuthSettings, saveUiAuthSettings, uiPreferences: () => uiPreferences({ metadata: metadataStore() }), saveUiPreferences: body => saveUiPreferences(body, { metadata: metadataStore() }), browserTabSettings: () => browserTabSettings({ metadata: metadataStore() }), saveBrowserTabSettings: body => saveBrowserTabSettings(body, { metadata: metadataStore() }), otelSettings: () => otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }), saveOtelSettings: async body => { let result = await saveOtelSettings(body, { store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); if (result.ok) { try { const config = await readOtelRuntimeConfig({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore() }); await withProviderErrorScope(otelDiagnosticSecrets(config), async () => { await otelRuntime.apply(config); await applyOtelConfigurationToProviders(); }); } catch (error) { serverLogger.event('otel_configuration_apply_failed', { error }); return { ok: false, status: 500, error: 'opentelemetry_configuration_apply_failed', message: classifyModelFailure(error).message }; } result = await otelSettings({ store: postgresApplication.stores.opentelemetry, metadata: metadataStore(), runtimeStatus: otelRuntime.status }); } return result; }, executionBoundarySettings, saveExecutionBoundarySettings, retentionPolicySettings, saveRetentionPolicySettings, retentionCleanup });
 const observabilityRoute = createObservabilityRoutes({ providerPoolMetrics: () => postgresApplication.stores.models.providerPoolMetrics.summary(), readJsonBody, sendJson, validateBoundaryBody, runtimeStatus, runtimeMetrics, anthropicOauthUsage, anthropicResetInventory, activateAnthropicFullReset, openaiOauthUsage, openaiResetCredits, consumeOpenaiResetCredit, currentActiveChatRunSummaries, selectedAgentRuntime, resolveAgentRuntime, listWorkspaceFiles, readWorkspaceFile, writeWorkspaceFile, listTraces, runtimeConfig, traceRootForRun, readProviderRequestHistory, resolveAgentContext, conversationStore: postgresApplication.stores.conversations, summarizeTrace, authorityExplanationFromTraceSummary, projectRoot });
 const scheduledChannelRoute = createScheduledChannelRoutes({ groupChatService, readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore: postgresApplication.stores.conversations });
 const authRoute = createAuthRoutes({ serverLogger, runtimeConfig, oidcLoginUrl, setOidcStateCookie, completeOidcCallback, sendOidcSessionCookie, clearOidcCookies, oidcCookieClearHeader, oidcSessionFromRequest, sendJson });
@@ -1782,7 +1788,7 @@ const coreApi = createCoreApiDispatcher({
     sessionId: actor?.caller.sessionId, runId: actor?.caller.runId,
   }, { component: 'api' }),
 });
-const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, get modAuthority() { return modAuthority; }, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { if (modId === 'node-goblin') await applyOtelConfigurationToNodeGoblins(); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
+const modLoadOptions = { groupChannelRoot, coreApi, modContinuity, logger: serverLogger, get modAuthority() { return modAuthority; }, modManagement: modManagementCapability, onExecutionProviderActivated: async modId => { await applyOtelConfigurationToProviders(modId); }, stores: postgresApplication.stores, modStoreFactory: postgresApplication.modStoreFactory, enabledModIds: postgresApplication.enabledModIds, modCatalogWriter: postgresApplication.modCatalogWriter, runtimeRoot: modsRuntimeRoot, executionProviders, resolveAgentRuntime, scheduledJobScheduler: scheduler(), externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, runtimeDiagnostics, activeAgentRuns: activeChatRuns, groupChannelRuns, pendingHttpRuns: () => completionDispatch?.pendingHttpRuns() || [], resolveAgentWorkspaceRoot: async (id) => {
   const agent = await agentsStore().get(id);
   if (!agent) throw new Error('agent_not_found');
   return agentRuntimeContext({ runtimeState: (await runtimeConfig()).runtimeState, agent }).agentWorkspaceRoot;
@@ -1857,7 +1863,7 @@ async function startOptionalMods(startedAt) {
   // Reconcile again once the mod inventory is known, even if a Core-only
   // refresh is already in flight. Neither refresh gates startup.
   void managedSkillSynchronizer.tick({ waitForFresh: true }).catch(() => {});
-  void modStartupLifecycle.track(() => applyOtelConfigurationToNodeGoblins(), 'provider_telemetry').catch(() => {});
+  void modStartupLifecycle.track(() => applyOtelConfigurationToProviders(), 'provider_telemetry').catch(() => {});
   if (backgroundSchedulersEnabled()) {
     void modStartupLifecycle.track(async () => {
       if (signal.aborted) return;
