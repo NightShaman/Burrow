@@ -1,3 +1,4 @@
+import { assistantHistorySuffix } from './provider-turn-replay.mjs';
 import { requireAgentId } from './config.mjs';
 import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { sanitizeProviderMessage } from './model-failure.mjs';
@@ -322,7 +323,7 @@ export async function finalizePlainChatRuntimeResult({
   if (model?.ok && (finalAnswerText !== null || retainedProgress.progress)) {
     const originalTranscript = finalAnswerText !== null && model.api === 'openai-responses' && model.nativeTranscript;
     const originalRound = Array.isArray(originalTranscript)
-      ? originalTranscript.slice(originalTranscript.findLastIndex(item => item.role === 'user') + 1) : [];
+      ? assistantHistorySuffix(originalTranscript.slice(originalTranscript.findLastIndex(item => item.role === 'user') + 1)) : [];
     if (originalRound.at(-1)?.role === 'assistant' && originalRound.every(item => ['assistant', 'tool'].includes(item.role))) {
       await appendRuntimeSessionEntry({ stores, agentId, sessionRoot, sessionId,
         type: 'provider_history', content: JSON.stringify({ version: 1, messages: originalRound }),

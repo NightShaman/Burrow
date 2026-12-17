@@ -1,4 +1,4 @@
-import { historicalProviderTurnMessages, isCurrentTurnSupport } from './provider-turn-replay.mjs';
+import { assistantHistorySuffix, historicalProviderTurnMessages, isCurrentTurnSupport } from './provider-turn-replay.mjs';
 import { messagesToResponsesInput } from './model-adapters/openai-transport.mjs';
 import { contextUsageFromRequest, providerInputAccounting } from './model-adapters/adapter-primitives.mjs';
 
@@ -15,7 +15,9 @@ export function providerTurnsFromTranscript(entries = []) {
         && snapshot.messages.at(-1)?.role === 'assistant'
         && snapshot.messages.every(item => ['assistant', 'tool'].includes(item?.role))
         && snapshot.messages.some(item => Array.isArray(item.responsesOutputOrder))) {
-        if (!turns.has(`${entry.runId}:assistant`)) turns.set(`${entry.runId}:assistant`, snapshot);
+        // Repair older split batches on read only, before accounting and replay.
+        const messages = assistantHistorySuffix(snapshot.messages);
+        if (!turns.has(`${entry.runId}:assistant`)) turns.set(`${entry.runId}:assistant`, { ...snapshot, messages });
       }
       if (snapshot?.version === 1 && Array.isArray(snapshot.messages)
         && snapshot.messages.length > 0

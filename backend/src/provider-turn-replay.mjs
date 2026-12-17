@@ -1,3 +1,12 @@
+// A user-role tool image can split a parallel batch at the history boundary.
+// Results before the first retained assistant belong to calls outside this
+// snapshot. Keep the subsequent rounds verbatim, including their wire order.
+export function assistantHistorySuffix(messages) {
+  let start = 0;
+  while (messages[start]?.role === 'tool') start++;
+  return start ? messages.slice(start) : messages;
+}
+
 // Current automatic support is captured for evidence but excluded from later
 // dialogue replay. Classification uses trusted provenance, never content text.
 export function isCurrentTurnSupport(message) {
