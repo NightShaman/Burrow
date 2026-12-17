@@ -35,7 +35,7 @@ it.each([false, true])('FE010 rendered Anthropic API-key vs OAuth configured=%s'
       '/api/anthropic/oauth/usage?connectionId=anthropic',
     ]);
   } else {
-    expect(screen.getByText('No OAuth usage connections yet.')).toBeTruthy();
+    expect(screen.getByText('No Anthropic or OpenAI OAuth connections yet.')).toBeTruthy();
     expect(api).not.toHaveBeenCalled();
   }
 });

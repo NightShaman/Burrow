@@ -1,4 +1,3 @@
-import { createAntigravityUsage } from './antigravity-usage.mjs';
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { createHash } from 'node:crypto';
 import { createAnthropicResetService } from './anthropic-reset-service.mjs';
@@ -420,5 +419,5 @@ function anthropicConnectionCandidate(connection = {}) {
     const key = createHash('sha256').update(JSON.stringify([source.origin,source.token])).digest('hex');
     await anthropicCoordinationStore.run(key, async state => { state.fullResetInventoryMissing = true; return {state,result:null}; });
   }});
-  return { antigravityOauthUsage: createAntigravityUsage({ modelLookup, clock }), anthropicOauthUsage, openaiOauthUsage, pollExpiringResets, ...resets, ...anthropicResets };
+  return { anthropicOauthUsage, openaiOauthUsage, pollExpiringResets, ...resets, ...anthropicResets };
 }

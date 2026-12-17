@@ -232,7 +232,7 @@ export function useAccountUsage(
       accounts.map(({ provider, vendor }) => ({
         ...(usageCardCache.get(accountCacheKey(provider.id, vendor)) ?? {
           plan: null,
-          state: 'loading' as const,
+          state: vendor === 'Antigravity' ? ('ready' as const) : ('loading' as const),
           bars: [],
         }),
         id: provider.id,
@@ -247,6 +247,7 @@ export function useAccountUsage(
       loading = true;
       await Promise.all(
         accounts.map(async ({ provider, vendor }) => {
+          if (vendor === 'Antigravity') return;
           const key = accountCacheKey(provider.id, vendor);
           let next: AccountUsageCard;
           const base = {
@@ -270,22 +271,7 @@ export function useAccountUsage(
             },
           };
           try {
-            if (vendor === 'Antigravity') {
-              const result = await api<{ usage: { windows: (UsageBar & { group: string })[] } }>(
-                `/api/antigravity/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
-                {},
-                options,
-              );
-              next = {
-                ...base,
-                clock,
-                state: 'ready',
-                bars: result.usage.windows.map(({ group, label, ...bar }) => ({
-                  ...bar,
-                  label: `${group.replace(/ models$/i, '').replace('Claude and GPT', 'Claude/GPT')} · ${label.replace(/ Limit Remaining$/i, '').replace('Five Hour', '5h')}`,
-                })),
-              };
-            } else if (vendor === 'Anthropic') {
+            if (vendor === 'Anthropic') {
               const result = await api<AnthropicUsageResponse>(
                 `/api/anthropic/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
                 {},
@@ -362,20 +348,13 @@ export function accountUsageStatus(
   card: AccountUsageCard,
   elapsed = performance.now(),
 ): { label: string; tone: 'active' | 'paused' | 'quota-exceeded'; detail?: string } {
+  if (card.vendor === 'Antigravity') return { label: 'Usage unavailable', tone: 'paused' };
   if (card.state === 'loading') return { label: 'Checking', tone: 'paused' };
   // A failed meter refresh is not an account restriction. Use the last reported
   // account evidence; transport errors/cooldowns must not replace its status.
-  if (card.vendor === 'Antigravity' && card.state === 'error')
-    return { label: card.bars.length ? 'Stale' : 'Usage unavailable', tone: 'paused' };
   if (card.vendor !== 'OpenAI') {
     const known = card.bars.filter((bar) => bar.remainingPercent !== null);
     if (!known.length) return { label: 'Unknown', tone: 'paused' };
-    if (
-      card.vendor === 'Antigravity' &&
-      known.some((bar) => bar.remainingPercent === 0) &&
-      known.some((bar) => bar.remainingPercent !== 0)
-    )
-      return { label: 'Limited', tone: 'paused' };
     return known.some((bar) => bar.remainingPercent === 0)
       ? { label: 'Limit Exceeded', tone: 'quota-exceeded' }
       : { label: 'Available', tone: 'active' };
@@ -405,12 +384,10 @@ export function accountUsageStatus(
 
 function UsageMeter({
   bar,
-  showLabel,
   tone,
   now,
 }: {
   bar: UsageBar;
-  showLabel?: boolean;
   tone: 'primary' | 'secondary';
   now: number | null;
 }) {
@@ -419,16 +396,11 @@ function UsageMeter({
     remaining === null ? 'unknown' : remaining <= 15 ? 'low' : remaining <= 50 ? 'medium' : 'high';
   return (
     <div className={`account-meter ${tone}`}>
-      {showLabel && <small style={{ gridColumn: '1 / -1', fontSize: 10 }}>{bar.label}</small>}
       <div className="usage">
         <i style={{ width: `${remaining ?? 0}%` }} />
       </div>
       <small className={`usage-percent ${level}`}>
-        {remaining === null
-          ? '—'
-          : showLabel && remaining > 0 && remaining < 1
-            ? '<1%'
-            : `${showLabel ? Math.round(remaining) : remaining}%`}
+        {remaining === null ? '—' : `${remaining}%`}
       </small>
       <small className="account-reset-time" aria-hidden={!bar.resetAt}>
         {bar.resetAt ? (now === null ? '—' : formatResetIn(bar.resetAt, now)) : '\u00a0'}
@@ -530,7 +502,7 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
   if (!cards.length)
     return (
       <div className="panel-body">
-        <p className="hint">No OAuth usage connections yet.</p>
+        <p className="hint">No Anthropic or OpenAI OAuth connections yet.</p>
       </div>
     );
   return (
@@ -566,18 +538,15 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
               onDragEnd={clearDrag}
             >
               {card.state === 'loading' && <small className="hint">Loading usage</small>}
-              {card.state === 'ready' && !card.bars.length && (
+              {card.vendor !== 'Antigravity' && card.state === 'ready' && !card.bars.length && (
                 <small className="hint">No usage windows reported.</small>
               )}
               {card.bars.length > 0 && (
-                <div
-                  className={`account-meters ${card.bars.length === 2 || card.vendor === 'Antigravity' ? 'two-up' : ''}`}
-                >
+                <div className={`account-meters ${card.bars.length === 2 ? 'two-up' : ''}`}>
                   {card.bars.map((bar, index) => (
                     <UsageMeter
                       key={bar.key}
                       bar={bar}
-                      showLabel={card.vendor === 'Antigravity'}
                       tone={index === 0 ? 'primary' : 'secondary'}
                       now={serverNow(card.clock, now)}
                     />

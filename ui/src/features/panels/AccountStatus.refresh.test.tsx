@@ -104,43 +104,23 @@ it('keeps last successful percentages on a failed poll and recovers on the next 
   expect(view.result.current.map((card) => card.bars[0].remainingPercent)).toEqual([60, 60]);
 });
 
-it('renders both Antigravity groups and refreshes the named account', async () => {
-  mockUsage();
-  const windows = ['Gemini Models', 'Claude and GPT models'].flatMap((group, i) =>
-    ['Weekly Limit Remaining', 'Five Hour Limit Remaining'].map((label, j) => ({
-      group,
-      label,
-      key: `${i}-${j}`,
-      remainingPercent: i ? 100 : j ? 97.99 : 62.05,
-      resetAt: null,
-    })),
+it('identifies Google OAuth by connection metadata without requesting a usage meter', () => {
+  vi.mocked(api).mockClear();
+  const { result } = renderHook(() =>
+    useAccountUsage(
+      ['Google Work', 'AGY Claude', 'OpenAI backup'].map((provider, i) => ({
+        ...providers[0],
+        id: `google-${i}`,
+        provider,
+        apiType: 'antigravity',
+        auth: { provider: 'google-antigravity', type: 'oauth' },
+      })),
+    ),
   );
-  vi.mocked(api).mockResolvedValue({ usage: { windows } });
-  render(
-    <ConfirmProvider>
-      <AccountStatus
-        providers={[
-          {
-            ...providers[0],
-            id: 'google/a',
-            provider: 'Work',
-            apiType: 'antigravity',
-            auth: { provider: 'google-antigravity', type: 'oauth' },
-          },
-        ]}
-      />
-    </ConfirmProvider>,
-  );
-  expect(await screen.findByText('Gemini · Weekly')).toBeTruthy();
-  expect(screen.getByText('Claude/GPT · 5h')).toBeTruthy();
-  expect(screen.getByText('62%')).toBeTruthy();
-  expect(screen.getByText('98%')).toBeTruthy();
-  expect(screen.getAllByText('100%')).toHaveLength(2);
-  expect(usageCalls()[0][0]).toBe('/api/antigravity/oauth/usage?connectionId=google%2Fa');
-  vi.mocked(api).mockRejectedValueOnce(new Error('outage'));
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(30000);
-  });
-  expect(screen.getByText('Stale')).toBeTruthy();
-  expect(screen.getByText('62%')).toBeTruthy();
+  expect(result.current.map((card) => card.vendor)).toEqual([
+    'Antigravity',
+    'Antigravity',
+    'Antigravity',
+  ]);
+  expect(api).not.toHaveBeenCalled();
 });

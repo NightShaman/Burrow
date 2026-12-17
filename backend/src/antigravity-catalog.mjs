@@ -21,7 +21,7 @@ function antigravityDiagnosticCode(diagnostic, fallback) {
 // Run only the installed official CLI. A unique private home owns all vendor
 // writes (including token refreshes), and the CLI runs in an empty workspace,
 // not Burrow's runtime directory or the operator's project.
-export async function runAntigravityCli({ usage = false, credential, signal, onLine, timeoutMs,
+export async function runAntigravityCli({ credential, signal, onLine, timeoutMs,
   maxBytes, onCredential, resolveProfile = resolveAntigravityProfile } = {}) {
   signal?.throwIfAborted();
   if (!credential) throw antigravityError('antigravity_authentication_required');
@@ -34,15 +34,15 @@ export async function runAntigravityCli({ usage = false, credential, signal, onL
     const unstage = await stageAntigravityCredential(profile, credential);
     try {
       signal?.throwIfAborted();
-      const result = await runProcess({ usage, profile, workspace, signal, onLine, timeoutMs, maxBytes, protectedValues });
+      const result = await runProcess({ profile, workspace, signal, onLine, timeoutMs, maxBytes, protectedValues });
       if (result.ok && onCredential) await onCredential(await readAntigravityCredential(profile));
       return result;
     } finally { await unstage(); }
   } finally { await fs.rm(profile.cwd, { recursive: true, force: true }); }
 }
 
-async function runProcess({ usage, profile, workspace, signal, onLine, timeoutMs = 300_000, maxBytes = 8 * 1024 * 1024, protectedValues }) {
-  const child = spawn('/bin/sh', ['-c', 'umask 077; exec "$@"', 'antigravity-catalog', profile.executable, ...(usage ? ['usage', '--json'] : ['models'])], {
+async function runProcess({ profile, workspace, signal, onLine, timeoutMs = 300_000, maxBytes = 8 * 1024 * 1024, protectedValues }) {
+  const child = spawn('/bin/sh', ['-c', 'umask 077; exec "$@"', 'antigravity-catalog', profile.executable, 'models'], {
     cwd: workspace, env: profile.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true,
   });
   let stopError, killTimer, closed = false, stderr = '';
