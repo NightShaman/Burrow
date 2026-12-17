@@ -1,4 +1,8 @@
-import { writeAccountRailPreferences } from '../../app/accountOrderStorage';
+import { antigravityGroups } from '../../app/antigravityUsage';
+import {
+  isAntigravityGroupHidden,
+  writeAccountRailPreferences,
+} from '../../app/accountOrderStorage';
 import type { SavedProvider } from '../../app/types';
 import { useAccountRailPreferences } from '../../app/useAccountRailPreferences';
 import { mergeVisibleOrder } from '../../app/useAgentRailPreferences';
@@ -7,7 +11,8 @@ import { SettingSection } from './SettingsPrimitives';
 import './accountRailSettings.css';
 
 export function AccountRailSettings({ providers }: { providers: SavedProvider[] }) {
-  const { order, hiddenIds } = useAccountRailPreferences();
+  const preferences = useAccountRailPreferences();
+  const { order, hiddenIds, hiddenAntigravityGroups = [] } = preferences;
   const accounts = orderAccountStatusCards(
     oauthAccounts(providers).map(({ provider, vendor }) => ({
       id: provider.id,
@@ -32,7 +37,7 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                     aria-label={`Show ${name}`}
                     onChange={(event) => {
                       writeAccountRailPreferences({
-                        order,
+                        ...preferences,
                         hiddenIds: event.target.checked
                           ? hiddenIds.filter((hiddenId) => hiddenId !== id)
                           : [...hiddenIds, id],
@@ -55,8 +60,8 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                       ids.splice(index, 1);
                       ids.splice(Number(event.target.value), 0, id);
                       writeAccountRailPreferences({
+                        ...preferences,
                         order: mergeVisibleOrder(order, ids),
-                        hiddenIds,
                       });
                     }}
                   >
@@ -67,6 +72,30 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                     ))}
                   </select>
                 </label>
+                {vendor === 'Antigravity' && (
+                  <div className="account-rail-groups">
+                    {antigravityGroups.map((group) => (
+                      <label key={group} className="account-rail-visibility">
+                        <input
+                          type="checkbox"
+                          aria-label={`Show ${group} for ${name}`}
+                          checked={!isAntigravityGroupHidden(hiddenAntigravityGroups, id, group)}
+                          onChange={(event) => {
+                            writeAccountRailPreferences({
+                              ...preferences,
+                              hiddenAntigravityGroups: event.target.checked
+                                ? hiddenAntigravityGroups.filter(
+                                    (entry) => entry.connectionId !== id || entry.group !== group,
+                                  )
+                                : [...hiddenAntigravityGroups, { connectionId: id, group }],
+                            });
+                          }}
+                        />
+                        {group}
+                      </label>
+                    ))}
+                  </div>
+                )}
               </li>
             ))}
           </ol>

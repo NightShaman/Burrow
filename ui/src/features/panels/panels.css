@@ -413,3 +413,30 @@
 .accounts-v2 .account-resets-row button {
   margin-inline-start: auto;
 }
+
+.account-window-label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.antigravity-meters {
+  align-items: stretch;
+}
+
+.antigravity-meters .account-meter {
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+}
+
+.antigravity-group-row {
+  display: grid;
+  gap: 4px;
+  padding-block: 3px;
+}
+
+.antigravity-group-row > b {
+  font-size: 11px;
+}

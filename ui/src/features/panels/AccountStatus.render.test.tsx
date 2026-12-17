@@ -178,7 +178,7 @@ it('keeps only the Anthropic subtitle while retaining OpenAI reset controls', as
 });
 
 it('groups V2 accounts without cards and keeps reset controls with their accounts', async () => {
-  vi.mocked(api).mockResolvedValue({ usage: { windows: [] } });
+  vi.mocked(api).mockResolvedValue({ ok: true, usage: { windows: [] } });
   const providers: SavedProvider[] = [
     'anthropic-messages',
     'openai-responses',
@@ -198,7 +198,7 @@ it('groups V2 accounts without cards and keeps reset controls with their account
       <AccountStatusV2 providers={providers} />
     </ConfirmProvider>,
   );
-  await screen.findByText('Usage unavailable');
+  await waitFor(() => expect(screen.getAllByText('No usage windows reported.')).toHaveLength(5));
   expect(container.querySelector('.account-card')).toBeNull();
   expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([
     'OpenAI',

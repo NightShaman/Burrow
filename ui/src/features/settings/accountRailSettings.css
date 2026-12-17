@@ -33,3 +33,11 @@
 .account-rail-position select {
   width: auto;
 }
+
+.account-rail-groups {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding-inline-start: 16px;
+}

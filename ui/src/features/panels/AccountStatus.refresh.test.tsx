@@ -104,8 +104,8 @@ it('keeps last successful percentages on a failed poll and recovers on the next 
   expect(view.result.current.map((card) => card.bars[0].remainingPercent)).toEqual([60, 60]);
 });
 
-it('identifies Google OAuth by connection metadata without requesting a usage meter', () => {
-  vi.mocked(api).mockClear();
+it('requests Antigravity usage by OAuth connection metadata', async () => {
+  vi.mocked(api).mockResolvedValue({ ok: true, usage: { windows: [] } });
   const { result } = renderHook(() =>
     useAccountUsage(
       ['Google Work', 'AGY Claude', 'OpenAI backup'].map((provider, i) => ({
@@ -122,5 +122,8 @@ it('identifies Google OAuth by connection metadata without requesting a usage me
     'Antigravity',
     'Antigravity',
   ]);
-  expect(api).not.toHaveBeenCalled();
+  await act(async () => {});
+  expect(usageCalls().map(([path]) => path)).toEqual(
+    [0, 1, 2].map((id) => `/api/antigravity/oauth/usage?connectionId=google-${id}`),
+  );
 });

@@ -1,3 +1,4 @@
+import { antigravityGroups, type AntigravityGroup } from './antigravityUsage';
 import { readStoredValue, writeStoredValue } from './browserStorage';
 
 export const accountStatusOrderKey = 'hc.accountStatusOrder';
@@ -6,7 +7,34 @@ const accountOrderVersion = 1;
 const accountOrderLimit = 100;
 const accountPreferencesVersion = 2;
 
-type AccountRailPreferences = { order: string[]; hiddenIds: string[] };
+type HiddenAntigravityGroup = { connectionId: string; group: AntigravityGroup };
+type AccountRailPreferences = {
+  order: string[];
+  hiddenIds: string[];
+  hiddenAntigravityGroups?: HiddenAntigravityGroup[];
+};
+
+function isHiddenAntigravityGroup(value: unknown): value is HiddenAntigravityGroup {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'connectionId' in value &&
+    typeof value.connectionId === 'string' &&
+    'group' in value &&
+    antigravityGroups.some((group) => group === value.group)
+  );
+}
+
+export function isAntigravityGroupHidden(
+  hiddenGroups: AccountRailPreferences['hiddenAntigravityGroups'],
+  connectionId: string,
+  group: AntigravityGroup,
+) {
+  return (
+    hiddenGroups?.some((entry) => entry.connectionId === connectionId && entry.group === group) ??
+    false
+  );
+}
 
 function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
@@ -65,6 +93,9 @@ export function readAccountRailPreferences(): AccountRailPreferences {
   return {
     order: normalizeAccountIds(stored.order),
     hiddenIds: normalizeAccountIds(stored.hiddenIds),
+    ...(Array.isArray(stored.hiddenAntigravityGroups) && {
+      hiddenAntigravityGroups: stored.hiddenAntigravityGroups.filter(isHiddenAntigravityGroup),
+    }),
   };
 }
 

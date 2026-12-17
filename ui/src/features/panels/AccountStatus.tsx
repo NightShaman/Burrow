@@ -6,6 +6,13 @@ import {
   type OpenAiUsage,
   type OpenAiAccountStatus,
 } from '../../app/api';
+import {
+  antigravityGroups,
+  antigravityWindowLabels,
+  type AntigravityGroup,
+  type AntigravityUsageWindow,
+} from '../../app/antigravityUsage';
+import { isAntigravityGroupHidden } from '../../app/accountOrderStorage';
 import { useAccountRailPreferences } from '../../app/useAccountRailPreferences';
 import { responseClock, serverNow, type ServerClock } from '../../app/serverClock';
 import type { SavedProvider } from '../../app/types';
@@ -27,6 +34,7 @@ export type AccountUsageCard = {
   plan: string | null;
   state: 'loading' | 'ready' | 'error';
   bars: UsageBar[];
+  antigravityWindows?: AntigravityUsageWindow[];
   accountStatus?: OpenAiAccountStatus;
   fullResets?: AnthropicFullResets | null;
   fullResetsFreshness?: AnthropicUsage['fullResetsFreshness'];
@@ -232,7 +240,7 @@ export function useAccountUsage(
       accounts.map(({ provider, vendor }) => ({
         ...(usageCardCache.get(accountCacheKey(provider.id, vendor)) ?? {
           plan: null,
-          state: vendor === 'Antigravity' ? ('ready' as const) : ('loading' as const),
+          state: 'loading' as const,
           bars: [],
         }),
         id: provider.id,
@@ -241,99 +249,127 @@ export function useAccountUsage(
       })),
     );
 
-    let loading = false;
-    const load = async () => {
-      if (loading) return;
-      loading = true;
-      await Promise.all(
-        accounts.map(async ({ provider, vendor }) => {
-          if (vendor === 'Antigravity') return;
-          const key = accountCacheKey(provider.id, vendor);
-          let next: AccountUsageCard;
-          const base = {
-            id: provider.id,
-            name: provider.provider || vendor,
-            vendor,
-            plan: null as string | null,
-          };
-          let clock: ServerClock | null = null;
-          let failedBody: Promise<AnthropicUsageResponse | null> | undefined;
-          const options = {
-            onResponse: (response: Response) => {
-              clock = responseClock(response);
-              if (vendor === 'Anthropic' && !response.ok) {
-                // api() intentionally throws on HTTP errors; retain the additive usage metadata.
-                failedBody = response
-                  .clone()
-                  .json()
-                  .catch(() => null);
-              }
-            },
-          };
-          try {
-            if (vendor === 'Anthropic') {
-              const result = await api<AnthropicUsageResponse>(
-                `/api/anthropic/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
-                {},
-                options,
-              );
-              next = anthropicCard(
-                { ...usageCardCache.get(key), ...base, clock, state: 'ready', bars: [] },
-                result,
-              );
-            } else {
-              const result = await api<{ usage?: OpenAiUsage | null }>(
-                `/api/openai/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
-                {},
-                options,
-              );
-              next = {
-                ...base,
-                clock,
-                accountStatus: result.usage?.accountStatus,
-                plan: result.usage?.planType ? titleCase(result.usage.planType) : null,
-                state: 'ready',
-                bars: openAiBars(result.usage ?? null),
-              };
-            }
-          } catch (error) {
-            const previous = usageCardCache.get(key);
-            next = {
-              ...base,
-              ...previous,
-              state: 'error',
-              bars: previous?.bars ?? [],
-              error: error instanceof Error ? error.message : 'Usage unavailable',
-            };
-            if (vendor === 'Anthropic') {
-              const metadata = await failedBody;
-              if (metadata && typeof metadata === 'object') {
-                next = anthropicCard({ ...next, clock: clock ?? next.clock }, metadata);
-              } else {
-                // A network failure cannot renew a sample or a cooldown.
-                next.rateLimited = false;
-                next.fullResetsFreshness = {
-                  fetchedAt: next.fullResetsFreshness?.fetchedAt ?? null,
-                  sampleAgeMs: next.fullResetsFreshness?.sampleAgeMs ?? null,
-                  stale: true,
-                };
-              }
-            }
+    const loadAccount = async (provider: SavedProvider, vendor: AccountVendor, key: string) => {
+      let next: AccountUsageCard;
+      const base = {
+        id: provider.id,
+        name: provider.provider || vendor,
+        vendor,
+        plan: null as string | null,
+      };
+      let clock: ServerClock | null = null;
+      let failedBody: Promise<AnthropicUsageResponse | null> | undefined;
+      const options = {
+        onResponse: (response: Response) => {
+          clock = responseClock(response);
+          if (vendor === 'Anthropic' && !response.ok) {
+            // api() intentionally throws on HTTP errors; retain the additive usage metadata.
+            failedBody = response
+              .clone()
+              .json()
+              .catch(() => null);
           }
-          if (cancelled) return;
-          usageCardCache.set(key, next);
-          setCards((current) =>
-            current.map((card) =>
-              card.id === provider.id && card.vendor === vendor ? next : card,
-            ),
+        },
+      };
+      try {
+        if (vendor === 'Antigravity') {
+          const result = await api<{
+            ok: boolean;
+            usage?: { windows?: AntigravityUsageWindow[] } | null;
+          }>(
+            `/api/antigravity/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
+            {},
+            options,
           );
-        }),
+          if (!result.ok) throw new Error('Usage unavailable');
+          next = {
+            ...base,
+            clock: clock ?? { serverMs: Date.now(), receivedAt: performance.now() },
+            state: 'ready',
+            bars: [],
+            antigravityWindows: result.usage?.windows ?? [],
+          };
+        } else if (vendor === 'Anthropic') {
+          const result = await api<AnthropicUsageResponse>(
+            `/api/anthropic/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
+            {},
+            options,
+          );
+          next = anthropicCard(
+            { ...usageCardCache.get(key), ...base, clock, state: 'ready', bars: [] },
+            result,
+          );
+        } else {
+          const result = await api<{ usage?: OpenAiUsage | null }>(
+            `/api/openai/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
+            {},
+            options,
+          );
+          next = {
+            ...base,
+            clock,
+            accountStatus: result.usage?.accountStatus,
+            plan: result.usage?.planType ? titleCase(result.usage.planType) : null,
+            state: 'ready',
+            bars: openAiBars(result.usage ?? null),
+          };
+        }
+      } catch (error) {
+        const previous = usageCardCache.get(key);
+        next = {
+          ...base,
+          ...previous,
+          state: 'error',
+          bars: previous?.bars ?? [],
+          error: error instanceof Error ? error.message : 'Usage unavailable',
+        };
+        if (vendor === 'Anthropic') {
+          const metadata = await failedBody;
+          if (metadata && typeof metadata === 'object') {
+            next = anthropicCard({ ...next, clock: clock ?? next.clock }, metadata);
+          } else {
+            // A network failure cannot renew a sample or a cooldown.
+            next.rateLimited = false;
+            next.fullResetsFreshness = {
+              fetchedAt: next.fullResetsFreshness?.fetchedAt ?? null,
+              sampleAgeMs: next.fullResetsFreshness?.sampleAgeMs ?? null,
+              stale: true,
+            };
+          }
+        }
+      }
+      if (cancelled) return;
+      usageCardCache.set(key, next);
+      setCards((current) =>
+        current.map((card) => (card.id === provider.id && card.vendor === vendor ? next : card)),
       );
-      loading = false;
     };
 
-    void load();
-    const interval = window.setInterval(() => void load(), refreshMs);
+    const antigravity = accounts.filter(({ vendor }) => vendor === 'Antigravity');
+    const otherAccounts = accounts.filter(({ vendor }) => vendor !== 'Antigravity');
+    const pendingAntigravity = new Set<string>();
+    let otherAccountsPending = false;
+    const load = () => {
+      for (const { provider, vendor } of antigravity) {
+        const key = accountCacheKey(provider.id, vendor);
+        if (pendingAntigravity.has(key)) continue;
+        pendingAntigravity.add(key);
+        void loadAccount(provider, vendor, key).finally(() => pendingAntigravity.delete(key));
+      }
+      if (!otherAccountsPending && otherAccounts.length) {
+        otherAccountsPending = true;
+        void Promise.all(
+          otherAccounts.map(({ provider, vendor }) =>
+            loadAccount(provider, vendor, accountCacheKey(provider.id, vendor)),
+          ),
+        ).finally(() => {
+          otherAccountsPending = false;
+        });
+      }
+    };
+
+    load();
+    const interval = window.setInterval(load, refreshMs);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -348,7 +384,6 @@ export function accountUsageStatus(
   card: AccountUsageCard,
   elapsed = performance.now(),
 ): { label: string; tone: 'active' | 'paused' | 'quota-exceeded'; detail?: string } {
-  if (card.vendor === 'Antigravity') return { label: 'Usage unavailable', tone: 'paused' };
   if (card.state === 'loading') return { label: 'Checking', tone: 'paused' };
   // A failed meter refresh is not an account restriction. Use the last reported
   // account evidence; transport errors/cooldowns must not replace its status.
@@ -386,8 +421,10 @@ function UsageMeter({
   bar,
   tone,
   now,
+  showLabel = false,
 }: {
   bar: UsageBar;
+  showLabel?: boolean;
   tone: 'primary' | 'secondary';
   now: number | null;
 }) {
@@ -396,6 +433,7 @@ function UsageMeter({
     remaining === null ? 'unknown' : remaining <= 15 ? 'low' : remaining <= 50 ? 'medium' : 'high';
   return (
     <div className={`account-meter ${tone}`}>
+      {showLabel && <small className="account-window-label">{bar.label}</small>}
       <div className="usage">
         <i style={{ width: `${remaining ?? 0}%` }} />
       </div>
@@ -459,7 +497,7 @@ function useStatusData(providers: SavedProvider[]) {
     const timer = window.setInterval(() => setNow(performance.now()), ACCOUNT_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, []);
-  const { order, hiddenIds } = useAccountRailPreferences();
+  const { order, hiddenIds, hiddenAntigravityGroups } = useAccountRailPreferences();
   const visibleCards = useMemo(() => {
     const hidden = new Set(hiddenIds);
     return orderAccountStatusCards(
@@ -469,6 +507,10 @@ function useStatusData(providers: SavedProvider[]) {
   }, [cards, order, hiddenIds]);
   return {
     visibleCards,
+    antigravityGroupsFor: (id: string) =>
+      antigravityGroups.filter(
+        (group) => !isAntigravityGroupHidden(hiddenAntigravityGroups, id, group),
+      ),
     allHidden: cards.length > 0 && !visibleCards.length,
     hasSavedOrder: order.length > 0,
     now,
@@ -489,7 +531,7 @@ function AccountDetails({
     <>
       {' '}
       {card.state === 'loading' && <small className="hint">Loading usage</small>}
-      {card.vendor !== 'Antigravity' && card.state === 'ready' && !card.bars.length && (
+      {card.state === 'ready' && !card.bars.length && (
         <small className="hint">No usage windows reported.</small>
       )}
       {card.bars.length > 0 && (
@@ -516,8 +558,59 @@ function AccountDetails({
   );
 }
 
+function antigravityBars(card: AccountUsageCard, group: AntigravityGroup): UsageBar[] {
+  const windows = card.antigravityWindows?.filter((window) => window.group === group);
+  if (!windows?.length) return [];
+  return antigravityWindowLabels.map((label) => {
+    const window = windows.find((entry) => entry.label === label);
+    return {
+      key: window?.key ?? label,
+      label,
+      remainingPercent:
+        typeof window?.remainingPercent === 'number' && Number.isFinite(window.remainingPercent)
+          ? Math.max(0, Math.min(100, window.remainingPercent))
+          : null,
+      resetAt: window?.resetAt ?? null,
+    };
+  });
+}
+
+function AntigravityMeters({
+  card,
+  bars,
+  now,
+}: {
+  card: AccountUsageCard;
+  bars: UsageBar[];
+  now: number;
+}) {
+  return (
+    <>
+      {card.state === 'error' && <small className="hint">Usage unavailable</small>}
+      {bars.length ? (
+        <div className="account-meters two-up antigravity-meters">
+          {bars.map((bar, index) => (
+            <UsageMeter
+              key={bar.label}
+              bar={bar}
+              showLabel
+              tone={index === 0 ? 'primary' : 'secondary'}
+              now={serverNow(card.clock, now)}
+            />
+          ))}
+        </div>
+      ) : card.state !== 'error' ? (
+        <small className="hint">
+          {card.state === 'loading' ? 'Loading usage' : 'No usage windows reported.'}
+        </small>
+      ) : null}
+    </>
+  );
+}
+
 export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
-  const { visibleCards, allHidden, hasSavedOrder, now, refresh } = useStatusData(providers);
+  const { visibleCards, antigravityGroupsFor, allHidden, hasSavedOrder, now, refresh } =
+    useStatusData(providers);
   if (!visibleCards.length)
     return (
       <div className="panel-body">
@@ -548,6 +641,30 @@ export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
           <section key={id} aria-label={vendor}>
             <h3>{vendor}</h3>
             {group.map((card) => {
+              if (card.vendor === 'Antigravity') {
+                return (
+                  <div className="account-line" key={card.id}>
+                    <div className="account-top">
+                      <b>{card.name}</b>
+                    </div>
+                    {antigravityGroupsFor(card.id).map((group) => (
+                      <div
+                        className="antigravity-group-row"
+                        key={group}
+                        role="group"
+                        aria-label={group}
+                      >
+                        <b>{group}</b>
+                        <AntigravityMeters
+                          card={card}
+                          bars={antigravityBars(card, group)}
+                          now={now}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
               const status = accountUsageStatus(card, now);
               return (
                 <div className="account-line" key={card.id}>
@@ -572,7 +689,7 @@ export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
 }
 
 export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
-  const { visibleCards, allHidden, now, refresh } = useStatusData(providers);
+  const { visibleCards, antigravityGroupsFor, allHidden, now, refresh } = useStatusData(providers);
   if (!visibleCards.length)
     return (
       <div className="panel-body">
@@ -587,6 +704,31 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
     <section className="accounts-content account-status">
       <div className="account-stack">
         {visibleCards.map((card) => {
+          if (card.vendor === 'Antigravity') {
+            const groups = antigravityGroupsFor(card.id);
+            if (!groups.length) {
+              return (
+                <AccountCard key={card.id} name={card.name} subtitle={card.vendor}>
+                  {null}
+                </AccountCard>
+              );
+            }
+            return groups.map((group) => {
+              const bars = antigravityBars(card, group);
+              const status = accountUsageStatus({ ...card, bars }, now);
+              return (
+                <AccountCard
+                  key={JSON.stringify([card.id, group])}
+                  name={card.name}
+                  subtitle={group}
+                  status={status.label}
+                  statusTone={status.tone}
+                >
+                  <AntigravityMeters card={card} bars={bars} now={now} />
+                </AccountCard>
+              );
+            });
+          }
           const status = accountUsageStatus(card, now);
           return (
             <AccountCard
