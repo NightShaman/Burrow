@@ -100,7 +100,12 @@ it('connects and edits a complete Git source and manually syncs with JSON', asyn
       }),
     ),
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
+  expect(
+    (await screen.findByRole('button', { name: 'Save source' })).classList.contains('primary'),
+  ).toBe(true);
+  const sync = await screen.findByRole('button', { name: 'Sync now' });
+  expect(sync.classList.contains('secondary')).toBe(true);
+  fireEvent.click(sync);
   await waitFor(() =>
     expect(mocked).toHaveBeenCalledWith(
       '/api/settings/skills/test/sync',

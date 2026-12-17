@@ -442,6 +442,9 @@ function AppContent() {
   const [participantControlsHost, setParticipantControlsHost] = useState<HTMLDivElement | null>(
     null,
   );
+  const [groupSessionControlsHost, setGroupSessionControlsHost] = useState<HTMLDivElement | null>(
+    null,
+  );
   const settingsOpener = useRef<HTMLElement | null>(null);
   const closeChatSettings = () => {
     setOpenedSettings(false);
@@ -913,7 +916,12 @@ function AppContent() {
       }
       room={
         roomId ? (
-          <p className="chat-settings-room-name">{activeTab.label}</p>
+          <>
+            <p className="chat-settings-room-name">{activeTab.label}</p>
+            <div className="workspace-toolbar">
+              <div className="session-controls" ref={setGroupSessionControlsHost} />
+            </div>
+          </>
         ) : (
           <ChatModelSelector
             section="room"
@@ -1118,6 +1126,7 @@ function AppContent() {
                   onParticipantSettings={openChatSettings}
                   onParticipantsChange={reportRoomMembers}
                   participantControlsHost={participantControlsHost}
+                  sessionControlsHost={groupSessionControlsHost}
                 />
               ) : (
                 <Chat

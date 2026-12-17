@@ -306,7 +306,13 @@ export function ExecutionBoundaries({
           </button>
         </div>
         {status === 'error' && (
-          <button onClick={() => setRetry((value) => value + 1)}>Retry</button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            Retry
+          </button>
         )}
         {error && (
           <p className="settings-request-error" role="alert">

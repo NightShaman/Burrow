@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { api } from './app/api';
 import { ConfirmProvider } from './app/ConfirmDialog';
 
 const mocks = vi.hoisted(() => ({
@@ -232,4 +233,54 @@ describe('Reset Session pending feedback', () => {
     });
     expect(mocks.resetSession).not.toHaveBeenCalled();
   });
+});
+
+it('places the group reset in Sessions and keeps the room confirmation', async () => {
+  localStorage.setItem(
+    'hc.groupChatTabs',
+    JSON.stringify([{ id: 'group-tab', kind: 'group', channelId: 'design', label: 'Design Room' }]),
+  );
+  const room = {
+    id: 'design',
+    name: 'Design Room',
+    generation: 'original',
+    participantAgentIds: [],
+  };
+  const resetPath = '/api/group-channels/design/reset';
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/api/group-channels/design') return { channel: room, turns: [] };
+    if (path === resetPath) return { channel: { ...room, generation: 'next' }, turns: [] };
+    return {};
+  });
+  renderApp();
+  const directResetClass = resetButton().className;
+  fireEvent.click(screen.getByText('Design Room', { exact: true }));
+  if (!screen.queryByRole('tab', { name: 'Group Chat' })) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat Settings' }));
+  }
+  fireEvent.click(screen.getByRole('tab', { name: 'Group Chat' }));
+  expect(screen.queryByRole('button', { name: 'Reset Session' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
+  const sessions = screen.getByRole('tabpanel', { name: 'Sessions' });
+  const reset = await within(sessions).findByRole('button', { name: 'Reset Session' });
+  expect(reset.className).toBe(directResetClass);
+  fireEvent.click(reset);
+  const dialog = screen.getByRole('alertdialog');
+  expect(within(dialog).getByText('Reset session for Design Room?')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(vi.mocked(api).mock.calls.some(([path]) => path === resetPath)).toBe(false);
+  fireEvent.click(reset);
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reset Session' }),
+    );
+  });
+  expect(api).toHaveBeenCalledWith(
+    resetPath,
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ expectedGeneration: 'original' }),
+    }),
+  );
+  expect(mocks.resetSession).not.toHaveBeenCalled();
 });

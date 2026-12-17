@@ -223,7 +223,7 @@ function WorkflowEditor({
         ) : watchError ? (
           <p className="settings-request-error" role="alert">
             {watchError}{' '}
-            <button type="button" onClick={() => void loadWatches()}>
+            <button type="button" className="secondary" onClick={() => void loadWatches()}>
               Retry
             </button>
           </p>

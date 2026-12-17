@@ -222,7 +222,7 @@ function RoomReset({
   return (
     <button
       type="button"
-      className="new-session group-room-reset"
+      className="new-session"
       disabled={pending || disabled}
       onClick={async () => {
         if (
@@ -315,6 +315,7 @@ export function GroupChannelsPage({
   onParticipantSettings,
   onParticipantsChange,
   participantControlsHost,
+  sessionControlsHost,
 }: {
   channelId: string;
   agents: Agent[];
@@ -327,6 +328,7 @@ export function GroupChannelsPage({
   onParticipantSettings?: (id: string) => void;
   onParticipantsChange?: (ids: string[]) => void;
   participantControlsHost?: HTMLElement | null;
+  sessionControlsHost?: HTMLElement | null;
 }) {
   const [identityAvatars, setIdentityAvatars] = useState<Record<string, string>>({});
   const [persistedIdentity, setOperatorIdentity] = useState<OperatorProfile>();
@@ -1090,21 +1092,24 @@ export function GroupChannelsPage({
           </p>
         )}
       </div>
-      {channel.generation !== undefined && (
-        <RoomReset
-          key={channel.generation}
-          name={channel.name}
-          pending={resetting}
-          disabled={sending || resetting}
-          onReset={() => void resetRoom(channel.generation!)}
-        />
-      )}
     </>
   );
   return (
     <div className="group-page">
       {/* Membership and its refresh stay scoped to the mounted room. */}
       {participantControlsHost && createPortal(participantControls, participantControlsHost)}
+      {sessionControlsHost &&
+        channel.generation !== undefined &&
+        createPortal(
+          <RoomReset
+            key={channel.generation}
+            name={channel.name}
+            pending={resetting}
+            disabled={sending || resetting}
+            onReset={() => void resetRoom(channel.generation!)}
+          />,
+          sessionControlsHost,
+        )}
       <section className="group-transcript" aria-labelledby={roomHeadingId}>
         <h1 id={roomHeadingId} className="sr-only">
           {channel.name}

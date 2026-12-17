@@ -506,7 +506,11 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
           </p>
         )}
         {requestState === 'error' && (
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setRetry((value) => value + 1)}
+          >
             Retry Tiddle Settings
           </button>
         )}

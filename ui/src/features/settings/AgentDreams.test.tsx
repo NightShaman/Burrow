@@ -239,7 +239,9 @@ it('defaults memory emphasis to Balanced and saves overrides without changing th
     memoryPromptOverride: 'Custom grounded expression',
     prompt: 'Diary stays unchanged',
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Revert to default' }));
+  const revert = screen.getByRole('button', { name: 'Revert to default' });
+  expect(revert.classList.contains('secondary')).toBe(true);
+  fireEvent.click(revert);
   await waitFor(() => expect(slider.disabled).toBe(false));
   expect(prompt.value).toBe('Balanced memory instructions');
   expect(screen.getByText('Default prompt')).toBeTruthy();

@@ -224,7 +224,11 @@ export function AgentProfileDocuments({
       <>
         <SettingSection title="Profile documents">
           {state === 'error' && (
-            <button type="button" onClick={() => setRetry((value) => value + 1)}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setRetry((value) => value + 1)}
+            >
               Retry loading
             </button>
           )}
@@ -265,7 +269,7 @@ export function AgentProfileDocuments({
   return (
     <SettingSection title="Profile documents">
       {state === 'error' && (
-        <button type="button" onClick={() => setRetry((value) => value + 1)}>
+        <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry loading
         </button>
       )}

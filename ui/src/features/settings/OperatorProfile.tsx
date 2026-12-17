@@ -349,7 +349,7 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
         </Field>
       </div>
       {status === 'error' && (
-        <button type="button" onClick={() => setRetry((value) => value + 1)}>
+        <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry operator profile
         </button>
       )}

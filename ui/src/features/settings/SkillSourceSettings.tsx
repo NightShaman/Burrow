@@ -212,6 +212,7 @@ export function SkillSourceSettings({
           {error}
           <button
             type="button"
+            className="secondary"
             disabled={busy}
             onClick={() => {
               setError('');
@@ -291,6 +292,7 @@ export function SkillSourceSettings({
           <div className="model-actions">
             <button
               type="button"
+              className="primary"
               disabled={
                 !draft.repository.trim() ||
                 !draft.ref.trim() ||
@@ -334,6 +336,7 @@ export function SkillSourceSettings({
           <div className="model-actions">
             <button
               type="button"
+              className="secondary"
               disabled={!loaded || busy || source.syncing}
               onClick={() =>
                 void act(async () => {

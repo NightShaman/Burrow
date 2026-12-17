@@ -338,7 +338,10 @@ it.each(malformedPolicyAcks)(
     expect(
       (screen.getByRole('button', { name: 'Apply policy' }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry.classList.contains('secondary')).toBe(true);
+    expect(retry.getAttribute('type')).toBe('button');
+    fireEvent.click(retry);
     await waitFor(() =>
       expect((screen.getByLabelText('Maximum storage') as HTMLInputElement).disabled).toBe(false),
     );

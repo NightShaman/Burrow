@@ -172,7 +172,7 @@ export function OperatorTimezone() {
         Use browser timezone
       </button>
       {state === 'error' && (
-        <button type="button" onClick={() => setRetry((value) => value + 1)}>
+        <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry operator timezone
         </button>
       )}

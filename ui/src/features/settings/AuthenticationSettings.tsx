@@ -417,7 +417,11 @@ export function AuthenticationSettings() {
           {state === 'saving' ? 'Saving…' : 'Save authentication'}
         </button>
       </div>
-      {state === 'error' && <button onClick={() => setRetry((value) => value + 1)}>Retry</button>}
+      {state === 'error' && (
+        <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
+          Retry
+        </button>
+      )}
       {error && (
         <p className="settings-request-error" role="alert">
           {error}

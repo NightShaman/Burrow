@@ -533,6 +533,7 @@ export function AgentDreams({
           </span>
           <button
             type="button"
+            className="secondary"
             data-dream-independent-action
             disabled={disabled || settings.memoryPromptOverride == null}
             onMouseDown={(event) => event.preventDefault()}
@@ -642,7 +643,11 @@ export function AgentDreams({
     <>
       <SettingSection title="Dreams">
         {state === 'error' && (
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setRetry((value) => value + 1)}
+          >
             Retry loading
           </button>
         )}

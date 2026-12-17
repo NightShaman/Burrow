@@ -572,16 +572,17 @@ it.each(['reset', 'conflict'])('isolates room generations on %s', async (mode) =
     }
     return detail();
   });
+  const sessionControlsHost = document.createElement('div');
   render(
     <ConfirmProvider>
-      <GroupChannelsPage channelId="room" agents={[]} />
+      <GroupChannelsPage channelId="room" agents={[]} sessionControlsHost={sessionControlsHost} />
     </ConfirmProvider>,
   );
   await screen.findByText('Archived prose');
   const input = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(input, { target: { value: 'draft' } });
   if (mode === 'reset') {
-    const reset = screen.getByRole('button', { name: 'Reset Session' });
+    const reset = within(sessionControlsHost).getByRole('button', { name: 'Reset Session' });
     fireEvent.click(reset);
     fireEvent.click(screen.getByText('Cancel'));
     expect(posts).toEqual([]);
@@ -731,14 +732,19 @@ it('discards a pending older page when reset rotates the room generation', async
     if (options?.method === 'POST') generation = 'opaque-next';
     return detail();
   });
+  const sessionControlsHost = document.createElement('div');
   render(
     <ConfirmProvider>
-      <GroupChannelsPage channelId="paging-reset" agents={[]} />
+      <GroupChannelsPage
+        channelId="paging-reset"
+        agents={[]}
+        sessionControlsHost={sessionControlsHost}
+      />
     </ConfirmProvider>,
   );
   await screen.findByText('Before reset');
   fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Reset Session' }));
+  fireEvent.click(within(sessionControlsHost).getByRole('button', { name: 'Reset Session' }));
   fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Reset Session'));
   await screen.findByText('After reset');
   await act(async () =>

@@ -120,7 +120,11 @@ export function DreamPromotionSettings() {
         </p>
       )}
       {state === 'error' && (
-        <button type="button" onClick={() => setRetry((current) => current + 1)}>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => setRetry((current) => current + 1)}
+        >
           Retry loading promotion settings
         </button>
       )}

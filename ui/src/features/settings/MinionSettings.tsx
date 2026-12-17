@@ -410,7 +410,7 @@ export function MinionSettings({
         {error && <p role="alert">{error}</p>}
         {!saved && !error && <p role="status">Loading minion settings…</p>}
         {!saved && error && (
-          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+          <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
             Retry minion settings
           </button>
         )}

@@ -234,7 +234,7 @@ export function WorkflowReceiverSettings() {
         <p className="settings-request-error" role="alert">
           {error}{' '}
           {!settings && !loading && (
-            <button type="button" onClick={() => void load()}>
+            <button type="button" className="secondary" onClick={() => void load()}>
               Retry receiver
             </button>
           )}

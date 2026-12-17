@@ -333,7 +333,11 @@ export function AgentMcpTools({
     const serverList = (
       <SettingSection title="Connected tool servers">
         {state === 'error' && (
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setRetry((value) => value + 1)}
+          >
             Retry loading
           </button>
         )}
@@ -421,7 +425,7 @@ export function AgentMcpTools({
   return (
     <SettingSection title="MCP tools">
       {state === 'error' && (
-        <button type="button" onClick={() => setRetry((value) => value + 1)}>
+        <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry loading
         </button>
       )}

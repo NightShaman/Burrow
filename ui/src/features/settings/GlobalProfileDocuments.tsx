@@ -144,7 +144,11 @@ export function GlobalProfileDocuments({
     <>
       <SettingSection title="Global documents">
         {state === 'error' && (
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setRetry((value) => value + 1)}
+          >
             Retry loading
           </button>
         )}

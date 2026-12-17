@@ -475,7 +475,11 @@ export function RetentionSettings() {
           Last run failed: {state.lastError}
         </p>
       )}
-      {status === 'error' && <button onClick={() => void load()}>Retry</button>}
+      {status === 'error' && (
+        <button type="button" className="secondary" onClick={() => void load()}>
+          Retry
+        </button>
+      )}
       {error && (
         <p className="settings-request-error" role="alert">
           {error}
