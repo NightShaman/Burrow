@@ -27,7 +27,7 @@ import { OperatorProfile } from './OperatorProfile';
 import { AgentSettings } from './AgentSettings';
 import { AgentMcpTools } from './AgentMcpTools';
 import { ExportSettings } from './ExportSettings';
-import { SettingSection } from './SettingsPrimitives';
+import { Field, SettingSection } from './SettingsPrimitives';
 import { McpConnections } from './McpConnections';
 import { McpAppsSettings } from './McpAppsSettings';
 import { ApiTokensSettings } from './ApiTokensSettings';
@@ -48,6 +48,7 @@ import { SystemStatsRail } from './SystemStatsRail';
 import { ModSettingsHost } from './ModSettingsHost';
 import { ModsSettings } from './ModsSettings';
 import { AgentSidebarSettings } from './AgentSidebarSettings';
+import { AccountRailSettings } from './AccountRailSettings';
 import { SkillsSettings } from './SkillsSettings';
 
 const settingsUtilityPanelStorageKey = 'hc.settingsUtilityPanelOpen';
@@ -151,6 +152,7 @@ export function Settings({
   const [generalSection, setGeneralSection] = useState<
     'personalization' | 'trace-retention' | 'brain-memory' | 'export' | 'rail-panels'
   >('personalization');
+  const [railOptions, setRailOptions] = useState<'agents' | 'accounts'>('agents');
   const [connectionSection, setConnectionSection] = useState<
     | 'opentelemetry'
     | 'authentication'
@@ -182,6 +184,7 @@ export function Settings({
     ];
   });
   const hasAgentsPanel = agentPanelGroups.length > 0;
+  const hasRailOptions = railOptions === 'accounts' || hasAgentsPanel;
   const [modNavigationColumn, setModNavigationColumn] = useState<HTMLElement | null>(null);
   const [modSelectorColumn, setModSelectorColumn] = useState<HTMLElement | null>(null);
   const [hasModSelector, setHasModSelector] = useState(false);
@@ -271,7 +274,7 @@ export function Settings({
   const workspaceLayout = (() => {
     if (tab === 'general') {
       if (generalSection === 'trace-retention') return 'single';
-      if (generalSection === 'rail-panels' && !hasAgentsPanel) return 'single';
+      if (generalSection === 'rail-panels' && !hasRailOptions) return 'single';
     }
     if (tab === 'connections') {
       if (['authentication', 'model-providers', 'mcp-apps'].includes(connectionSection))
@@ -301,7 +304,7 @@ export function Settings({
       ? tab === 'agents' && !agentGlobal && agentSection === 'mcp-tools'
         ? 'tools'
         : 'documents'
-      : tab === 'general' && generalSection === 'rail-panels' && hasAgentsPanel
+      : tab === 'general' && generalSection === 'rail-panels' && hasRailOptions
         ? 'rails'
         : null;
   const schedulingFamily =
@@ -333,13 +336,17 @@ export function Settings({
           <CuratorSettings savedProviders={selectableProviders} />
         </div>
       )}
-      {tab === 'general' && generalSection === 'rail-panels' && hasAgentsPanel && (
+      {tab === 'general' && generalSection === 'rail-panels' && hasRailOptions && (
         <div className="settings-overflow-content">
-          <AgentSidebarSettings
-            groups={agentPanelGroups}
-            preferences={agentRailPreferences}
-            setPreferences={setAgentRailPreferences}
-          />
+          {railOptions === 'accounts' ? (
+            <AccountRailSettings providers={savedProviders} />
+          ) : (
+            <AgentSidebarSettings
+              groups={agentPanelGroups}
+              preferences={agentRailPreferences}
+              setPreferences={setAgentRailPreferences}
+            />
+          )}
         </div>
       )}
       {tab === 'general' && generalSection === 'personalization' && (
@@ -680,6 +687,17 @@ export function Settings({
             )}
             {tab === 'general' && generalSection === 'rail-panels' && (
               <SettingSection title="Rail Panels">
+                <Field label="Panel options">
+                  <select
+                    value={railOptions}
+                    onChange={(event) =>
+                      setRailOptions(event.target.value === 'accounts' ? 'accounts' : 'agents')
+                    }
+                  >
+                    <option value="agents">Agents</option>
+                    <option value="accounts">Accounts</option>
+                  </select>
+                </Field>
                 {setChatSettingsSide && (
                   <label className="field">
                     Chat Settings rail

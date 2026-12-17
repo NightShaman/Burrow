@@ -4,8 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Settings } from './SettingsPage';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { api } from '../../app/api';
-import type { Agent, SettingsTab } from '../../app/types';
+import type { Agent, SavedProvider, SettingsTab } from '../../app/types';
 import type { ModContribution } from '../../app/apiTargets';
+import { accountStatusOrderKey, readAccountRailPreferences } from '../../app/accountOrderStorage';
+import { AccountStatus, AccountStatusV2 } from '../panels/AccountStatus';
 vi.mock('../../app/api', async (original) => ({
   ...(await original<typeof import('../../app/api')>()),
   api: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock('./ModSettingsHostFixture', () => ({
 vi.mock('./SystemStatsRail', () => ({ SystemStatsRail: () => null }));
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(accountStatusOrderKey);
   vi.resetAllMocks();
   loadModSettingsContributions.mockResolvedValue([]);
 });
@@ -213,6 +216,99 @@ it('shows agent options from active rail selections without focusing a dropdown'
   expect(
     screen.getByText('Agent panel options').closest('[data-composition="paired"]'),
   ).toBeTruthy();
+});
+
+it('shares visibility and cross-provider order from the column 3 selector with both account rails', async () => {
+  vi.mocked(api).mockResolvedValue({ wizardStep: 'ready', usage: { windows: [] } });
+  localStorage.setItem(accountStatusOrderKey, JSON.stringify(['open-a', 'remote', 'open-b']));
+  const providers: SavedProvider[] = (
+    [
+      ['claude', 'Personal Claude', 'anthropic-messages', true],
+      ['open-b', 'Work OpenAI', 'openai-responses', true],
+      ['open-a', 'Personal OpenAI', 'openai-responses', true],
+      ['api-key', 'API key only', 'openai-responses', false],
+    ] as const
+  ).map(([id, provider, apiType, oauthConfigured]) => ({
+    id,
+    provider,
+    apiType,
+    oauthConfigured,
+    apiKey: '',
+    url: '',
+    models: [],
+  }));
+  const view = (
+    <ConfirmProvider>
+      <Settings
+        {...({
+          tab: 'general',
+          setTab: vi.fn(),
+          agents: [],
+          selected: { id: '', name: '' },
+          savedProviders: providers,
+          onOperatorProfileChanged: vi.fn(),
+          leftSinglePanel: 'workspace',
+          rightSinglePanel: 'system',
+          leftRailLayout: 'single',
+          rightRailLayout: 'single',
+        } as unknown as ComponentProps<typeof Settings>)}
+      />
+      <AccountStatus providers={providers} />
+      <AccountStatusV2 providers={providers} />
+    </ConfirmProvider>
+  );
+  const { container, unmount } = render(view);
+  const railOrder = () =>
+    ['.account-card .account-top b', '.account-line .account-top b'].map((selector) =>
+      [...container.querySelectorAll(selector)].map((name) => name.textContent),
+    );
+  fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
+  const selector = screen.getByLabelText('Panel options');
+  expect(selector.closest('.settings-prototype-configuration')).toBeTruthy();
+  expect((selector as HTMLSelectElement).value).toBe('agents');
+  fireEvent.change(selector, { target: { value: 'accounts' } });
+  const accountSettings = screen.getByRole('list', { name: 'Account order' });
+  expect(accountSettings.closest('.settings-prototype-overflow')).toBeTruthy();
+  expect(within(accountSettings).getAllByRole('checkbox')).toHaveLength(3);
+  expect(railOrder()).toEqual(
+    Array.from({ length: 2 }, () => ['Personal OpenAI', 'Work OpenAI', 'Personal Claude']),
+  );
+
+  fireEvent.change(screen.getByLabelText('Position for Personal Claude'), {
+    target: { value: '1' },
+  });
+  expect(railOrder()).toEqual(
+    Array.from({ length: 2 }, () => ['Personal OpenAI', 'Personal Claude', 'Work OpenAI']),
+  );
+  expect(readAccountRailPreferences().order).toEqual(['open-a', 'remote', 'claude', 'open-b']);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show Personal Claude' }));
+  expect(railOrder()).toEqual(Array.from({ length: 2 }, () => ['Personal OpenAI', 'Work OpenAI']));
+  expect(readAccountRailPreferences().hiddenIds).toEqual(['claude']);
+  expect((screen.getByLabelText('Position for Personal Claude') as HTMLSelectElement).value).toBe(
+    '1',
+  );
+  fireEvent.change(selector, { target: { value: 'agents' } });
+  expect(screen.queryByRole('list', { name: 'Account order' })).toBeNull();
+
+  unmount();
+  const reloaded = render(view);
+  fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
+  fireEvent.change(screen.getByLabelText('Panel options'), { target: { value: 'accounts' } });
+  expect(
+    (screen.getByRole('checkbox', { name: 'Show Personal Claude' }) as HTMLInputElement).checked,
+  ).toBe(false);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show Personal Claude' }));
+  await waitFor(() =>
+    expect(reloaded.container.querySelectorAll('.account-top b')).toHaveLength(6),
+  );
+  expect(
+    [...reloaded.container.querySelectorAll('.account-line .account-top b')].map(
+      (name) => name.textContent,
+    ),
+  ).toEqual(['Personal OpenAI', 'Personal Claude', 'Work OpenAI']);
+  for (const checkbox of screen.getAllByRole('checkbox', { name: /^Show / }))
+    fireEvent.click(checkbox);
+  expect(screen.getAllByText('All accounts are hidden in Rail panels settings.')).toHaveLength(2);
 });
 
 it('places Skills navigation in the supplied card without duplicating it in the workspace', async () => {

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readAccountOrder, writeAccountOrder } from './accountOrderStorage';
+import {
+  accountStatusOrderKey,
+  readAccountOrder,
+  readAccountRailPreferences,
+  writeAccountOrder,
+  writeAccountRailPreferences,
+} from './accountOrderStorage';
 
 beforeEach(() => localStorage.clear());
 
@@ -25,5 +31,21 @@ describe('accountOrderStorage', () => {
     expect(readAccountOrder('order')).toEqual([]);
     localStorage.setItem('order', JSON.stringify({ version: 1, value: ['one', 42] }));
     expect(readAccountOrder('order')).toEqual([]);
+  });
+
+  it('restores version-one orders with all accounts visible', () => {
+    writeAccountOrder(accountStatusOrderKey, ['openai', 'anthropic']);
+    expect(readAccountRailPreferences()).toEqual({ order: ['openai', 'anthropic'], hiddenIds: [] });
+  });
+
+  it('persists the full order and visibility together under the existing sync key', () => {
+    const order = Array.from({ length: 105 }, (_, index) => `account-${index}`);
+    const preferences = { order, hiddenIds: order.slice(1) };
+    writeAccountRailPreferences(preferences);
+    expect(JSON.parse(localStorage.getItem(accountStatusOrderKey) ?? '{}')).toEqual({
+      version: 2,
+      value: preferences,
+    });
+    expect(readAccountRailPreferences()).toEqual(preferences);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   api,
   type AnthropicUsage,
@@ -6,7 +6,7 @@ import {
   type OpenAiUsage,
   type OpenAiAccountStatus,
 } from '../../app/api';
-import { readAccountOrder, writeAccountOrder } from '../../app/accountOrderStorage';
+import { useAccountRailPreferences } from '../../app/useAccountRailPreferences';
 import { responseClock, serverNow, type ServerClock } from '../../app/serverClock';
 import type { SavedProvider } from '../../app/types';
 import { AccountCard } from './AccountCard';
@@ -441,9 +441,9 @@ export function AnthropicResetInventory({
   );
 }
 
-export const accountStatusOrderKey = 'hc.accountStatusOrder';
+export { accountStatusOrderKey } from '../../app/accountOrderStorage';
 
-export function orderAccountStatusCards(cards: AccountUsageCard[], order: string[]) {
+export function orderAccountStatusCards<T extends { id: string }>(cards: T[], order: string[]) {
   const rank = new Map(order.map((id, index) => [id, index]));
   return [...cards].sort(
     (a, b) =>
@@ -459,7 +459,21 @@ function useStatusData(providers: SavedProvider[]) {
     const timer = window.setInterval(() => setNow(performance.now()), ACCOUNT_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, []);
-  return { cards, now, refresh: () => setRevision((value) => value + 1) };
+  const { order, hiddenIds } = useAccountRailPreferences();
+  const visibleCards = useMemo(() => {
+    const hidden = new Set(hiddenIds);
+    return orderAccountStatusCards(
+      cards.filter((card) => !hidden.has(card.id)),
+      order,
+    );
+  }, [cards, order, hiddenIds]);
+  return {
+    visibleCards,
+    allHidden: cards.length > 0 && !visibleCards.length,
+    hasSavedOrder: order.length > 0,
+    now,
+    refresh: () => setRevision((value) => value + 1),
+  };
 }
 
 function AccountDetails({
@@ -503,22 +517,37 @@ function AccountDetails({
 }
 
 export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
-  const { cards, now, refresh } = useStatusData(providers);
-  if (!cards.length)
+  const { visibleCards, allHidden, hasSavedOrder, now, refresh } = useStatusData(providers);
+  if (!visibleCards.length)
     return (
       <div className="panel-body">
-        <p className="hint">No OAuth accounts connected.</p>
+        <p className="hint">
+          {allHidden
+            ? 'All accounts are hidden in Rail panels settings.'
+            : 'No OAuth accounts connected.'}
+        </p>
       </div>
     );
+
+  const vendors: AccountVendor[] = ['OpenAI', 'Anthropic', 'Antigravity'];
+  const cards = hasSavedOrder
+    ? visibleCards
+    : vendors.flatMap((vendor) => visibleCards.filter((card) => card.vendor === vendor));
+  const groups: AccountUsageCard[][] = [];
+  for (const card of cards) {
+    const group = groups.at(-1);
+    if (group?.[0].vendor === card.vendor) group.push(card);
+    else groups.push([card]);
+  }
+
   return (
     <section className="accounts-content account-status accounts-v2">
-      {(['OpenAI', 'Anthropic', 'Antigravity'] as const).map((vendor) => {
-        const accounts = cards.filter((card) => card.vendor === vendor);
-        if (!accounts.length) return null;
+      {groups.map((group) => {
+        const { id, vendor } = group[0];
         return (
-          <section key={vendor} aria-label={vendor}>
+          <section key={id} aria-label={vendor}>
             <h3>{vendor}</h3>
-            {accounts.map((card) => {
+            {group.map((card) => {
               const status = accountUsageStatus(card, now);
               return (
                 <div className="account-line" key={card.id}>
@@ -543,59 +572,21 @@ export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
 }
 
 export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
-  const { cards, now, refresh } = useStatusData(providers);
-  const [order, setOrder] = useState(() => readAccountOrder(accountStatusOrderKey));
-  const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
-  const orderedCards = useMemo(() => orderAccountStatusCards(cards, order), [cards, order]);
-
-  useEffect(() => {
-    setOrder((current) => {
-      const next = [
-        ...current,
-        ...cards.map((card) => card.id).filter((id) => !current.includes(id)),
-      ];
-      if (next.length === current.length && next.every((id, index) => id === current[index]))
-        return current;
-      writeAccountOrder(accountStatusOrderKey, next);
-      return next;
-    });
-  }, [cards]);
-
-  const clearDrag = () => {
-    setDraggedId(null);
-    setDropTargetId(null);
-  };
-  const reorder = (dragged: string, target: string) =>
-    setOrder((current) => {
-      const next = [...current];
-      const sourceIndex = next.indexOf(dragged);
-      const targetIndex = next.indexOf(target);
-      if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return current;
-      next.splice(sourceIndex, 1);
-      next.splice(targetIndex, 0, dragged);
-      writeAccountOrder(accountStatusOrderKey, next);
-      return next;
-    });
-  const handleDrop = (event: DragEvent<HTMLElement>, targetId: string) => {
-    event.preventDefault();
-    const sourceId = event.dataTransfer.getData('text/plain') || draggedId;
-    if (sourceId && sourceId !== targetId) reorder(sourceId, targetId);
-    clearDrag();
-  };
-
-  if (!cards.length)
+  const { visibleCards, allHidden, now, refresh } = useStatusData(providers);
+  if (!visibleCards.length)
     return (
       <div className="panel-body">
-        <p className="hint">No Anthropic or OpenAI OAuth connections yet.</p>
+        <p className="hint">
+          {allHidden
+            ? 'All accounts are hidden in Rail panels settings.'
+            : 'No Anthropic or OpenAI OAuth connections yet.'}
+        </p>
       </div>
     );
   return (
     <section className="accounts-content account-status">
       <div className="account-stack">
-        {orderedCards.map((card) => {
-          const isDragging = draggedId === card.id;
-          const isDropTarget = dropTargetId === card.id && !isDragging;
+        {visibleCards.map((card) => {
           const status = accountUsageStatus(card, now);
           return (
             <AccountCard
@@ -604,23 +595,6 @@ export function AccountStatus({ providers }: { providers: SavedProvider[] }) {
               subtitle={card.vendor !== 'OpenAI' ? card.vendor : undefined}
               status={<span title={status.detail}>{status.label}</span>}
               statusTone={status.tone}
-              className={`${isDragging ? 'dragging' : ''} ${isDropTarget ? 'drop-target' : ''}`}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', card.id);
-                setDraggedId(card.id);
-              }}
-              onDragOver={(event) => {
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                setDropTargetId(card.id);
-              }}
-              onDragLeave={() =>
-                setDropTargetId((current) => (current === card.id ? null : current))
-              }
-              onDrop={(event) => handleDrop(event, card.id)}
-              onDragEnd={clearDrag}
             >
               <AccountDetails card={card} now={now} refresh={refresh} />
             </AccountCard>

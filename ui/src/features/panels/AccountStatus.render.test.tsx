@@ -45,7 +45,7 @@ it.each([false, true])('FE010 rendered Anthropic API-key vs OAuth configured=%s'
   }
 });
 
-it('retains draggable cards without visible reorder controls', async () => {
+it('renders cards without drag handles or reorder controls', async () => {
   vi.mocked(api).mockResolvedValue({ usage: { windows: [] } });
   const providers: SavedProvider[] = ['First', 'Second'].map((name) => ({
     id: name,
@@ -64,7 +64,7 @@ it('retains draggable cards without visible reorder controls', async () => {
   );
   await waitFor(() => expect(screen.getAllByText('Unknown')).toHaveLength(2));
   expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
-  expect(container.querySelectorAll('[draggable="true"]')).toHaveLength(2);
+  expect(container.querySelectorAll('article.account-card:not([draggable])')).toHaveLength(2);
 });
 
 it('shows a completed account without waiting for a slow peer and retains usage on remount', async () => {
