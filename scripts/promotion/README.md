@@ -28,15 +28,16 @@ promotion workflow publishes reviewed, allowlisted snapshots to the public
   release date during staging, before validation and publication. Development
   `.N` authoring versions remain in NightShaman only. All official public skills
   must match their `PUBLIC_RELEASE.json`; only the version field is rewritten.
-- Core's managed `burrow-runtime/SKILL.md` is pinned in the staged declaration
-  to `GoblinKing-Burrow/Burrow-Skills` at `refs/tags/vYYYY.MM.DD`. This is the
-  independently frozen `sources.burrowSkills` snapshot, not the Development
-  assembly's pin or a runtime lookup of `main`. Development keeps its packaged
-  snapshots. Public strips that manifest, rejects a bundled runtime copy and
-  leaves Mod refs unchanged. Before publication, the candidate reconciles the
-  staged skill from a disposable local tag without network access. After the
-  Skills snapshot publishes, an anonymous fetch must match the staged bytes
-  before the Burrow image is pushed.
+- Core and official companion skills follow the default `HEAD` (`main`) of
+  `GoblinKing-Burrow/Burrow-Skills` independently of Core release tags.
+  Staging removes the Development manifest and rebuilds the Public fallback
+  from the allowlisted, stamped Skills tree using the frozen backend parser
+  (`BURROW_BACKEND_SOURCE`, default `backend`, dependencies installed).
+  The manifest records `sources.burrowSkills` for provenance, not as a fetch
+  ref. Only Development includes a separate repository and credential label.
+  The network-disabled candidate checks both offline startup and a local
+  `main`. After publishing Skills, anonymous `HEAD` must match the staged
+  runtime bytes before the Burrow image is pushed.
 - Node Goblin owns its version, source snapshot, bootstrap installer, tarball, and checksum. A Node Goblin change triggers the coordinated release, including Burrow, without transferring asset ownership.
   Its checksum-validated release asset is built once from the frozen staged
   source and carried unchanged through the artifact boundary, with the public

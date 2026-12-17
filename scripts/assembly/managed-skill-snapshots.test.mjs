@@ -23,6 +23,7 @@ test('packages real Git skill directory and SKILL.md declarations at one immutab
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   const outputFile = path.join(root, 'MANAGED_SKILL_SNAPSHOTS.json');
   const manifest = await packageSnapshots({ skillsRoot: path.relative(process.cwd(), root), backendRoot: path.relative(process.cwd(), backendRoot), outputFile: path.relative(process.cwd(), outputFile), revision });
+  assert.deepEqual(manifest.development, { repository: 'https://github.com/NightShaman/Burrow-Skills.git', credentialLabel: 'GitHub-PAT' });
   assert.deepEqual(manifest.sources.map(source => [source.repository, source.revision]), [[SKILL_REPOSITORY, revision]]);
   assert.equal(manifest.sources[0].skills.length, 12);
   for (const id of SKILL_IDS) {
@@ -33,6 +34,10 @@ test('packages real Git skill directory and SKILL.md declarations at one immutab
     assert.equal(packageRecord.fetched.content, fileRecord.fetched.content);
     assert.equal(packageRecord.fetched.revision, revision);
   }
+  fs.writeFileSync(path.join(root, 'burrow-runtime/assets/example.txt'), 'https://github.com/NightShaman/Burrow-Skills.git');
+  execFileSync('git', ['commit', '-qam', 'private asset'], { cwd: root });
+  const changed = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  await assert.rejects(packageSnapshots({ skillsRoot: root, backendRoot, outputFile, revision: changed, publicSourceRevision: revision }), /managed_skill_private_source/);
 });
 
 test('assembly workflow checks out the pinned Development repository and packages before payload validation', async () => {

@@ -6,11 +6,13 @@ import { execFileSync } from 'node:child_process';
 export const SKILL_REPOSITORY = 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git';
 export const SKILL_IDS = ['burrow-runtime', 'burrow-backdoor', 'goblin-secret-store', 'node-goblin-operations', 'burrow-menagerie', 'burrow-auditor'];
 
-export async function packageSnapshots({ skillsRoot, backendRoot, outputFile, revision }) {
+export async function packageSnapshots({ skillsRoot, backendRoot, outputFile, revision, publicSourceRevision }) {
   skillsRoot = path.resolve(skillsRoot);
   backendRoot = path.resolve(backendRoot);
   outputFile = path.resolve(outputFile);
   if (!/^[a-f0-9]{40}$/.test(revision || '')) throw new Error('managed_skill_snapshot_revision_invalid');
+  if (publicSourceRevision !== undefined && !/^[a-f0-9]{40}$/.test(publicSourceRevision)) throw new Error('managed_skill_public_revision_invalid');
+  const sourceRevision = publicSourceRevision ?? revision;
   const actual = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: skillsRoot, encoding: 'utf8' }).trim();
   if (actual !== revision) throw new Error('managed_skill_snapshot_checkout_mismatch');
   const { fetchGitSkill } = await import(pathToFileURL(path.join(backendRoot, 'src/git-skill-fetch.mjs')));
@@ -28,19 +30,26 @@ export async function packageSnapshots({ skillsRoot, backendRoot, outputFile, re
     }
     for (const [skillPath, fetched] of [[id, directory], [`${id}/SKILL.md`, file]]) {
       skills.push({ path: skillPath, fetched: {
-        revision: fetched.revision, contentHash: fetched.contentHash, content: fetched.content,
+        revision: sourceRevision, contentHash: fetched.contentHash, content: fetched.content,
         files: fetched.files.map(item => ({ path: item.path, mode: item.mode, bytesBase64: item.bytes.toString('base64') })),
         storage: fetched.storage, name: fetched.name, description: fetched.description, version: fetched.version
       } });
     }
   }
-  const manifest = { schemaVersion: 1, sources: [{ repository: SKILL_REPOSITORY, revision, skills }] };
+  const manifest = { schemaVersion: 1, sources: [{ repository: SKILL_REPOSITORY, revision: sourceRevision, skills }] };
+  if (!publicSourceRevision) {
+    manifest.development = { repository: 'https://github.com/NightShaman/Burrow-Skills.git', credentialLabel: 'GitHub-PAT' };
+  } else {
+    const privateSource = /NightShaman\//i;
+    if (privateSource.test(JSON.stringify(manifest)) || skills.some(({ fetched }) => fetched.files.some(file =>
+      privateSource.test(Buffer.from(file.bytesBase64, 'base64').toString('utf8'))))) throw new Error('managed_skill_private_source');
+  }
   await fs.mkdir(path.dirname(outputFile), { recursive: true });
   await fs.writeFile(outputFile, `${JSON.stringify(manifest, null, 2)}\n`);
-  const load = createManagedSkillSnapshotFetcher({ manifestPath: outputFile });
+  const load = createManagedSkillSnapshotFetcher({ manifestPath: outputFile, fetchSkill: async () => { throw new Error('offline validation'); } });
   for (const skill of skills) {
-    const validated = await load({ repository: SKILL_REPOSITORY, ref: revision, path: skill.path });
-    if (validated.revision !== revision) throw new Error(`managed_skill_snapshot_validation_failed:${skill.path}`);
+    const validated = await load({ repository: SKILL_REPOSITORY, ref: 'HEAD', path: skill.path });
+    if (validated.revision !== sourceRevision) throw new Error(`managed_skill_snapshot_validation_failed:${skill.path}`);
   }
   return manifest;
 }

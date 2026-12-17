@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import { packageSnapshots, SKILL_REPOSITORY } from '../assembly/package-managed-skill-snapshots.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { COMPANION_TARGETS } from './companion-targets.mjs';
 import { COMPANION_SNAPSHOTS, exportCompanionFiles, stampCompanionSnapshot } from './companion-snapshots.mjs';
 
+// Development additions must not automatically expand the Public allowlist.
 export const PUBLIC_SKILL_IDS = ['burrow-runtime', 'burrow-backdoor', 'goblin-secret-store', 'node-goblin-operations', 'burrow-menagerie', 'burrow-auditor'];
 
 export const TARGETS = {
@@ -118,11 +121,7 @@ export function stampBurrow(root, version, sources) {
   writeJson(path.join(root, 'PUBLIC_RELEASE.json'), { schemaVersion: 1, releaseDate: version, sources });
 }
 
-// This tag is published from the independently frozen, date-stamped Skills
-// tree before Burrow. A Development commit is not a public Git ref. Change
-// only the Core declaration; Mod declarations keep their own update policy.
-export function pinPublicRuntimeSkill(root, version) {
-  if (!DATE.test(version)) throw new Error('promotion_release_date_invalid');
+export function checkPublicRuntimeSkill(root) {
   if (fs.existsSync(path.join(root, 'backend/global-skills/burrow-runtime/SKILL.md'))) {
     throw new Error('promotion_bundled_runtime_skill');
   }
@@ -131,7 +130,27 @@ export function pinPublicRuntimeSkill(root, version) {
   const fields = "id: 'burrow-runtime', repository: 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git', path: 'burrow-runtime/SKILL.md'";
   const declaration = `{ ${fields} }`;
   if (source.split(declaration).length !== 2) throw new Error('promotion_runtime_skill_declaration_mismatch');
-  fs.writeFileSync(file, source.replace(declaration, `{ ${fields}, ref: 'refs/tags/v${version}' }`));
+}
+
+// Use the same Git package reader as Development without putting .git in a
+// publishable tree. Only the frozen source revision, not the temporary commit,
+// belongs in the manifest. Content hashes cover the stamped Public bytes.
+async function packagePublicSkills(staged, publicSourceRevision) {
+  const skillsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'public-skills-'));
+  try {
+    for (const id of PUBLIC_SKILL_IDS) {
+      fs.cpSync(path.join(staged.burrowSkills, id), path.join(skillsRoot, id), { recursive: true });
+    }
+    const git = (...args) => run('git', args, { cwd: skillsRoot });
+    git('init', '-q', '-b', 'main');
+    git('add', '-f', '--', ...PUBLIC_SKILL_IDS);
+    git('-c', 'user.name=Promotion', '-c', 'user.email=promotion@example.invalid', 'commit', '-qm', 'Staged Public skills');
+    await packageSnapshots({ skillsRoot, backendRoot: process.env.BURROW_BACKEND_SOURCE || 'backend',
+      outputFile: path.join(staged.burrow, 'backend/MANAGED_SKILL_SNAPSHOTS.json'),
+      revision: git('rev-parse', 'HEAD'), publicSourceRevision });
+  } finally {
+    fs.rmSync(skillsRoot, { recursive: true, force: true });
+  }
 }
 
 export function removeDevelopmentSkillPayload(root) {
@@ -195,7 +214,7 @@ function stampSimpleMod(root, version, sources) {
   writeJson(path.join(root, 'PUBLIC_RELEASE.json'), { schemaVersion: 1, releaseDate: version, sources });
 }
 
-export function stageSnapshots({ roots, outputRoot, releaseDate, sources }) {
+export async function stageSnapshots({ roots, outputRoot, releaseDate, sources }) {
   validateInputs({ releaseDate, sources });
   const staged = {};
   for (const [id, spec] of Object.entries(TARGETS)) {
@@ -218,12 +237,23 @@ export function stageSnapshots({ roots, outputRoot, releaseDate, sources }) {
   stampNodeGoblin(staged.nodeGoblin, releaseDate, sources);
   stampGss(staged.goblinSecretStore, releaseDate, sources);
   stampSkills(staged.burrowSkills, releaseDate, sources);
-  pinPublicRuntimeSkill(staged.burrow, releaseDate);
+  checkPublicRuntimeSkill(staged.burrow);
   stampModWithLockfile(staged.burrowBackdoor, releaseDate, sources);
   stampSimpleMod(staged.burrowTutor, releaseDate, sources);
   stampSimpleMod(staged.burrowTheater, releaseDate, sources);
   stampSimpleMod(staged.burrowSwitchboard, releaseDate, sources);
   stampModWithLockfile(staged.burrowMenagerie, releaseDate, sources);
+  for (const root of Object.values(staged)) {
+    const file = path.join(root, 'burrow.mod.json');
+    if (!fs.existsSync(file)) continue;
+    for (const skill of JSON.parse(fs.readFileSync(file, 'utf8')).managedSkills || []) {
+      if (!PUBLIC_SKILL_IDS.includes(skill.id)) continue;
+      if (skill.repository !== SKILL_REPOSITORY || (skill.ref !== undefined && skill.ref !== 'HEAD')) {
+        throw new Error(`promotion_managed_skill_source_mismatch:${skill.id}`);
+      }
+    }
+  }
+  await packagePublicSkills(staged, sources.burrowSkills);
   return staged;
 }
 
@@ -232,7 +262,7 @@ async function main() {
   if (!rootsFile || !outputRoot || !releaseDate || !sourcesFile) throw new Error('usage: node stage-snapshots.mjs ROOTS_JSON OUTPUT_ROOT RELEASE_DATE SOURCES_JSON');
   const roots = JSON.parse(fs.readFileSync(path.resolve(rootsFile), 'utf8'));
   const sources = JSON.parse(fs.readFileSync(path.resolve(sourcesFile), 'utf8'));
-  const staged = stageSnapshots({ roots, outputRoot, releaseDate, sources });
+  const staged = await stageSnapshots({ roots, outputRoot, releaseDate, sources });
   if (process.env.GITHUB_RUN_ID) {
     if (!/^[1-9][0-9]*$/.test(process.env.GITHUB_RUN_ID)) throw new Error('promotion_run_id_invalid');
     for (const root of Object.values(staged)) {

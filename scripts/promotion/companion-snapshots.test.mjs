@@ -95,7 +95,7 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
       if (spec.paths.includes('SOURCE_VERSIONS')) files.SOURCE_VERSIONS = 'Burrow-Build-Version 2026.11.26.7\n';
       for (const file of ['burrow.mod.json', 'package.json', 'package-lock.json']) if (spec.paths.includes(file)) files[file] = {};
       if (key === 'burrowMenagerie') files['package-lock.json'] = { version: devVersion, packages: { '': { version: devVersion } } };
-      if (key === 'burrow') Object.assign(files, { 'install.sh': burrowInstaller, 'backend/package.json': {}, 'backend/package-lock.json': {}, 'backend/src/release-version.mjs': '',
+      if (key === 'burrow') Object.assign(files, { 'backend/MANAGED_SKILL_SNAPSHOTS.json': { development: { repository: 'private' } }, 'install.sh': burrowInstaller, 'backend/package.json': {}, 'backend/package-lock.json': {}, 'backend/src/release-version.mjs': '',
         'backend/scripts/ui/mod-lifecycle-service.mjs': "const core = { id: 'burrow-runtime', repository: 'https://github.com/GoblinKing-Burrow/Burrow-Skills.git', path: 'burrow-runtime/SKILL.md' };" });
       if (key === 'nodeGoblin') Object.assign(files, { 'install.sh': nodeInstaller, 'gateway/package.json': {}, 'gateway/VERSION': '' });
       if (key === 'burrowSkills') {
@@ -108,11 +108,29 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
   write(roots.burrowPlug, { 'server/index.mjs': 'uncommitted edit', 'untracked.env': 'local secret' });
   write(roots.burrowSkills, { 'burrow-runtime/SKILL.md': 'uncommitted runtime' });
   const outputRoot = path.join(root, 'staged');
-  const staged = stageSnapshots({ roots, outputRoot, releaseDate: version, sources });
+  const staged = await stageSnapshots({ roots, outputRoot, releaseDate: version, sources });
   const readJson = (dir, file) => JSON.parse(fs.readFileSync(path.join(dir, file)));
   const release = readJson(staged.burrow, 'PUBLIC_RELEASE.json');
   assert.deepEqual(await validatePublicReadiness(outputRoot), []);
-  assert.ok(fs.readFileSync(path.join(staged.burrow, 'backend/scripts/ui/mod-lifecycle-service.mjs'), 'utf8').includes(`ref: 'refs/tags/v${version}'`));
+  assert.doesNotMatch(fs.readFileSync(path.join(staged.burrow, 'backend/scripts/ui/mod-lifecycle-service.mjs'), 'utf8'), /ref:/);
+  const manifest = readJson(staged.burrow, 'backend/MANAGED_SKILL_SNAPSHOTS.json');
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.development, undefined);
+  assert.doesNotMatch(JSON.stringify(manifest), /NightShaman|GitHub-PAT/);
+  assert.equal(manifest.sources.length, 1);
+  const [source] = manifest.sources;
+  assert.equal(source.repository, AUDITOR_SKILL.repository);
+  assert.equal(source.revision, sources.burrowSkills);
+  assert.equal(source.skills.length, PUBLIC_SKILL_IDS.length * 2);
+  for (const id of PUBLIC_SKILL_IDS) {
+    for (const name of [id, `${id}/SKILL.md`]) {
+      const { fetched } = source.skills.find(skill => skill.path === name);
+      assert.equal(fetched.version, version);
+      assert.equal(fetched.revision, source.revision);
+      assert.equal(fetched.content, fs.readFileSync(path.join(staged.burrowSkills, id, 'SKILL.md'), 'utf8'));
+      if (id === 'burrow-auditor') assert.deepEqual(fetched.files.map(file => file.path), ['SKILL.md']);
+    }
+  }
   assert.equal(fs.readFileSync(path.join(staged.burrowSkills, 'burrow-runtime/SKILL.md'), 'utf8'), `---\nname: burrow-runtime\nversion: ${version}\n---\n`);
   for (const [key, { name }] of Object.entries(COMPANION_TARGETS)) {
     const dir = staged[key];
@@ -143,7 +161,11 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
   write(plug, { 'connectors/outlook-calendar.json': connector });
   write(plug, { 'docs/evidence.md': 'private evidence' });
   await assert.rejects(validateCompanionReadiness(plug, 'burrowPlug', release), /differs from its file allowlist/);
-  assert.throws(() => stageSnapshots({ roots, outputRoot, releaseDate: version, sources: { ...sources, burrowPlug: 'c'.repeat(40) } }), /promotion_checkout_mismatch:burrowPlug/);
+  sources.burrowBackdoor = seedRepo(roots.burrowBackdoor, {
+    'burrow.mod.json': { managedSkills: [{ id: 'burrow-backdoor', repository: AUDITOR_SKILL.repository, path: 'burrow-backdoor', ref: `refs/tags/v${version}` }] }
+  });
+  await assert.rejects(stageSnapshots({ roots, outputRoot, releaseDate: version, sources }), /promotion_managed_skill_source_mismatch:burrow-backdoor/);
+  await assert.rejects(() => stageSnapshots({ roots, outputRoot, releaseDate: version, sources: { ...sources, burrowPlug: 'c'.repeat(40) } }), /promotion_checkout_mismatch:burrowPlug/);
 });
 
 test('Core minimum uses calendar dates and numeric development revisions', () => {
