@@ -38,7 +38,7 @@ export async function packageSnapshots({ skillsRoot, backendRoot, outputFile, re
   }
   const manifest = { schemaVersion: 1, sources: [{ repository: SKILL_REPOSITORY, revision: sourceRevision, skills }] };
   if (!publicSourceRevision) {
-    manifest.development = { repository: 'https://github.com/NightShaman/Burrow-Skills.git', credentialLabel: 'GitHub-PAT' };
+    manifest.development = { repository: 'https://github.com/NightShaman/Burrow-Skills.git', credentialLabel: 'NightShaman GitHub-PAT' };
   } else {
     const privateSource = /NightShaman\//i;
     if (privateSource.test(JSON.stringify(manifest)) || skills.some(({ fetched }) => fetched.files.some(file =>

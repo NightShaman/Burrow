@@ -23,7 +23,7 @@ test('packages real Git skill directory and SKILL.md declarations at one immutab
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   const outputFile = path.join(root, 'MANAGED_SKILL_SNAPSHOTS.json');
   const manifest = await packageSnapshots({ skillsRoot: path.relative(process.cwd(), root), backendRoot: path.relative(process.cwd(), backendRoot), outputFile: path.relative(process.cwd(), outputFile), revision });
-  assert.deepEqual(manifest.development, { repository: 'https://github.com/NightShaman/Burrow-Skills.git', credentialLabel: 'GitHub-PAT' });
+  assert.deepEqual(manifest.development, { repository: 'https://github.com/NightShaman/Burrow-Skills.git', credentialLabel: 'NightShaman GitHub-PAT' });
   assert.deepEqual(manifest.sources.map(source => [source.repository, source.revision]), [[SKILL_REPOSITORY, revision]]);
   assert.equal(manifest.sources[0].skills.length, 12);
   for (const id of SKILL_IDS) {
