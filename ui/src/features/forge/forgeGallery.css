@@ -42,19 +42,28 @@
 }
 .forge-gallery-folders {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
   gap: 12px;
   margin-bottom: 22px;
 }
 .forge-gallery-folder {
+  display: flex;
+  flex-direction: column;
+}
+.forge-gallery-folder-open {
+  flex: 1;
   display: grid;
-  grid-template-columns: 36px 1fr;
+  grid-template-columns: 36px minmax(0, 1fr);
   text-align: left;
   padding: 16px;
   gap: 4px 10px;
   min-width: 0;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
-.forge-gallery-folder > span {
+.forge-gallery-folder-open > span {
   grid-row: span 2;
   font-size: 32px;
   color: var(--accent);
@@ -71,6 +80,7 @@
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
 }
+.forge-gallery-folder,
 .forge-gallery-picture {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -98,6 +108,7 @@
 .forge-gallery-media .forge-download {
   margin-top: 8px;
 }
+.forge-gallery-folder footer,
 .forge-gallery-picture footer {
   display: flex;
   justify-content: space-between;
@@ -215,4 +226,29 @@
 .forge-gallery-picture.is-selected {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.forge-gallery-folder footer {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.forge-gallery :is(footer, .forge-gallery-selection) button,
+.forge-gallery > p[role='alert'] button,
+.forge-gallery-dialog button,
+.forge-gallery-toolbar > button {
+  min-height: 29px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: 6px;
+  background: var(--accent-subtle);
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+.forge-gallery :is(footer, .forge-gallery-selection) button:enabled:hover,
+.forge-gallery > p[role='alert'] button:enabled:hover,
+.forge-gallery-dialog button:enabled:hover,
+.forge-gallery-toolbar > button:enabled:hover {
+  background: var(--accent-muted);
 }

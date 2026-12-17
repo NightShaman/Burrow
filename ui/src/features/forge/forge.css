@@ -751,6 +751,9 @@
   isolation: isolate;
   overflow: hidden;
 }
+.forge-home-active .forge-heading {
+  z-index: 1;
+}
 .forge-home-atmosphere {
   position: absolute;
   inset: 0;

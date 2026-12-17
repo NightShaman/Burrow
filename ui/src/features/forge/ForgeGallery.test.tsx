@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { ForgeGallery } from './ForgeGallery';
@@ -193,7 +193,7 @@ it('selects with checkboxes, cancels without writes and clears selection on navi
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(api.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
   expect(screen.getByText('2 selected')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /Saved/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Saved/ }));
   expect(screen.getByText('0 selected')).toBeTruthy();
 });
 
@@ -228,7 +228,7 @@ it('moves a selection, retains only failed items and retries without replaying s
     '/api/forge/gallery/images/job/second',
   ]);
   expect(writes.every(([, init]) => JSON.parse(init.body).folderId === 'folder')).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: /Saved/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Saved/ }));
   await screen.findByAltText('Portrait');
   expect(screen.getByAltText('Landscape')).toBeTruthy();
 });
@@ -247,7 +247,7 @@ it('locks batch controls while pending and supports moving back to the gallery r
   });
   renderGallery();
   await screen.findByText('Saved');
-  fireEvent.click(screen.getByRole('button', { name: /Saved/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Saved/ }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select Portrait' }));
   fireEvent.click(screen.getByRole('button', { name: 'Move selected' }));
   fireEvent.change(screen.getByLabelText('Destination'), { target: { value: '' } });
@@ -275,4 +275,126 @@ it('shows catalog diagnostics and never labels an outage as an empty gallery', a
   expect(alert.textContent).toContain('Gallery database is offline.');
   expect(alert.textContent).toContain('gallery_unavailable; HTTP 503');
   expect(screen.queryByText('No images yet.')).toBeNull();
+});
+
+const managedFolders = [
+  { id: 'parent', name: 'Projects', parentId: null },
+  { id: 'folder', name: 'Launch', parentId: 'parent' },
+  { id: 'child', name: 'Drafts', parentId: 'folder' },
+  { id: 'deep', name: 'Revisions', parentId: 'child' },
+  { id: 'other', name: 'Archive', parentId: null },
+];
+
+it('renames a nested folder using the server result and keeps failed edits available for retry', async () => {
+  let finish!: (result: unknown) => void;
+  let calls = 0;
+  api.mockImplementation(async (_path, init) => {
+    if (!init?.method) return { folders: managedFolders, images: [] };
+    if (++calls === 1) throw Error('offline');
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  renderGallery();
+  fireEvent.click(await screen.findByRole('button', { name: /^Projects/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Rename Launch' }));
+  const name = screen.getByLabelText('Folder name');
+  const submit = screen.getByRole('button', { name: 'Rename folder' });
+  expect((name as HTMLInputElement).value).toBe('Launch');
+  expect(submit.hasAttribute('disabled')).toBe(true);
+  fireEvent.change(name, { target: { value: '  Spring Launch  ' } });
+  fireEvent.click(submit);
+  await screen.findByText(/Could not rename the folder/);
+  expect((name as HTMLInputElement).value).toBe('  Spring Launch  ');
+  fireEvent.click(submit);
+  expect(name.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  expect(api).toHaveBeenLastCalledWith(
+    '/api/forge/gallery/folders/folder',
+    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ name: 'Spring Launch' }) }),
+  );
+  finish({ ok: true, folder: { ...managedFolders[1], name: 'Spring launch' } });
+  fireEvent.click(await screen.findByRole('button', { name: /^Spring launch/ }));
+  expect(screen.getByRole('button', { name: /^Drafts/ })).toBeTruthy();
+});
+
+it('excludes invalid folder destinations and moves a whole subtree to root', async () => {
+  api.mockImplementation(async (_path, init) =>
+    init?.method
+      ? { ok: true, folder: { ...managedFolders[1], parentId: null } }
+      : { folders: managedFolders, images: [{ ...image, folderId: 'folder' }] },
+  );
+  renderGallery();
+  fireEvent.click(await screen.findByRole('button', { name: /^Projects/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move folder Launch' }));
+  expect(screen.getByRole('button', { name: 'Move folder' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+    'Choose a destination',
+    'Gallery (no folder)',
+    'Archive',
+  ]);
+  fireEvent.change(screen.getByLabelText('Destination'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Move folder' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api).toHaveBeenLastCalledWith(
+    '/api/forge/gallery/folders/folder',
+    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ parent: null }) }),
+  );
+  expect(screen.queryByText('Launch')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Gallery' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move folder Launch' }));
+  expect(screen.queryByRole('option', { name: 'Gallery (no folder)' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Launch/ }));
+  expect(screen.getByAltText('Portrait')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /^Drafts/ }));
+  expect(screen.getByRole('button', { name: /^Revisions/ })).toBeTruthy();
+});
+
+it('confirms folder deletion, preserves failed deletes, and promotes direct contents one level', async () => {
+  let fail = true;
+  api.mockImplementation(async (_path, init) => {
+    if (!init?.method)
+      return {
+        folders: managedFolders,
+        images: [
+          { ...image, folderId: 'folder' },
+          { ...batchImages[1], folderId: 'child' },
+        ],
+      };
+    if (fail) throw Error('offline');
+    return { ok: true, id: 'folder', parentId: 'parent' };
+  });
+  renderGallery();
+  fireEvent.click(await screen.findByRole('button', { name: /^Projects/ }));
+  const deleteFolder = screen.getByRole('button', { name: 'Delete folder Launch' });
+  fireEvent.click(deleteFolder);
+  expect(screen.getByRole('alertdialog').textContent).toContain(
+    'media and direct subfolders will move up one level',
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  });
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.click(deleteFolder);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  await screen.findByText(/Could not delete the folder/);
+  expect(screen.getByText('Launch')).toBeTruthy();
+  expect(screen.queryByAltText('Portrait')).toBeNull();
+  fail = false;
+  fireEvent.click(deleteFolder);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  await screen.findByAltText('Portrait');
+  expect(api).toHaveBeenLastCalledWith(
+    '/api/forge/gallery/folders/folder',
+    expect.objectContaining({ method: 'DELETE' }),
+  );
+  expect(api.mock.lastCall?.[1].body).toBeUndefined();
+  expect(screen.queryByText('Launch')).toBeNull();
+  expect(screen.queryByAltText('Landscape')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /^Drafts/ }));
+  expect(screen.getByAltText('Landscape')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Revisions/ })).toBeTruthy();
 });

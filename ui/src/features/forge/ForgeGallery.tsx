@@ -1,5 +1,5 @@
 import { apiErrorMessage } from '../../app/apiError';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { AccessibleModal } from '../../app/AccessibleModal';
 import './forgeGallery.css';
@@ -15,11 +15,13 @@ type Artifact = {
   downloadUrl: string;
 };
 type Picture = { id: string; name: string; media: ReactNode; jobId: string; artifactId: string };
-type Folder = { id: string; name: string; parent: string | null };
+type Folder = { id: string; name: string; parentId: string | null };
 type Catalog = {
-  folders: { id: string; name: string; parentId: string | null }[];
+  folders: Folder[];
   images: { jobId: string; artifactId: string; folderId: string | null; artifact: Artifact }[];
 };
+const folderEndpoint = (id: string) => `/api/forge/gallery/folders/${encodeURIComponent(id)}`;
+
 export function ForgeGallery({
   renderArtifact,
 }: {
@@ -30,19 +32,20 @@ export function ForgeGallery({
   const [catalog, setCatalog] = useState<Catalog>({ folders: [], images: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError('');
+    setLoadError('');
     owned
       .api<Catalog>('/api/forge/gallery')
       .then((data) => {
         if (active) setCatalog(data);
       })
       .catch((cause) => {
-        if (active) setError(apiErrorMessage(cause, 'Could not load the gallery.'));
+        if (active) setLoadError(apiErrorMessage(cause, 'Could not load the gallery.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -51,10 +54,7 @@ export function ForgeGallery({
       active = false;
     };
   }, [owned, attempt]);
-  const folders: Folder[] = catalog.folders.map((folder) => ({
-    ...folder,
-    parent: folder.parentId,
-  }));
+  const { folders } = catalog;
   const galleryPictures: Picture[] = catalog.images.map((image) => ({
     id: `${image.jobId}:${image.artifactId}`,
     name: image.artifact.name,
@@ -67,6 +67,9 @@ export function ForgeGallery({
   );
   const [current, setCurrent] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<Folder | null>(null);
+  const [movingFolder, setMovingFolder] = useState<Folder | null>(null);
+  const confirmingFolderDeletion = useRef(false);
   const [name, setName] = useState('');
   const [moving, setMoving] = useState<Picture[] | null>(null);
   const [batchMove, setBatchMove] = useState(false);
@@ -83,24 +86,99 @@ export function ForgeGallery({
     const folder = folders.find((item) => item.id === cursor);
     if (!folder) break;
     ancestors.unshift(folder);
-    cursor = folder.parent;
+    cursor = folder.parentId;
   }
   const visible = galleryPictures.filter((picture) => (placements[picture.id] ?? null) === current);
-  const children = folders.filter((folder) => folder.parent === current);
-  const path = (folder: Folder): string => {
-    const labels = [folder.name];
-    let parent = folders.find((item) => item.id === folder.parent);
-    while (parent) {
-      labels.unshift(parent.name);
-      parent = folders.find((item) => item.id === parent!.parent);
+  const children = folders.filter((folder) => folder.parentId === current);
+  const lineage = (folder: Folder) => {
+    const chain = [folder];
+    let parentId = folder.parentId;
+    while (parentId) {
+      const parent = folders.find((item) => item.id === parentId);
+      if (!parent || chain.includes(parent)) break;
+      chain.unshift(parent);
+      parentId = parent.parentId;
     }
-    return labels.join(' / ');
+    return chain;
+  };
+  const destinations = movingFolder
+    ? folders.filter(
+        (folder) =>
+          folder.id !== movingFolder.parentId &&
+          !lineage(folder).some((ancestor) => ancestor.id === movingFolder.id),
+      )
+    : folders;
+  const folderDestination = destination || null;
+  const validFolderDestination =
+    movingFolder !== null &&
+    folderDestination !== movingFolder.parentId &&
+    (folderDestination === null || destinations.some((folder) => folder.id === folderDestination));
+  const folderNameTitle = renaming ? 'Rename folder' : 'New folder';
+  const moveTitle = movingFolder ? 'Move folder' : batchMove ? 'Move selected' : 'Move image';
+  const closeFolderName = () => {
+    setCreating(false);
+    setRenaming(null);
+    setError('');
+  };
+  const closeMove = () => {
+    setMoving(null);
+    setMovingFolder(null);
+    setError('');
+  };
+  const updateFolder = async (
+    folder: Folder,
+    changes: { name: string } | { parent: string | null },
+  ) => {
+    const result = await owned.api<{ ok: true; folder: Folder }>(folderEndpoint(folder.id), {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    });
+    setCatalog((data) => ({
+      ...data,
+      folders: data.folders.map((item) => (item.id === folder.id ? result.folder : item)),
+    }));
+  };
+  const deleteFolder = async (folder: Folder) => {
+    if (busy || confirmingFolderDeletion.current) return;
+    confirmingFolderDeletion.current = true;
+    try {
+      if (
+        !(await confirm({
+          title: 'Delete folder?',
+          message: `Delete “${folder.name}”? Its media and direct subfolders will move up one level to the parent folder or Gallery root.`,
+          confirmLabel: 'Delete',
+          tone: 'danger',
+        }))
+      )
+        return;
+      setBusy(true);
+      setError('');
+      const { id, parentId } = await owned.api<{ ok: true; id: string; parentId: string | null }>(
+        folderEndpoint(folder.id),
+        { method: 'DELETE' },
+      );
+      setCatalog((data) => ({
+        ...data,
+        folders: data.folders
+          .filter((item) => item.id !== id)
+          .map((item) => (item.parentId === id ? { ...item, parentId } : item)),
+        images: data.images.map((item) =>
+          item.folderId === id ? { ...item, folderId: parentId } : item,
+        ),
+      }));
+    } catch (cause) {
+      setError(apiErrorMessage(cause, 'Could not delete the folder. Please try again.'));
+    } finally {
+      confirmingFolderDeletion.current = false;
+      setBusy(false);
+    }
   };
   return (
     <section className="forge-gallery" aria-label="Media gallery">
       <header className="forge-gallery-toolbar">
         <nav aria-label="Gallery folders">
           <button
+            disabled={busy}
             onClick={() => navigate(null)}
             aria-current={current === null ? 'page' : undefined}
           >
@@ -110,6 +188,7 @@ export function ForgeGallery({
             <span key={folder.id}>
               <span aria-hidden="true"> / </span>
               <button
+                disabled={busy}
                 onClick={() => navigate(folder.id)}
                 aria-current={folder.id === current ? 'page' : undefined}
               >
@@ -119,9 +198,10 @@ export function ForgeGallery({
           ))}
         </nav>
         <button
-          disabled={loading || busy || !!error}
+          disabled={loading || busy || !!loadError}
           onClick={() => {
             setName('');
+            setError('');
             setCreating(true);
           }}
         >
@@ -145,12 +225,26 @@ export function ForgeGallery({
           Clear selection
         </button>
       </div>
-      {error && !creating && !moving && (
+      {loadError && (
+        <p role="alert">
+          {loadError}{' '}
+          <button disabled={busy} onClick={() => setAttempt((value) => value + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
+      {error && !creating && !renaming && !moving && !movingFolder && (
         <p role="alert">
           {error}{' '}
-          {!creating && !moving && (
-            <button onClick={() => setAttempt((value) => value + 1)}>Retry</button>
-          )}
+          <button
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setAttempt((value) => value + 1);
+            }}
+          >
+            Retry
+          </button>
         </p>
       )}
       <div
@@ -166,21 +260,52 @@ export function ForgeGallery({
             {children.length > 0 && (
               <div className="forge-gallery-folders">
                 {children.map((folder) => (
-                  <button
-                    className="forge-gallery-folder"
-                    key={folder.id}
-                    onClick={() => navigate(folder.id)}
-                  >
-                    <span aria-hidden="true">▱</span>
-                    <strong>{folder.name}</strong>
-                    <small>
-                      {
-                        galleryPictures.filter((picture) => placements[picture.id] === folder.id)
-                          .length
-                      }{' '}
-                      items · {folders.filter((item) => item.parent === folder.id).length} folders
-                    </small>
-                  </button>
+                  <article className="forge-gallery-folder" key={folder.id}>
+                    <button
+                      className="forge-gallery-folder-open"
+                      disabled={busy}
+                      onClick={() => navigate(folder.id)}
+                    >
+                      <span aria-hidden="true">▱</span>
+                      <strong>{folder.name}</strong>
+                      <small>
+                        {catalog.images.filter((image) => image.folderId === folder.id).length}{' '}
+                        items · {folders.filter((item) => item.parentId === folder.id).length}{' '}
+                        folders
+                      </small>
+                    </button>
+                    <footer>
+                      <button
+                        disabled={busy}
+                        aria-label={`Rename ${folder.name}`}
+                        onClick={() => {
+                          setError('');
+                          setName(folder.name);
+                          setRenaming(folder);
+                        }}
+                      >
+                        Rename
+                      </button>
+                      <button
+                        disabled={busy}
+                        aria-label={`Move folder ${folder.name}`}
+                        onClick={() => {
+                          setError('');
+                          setDestination(folder.parentId ?? '');
+                          setMovingFolder(folder);
+                        }}
+                      >
+                        Move
+                      </button>
+                      <button
+                        disabled={busy}
+                        aria-label={`Delete folder ${folder.name}`}
+                        onClick={() => void deleteFolder(folder)}
+                      >
+                        Delete
+                      </button>
+                    </footer>
+                  </article>
                 ))}
               </div>
             )}
@@ -263,7 +388,7 @@ export function ForgeGallery({
                 </article>
               ))}
             </div>
-            {!error && !visible.length && (
+            {!loadError && !error && !visible.length && (
               <p className="forge-gallery-empty">
                 {current
                   ? 'No media in this folder yet.'
@@ -275,93 +400,107 @@ export function ForgeGallery({
           </>
         )}
       </div>
-      {creating && (
+      {(creating || renaming) && (
         <div className="forge-gallery-backdrop">
           <AccessibleModal
             className="forge-gallery-dialog"
             role="dialog"
             aria-modal="true"
-            aria-label="New folder"
+            aria-label={folderNameTitle}
             onClose={() => {
-              if (!busy) {
-                setCreating(false);
-                setError('');
-              }
+              if (!busy) closeFolderName();
             }}
           >
             <form
               onSubmit={async (event) => {
                 event.preventDefault();
-                if (!name.trim() || busy) return;
+                if (!name.trim() || name.trim() === renaming?.name || busy) return;
                 setBusy(true);
                 setError('');
                 try {
-                  const result = await owned.api<{ folder: Catalog['folders'][number] }>(
-                    '/api/forge/gallery/folders',
-                    {
-                      method: 'POST',
-                      body: JSON.stringify({ name: name.trim(), parentId: current }),
-                    },
-                  );
-                  setCatalog((data) => ({ ...data, folders: [...data.folders, result.folder] }));
-                  setCreating(false);
+                  if (renaming) {
+                    await updateFolder(renaming, { name: name.trim() });
+                  } else {
+                    const result = await owned.api<{ folder: Folder }>(
+                      '/api/forge/gallery/folders',
+                      {
+                        method: 'POST',
+                        body: JSON.stringify({ name: name.trim(), parentId: current }),
+                      },
+                    );
+                    setCatalog((data) => ({ ...data, folders: [...data.folders, result.folder] }));
+                  }
+                  closeFolderName();
                 } catch (cause) {
                   setError(
-                    apiErrorMessage(cause, 'Could not create the folder. Please try again.'),
+                    apiErrorMessage(
+                      cause,
+                      renaming
+                        ? 'Could not rename the folder. Please try again.'
+                        : 'Could not create the folder. Please try again.',
+                    ),
                   );
                 } finally {
                   setBusy(false);
                 }
               }}
             >
-              <h2>New folder</h2>
+              <h2>{folderNameTitle}</h2>
               {error && <p role="alert">{error}</p>}
               <label className="forge-field">
                 Folder name
                 <input
                   type="text"
+                  disabled={busy}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   maxLength={200}
                 />
               </label>
               <div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setCreating(false);
-                    setError('');
-                  }}
-                >
+                <button type="button" disabled={busy} onClick={closeFolderName}>
                   Cancel
                 </button>
-                <button disabled={busy || !name.trim()}>Create folder</button>
+                <button disabled={busy || !name.trim() || name.trim() === renaming?.name}>
+                  {renaming ? (busy ? 'Renaming…' : 'Rename folder') : 'Create folder'}
+                </button>
               </div>
             </form>
           </AccessibleModal>
         </div>
       )}
-      {moving && (
+      {(moving || movingFolder) && (
         <div className="forge-gallery-backdrop">
           <AccessibleModal
             className="forge-gallery-dialog"
             role="dialog"
             aria-modal="true"
-            aria-label={batchMove ? 'Move selected' : 'Move image'}
+            aria-label={moveTitle}
             onClose={() => {
-              if (!busy) {
-                setMoving(null);
-                setError('');
-              }
+              if (!busy) closeMove();
             }}
           >
             <form
               onSubmit={async (event) => {
                 event.preventDefault();
-                if (busy) return;
+                if (busy || (!moving && !movingFolder) || (movingFolder && !validFolderDestination))
+                  return;
                 setBusy(true);
                 setError('');
+                if (movingFolder) {
+                  try {
+                    await updateFolder(movingFolder, { parent: folderDestination });
+                    closeMove();
+                  } catch (cause) {
+                    setError(
+                      apiErrorMessage(cause, 'Could not move the folder. Please try again.'),
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                  return;
+                }
+                if (!moving) return;
                 const results = await Promise.allSettled(
                   moving.map((picture) =>
                     owned.api(
@@ -409,7 +548,13 @@ export function ForgeGallery({
                 setBusy(false);
               }}
             >
-              <h2>{batchMove ? `Move ${moving.length} selected items` : 'Move image'}</h2>
+              <h2>
+                {movingFolder
+                  ? `Move “${movingFolder.name}”`
+                  : batchMove
+                    ? `Move ${moving?.length} selected items`
+                    : moveTitle}
+              </h2>
               {error && <p role="alert">{error}</p>}
               <label className="forge-field">
                 Destination
@@ -418,27 +563,29 @@ export function ForgeGallery({
                   value={destination}
                   onChange={(event) => setDestination(event.target.value)}
                 >
-                  <option value="">Gallery (no folder)</option>
-                  {folders.map((folder) => (
+                  {movingFolder && (
+                    <option value={movingFolder.parentId ?? ''} disabled>
+                      Choose a destination
+                    </option>
+                  )}
+                  {(!movingFolder || movingFolder.parentId !== null) && (
+                    <option value="">Gallery (no folder)</option>
+                  )}
+                  {destinations.map((folder) => (
                     <option key={folder.id} value={folder.id}>
-                      {path(folder)}
+                      {lineage(folder)
+                        .map((item) => item.name)
+                        .join(' / ')}
                     </option>
                   ))}
                 </select>
               </label>
               <div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setMoving(null);
-                    setError('');
-                  }}
-                >
+                <button type="button" disabled={busy} onClick={closeMove}>
                   Cancel
                 </button>
-                <button disabled={busy}>
-                  {busy ? 'Moving…' : batchMove ? 'Move selected' : 'Move image'}
+                <button disabled={busy || (movingFolder !== null && !validFolderDestination)}>
+                  {busy ? 'Moving…' : moveTitle}
                 </button>
               </div>
             </form>
