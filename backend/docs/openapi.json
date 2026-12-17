@@ -2817,6 +2817,39 @@
         }
       }
     },
+    "/api/antigravity/oauth/usage": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Read Antigravity quota windows",
+        "operationId": "getAntigravityOauthUsage",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/anthropic/oauth/usage": {
       "get": {
         "tags": [
