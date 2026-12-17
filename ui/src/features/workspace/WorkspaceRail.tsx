@@ -1,5 +1,5 @@
 import { contextUsageLabel } from './contextUsageLabel';
-import { agentRailMembers } from '../../app/agentCatalog';
+import { agentRailMembers, supportsAgentMinions } from '../../app/agentCatalog';
 import { nativeMinionLabels } from '../../app/minionLabels';
 import { useEffect, useId, useState, type PointerEvent, type ReactNode } from 'react';
 import type { Agent, FileNode, PanelId } from '../../app/types';
@@ -339,7 +339,7 @@ function AgentCard({
 }) {
   const statusId = useId();
   const selected = selectedStreamId === agent.id;
-  const showMinions = agent.modAgent?.ownerModId !== 'burrow-menagerie';
+  const showMinions = supportsAgentMinions(agent);
   return (
     <div className="agent-group">
       <div className={`agent-card ${selected ? 'active' : ''}`}>

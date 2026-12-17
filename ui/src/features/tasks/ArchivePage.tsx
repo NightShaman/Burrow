@@ -1,7 +1,7 @@
 import { DecisionHistory } from '../decisions/OperatorDecisions';
 import { enabledAgents } from '../../app/agentCatalog';
 import { ForgeArchiveShelf } from '../forge/ForgeArchiveShelf';
-import { api } from '../../app/api';
+import { api, type RuntimeAgent } from '../../app/api';
 import type { BoardTask, Project } from './taskDomain';
 import type { ModArchive } from '../../app/modPanels';
 import { ModArchiveHost } from '../mods/ModArchiveHost';
@@ -59,7 +59,25 @@ export function Archive({
     return base;
   }, [repository]);
   const cacheOwner = 'local';
-  const agentNameKey = JSON.stringify(agents.map((agent) => [agent.id, agent.name]));
+  const [historicalAgents, setHistoricalAgents] = useState<Pick<RuntimeAgent, 'id' | 'name'>[]>([]);
+  useEffect(() => {
+    if (repository) return;
+    const controller = new AbortController();
+    void api<{ agents: Pick<RuntimeAgent, 'id' | 'name'>[] }>(
+      '/api/agents?includeUnavailable=true',
+      { signal: controller.signal },
+    )
+      .then((result) => {
+        if (!controller.signal.aborted && Array.isArray(result?.agents))
+          setHistoricalAgents(result.agents);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [repository]);
+  // Historical attribution only. These records do not feed operational pickers.
+  const agentNameKey = JSON.stringify(
+    [...historicalAgents, ...agents].map((agent) => [agent.id, agent.name]),
+  );
   const agentNames = useMemo(
     () => new Map<string, string>(JSON.parse(agentNameKey)),
     [agentNameKey],

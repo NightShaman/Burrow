@@ -11,6 +11,7 @@ describe('runtime and mod boundaries', () => {
           mods: [
             {
               id: 'node-goblin',
+              status: 'loaded',
               name: 'Node Goblin',
               contributions: {
                 settings: [
@@ -25,6 +26,7 @@ describe('runtime and mod boundaries', () => {
             },
             {
               id: 'unsafe',
+              status: 'loaded',
               ui: { settingsUrl: 'https://remote.example/api/mods/unsafe/ui/settings.js' },
             },
           ],

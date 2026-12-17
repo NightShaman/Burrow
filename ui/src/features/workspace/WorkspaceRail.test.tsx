@@ -571,7 +571,7 @@ it('renders Menagerie image portraits on native agent cards', () => {
           id: 'gerald',
           name: 'Gerald',
           modAgent: {
-            ownerModId: 'burrow-menagerie',
+            ownerModId: 'arbitrary-mod',
             capabilities: {},
             visibility: { agents: true },
           },
@@ -627,20 +627,24 @@ it.each(['regular', 'compact'] as const)(
   },
 );
 
-it('keeps expansion for non-Menagerie mod agents and hides it for residents in the general panel', () => {
+it('expands only Mod agents with the explicit Minion capability', () => {
   render(
     <AgentsPanel
       agents={[
         {
           ...agent,
-          modAgent: { ownerModId: 'other-mod', capabilities: {}, visibility: { agents: true } },
+          modAgent: {
+            ownerModId: 'engineering-mod',
+            capabilities: { minions: true },
+            visibility: { agents: true },
+          },
         },
         {
           ...agent,
           id: 'kerning',
           name: 'Kerning',
           modAgent: {
-            ownerModId: 'burrow-menagerie',
+            ownerModId: 'arbitrary-mod',
             capabilities: {},
             visibility: { agents: true },
           },

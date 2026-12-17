@@ -77,7 +77,7 @@ it.each(['calendar', 'first-list', 'detail', 'loadEarlier'] as const)(
       if (path === '/api/operator-decisions?status=pending')
         return { ok: true, pendingCount: 0, decisions: [], nextCursor: null };
       if (path === '/api/setup/status') return { wizardStep: 'ready', configured: true };
-      if (path === '/api/agents')
+      if (url.pathname === '/api/agents')
         return { agents: [{ id: 'hatchet', name: 'Hatchet', enabled: true }] };
       if (path === '/api/agents/overview') return { agents: [] };
       if (url.pathname === '/api/sessions') return { sessions: [{ id: 'default' }] };

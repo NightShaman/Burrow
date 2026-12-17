@@ -48,6 +48,8 @@ it('retains the owner panel when its last resident moves into Agents', () => {
   };
   const owners = [{ modId: 'habitat', name: 'Habitat' }];
   const before = ownerPanelsForAgents([resident], owners);
+  expect(ownerPanelsForAgents([resident], [])).toEqual(panelRegistry);
+  expect(ownerPanelsForAgents([], owners)).toEqual(panelRegistry);
   const after = ownerPanelsForAgents(
     [
       {

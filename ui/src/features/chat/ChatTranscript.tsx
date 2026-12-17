@@ -48,6 +48,7 @@ type ChatTranscriptProps = {
   parent: ChatParticipant;
   agents?: Agent[];
   parentSessionName?: string;
+  parentSessionId?: string;
   operator: OperatorProfile;
   isNewSession: boolean;
   turns: SessionTurn[];
@@ -85,6 +86,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   parent,
   agents = [],
   parentSessionName,
+  parentSessionId,
   operator,
   isNewSession,
   turns,
@@ -275,7 +277,7 @@ export const ChatTranscript = memo(function ChatTranscript({
             <div className="stream-banner">
               <span>Minion stream</span>
               <strong>{selected.name}</strong>
-              <small>
+              <small title={parentSessionId}>
                 Workspace remains attached to {parent.name}
                 {parentSessionName && <> · {parentSessionName}</>}
               </small>

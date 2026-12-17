@@ -151,9 +151,9 @@ export function InstalledModsView({
             {selectedMod.reason ? ` · ${selectedMod.reason}` : ''}
           </p>
           <p className="settings-help">
-            All mods, including Node Goblin and system mods, start disabled until you explicitly
-            enable them in Settings → Mods → Installed mods. Updates and reinstalls preserve the
-            current enabled or disabled state.
+            All mods, including system mods, start disabled until you explicitly enable them in
+            Settings → Mods → Installed mods. Updates and reinstalls preserve the current enabled or
+            disabled state.
           </p>
           {selectedMod.status === 'installed' && selectedMod.enabled === false && (
             <p className="settings-help">

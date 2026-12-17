@@ -232,52 +232,21 @@ describe('Minion owning-session banner', () => {
     ).toBeNull();
   });
 
-  it('uses the same friendly Switchboard session label as the picker without changing routing ids', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      const body =
-        path === '/api/mods'
-          ? { mods: [{ id: 'burrow-switchboard', status: 'loaded' }] }
-          : path === '/api/mods/burrow-switchboard/bootstrap'
-            ? {
-                connections: [
-                  {
-                    id: 'default',
-                    mappings: [{ chatId: '-1001', topicId: null, chatTitle: 'Kingdom Trouble' }],
-                  },
-                ],
-              }
-            : { generation: 1, inputs: [] };
-      return new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+  it('shows the contributed label on the owning Minion session without changing its address', () => {
+    const rootSessionId = 'external:opaque';
+    const result = renderChat({
+      selected: { ...child, rootSessionId },
+      sessionLabels: new Map([[rootSessionId, 'Workshop']]),
+      sessionId: 'child',
+      turns: [{ type: 'message', role: 'assistant', content: 'Result' }],
     });
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      const result = renderChat({
-        selected: { ...child, rootSessionId: 'telegram:-1001:root' },
-        sessionId: 'child',
-        turns: [{ type: 'message', role: 'assistant', content: 'Result' }],
-      });
-      expect(
-        await screen.findByText(
-          'Workspace remains attached to Smatchet · Telegram · Kingdom Trouble',
-        ),
-      ).toBeTruthy();
-      result.rerender(
-        <Chat {...result.props} selected={{ ...child, rootSessionId: 'Different session' }} />,
-      );
-      expect(
-        screen.getByText('Workspace remains attached to Smatchet · Different session'),
-      ).toBeTruthy();
-      expect(
-        screen.queryByText('Workspace remains attached to Smatchet · Telegram · Kingdom Trouble'),
-      ).toBeNull();
-      expect(child.stream).toBe('child');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(screen.getByText('Workspace remains attached to Smatchet · Workshop').title).toBe(
+      rootSessionId,
+    );
+    result.rerender(<Chat {...result.props} sessionLabels={undefined} />);
+    expect(
+      screen.getByText(`Workspace remains attached to Smatchet · ${rootSessionId}`),
+    ).toBeTruthy();
   });
 });
 
@@ -385,107 +354,37 @@ describe('Chat session picker', () => {
     );
   });
 
-  it('renders resolved Telegram labels while preserving raw routing values and titles', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ mods: [{ id: 'burrow-switchboard', status: 'loaded' }] }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            connections: [
-              {
-                id: 'default',
-                name: 'Telegram',
-                mappings: [{ chatId: '-1001', topicId: null, chatTitle: 'Kingdom Trouble' }],
-              },
-            ],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      );
-    vi.stubGlobal('fetch', fetchMock);
+  it('renders contributed labels as text, routes by exact ID, and falls back to the recorded name', () => {
     const onSessionChange = vi.fn();
-    render(
+    const props = {
+      selected: agent,
+      savedProviders: [],
+      updateAgent: vi.fn(),
+      sessions: [{ id: 'default' }, { id: 'external:opaque', label: 'Recorded' }],
+      sessionId: 'external:opaque',
+      onSessionChange,
+      onNewSession: vi.fn(),
+      onNewNamedSession: vi.fn(),
+    };
+    const view = render(
       <ChatModelSelector
-        selected={agent}
-        savedProviders={[]}
-        updateAgent={vi.fn()}
-        sessions={[{ id: 'default' }, { id: 'telegram:-1001:root' }]}
-        sessionId="telegram:-1001:root"
-        onSessionChange={onSessionChange}
-        onNewSession={vi.fn()}
-        onNewNamedSession={vi.fn()}
-        onCreateGroup={vi.fn()}
+        {...props}
+        sessionLabels={new Map([['external:opaque', '<b>Workshop</b>']])}
       />,
     );
-
-    const option = await screen.findByRole('option', { name: 'Telegram · Kingdom Trouble' });
-    expect(option).toHaveProperty('value', 'telegram:-1001:root');
-    expect(option.getAttribute('title')).toBe('telegram:-1001:root');
+    const option = screen.getByRole('option', { name: '<b>Workshop</b>' });
+    expect(option).toHaveProperty('value', 'external:opaque');
+    expect(option.getAttribute('title')).toBe('external:opaque');
+    expect(option.querySelector('b')).toBeNull();
     fireEvent.change(screen.getByRole('combobox', { name: 'Session' }), {
       target: { value: 'default' },
     });
     expect(onSessionChange).toHaveBeenCalledWith('default');
-  });
-
-  it('renders Discord labels and thread titles while keeping raw option values and routing', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ mods: [{ id: 'burrow-switchboard', status: 'loaded' }] }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            connections: [
-              {
-                id: 'guild',
-                transportType: 'discord',
-                mappings: [{ channelId: '123', chatTitle: 'Town Hall' }],
-              },
-            ],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      );
-    vi.stubGlobal('fetch', fetchMock);
-    const onSessionChange = vi.fn();
-    render(
-      <ChatModelSelector
-        selected={agent}
-        savedProviders={[]}
-        updateAgent={vi.fn()}
-        sessions={[{ id: 'discord:guild:123' }, { id: 'discord:guild:unknown' }]}
-        sessionId="discord:guild:123"
-        onSessionChange={onSessionChange}
-        onNewSession={vi.fn()}
-        onNewNamedSession={vi.fn()}
-        onCreateGroup={vi.fn()}
-      />,
-    );
-    const option = await screen.findByRole('option', { name: 'Discord · Town Hall' });
-    expect(option).toHaveProperty('value', 'discord:guild:123');
-    expect(option.getAttribute('title')).toBe('discord:guild:123');
-    expect(screen.getByRole('option', { name: 'discord:guild:unknown' })).toHaveProperty(
+    view.rerender(<ChatModelSelector {...props} />);
+    expect(screen.getByRole('option', { name: 'Recorded' })).toHaveProperty(
       'value',
-      'discord:guild:unknown',
+      'external:opaque',
     );
-    fireEvent.change(screen.getByRole('combobox', { name: 'Session' }), {
-      target: { value: 'discord:guild:unknown' },
-    });
-    expect(onSessionChange).toHaveBeenCalledWith('discord:guild:unknown');
-    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
-      '/api/mods',
-      '/api/mods/burrow-switchboard/bootstrap',
-    ]);
   });
 
   it('defaults A2A routing to the default session and persists only the routing preference', () => {

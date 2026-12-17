@@ -327,8 +327,7 @@ describe('explicit mod activation', () => {
     await screen.findByRole('button', { name: 'Install' });
     expect(screen.queryByRole('button', { name: 'Enable' })).toBeNull();
     expect(
-      screen.getByText(/All mods, including Node Goblin and system mods, start disabled/)
-        .textContent,
+      screen.getByText(/All mods, including system mods, start disabled/).textContent,
     ).toContain('Settings → Mods → Installed mods');
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
     const enable = await screen.findByRole('button', { name: 'Enable' });

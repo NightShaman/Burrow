@@ -25,6 +25,7 @@ function setup(profiles = [profile], defaultMinionProfileId: string | null = nul
         profile: { ...JSON.parse(String(init.body)), id: 'p1' },
         defaultMinionProfileId: JSON.parse(String(init.body)).defaultMinionProfileId,
       } as never;
+    if (path === '/api/execution/hosts') return { ok: true, hosts: [], errors: [] } as never;
     if (String(path).includes('/settings/minions')) return { ok: true, profiles } as never;
     if (String(path).includes('model-connections')) return { connections: [] } as never;
     return { ok: true, defaultMinionProfileId } as never;
@@ -84,40 +85,95 @@ it('offers all enabled connections for Burrow and only eligible native pools', (
   expect(minionProviders(connections, 'codex').map((p) => p.id)).toEqual(['pool']);
 });
 
-function hostSetup(fail = false) {
-  setup([{ ...profile, executionHostId: 'missing' }]);
+function hostSetup(fail = false, savedId = 'missing') {
+  setup([{ ...profile, executionHostId: savedId }]);
   const base = vi.mocked(api).getMockImplementation()!;
   vi.mocked(api).mockImplementation(async (path, init) => {
-    if (String(path).includes('/api/mods/')) {
+    if (path === '/api/execution/hosts') {
       if (fail) throw new Error('catalog offline');
       return {
         ok: true,
-        gateways: String(path).endsWith('gateway-trust')
-          ? [{ gatewayId: 'one' }, { gatewayId: 'two' }]
-          : [
-              { gatewayId: 'one', connected: true },
-              { gatewayId: 'unconfigured', connected: true },
-            ],
+        hosts: [
+          {
+            executionHostId: 'provider-a:shared',
+            providerId: 'provider-a',
+            targetId: 'shared',
+            name: 'Worker',
+            connected: true,
+          },
+          {
+            executionHostId: 'provider-b:shared',
+            providerId: 'provider-b',
+            targetId: 'shared',
+            name: 'Worker',
+            connected: false,
+          },
+          {
+            executionHostId: 'provider-b:solo',
+            providerId: 'provider-b',
+            targetId: 'solo',
+            name: 'Solo',
+            connected: true,
+          },
+        ],
+        errors: [{ providerId: 'unavailable-provider', error: 'offline' }],
       } as never;
     }
     return base(path, init);
   });
 }
-it('joins configured gateway identities to live state and preserves unavailable pins', async () => {
+it('shows distinct qualified hosts even when another provider fails, and persists the exact choice', async () => {
   hostSetup();
   render(<MinionProfiles agentId="a" />);
-  expect(await screen.findByText('one — Connected')).toBeTruthy();
-  expect(screen.getByText('two — Disconnected')).toBeTruthy();
+  expect(
+    await screen.findByRole('option', { name: 'Worker (provider-a) — Connected' }),
+  ).toHaveProperty('value', 'provider-a:shared');
+  expect(screen.getByRole('option', { name: 'Worker (provider-b) — Disconnected' })).toHaveProperty(
+    'value',
+    'provider-b:shared',
+  );
   expect(screen.getByText('missing — unavailable')).toBeTruthy();
-  expect(screen.queryByText(/unconfigured/)).toBeNull();
-  fireEvent.change(screen.getByLabelText('Execution host'), { target: { value: '' } });
+  expect(screen.getByText('Some execution hosts could not be loaded.')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Execution host'), {
+    target: { value: 'provider-a:shared' },
+  });
   fireEvent.click(screen.getByText('Save minion'));
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       expect.any(String),
-      expect.objectContaining({ body: expect.stringContaining('"executionHostId":null') }),
+      expect.objectContaining({
+        body: expect.stringContaining('"executionHostId":"provider-a:shared"'),
+      }),
     ),
   );
+});
+it('retains a legacy bare host value when another profile field changes', async () => {
+  hostSetup(false, 'solo');
+  render(<MinionProfiles agentId="a" />);
+  await screen.findByText('Solo — saved host');
+  expect(screen.getByLabelText('Execution host')).toHaveProperty('value', 'solo');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } });
+  fireEvent.click(screen.getByText('Save minion'));
+  await waitFor(() =>
+    expect(api).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ body: expect.stringContaining('"executionHostId":"solo"') }),
+    ),
+  );
+});
+it('works with zero host providers', async () => {
+  setup();
+  render(<MinionProfiles />);
+  await screen.findByDisplayValue('Reviewer');
+  expect(screen.getByRole('option', { name: 'Inherit caller execution context' })).toHaveProperty(
+    'value',
+    '',
+  );
+  expect(screen.getByRole('option', { name: 'Core / local (explicit)' })).toHaveProperty(
+    'value',
+    'local',
+  );
+  expect(screen.queryByText(/Execution host catalog failed/)).toBeNull();
 });
 it('shows catalog failure and retry without clearing the saved host', async () => {
   hostSetup(true);
@@ -126,7 +182,7 @@ it('shows catalog failure and retry without clearing the saved host', async () =
   expect((screen.getByLabelText('Execution host') as HTMLSelectElement).value).toBe('missing');
   hostSetup();
   fireEvent.click(screen.getByText('Retry execution hosts'));
-  await screen.findByText('one — Connected');
+  await screen.findByText('Worker (provider-a) — Connected');
   expect(screen.queryByText(/Execution host catalog failed/)).toBeNull();
 });
 it.each([{ id: 'p1' }, { ...profile, name: 'Unacknowledged' }])(
@@ -189,7 +245,7 @@ it('edits the global roster without reading or writing any agent default and acc
 it('distinguishes explicit Core from inherited execution and discovers provider hosts for the global roster', async () => {
   hostSetup();
   render(<MinionProfiles />);
-  await screen.findByText('one — Connected');
+  await screen.findByText('Worker (provider-a) — Connected');
   fireEvent.change(screen.getByLabelText('Execution host'), { target: { value: 'local' } });
   fireEvent.click(screen.getByText('Save minion'));
   await waitFor(() =>

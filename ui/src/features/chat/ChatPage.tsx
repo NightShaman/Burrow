@@ -1,9 +1,6 @@
 import { ChatView } from './ChatView';
 import type { BackgroundMinion, BackgroundRuntimeActivity } from './chatActivityProjection';
-import {
-  loadSwitchboardSessionLabels,
-  type SwitchboardSessionLabel,
-} from './telegramSessionLabels';
+import { sessionDisplayLabel, type SessionLabels } from './modSessionLabels';
 import type { PersistentActivity } from './persistentRun';
 import type { ChatLiveStage } from './chatLiveStage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -36,6 +33,7 @@ type OperatorProfile = { name: string; avatar: string };
 export function Chat({
   selected,
   parent,
+  sessionLabels,
   agents,
   operator,
   draft,
@@ -81,6 +79,7 @@ export function Chat({
 }: {
   selected: Agent | Subagent;
   parent: Agent;
+  sessionLabels?: SessionLabels;
   agents?: Agent[];
   operator: OperatorProfile;
   draft: string;
@@ -133,41 +132,39 @@ export function Chat({
       ? selected.rootSessionId ||
         (selected.depth === 1 ? selected.parentSessionId || undefined : undefined)
       : undefined;
-  const [parentSessionLabel, setParentSessionLabel] = useState<{ id: string; label: string }>();
+  const parentAgentId = parent.resourceId ?? parent.id;
+  const [recordedParent, setRecordedParent] = useState<{
+    agentId: string;
+    id: string;
+    label?: string | null;
+  }>();
   useEffect(() => {
     if (!parentSessionId) return;
     const controller = new AbortController();
-    void Promise.all([
-      loadSwitchboardSessionLabels([parentSessionId], controller.signal).catch(
-        () => new Map<string, SwitchboardSessionLabel>(),
-      ),
-      api<{ sessions: import('../../app/api').SessionSummary[] }>(
-        `/api/sessions?agentId=${encodeURIComponent(parent.resourceId ?? parent.id)}`,
-        { signal: controller.signal },
-      ).catch(() => undefined),
-    ])
-      .then(([labels, detail]) => {
+    void api<{ sessions: import('../../app/api').SessionSummary[] }>(
+      `/api/sessions?agentId=${encodeURIComponent(parentAgentId)}`,
+      { signal: controller.signal },
+    )
+      .then((detail) => {
         if (!controller.signal.aborted)
-          setParentSessionLabel({
+          setRecordedParent({
+            agentId: parentAgentId,
             id: parentSessionId,
-            label:
-              detail?.sessions?.find((session) => session.id === parentSessionId)?.label ??
-              labels.get(parentSessionId)?.label ??
-              (parentSessionId === 'a2a' ? 'A2A' : parentSessionId),
+            label: detail?.sessions?.find((session) => session.id === parentSessionId)?.label,
           });
       })
-      .catch(() => {
-        /* The recorded session name remains available without Switchboard. */
-      });
+      .catch(() => {});
     return () => controller.abort();
-  }, [parentSessionId, parent.id, parent.resourceId]);
+  }, [parentSessionId, parentAgentId]);
   const parentSessionName =
     parentSessionId &&
-    (parentSessionLabel?.id === parentSessionId
-      ? parentSessionLabel.label
-      : parentSessionId === 'a2a'
-        ? 'A2A'
-        : parentSessionId);
+    sessionDisplayLabel(
+      parentSessionId,
+      recordedParent?.agentId === parentAgentId && recordedParent.id === parentSessionId
+        ? recordedParent.label
+        : undefined,
+      sessionLabels,
+    );
   const draftContext = `${selectedAgentId ?? ''}:${sessionId ?? ''}`;
   const [localDraft, setLocalDraft] = useState(draft);
   const localDraftRef = useRef(localDraft);
@@ -448,6 +445,7 @@ export function Chat({
         parent,
         agents,
         parentSessionName,
+        parentSessionId,
         operator,
         isNewSession,
         turns: transcriptTurns,

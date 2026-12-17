@@ -29,7 +29,7 @@ export function RailPanelSettings({
   const panelSelect = (label: string, value: PanelId, onChange: (panel: PanelId) => void) => (
     <Field label={`${side} · ${label}`}>
       <select
-        value={value}
+        value={availablePanels.some((panel) => panel.id === value) ? value : 'none'}
         onChange={(event) => {
           const panel = event.target.value as PanelId;
           onChange(panel);

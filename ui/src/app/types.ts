@@ -67,6 +67,7 @@ export type ModAgentMetadata = {
   ownerModId: string;
   capabilities: {
     a2a?: boolean;
+    minions?: boolean;
     forge?: boolean;
     brains?: boolean;
     mcp?: boolean;

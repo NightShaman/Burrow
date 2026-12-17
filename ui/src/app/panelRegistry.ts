@@ -38,13 +38,8 @@ export function ownerPanelsForAgents(
   agents: Pick<Agent, 'modAgent'>[],
   owners: readonly { modId: string; name: string }[],
 ): PanelDefinition[] {
-  const ids = [
-    ...new Set(agents.flatMap((agent) => (agent.modAgent ? [agent.modAgent.ownerModId] : []))),
-  ];
-  return panelsForOwners(
-    ids.map((modId) => ({
-      modId,
-      name: owners.find((owner) => owner.modId === modId)?.name ?? modId,
-    })),
+  const ids = new Set(
+    agents.flatMap((agent) => (agent.modAgent ? [agent.modAgent.ownerModId] : [])),
   );
+  return panelsForOwners(owners.filter(({ modId }) => ids.has(modId)));
 }

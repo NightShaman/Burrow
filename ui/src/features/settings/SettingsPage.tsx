@@ -68,6 +68,7 @@ export function Settings({
   onFirstRunComplete,
   onOpenChat,
   availablePanels,
+  activeModOwners,
   leftTopPanel,
   setLeftTopPanel,
   leftBottomPanel,
@@ -105,6 +106,7 @@ export function Settings({
   onFirstRunComplete: () => void;
   onOpenChat?: (sessionId: string, agentId: string, groupName?: string) => void;
   availablePanels?: readonly PanelDefinition[];
+  activeModOwners?: ReadonlySet<string>;
   leftTopPanel: PanelId;
   setLeftTopPanel: (id: PanelId) => void;
   leftBottomPanel: PanelId;
@@ -172,7 +174,8 @@ export function Settings({
   ]);
   const agentPanelGroups = [...activePanels].flatMap((id) => {
     const ownerModId = typeof id === 'string' ? ownerPanelModId(id) : null;
-    if (id !== 'agents' && !ownerModId) return [];
+    if (id !== 'agents' && (!ownerModId || !availablePanels?.some((panel) => panel.id === id)))
+      return [];
     return [
       {
         id,
@@ -187,7 +190,10 @@ export function Settings({
   const [modNavigationColumn, setModNavigationColumn] = useState<HTMLElement | null>(null);
   const [modSelectorColumn, setModSelectorColumn] = useState<HTMLElement | null>(null);
   const [hasModSelector, setHasModSelector] = useState(false);
-  const [targetContributions, setTargetContributions] = useState<ModContribution[]>([]);
+  const [discoveredContributions, setTargetContributions] = useState<ModContribution[]>([]);
+  const targetContributions = activeModOwners
+    ? discoveredContributions.filter(({ modId }) => activeModOwners.has(modId))
+    : discoveredContributions;
   const setupFinished = useRef(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [overflowColumn, setOverflowColumn] = useState<HTMLElement | null>(null);

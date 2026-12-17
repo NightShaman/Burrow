@@ -18,8 +18,12 @@ type CatalogMod = {
   id?: unknown;
   name?: unknown;
   status?: unknown;
+  active?: unknown;
   version?: unknown;
-  contributions?: { taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown } };
+  contributions?: {
+    taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown };
+    sessionLabels?: unknown;
+  };
   ui?: { controlUrl?: unknown; archiveUrl?: unknown };
 };
 
@@ -31,36 +35,61 @@ function catalogMods(catalog: ModCatalog): CatalogMod[] {
     : [];
 }
 
+type ActiveMod = CatalogMod & { id: string };
+
+export function isActiveMod<T extends Pick<CatalogMod, 'id' | 'status' | 'active'>>(
+  mod: T,
+): mod is T & { id: string } {
+  return (
+    typeof mod.id === 'string' &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(mod.id) &&
+    mod.status === 'loaded' &&
+    mod.active !== false
+  );
+}
+
+export function isModOwnedPath(modId: string, url: unknown): url is string {
+  const prefix = `/api/mods/${modId}/`;
+  return (
+    typeof url === 'string' &&
+    url.startsWith(prefix) &&
+    url.length > prefix.length &&
+    !/[?#\\\s\x00-\x1f\x7f]|%2e|%2f|%5c/i.test(url) &&
+    !url.split('/').some((segment) => segment === '.' || segment === '..')
+  );
+}
+
+const modName = (mod: ActiveMod) =>
+  typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id;
+
+export const emptyModDiscovery = {
+  modPanels: [] as ModPanel[],
+  taskViews: [] as ModPanel[],
+  modArchives: [] as ModArchive[],
+  activeMods: [] as { modId: string; name: string }[],
+  sessionLabelEndpoints: [] as string[],
+};
+
 export async function loadModDiscovery(signal?: AbortSignal) {
   const catalog = await apiLocal<ModCatalog>('/api/mods', { signal });
-  const mods = catalogMods(catalog);
+  const mods = catalogMods(catalog).filter(isActiveMod);
   const destinations = controlDestinations(mods);
   return {
     modPanels: destinations.filter(({ inTasks }) => !inTasks).map(({ panel }) => panel),
     taskViews: destinations.filter(({ inTasks }) => inTasks).map(({ panel }) => panel),
     modArchives: modArchivesFromCatalog(mods),
+    activeMods: mods.map((mod) => ({ modId: mod.id, name: modName(mod) })),
+    sessionLabelEndpoints: mods.flatMap((mod) => {
+      const path = mod.contributions?.sessionLabels;
+      return isModOwnedPath(mod.id, path) ? [path] : [];
+    }),
   };
 }
 
-function controlDestinations(mods: CatalogMod[]): Array<{ panel: ModPanel; inTasks: boolean }> {
+function controlDestinations(mods: ActiveMod[]): Array<{ panel: ModPanel; inTasks: boolean }> {
   return mods.flatMap((mod) => {
-    if (
-      typeof mod.id !== 'string' ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(mod.id) ||
-      mod.status === 'disabled' ||
-      mod.status === 'failed'
-    )
-      return [];
     const url = mod.ui?.controlUrl;
-    if (
-      typeof url !== 'string' ||
-      !url.startsWith(`/api/mods/${mod.id}/`) ||
-      url.includes('?') ||
-      url.includes('#') ||
-      url.split('/').includes('..') ||
-      /[\s\\]|%2e|%2f|%5c/i.test(url)
-    )
-      return [];
+    if (!isModOwnedPath(mod.id, url)) return [];
     const contribution = mod.contributions?.taskBoard;
     const title = typeof contribution?.title === 'string' ? contribution.title.trim() : '';
     if (contribution != null && !title) return [];
@@ -69,8 +98,7 @@ function controlDestinations(mods: CatalogMod[]): Array<{ panel: ModPanel; inTas
         inTasks: Boolean(title),
         panel: {
           modId: mod.id,
-          name:
-            title || (typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id),
+          name: title || modName(mod),
           controlUrl: url,
           ...(contribution?.selection === true ? { taskSelection: true as const } : {}),
           ...(contribution?.editor === true ? { taskEditor: true as const } : {}),
@@ -81,32 +109,16 @@ function controlDestinations(mods: CatalogMod[]): Array<{ panel: ModPanel; inTas
   });
 }
 
-function modArchivesFromCatalog(mods: CatalogMod[]): ModArchive[] {
+function modArchivesFromCatalog(mods: ActiveMod[]): ModArchive[] {
   const seen = new Set<string>();
   return mods.flatMap((mod) => {
-    if (
-      typeof mod.id !== 'string' ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(mod.id) ||
-      mod.status === 'disabled' ||
-      mod.status === 'failed' ||
-      seen.has(mod.id)
-    )
-      return [];
     const url = mod.ui?.archiveUrl;
-    if (
-      typeof url !== 'string' ||
-      !url.startsWith(`/api/mods/${mod.id}/`) ||
-      !url.slice(`/api/mods/${mod.id}/`.length) ||
-      /[?#\\\s\x00-\x1f\x7f]/.test(url) ||
-      url.split('/').some((segment) => segment === '.' || segment === '..') ||
-      /%2e|%2f|%5c/i.test(url)
-    )
-      return [];
+    if (seen.has(mod.id) || !isModOwnedPath(mod.id, url)) return [];
     seen.add(mod.id);
     return [
       {
         modId: mod.id,
-        name: typeof mod.name === 'string' && mod.name.trim() ? mod.name.trim() : mod.id,
+        name: modName(mod),
         archiveUrl: url,
         ...(typeof mod.version === 'string' ? { version: mod.version } : {}),
       },

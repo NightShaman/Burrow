@@ -13,6 +13,8 @@ describe('mod archive destinations', () => {
       modPanels: [],
       taskViews: [],
       modArchives: [],
+      activeMods: [],
+      sessionLabelEndpoints: [],
     });
   });
   it('only exposes active same-mod archive assets', async () => {
@@ -29,7 +31,7 @@ describe('mod archive destinations', () => {
               {
                 id: 'lore-master',
                 name: 'LoreMaster',
-                status: 'active',
+                status: 'loaded',
                 version: '1.0',
                 ui: { archiveUrl: '/api/mods/lore-master/ui/archive.js' },
               },
@@ -43,12 +45,25 @@ describe('mod archive destinations', () => {
                 status: 'failed',
                 ui: { archiveUrl: '/api/mods/failed/ui/archive.js' },
               },
-              { id: 'unsafe', ui: { archiveUrl: '/api/mods/other/ui/archive.js' } },
-              { id: 'escape', ui: { archiveUrl: '/api/mods/escape/../other/ui/archive.js' } },
-              { id: 'normalized', ui: { archiveUrl: '/api/mods/normalized/u\ti/archive.js' } },
+              {
+                id: 'unsafe',
+                status: 'loaded',
+                ui: { archiveUrl: '/api/mods/other/ui/archive.js' },
+              },
+              {
+                id: 'escape',
+                status: 'loaded',
+                ui: { archiveUrl: '/api/mods/escape/../other/ui/archive.js' },
+              },
+              {
+                id: 'normalized',
+                status: 'loaded',
+                ui: { archiveUrl: '/api/mods/normalized/u\ti/archive.js' },
+              },
               { id: 'lore-master', ui: { archiveUrl: '/api/mods/lore-master/ui/duplicate.js' } },
               {
                 id: 'new-archive',
+                status: 'loaded',
                 ui: { archiveUrl: '/api/mods/new-archive/ui/gen-a1/sub/entry.js' },
               },
             ],

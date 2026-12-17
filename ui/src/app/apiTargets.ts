@@ -1,4 +1,5 @@
 import { apiLocal } from './api';
+import { isActiveMod, isModOwnedPath } from './modPanels';
 
 type ModsResponse = {
   ok: true;
@@ -6,6 +7,8 @@ type ModsResponse = {
     id?: unknown;
     name?: unknown;
     version?: unknown;
+    status?: unknown;
+    active?: unknown;
     contributions?: { settings?: unknown };
     ui?: { settingsUrl?: unknown };
   }>;
@@ -83,11 +86,8 @@ export async function loadModSettingsContributions(): Promise<ModContribution[]>
   const catalog = await loadModsCatalog();
   return (catalog.mods ?? []).flatMap((mod) => {
     const settingsUrl = mod.ui?.settingsUrl;
-    if (typeof mod.id !== 'string') return [];
-    const validSettingsUrl =
-      typeof settingsUrl === 'string' && settingsUrl.startsWith(`/api/mods/${mod.id}/`)
-        ? settingsUrl
-        : undefined;
+    if (!mod || !isActiveMod(mod)) return [];
+    const validSettingsUrl = isModOwnedPath(mod.id, settingsUrl) ? settingsUrl : undefined;
     const settings = Array.isArray(mod.contributions?.settings)
       ? mod.contributions.settings
           .map(normalizeSettingsContribution)

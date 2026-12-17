@@ -17,7 +17,7 @@ describe('mod control destinations', () => {
               {
                 id: 'lore-master',
                 name: 'LoreMaster',
-                status: 'active',
+                status: 'loaded',
                 version: '1.0',
                 ui: { controlUrl: '/api/mods/lore-master/ui/control.js' },
               },
@@ -36,13 +36,13 @@ describe('mod control destinations', () => {
                 {
                   id: 'planner',
                   title: ' Plan ',
-                  status: 'active',
+                  status: 'loaded',
                   url: '/api/mods/planner/ui/control.js',
                 },
                 {
                   id: 'missing',
                   title: ' ',
-                  status: 'active',
+                  status: 'loaded',
                   url: '/api/mods/missing/ui/control.js',
                 },
                 {
@@ -54,7 +54,7 @@ describe('mod control destinations', () => {
                 {
                   id: 'unsafe-board',
                   title: 'Unsafe',
-                  status: 'active',
+                  status: 'loaded',
                   url: '/api/mods/unsafe-board/%2e%2e/other/control.js',
                 },
               ].map(({ id, title, status, url }) => ({
@@ -87,4 +87,63 @@ describe('mod control destinations', () => {
       },
     ]);
   });
+});
+
+it('discovers owner and label contributions only from active same-owner declarations', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        mods: [
+          {
+            id: 'arbitrary',
+            status: 'loaded',
+            name: 'Arbitrary',
+            contributions: { sessionLabels: '/api/mods/arbitrary/presentation/sessions' },
+          },
+          {
+            id: 'off',
+            status: 'disabled',
+            contributions: { sessionLabels: '/api/mods/off/session-labels' },
+          },
+          {
+            id: 'offline',
+            status: 'loaded',
+            active: false,
+            ui: { controlUrl: '/api/mods/offline/control.js' },
+            contributions: { sessionLabels: '/api/mods/offline/session-labels' },
+          },
+          {
+            id: 'discovering',
+            status: 'discovered',
+            contributions: { sessionLabels: '/api/mods/discovering/labels' },
+          },
+          {
+            id: 'invalid',
+            status: 'loaded',
+            contributions: { sessionLabels: '/api/mods/arbitrary/session-labels' },
+          },
+          {
+            id: 'normalized',
+            status: 'loaded',
+            contributions: {
+              sessionLabels: '/api/mods/normalized/%2e%2e/arbitrary/session-labels',
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  try {
+    const discovery = await loadModDiscovery();
+    expect(discovery.modPanels).toEqual([]);
+    expect(discovery.activeMods.map(({ modId }) => modId)).toEqual([
+      'arbitrary',
+      'invalid',
+      'normalized',
+    ]);
+    expect(discovery.sessionLabelEndpoints).toEqual(['/api/mods/arbitrary/presentation/sessions']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

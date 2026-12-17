@@ -5,6 +5,13 @@ import { useModDiscovery } from './useModDiscovery';
 vi.mock('./modPanels', () => ({
   loadModDiscovery: vi.fn(),
   modsChangedEvent: 'mods-changed-test',
+  emptyModDiscovery: {
+    modPanels: [],
+    taskViews: [],
+    modArchives: [],
+    activeMods: [],
+    sessionLabelEndpoints: [],
+  },
 }));
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -37,18 +44,34 @@ it('orders overlapping initial, event and polling reads and removes listeners on
       modPanels: newest,
       taskViews: newest,
       modArchives: [{ modId: 'new', name: 'New', archiveUrl: '/new' }],
+      activeMods: [{ modId: 'new', name: 'New' }],
+      sessionLabelEndpoints: [],
     });
     await third.promise;
   });
   await act(async () => {
-    first.resolve({ modPanels: [], taskViews: [], modArchives: [] });
-    second.resolve({ modPanels: [], taskViews: [], modArchives: [] });
+    first.resolve({
+      modPanels: [],
+      taskViews: [],
+      modArchives: [],
+      activeMods: [],
+      sessionLabelEndpoints: [],
+    });
+    second.resolve({
+      modPanels: [],
+      taskViews: [],
+      modArchives: [],
+      activeMods: [],
+      sessionLabelEndpoints: [],
+    });
     await Promise.all([first.promise, second.promise]);
   });
   expect(result.current).toEqual({
     modPanels: newest,
     taskViews: newest,
     modArchives: [{ modId: 'new', name: 'New', archiveUrl: '/new' }],
+    activeMods: [{ modId: 'new', name: 'New' }],
+    sessionLabelEndpoints: [],
     modsLoaded: true,
   });
   unmount();

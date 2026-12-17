@@ -7,20 +7,18 @@ import {
   reasoningEffortsForModel,
   defaultReasoningEffort,
 } from '../../app/modelSelectionOptions';
-import { useLayoutEffect, useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Agent, SavedProvider } from '../../app/types';
 import { PersistentRunDuration } from './PersistentHoursInput';
 import { providerOptionLabel } from '../settings/ProviderModelFields';
-import {
-  loadSwitchboardSessionLabels,
-  type SwitchboardSessionLabel,
-} from './telegramSessionLabels';
+import { sessionDisplayLabel, type SessionLabels } from './modSessionLabels';
 
 export function ChatModelSelector({
   selected,
   savedProviders,
   updateAgent,
   sessions,
+  sessionLabels,
   sessionId,
   onSessionChange,
   onNewSession,
@@ -37,6 +35,7 @@ export function ChatModelSelector({
   selected: Agent;
   savedProviders: SavedProvider[];
   updateAgent: (patch: Partial<Agent>) => void | boolean | Promise<void | boolean>;
+  sessionLabels?: SessionLabels;
   sessions: import('../../app/api').SessionSummary[];
   sessionId: string;
   onSessionChange: (sessionId: string) => void;
@@ -192,23 +191,6 @@ export function ChatModelSelector({
   if (sessionId && !visibleSessions.some((session) => session.id === sessionId)) {
     visibleSessions.push({ id: sessionId });
   }
-  const visibleSessionKey = visibleSessions.map((session) => session.id).join('\n');
-  const [switchboardLabels, setSwitchboardLabels] = useState<Map<string, SwitchboardSessionLabel>>(
-    new Map(),
-  );
-  useEffect(() => {
-    if (section === 'agent') return;
-    const controller = new AbortController();
-    void loadSwitchboardSessionLabels(
-      visibleSessions.map((session) => session.id),
-      controller.signal,
-    )
-      .then(setSwitchboardLabels)
-      .catch(() => {
-        if (!controller.signal.aborted) setSwitchboardLabels(new Map());
-      });
-    return () => controller.abort();
-  }, [visibleSessionKey, section]);
   const effortControl = (
     <label htmlFor="chat-effort">
       Effort{' '}
@@ -426,14 +408,11 @@ export function ChatModelSelector({
               onChange={(e) => onSessionChange(e.target.value)}
               disabled={!visibleSessions.length}
             >
-              {visibleSessions.map((session) => {
-                const label = switchboardLabels.get(session.id);
-                return (
-                  <option key={session.id} value={session.id} title={label?.title}>
-                    {session.label ?? label?.label ?? (session.id === 'a2a' ? 'A2A' : session.id)}
-                  </option>
-                );
-              })}
+              {visibleSessions.map((session) => (
+                <option key={session.id} value={session.id} title={session.id}>
+                  {sessionDisplayLabel(session.id, session.label, sessionLabels)}
+                </option>
+              ))}
             </select>
           </label>
         </div>

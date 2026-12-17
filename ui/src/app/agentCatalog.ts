@@ -35,3 +35,14 @@ export function capabilityAgents<T extends Pick<Agent, 'enabled' | 'activity' | 
     (agent) => !agent.modAgent || agent.modAgent.capabilities[capability] === true,
   );
 }
+
+export function supportsAgentMinions(agent: Pick<Agent, 'modAgent'>): boolean {
+  return !agent.modAgent || agent.modAgent.capabilities?.minions === true;
+}
+
+export function operationalAgents<T extends Pick<Agent, 'modAgent'>>(
+  agents: T[],
+  activeOwners: ReadonlySet<string>,
+): T[] {
+  return agents.filter((agent) => !agent.modAgent || activeOwners.has(agent.modAgent.ownerModId));
+}

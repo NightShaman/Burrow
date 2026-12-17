@@ -16,6 +16,7 @@ import type { Agent, Page, PanelId, SettingsTab } from './app/types';
 import { api, type RuntimeHealth, type SetupStatus } from './app/api';
 
 import { useModDiscovery } from './app/useModDiscovery';
+import { useModSessionLabels } from './features/chat/modSessionLabels';
 import { ModPanelHost } from './features/mods/ModPanelHost';
 import {
   clampRailSplit,
@@ -145,8 +146,10 @@ function AppContent() {
     );
     setPage('chat');
   };
-  // Burrow is a single local runtime. Node Goblin integrations are explicit mod-owned APIs.
-  const { modPanels, taskViews, modArchives, modsLoaded } = useModDiscovery();
+  const { modPanels, taskViews, modArchives, activeMods, sessionLabelEndpoints, modsLoaded } =
+    useModDiscovery();
+  const activeOwners = new Set((activeMods ?? []).map(({ modId }) => modId));
+  const sessionLabels = useModSessionLabels(sessionLabelEndpoints);
   const [activeModId, setActiveModId] = useState<string | null>(null);
   const activeMod = modPanels.find((mod) => mod.modId === activeModId);
   useEffect(() => {
@@ -261,6 +264,7 @@ function AppContent() {
   const runtimeProviders = useRef([]);
   const { agents, setAgents, refreshAgents, registryState, registryError, registryStale } =
     useRuntimeAgents({
+      activeOwners,
       selectedAgentId,
       setSelectedAgentId,
       selectedStreamId,
@@ -693,9 +697,10 @@ function AppContent() {
       </main>
     );
   }
-  const ownerPanels = ownerPanelsForAgents(railAgents, ownerContributions);
+  const ownerPanels = ownerPanelsForAgents(railAgents, activeMods ?? []);
   const renderRailPanel = (panel: PanelId) => {
     const ownerModId = ownerPanelModId(panel);
+    if (ownerModId && !ownerPanels.some(({ id }) => id === panel)) return null;
     if (panel === 'agents' || ownerModId)
       return (
         <AgentsPanel
@@ -927,6 +932,7 @@ function AppContent() {
           <ChatModelSelector
             section="room"
             selected={selected}
+            sessionLabels={sessionLabels.get(selected.resourceId ?? selected.id)}
             savedProviders={savedProviders}
             updateAgent={updateAgent}
             sessions={sessions}
@@ -1079,6 +1085,7 @@ function AppContent() {
               }}
               onAgentsChanged={refreshAgents}
               availablePanels={ownerPanels}
+              activeModOwners={activeOwners}
               leftTopPanel={leftTopPanel}
               setLeftTopPanel={setLeftTopPanel}
               leftBottomPanel={leftBottomPanel}
@@ -1148,6 +1155,7 @@ function AppContent() {
                     ) ?? selected
                   }
                   parent={selected}
+                  sessionLabels={sessionLabels.get(selected.resourceId ?? selected.id)}
                   agents={agents}
                   operator={operatorProfile}
                   draft={draft}

@@ -1,3 +1,4 @@
+import { modsChangedEvent } from '../../app/modPanels';
 import './minionProfiles.css';
 import { useEffect, useRef, useState } from 'react';
 import { api, type ModelConnection } from '../../app/api';
@@ -73,65 +74,75 @@ export function MinionProfiles({
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'error'>('loading');
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [hosts, setHosts] = useState<{ id: string; connected: boolean }[]>([]);
+  type Host = {
+    executionHostId: string;
+    targetId: string;
+    providerId: string;
+    name: string;
+    connected: boolean;
+  };
+  const [hosts, setHosts] = useState<Host[]>([]);
   const [hostError, setHostError] = useState('');
   const [hostLoading, setHostLoading] = useState(false);
   const [hostRetry, setHostRetry] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    setHosts([]);
-    setHostError('');
-    setHostLoading(!defaultOnly);
-    if (!defaultOnly)
-      void (async () => {
-        try {
-          type Gateway = { gatewayId: string; connected?: boolean; revoked?: boolean };
-          const [trust, live] = await Promise.all([
-            api<{ ok: boolean; gateways: Gateway[] }>('/api/mods/node-goblin/gateway-trust', {
-              signal: controller.signal,
-            }),
-            api<{ ok: boolean; gateways: Gateway[] }>('/api/mods/node-goblin/gateways', {
-              signal: controller.signal,
-            }),
-          ]);
+    if (defaultOnly) return;
+    let request: AbortController | undefined;
+    const refresh = async () => {
+      request?.abort();
+      const controller = (request = new AbortController());
+      setHostError('');
+      setHostLoading(true);
+      try {
+        const result = await api<{ ok: boolean; hosts: Host[]; errors?: { providerId: string }[] }>(
+          '/api/execution/hosts',
+          { signal: controller.signal },
+        );
+        if (!result?.ok || !Array.isArray(result.hosts))
+          throw new Error('Invalid execution host catalog response.');
+        const seen = new Set<string>(['local', '']);
+        const rows = result.hosts.filter((host) => {
           if (
-            !trust.ok ||
-            !live.ok ||
-            !Array.isArray(trust.gateways) ||
-            !Array.isArray(live.gateways) ||
-            [...trust.gateways, ...live.gateways].some(
-              (g) => !g || typeof g.gatewayId !== 'string' || !g.gatewayId,
-            )
+            !host ||
+            typeof host.executionHostId !== 'string' ||
+            seen.has(host.executionHostId) ||
+            typeof host.providerId !== 'string' ||
+            typeof host.targetId !== 'string' ||
+            typeof host.name !== 'string' ||
+            typeof host.connected !== 'boolean'
           )
-            throw new Error('Invalid execution host catalog response.');
-          if (active)
-            setHosts(
-              trust.gateways
-                .filter(
-                  (g, i, all) =>
-                    (!g.revoked ||
-                      live.gateways.some((l) => l.gatewayId === g.gatewayId && l.connected)) &&
-                    all.findIndex((other) => other.gatewayId === g.gatewayId) === i,
-                )
-                .map((g) => ({
-                  id: g.gatewayId,
-                  connected: live.gateways.some(
-                    (l) => l.gatewayId === g.gatewayId && l.connected === true,
-                  ),
-                })),
-            );
-        } catch (e) {
-          if (active) setHostError(`Execution host catalog failed: ${String(e)}`);
-        } finally {
-          if (active) setHostLoading(false);
+            return false;
+          seen.add(host.executionHostId);
+          return true;
+        });
+        if (!controller.signal.aborted) {
+          setHosts(rows);
+          if (result.errors?.length) setHostError('Some execution hosts could not be loaded.');
         }
-      })();
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setHosts([]);
+          setHostError(`Execution host catalog failed: ${String(cause)}`);
+        }
+      } finally {
+        if (!controller.signal.aborted) setHostLoading(false);
+      }
+    };
+    void refresh();
+    window.addEventListener(modsChangedEvent, refresh);
     return () => {
-      active = false;
-      controller.abort();
+      request?.abort();
+      window.removeEventListener(modsChangedEvent, refresh);
     };
   }, [defaultOnly, hostRetry]);
+  const savedHostId = draft?.executionHostId;
+  const exactHost = hosts.find((host) => host.executionHostId === savedHostId);
+  const legacyHosts = exactHost ? [] : hosts.filter((host) => host.targetId === savedHostId);
+  const savedHost = exactHost ?? (legacyHosts.length === 1 ? legacyHosts[0] : undefined);
+  const hostLabel = (host: Host) => {
+    const name = host.name || host.targetId;
+    return `${name}${hosts.some((other) => other !== host && (other.name || other.targetId) === name) ? ` (${host.providerId})` : ''}`;
+  };
   const owner = useRef<object | null>(null);
   const busy = useRef(false);
   const navigate = useUnsavedNavigation();
@@ -377,20 +388,18 @@ export function MinionProfiles({
               >
                 <option value="">Inherit caller execution context</option>
                 <option value="local">Core / local (explicit)</option>
-                {draft.executionHostId &&
-                  draft.executionHostId !== 'local' &&
-                  !hosts.some((h) => h.id === draft.executionHostId) && (
-                    <option value={draft.executionHostId}>
-                      {draft.executionHostId} — unavailable
-                    </option>
-                  )}
-                {hosts
-                  .filter((h) => h.id !== 'local')
-                  .map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.id} — {h.connected ? 'Connected' : 'Disconnected'}
-                    </option>
-                  ))}
+                {savedHostId && savedHostId !== 'local' && !exactHost && (
+                  <option value={savedHostId}>
+                    {savedHost
+                      ? `${hostLabel(savedHost)} — saved host`
+                      : `${savedHostId} — unavailable`}
+                  </option>
+                )}
+                {hosts.map((host) => (
+                  <option key={host.executionHostId} value={host.executionHostId}>
+                    {hostLabel(host)} — {host.connected ? 'Connected' : 'Disconnected'}
+                  </option>
+                ))}
               </select>
             </Field>
             {hostLoading && <p role="status">Loading execution hosts…</p>}
@@ -410,10 +419,9 @@ export function MinionProfiles({
               draft.executionHostId !== 'local' &&
               !hostLoading &&
               !hostError &&
-              !hosts.some((h) => h.id === draft.executionHostId && h.connected) && (
+              !savedHost?.connected && (
                 <p role="alert" className="settings-help">
-                  The pinned host is unavailable. Spawning is blocked until it reconnects or you
-                  choose another host.
+                  The pinned host is not currently listed as connected.
                 </p>
               )}
             <Field label="Standing instructions">

@@ -1,13 +1,9 @@
 import { useEffect, useState } from 'react';
-import { loadModDiscovery, modsChangedEvent } from './modPanels';
+import { emptyModDiscovery, loadModDiscovery, modsChangedEvent } from './modPanels';
 
 /** Owns discovery requests, freshness ordering, polling and listener lifetime. */
 export function useModDiscovery() {
-  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadModDiscovery>>>({
-    modPanels: [],
-    taskViews: [],
-    modArchives: [],
-  });
+  const [catalog, setCatalog] = useState(emptyModDiscovery);
   const [modsLoaded, setModsLoaded] = useState(false);
   useEffect(() => {
     let live = true;
@@ -24,6 +20,7 @@ export function useModDiscovery() {
         })
         .catch(() => {
           if (live && !current.signal.aborted) {
+            setCatalog(emptyModDiscovery);
             setModsLoaded(true);
           }
         });
