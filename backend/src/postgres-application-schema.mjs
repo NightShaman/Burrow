@@ -647,4 +647,5 @@ ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
   ((job_kind='prompt' AND task_id IS NULL) OR (job_kind='task' AND task_id IS NOT NULL AND session_id='default' AND context_mode='continue')))
  ) END);
 ` },
+  { version: 151, name: 'sheet-reference-text', sql: 'ALTER TABLE agent_reference_sheets ADD COLUMN reference_text TEXT;' },
 ]);

@@ -31,10 +31,10 @@ ALTER TABLE agent_reference_sheets
  ADD CHECK (custom_role IS NULL OR (role='custom' AND length(custom_role) BETWEEN 1 AND 80));
 CREATE UNIQUE INDEX agent_settings_portrait ON agent_reference_sheets(agent_id) WHERE settings_portrait;`;
 export const SHEET_PREFIX = 'agent-reference-sheet:';
-const sheetColumns = 's.agent_id,s.id,s.role,s.display_name,s.custom_role,s.settings_portrait,s.default_position,s.file_name,s.mime_type,s.size_bytes,s.updated_at';
+const sheetColumns = 's.agent_id,s.id,s.role,s.display_name,s.custom_role,s.reference_text,s.settings_portrait,s.default_position,s.file_name,s.mime_type,s.size_bytes,s.updated_at';
 function sheetMetadata(row) {
   return { ...metadata(row), role: row.role, name: row.display_name ?? row.file_name.slice(0,120),
-    customRole: row.custom_role, attachmentId: SHEET_PREFIX + row.id,
+    customRole: row.custom_role, referenceText: row.reference_text, attachmentId: SHEET_PREFIX + row.id,
     contentUrl: `/api/agents/${encodeURIComponent(row.agent_id)}/reference-sheets/${row.id}/content` };
 }
 function checkRole(role) {
@@ -45,6 +45,11 @@ function sheetText(value, limit) {
   if (typeof value !== 'string' || !value.isWellFormed() || /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(value) ||
       !value.trim() || value.trim().length > limit) fail('reference_sheet_invalid');
   return value.trim();
+}
+function referenceTextValue(value) {
+  if (value == null) return null;
+  if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0')) fail('reference_sheet_invalid');
+  return value.trim() ? value : null;
 }
 function roleLabel(role, value) {
   checkRole(role);
@@ -171,8 +176,9 @@ export class PostgresAgentReferenceImageStore {
     });
   }
   async addSheet(agentId, body) {
-    const { role = 'custom', name, customRole, ...upload } = body ?? {};
+    const { role = 'custom', name, customRole, referenceText, ...upload } = body ?? {};
     const label = roleLabel(role, customRole);
+    const text = referenceTextValue(referenceText);
     const displayName = name === undefined ? null : sheetText(name, 120);
     const { bytes, mimeType, fileName } = validateReferenceImageUpload(upload);
     let created;
@@ -180,9 +186,9 @@ export class PostgresAgentReferenceImageStore {
       return await this.library(agentId, async client => {
         created = await persistGeneratedArtifact({ agentWorkspaceRoot: this.runtimeRoot, metadata: { kind: 'image', name: fileName, mimeType }, bytes });
         await client.query(`INSERT INTO agent_reference_sheets
-          (agent_id,id,role,file_name,mime_type,size_bytes,storage_reference,display_name,custom_role)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [agentId, randomUUID(), role, fileName, mimeType, bytes.length, created.storageReference, displayName, label]);
+          (agent_id,id,role,file_name,mime_type,size_bytes,storage_reference,display_name,custom_role,reference_text)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [agentId, randomUUID(), role, fileName, mimeType, bytes.length, created.storageReference, displayName, label, text]);
       });
     } catch (error) {
       // Reconcile ambiguous COMMIT acknowledgements before unlinking any file.
@@ -197,15 +203,16 @@ export class PostgresAgentReferenceImageStore {
   }
   async editSheet(agentId, id, body) {
     const keys = Object.keys(body ?? {});
-    if (!keys.length || keys.some(k => !['name','role','customRole'].includes(k))) fail('reference_sheet_invalid');
+    if (!keys.length || keys.some(k => !['name','role','customRole','referenceText'].includes(k))) fail('reference_sheet_invalid');
     const name = body.name === undefined ? null : sheetText(body.name, 120);
     return this.library(agentId, async client => {
-      const { rows: [current] } = await client.query('SELECT role,custom_role FROM agent_reference_sheets WHERE agent_id=$1 AND id=$2', [agentId,id]);
+      const { rows: [current] } = await client.query('SELECT role,custom_role,reference_text FROM agent_reference_sheets WHERE agent_id=$1 AND id=$2', [agentId,id]);
       if (!current) fail('reference_sheet_not_found',404);
       const { role = current.role, customRole = role === 'custom' ? current.custom_role : null } = body;
       await client.query(`UPDATE agent_reference_sheets SET role=$3,custom_role=$4,
-        display_name=COALESCE($5,display_name),updated_at=now() WHERE agent_id=$1 AND id=$2`,
-        [agentId,id,role,roleLabel(role,customRole),name]);
+        display_name=COALESCE($5,display_name),reference_text=$6,updated_at=now() WHERE agent_id=$1 AND id=$2`,
+        [agentId,id,role,roleLabel(role,customRole),name,
+          body.referenceText === undefined ? current.reference_text : referenceTextValue(body.referenceText)]);
     });
   }
   async setSheetPortrait(agentId, body) {
