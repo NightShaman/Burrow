@@ -68,14 +68,18 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
 };
 // Upload text belongs to the library, not the selected sheet or the parent agent form.
+type LibraryProps = Props & { onUnsupported: () => void };
 export function AgentReferenceSheets(props: Props) {
+  // Legacy uploads belong to the agent form, outside both sheet draft scopes.
+  const [unsupported, setUnsupported] = useState(false);
+  if (unsupported) return <AgentReferencePhoto {...props} />;
   return (
     <UnsavedChangesProvider discardOnlyMessage="Discard the new sheet reference text? Add or paste an image to save it.">
-      <UploadScope {...props} />
+      <UploadScope {...props} onUnsupported={() => setUnsupported(true)} />
     </UnsavedChangesProvider>
   );
 }
-function UploadScope(props: Props) {
+function UploadScope(props: LibraryProps) {
   const [newText, setNewText] = useState('');
   const leaveLibrary = useUnsavedNavigation();
   useUnsavedChanges({
@@ -98,7 +102,8 @@ function SheetLibrary({
   newText,
   setNewText,
   leaveLibrary,
-}: Props & {
+  onUnsupported,
+}: LibraryProps & {
   newText: string;
   setNewText: (value: string) => void;
   leaveLibrary: ReturnType<typeof useUnsavedNavigation>;
@@ -115,7 +120,6 @@ function SheetLibrary({
     if (pasteOpen) pasteTarget.current?.focus();
   }, [pasteOpen]);
   const lock = useRef(false);
-  const [unsupported, setUnsupported] = useState(false);
   const [library, setLibrary] = useState<Library>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -183,7 +187,7 @@ function SheetLibrary({
       if (!signal?.aborted) accept(result);
     } catch (cause) {
       if (signal?.aborted) return;
-      if ((cause as { status?: number })?.status === 404) setUnsupported(true);
+      if ((cause as { status?: number })?.status === 404) onUnsupported();
       else fail(cause);
     }
   }
@@ -299,15 +303,6 @@ function SheetLibrary({
     saveDefaults(ids);
   }
   const selectedIndex = selected ? defaults.indexOf(selected.id) : -1;
-  if (unsupported)
-    return (
-      <AgentReferencePhoto
-        agentId={agentId}
-        name={name}
-        disabled={disabled}
-        onBusyChange={onBusyChange}
-      />
-    );
   return (
     <div data-agent-immediate>
       <div className="operator-profile agent-profile reference-sheets-summary">
