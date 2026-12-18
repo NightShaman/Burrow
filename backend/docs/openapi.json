@@ -1313,6 +1313,17 @@
           },
           {
             "$ref": "#/components/parameters/Enabled"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Use global for operator-wide private prompt jobs and active runs only. Ordinary lists exclude them.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "global"
+              ]
+            }
           }
         ],
         "responses": {
@@ -24439,7 +24450,7 @@
               "string",
               "null"
             ],
-            "description": "Null for a non-agent Mod callback."
+            "description": "Null for global prompt or non-agent callback occurrences."
           },
           "sessionId": {
             "type": "string"
@@ -24504,7 +24515,8 @@
             ]
           },
           "result": {
-            "$ref": "#/components/schemas/JsonObject"
+            "$ref": "#/components/schemas/JsonObject",
+            "description": "For global prompt history: targeted, completed, failed, skipped and cancelled counts and agents (agentId, status, runId, answerText, error)."
           },
           "createdAt": {
             "type": "string",
@@ -24556,7 +24568,7 @@
               "string",
               "null"
             ],
-            "description": "Null for a non-agent Mod callback."
+            "description": "Null for global prompts or non-agent callbacks."
           },
           "name": {
             "type": "string"
@@ -24566,7 +24578,8 @@
             "enum": [
               "prompt",
               "task",
-              "mod_callback"
+              "mod_callback",
+              "global_prompt"
             ]
           },
           "taskId": {
@@ -24690,6 +24703,22 @@
               "null"
             ],
             "description": "Stable activation-registered callback identity; null for prompt/task jobs."
+          },
+          "targetMode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "description": "Resolve all enabled agents or use selected IDs at dispatch."
+          },
+          "targetAgentIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,96}$"
+            }
           }
         },
         "additionalProperties": true,
@@ -24804,7 +24833,11 @@
         ],
         "properties": {
           "agentId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for global prompts or non-agent callbacks."
           },
           "name": {
             "type": "string"
@@ -24869,7 +24902,8 @@
             "type": "string",
             "enum": [
               "prompt",
-              "task"
+              "task",
+              "global_prompt"
             ],
             "default": "prompt",
             "description": "Prompt jobs retain existing recurring automation; task jobs execute the referenced ToDo task with its existing instructions."
@@ -24884,7 +24918,7 @@
           "extraInstructions": {
             "type": "string",
             "default": "",
-            "description": "Optional additional task instructions; task execution reuses the task\u2019s existing instructions and appends only these extras, never a replacement prompt."
+            "description": "Optional additional task instructions; task execution reuses the task’s existing instructions and appends only these extras, never a replacement prompt."
           },
           "scheduleKind": {
             "type": "string",
@@ -24902,6 +24936,22 @@
             ],
             "description": "Required for scheduleKind=once. Accept an ISO date-time with UTC/explicit offset or an offsetless local YYYY-MM-DDTHH:mm[:ss] interpreted in the server operator IANA timezone. Responses are normalized ISO date-times. Null for cron jobs.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$"
+          },
+          "targetMode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "description": "Resolve all enabled agents or use selected IDs at dispatch."
+          },
+          "targetAgentIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,96}$"
+            }
           }
         },
         "additionalProperties": false,
@@ -25004,6 +25054,67 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "required": [
+                "jobKind"
+              ],
+              "properties": {
+                "jobKind": {
+                  "const": "global_prompt"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "targetMode"
+              ],
+              "properties": {
+                "agentId": {
+                  "type": "null"
+                },
+                "groupChannelId": {
+                  "type": "null"
+                },
+                "taskId": {
+                  "type": "null"
+                }
+              },
+              "if": {
+                "properties": {
+                  "targetMode": {
+                    "const": "selected"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "targetAgentIds"
+                ],
+                "properties": {
+                  "targetAgentIds": {
+                    "minItems": 1
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "targetAgentIds": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "agentId": {
+                  "type": "string"
+                },
+                "targetMode": false,
+                "targetAgentIds": false
+              }
+            }
           }
         ],
         "description": "New task targets must exist, be ToDo, and be assigned to agentId. Prompt and cron remain the defaults. Set enabled:true explicitly to activate. Legacy timezone is accepted and ignored.",
@@ -25031,7 +25142,11 @@
         "type": "object",
         "properties": {
           "agentId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for global prompts or non-agent callbacks."
           },
           "name": {
             "type": "string"
@@ -25095,7 +25210,8 @@
             "type": "string",
             "enum": [
               "prompt",
-              "task"
+              "task",
+              "global_prompt"
             ],
             "description": "Prompt jobs retain existing recurring automation; task jobs execute the referenced ToDo task with its existing instructions."
           },
@@ -25108,7 +25224,7 @@
           },
           "extraInstructions": {
             "type": "string",
-            "description": "Optional additional task instructions; task execution reuses the task\u2019s existing instructions and appends only these extras, never a replacement prompt."
+            "description": "Optional additional task instructions; task execution reuses the task’s existing instructions and appends only these extras, never a replacement prompt."
           },
           "scheduleKind": {
             "type": "string",
@@ -25125,6 +25241,22 @@
             ],
             "description": "Required for scheduleKind=once. Accept an ISO date-time with UTC/explicit offset or an offsetless local YYYY-MM-DDTHH:mm[:ss] interpreted in the server operator IANA timezone. Responses are normalized ISO date-times. Null for cron jobs.",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?$"
+          },
+          "targetMode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "description": "Resolve all enabled agents or use selected IDs at dispatch."
+          },
+          "targetAgentIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,96}$"
+            }
           }
         },
         "additionalProperties": true,

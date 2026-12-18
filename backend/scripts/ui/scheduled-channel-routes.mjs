@@ -1,3 +1,4 @@
+import { globalSummary } from '../../src/global-scheduled-prompt.mjs';
 import { readPersistent } from '../../src/persistent-turn.mjs';
 import { resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
 export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore, groupChatService } = {}) {
@@ -8,8 +9,9 @@ export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateB
         enabled: url.searchParams.has('enabled') ? url.searchParams.get('enabled') === 'true' : null,
       }));
       const service = scheduler();
-      const visible = jobs.filter(service.ownerAvailable);
-      sendJson(res, 200, { ok: true, jobs: visible, activeRuns: service.activeRuns() });
+      const global = url.searchParams.get('scope') === 'global';
+      const visible = jobs.filter(job => (job.jobKind === 'global_prompt') === global && service.ownerAvailable(job));
+      sendJson(res, 200, { ok: true, jobs: visible, activeRuns: service.activeRuns({ global }) });
       return true;
     }
     if (req.method === 'POST' && url.pathname === '/api/scheduled-jobs') { const body = validateBoundaryBody('scheduled-job-create', await readJsonBody(req)); sendJson(res, 201, await withScheduledJobs(async (store) => ({ ok: true, job: await store.createJob(body) }))); return true; }
@@ -35,6 +37,13 @@ export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateB
       if (req.method === 'GET' && action === 'runs') {
         const runs = await withScheduledJobs(store => store.listRuns(jobId, { limit: url.searchParams.get('limit') }));
         if (!visible()) return missing();
+        // Missed, skipped and newly claimed occurrences may not have participants.
+        if (job.jobKind === 'global_prompt') {
+          for (const run of runs) {
+            const summary = run.result?.scheduledTerminal?.result ?? run.result;
+            run.result = Array.isArray(summary?.agents) ? summary : globalSummary([]);
+          }
+        }
         sendJson(res, 200, { ok: true, runs }); return true;
       }
       if (req.method === 'POST' && action === 'trigger') {

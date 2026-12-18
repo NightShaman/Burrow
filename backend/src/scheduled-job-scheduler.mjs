@@ -1,3 +1,4 @@
+import { runGlobalPrompt } from './global-scheduled-prompt.mjs';
 import { createBackgroundLifecycle } from './background-lifecycle.mjs';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
 
@@ -104,10 +105,25 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     });
   }
 
+  function sendPrivate(job, agentRuntime, runId, boundaryId, signal) {
+    return executeTurn({
+      body: { message: job.prompt, sessionId: job.sessionId, runId, abortSignal: signal, ...(job.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
+      contextBoundary: job.contextMode === 'fresh' ? { key: `scheduled:${boundaryId}`, resetHistory: true } : null,
+      rootDir,
+      stores,
+      agentRuntime,
+      resolveAgentRuntime,
+      turnSource: 'scheduled',
+      telemetry,
+      runSource: 'scheduled',
+    });
+  }
+
   async function dispatch(job, run, admit = null, callbackRegistration = null) {
     const controller = new AbortController();
-    const runId = job.jobKind === 'mod_callback' ? null : createRunId({ sessionId: job.sessionId, prefix: 'scheduled' });
-    const record = { callbackRegistration, ownerModId: job.ownerModId, jobId: job.id, runId: run.id, chatRunId: runId, controller, startedAt: clock() };
+    const global = job.jobKind === 'global_prompt';
+    const runId = global || job.jobKind === 'mod_callback' ? null : createRunId({ sessionId: job.sessionId, prefix: 'scheduled' });
+    const record = { global, callbackRegistration, ownerModId: job.ownerModId, jobId: job.id, runId: run.id, chatRunId: runId, controller, startedAt: clock() };
     active.set(run.id, record);
     let taskAdmitted = false, retryTaskReceipt = null;
     const taskTerminal = result => {
@@ -151,6 +167,19 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
       if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
       controller.signal.throwIfAborted();
       if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
+      if (global) {
+        const store = await openStore();
+        try {
+          const { checkpointError, ...terminal } = await runGlobalPrompt({
+            job, run, signal: controller.signal, registry: stores.agents, store, resolveAgentRuntime, createRunId,
+            send: (agent, childId) => sendPrivate(job, agent, childId, childId, controller.signal),
+          });
+          if (checkpointError) reportFailure(checkpointError, 'global_target_checkpoint', run);
+          record.finalizing = true;
+          await persistOutcome(job, run, { ...terminal, dispatchedAt: record.startedAt });
+        } finally { await closeStore(store); }
+        return;
+      }
       if (job.jobKind === 'task') {
         if (typeof executeTask !== 'function') throw new Error('scheduled_task_executor_required');
         const accepted = await executeTask(job.taskId, {
@@ -190,17 +219,7 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
         if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
         controller.signal.throwIfAborted();
         if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
-        result = await executeTurn({
-          body: { message: job.prompt, sessionId: job.sessionId, runId, abortSignal: controller.signal, ...(job.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
-          contextBoundary: job.contextMode === 'fresh' ? { key: `scheduled:${run.id}`, resetHistory: true } : null,
-          rootDir,
-          stores,
-          agentRuntime,
-          resolveAgentRuntime,
-          turnSource: 'scheduled',
-          telemetry,
-          runSource: 'scheduled',
-        });
+        result = await sendPrivate(job, agentRuntime, runId, run.id, controller.signal);
       }
       // A scheduled claim owns only its dispatched chat run; a different run's
       // success must never be staged as this claim's completed receipt.
@@ -286,7 +305,7 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     for (const record of active.values()) record.controller.abort(lifecycle.signal.reason);
   }
   function close() { stop(); return closing ||= lifecycle.close().then(() => flushReceipts()); }
-  const scheduler = { ownerAvailable, prepareModCallbacks, start, stop, close, tick, trigger, cancel, health: () => ({ stopped: lifecycle.stopped, pending: lifecycle.health().pending, terminalReceipts: receipts.size, failureCount, lastFailure: lastFailure && { ...lastFailure }, retryAt }), activeRuns: () => [...active.values()].filter(ownerAvailable).map(({ controller, callbackRegistration, ownerModId, ...record }) => ({ ...record, cancelled: controller.signal.aborted })) };
+  const scheduler = { ownerAvailable, prepareModCallbacks, start, stop, close, tick, trigger, cancel, health: () => ({ stopped: lifecycle.stopped, pending: lifecycle.health().pending, terminalReceipts: receipts.size, failureCount, lastFailure: lastFailure && { ...lastFailure }, retryAt }), activeRuns: ({ global } = {}) => [...active.values()].filter(item => (global === undefined || item.global === global) && ownerAvailable(item)).map(({ controller, callbackRegistration, ownerModId, global: _global, ...record }) => ({ ...record, cancelled: controller.signal.aborted })) };
   if (stores) applicationSchedulers.set(stores, scheduler);
   return scheduler;
 }

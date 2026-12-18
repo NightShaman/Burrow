@@ -309,8 +309,9 @@ export function createImportExportApplication({ stores, runtime, metadataStore: 
       const store = postgresApplication.stores.scheduledJobs;
       const existing = await store.getJob(job.id);
       await write(`scheduled-jobs:${job.id}`, async () => {
-        if (!await agentsStore().get(job.agentId)) throw new Error('scheduled_job_agent_not_found');
-        return existing ? store.updateJob(job.id, job) : store.createJob(job);
+        if (job.jobKind !== 'global_prompt' && !await agentsStore().get(job.agentId)) throw new Error('scheduled_job_agent_not_found');
+        const options = job.generatedSession === true && job.jobKind === 'global_prompt' ? { restoreGenerated: true } : undefined;
+        return existing ? store.updateJob(job.id, job, options) : store.createJob(job, options);
       });
       imported.push(`scheduled-jobs:${job.id}`);
     }
@@ -399,7 +400,7 @@ export function createImportExportApplication({ stores, runtime, metadataStore: 
         externalAssignments: await Promise.all((await agentsStore().list({ includeDisabled: true })).map(async agent => ({ agentId: agent.id, assignedSkillIds: (await postgresApplication.stores.skills.assignments(agent.id)).assignedSkillIds.filter(id => !portableIds.has(id)) }))) };
     }
     if (categories.includes('scheduled-jobs')) {
-      data['scheduled-jobs'] = { schema: 'burrow.scheduled-jobs/v1', jobs: (await postgresApplication.stores.scheduledJobs.listJobs({ ownerModId: null })).map(({ id, agentId, name, prompt, cron, sessionId, groupChannelId, modelConnectionId, model, enabled, contextMode, jobKind, taskId, extraInstructions, scheduleKind, runAt }) => ({ id, agentId, name, prompt, cron, sessionId, groupChannelId, modelConnectionId, model, enabled, contextMode, jobKind, taskId, extraInstructions, scheduleKind, runAt })) };
+      data['scheduled-jobs'] = { schema: 'burrow.scheduled-jobs/v1', jobs: (await postgresApplication.stores.scheduledJobs.listJobs({ ownerModId: null, portable: true })).map(({ id, agentId, name, prompt, cron, sessionId, groupChannelId, modelConnectionId, model, enabled, contextMode, jobKind, targetMode, targetAgentIds, generatedSession, taskId, extraInstructions, scheduleKind, runAt }) => ({ id, agentId, name, prompt, cron, sessionId, groupChannelId, modelConnectionId, model, enabled, contextMode, jobKind, targetMode, targetAgentIds, generatedSession, taskId, extraInstructions, scheduleKind, runAt })) };
     }
     if (categories.includes('model-connections')) {
       const store = modelsStore();

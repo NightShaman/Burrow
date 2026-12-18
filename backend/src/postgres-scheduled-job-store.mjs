@@ -1,3 +1,4 @@
+import { globalSummary } from './global-scheduled-prompt.mjs';
 import { readGroupChannel } from './group-channel-store.mjs';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
@@ -54,13 +55,16 @@ function jobRow(row) {
       name: row.name,
       prompt: row.prompt,
       jobKind: row.job_kind || 'prompt',
+      ...(row.job_kind === 'global_prompt' ? { targetMode: row.target_mode, targetAgentIds: row.target_agent_ids } : {}),
       callbackId: row.callback_id || null,
       taskId: row.task_id || null,
       extraInstructions: row.extra_instructions || '',
       scheduleKind: row.schedule_kind || 'cron',
       runAt: row.run_at ? at(row.run_at) : null,
       consumedAt: row.consumed_at ? at(row.consumed_at) : null,
-      lastRun: row.last_run ? runRow(row.last_run) : null,
+      lastRun: row.last_run ? runRow(row.job_kind === 'global_prompt' ? {
+        ...row.last_run, result_json: { ...globalSummary([]), ...row.last_run.result_json },
+      } : row.last_run) : null,
       cron: row.cron_expression,
       timezone: null,
       groupChannelId: row.group_channel_id ?? null,
@@ -125,14 +129,42 @@ function groupTargetError(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
 
-function jobInput(changes, { timezone = 'UTC', current = null } = {}) {
+function jobInput(changes, { timezone = 'UTC', current = null, generatedSession = false, restoreGenerated = false } = {}) {
   const input = { ...current, ...changes };
   const result = modelOverride(input);
-  result.agentId = input.jobKind === 'mod_callback' ? null : id(input.agentId, 'scheduled_job_agent_id');
+  const global = input.jobKind === 'global_prompt';
+  if (current && global !== (current.jobKind === 'global_prompt')) throw groupTargetError('scheduled_job_scope_immutable');
+  if (global) {
+    if (input.agentId != null || input.groupChannelId != null || input.taskId != null || input.callbackId != null ||
+        input.ownerModId != null || text(input.extraInstructions)) throw groupTargetError('scheduled_job_global_private_required');
+    const targets = input.targetAgentIds === undefined ? [] : input.targetAgentIds;
+    if (!['all', 'selected'].includes(input.targetMode) || !Array.isArray(targets) ||
+        (input.targetMode === 'selected') !== (targets.length > 0) ||
+        targets.some(value => typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(value)) ||
+        new Set(targets).size !== targets.length) throw groupTargetError('scheduled_job_global_targets_invalid');
+    result.targetMode = input.targetMode;
+    result.targetAgentIds = targets;
+    // A user-selected session can have exactly the same name as a generated one.
+    const implicit = changes.sessionId === undefined && generatedSession;
+    result.generatedSession = false;
+    if (input.contextMode === 'fresh') {
+      if (!changes.sessionId && (!current || current.sessionId === 'default')) {
+        input.sessionId = `global-${randomUUID()}`;
+        result.generatedSession = true;
+      } else {
+        result.generatedSession = implicit || restoreGenerated;
+      }
+    } else if (implicit) {
+      input.sessionId = 'default';
+    }
+  } else if (input.targetMode !== undefined || input.targetAgentIds !== undefined) {
+    throw groupTargetError('scheduled_job_global_kind_required');
+  }
+  result.agentId = global || input.jobKind === 'mod_callback' ? null : id(input.agentId, 'scheduled_job_agent_id');
   result.name = text(input.name);
   if (!result.name || result.name.length > 160) throw new Error('scheduled_job_name_invalid');
   result.jobKind = input.jobKind ?? 'prompt';
-  if (!['prompt', 'task', 'mod_callback'].includes(result.jobKind)) throw new Error('scheduled_job_kind_invalid');
+  if (!['prompt', 'task', 'mod_callback', 'global_prompt'].includes(result.jobKind)) throw new Error('scheduled_job_kind_invalid');
   result.callbackId = result.jobKind === 'mod_callback' ? id(input.callbackId, 'scheduled_job_callback_id') : null;
   if (result.jobKind === 'mod_callback' && (input.agentId != null || input.taskId != null || input.groupChannelId != null || input.modelConnectionId != null || input.model != null || text(input.prompt) || text(input.extraInstructions) || (input.scheduleKind && input.scheduleKind !== 'cron') || (input.sessionId && input.sessionId !== 'default') || (input.contextMode && input.contextMode !== 'continue'))) throw new Error('scheduled_job_callback_target_invalid');
   result.scheduleKind = input.scheduleKind ?? 'cron';
@@ -165,8 +197,8 @@ function jobInput(changes, { timezone = 'UTC', current = null } = {}) {
     result.contextMode = privateInput.contextMode ?? 'continue';
   }
   if (!['continue', 'fresh'].includes(result.contextMode)) throw new Error('scheduled_job_context_mode_invalid');
-  result.prompt = result.jobKind === 'prompt' ? text(input.prompt) : '';
-  if (result.jobKind === 'prompt' && !result.prompt) throw new Error('scheduled_job_prompt_invalid');
+  result.prompt = global || result.jobKind === 'prompt' ? text(input.prompt) : '';
+  if ((global || result.jobKind === 'prompt') && !result.prompt) throw new Error('scheduled_job_prompt_invalid');
   result.taskId = result.jobKind === 'task' ? id(input.taskId, 'scheduled_job_task_id') : null;
   result.extraInstructions = result.jobKind === 'task' ? text(input.extraInstructions) : '';
   if (result.jobKind === 'task') { result.sessionId = 'default'; result.contextMode = 'continue'; }
@@ -180,6 +212,7 @@ function jobInput(changes, { timezone = 'UTC', current = null } = {}) {
 }
 const JOB_SELECT = `SELECT j.*, (SELECT json_build_object(
  'id',r.id,'job_id',r.job_id,'task_id',r.task_id,'agent_id',r.agent_id,'session_id',r.session_id,'group_channel_id',r.group_channel_id,'run_id',r.run_id,
+ 'result_json',CASE WHEN j.job_kind='global_prompt' THEN COALESCE(r.result_json->'scheduledTerminal'->'result',r.result_json) - 'agents' END,
  'status',r.status,'ok',r.ok,'error',left(r.error,2000),'decision',r.decision,
  'scheduled_for',r.scheduled_for,'dispatched_at',r.dispatched_at,'completed_at',r.completed_at,'created_at',r.created_at,'updated_at',r.updated_at
 ) FROM scheduled_job_runs r WHERE r.job_id=j.id ORDER BY r.created_at DESC,r.scheduled_for DESC,r.id DESC LIMIT 1) AS last_run FROM scheduled_jobs j`;
@@ -288,6 +321,7 @@ export class PostgresScheduledJobStore {
     return this.resolved(result.rows[0]);
   }
   async listJobs({
+    portable = false,
     agentId = null,
     enabled = null,
     ownerModId = undefined,
@@ -316,7 +350,10 @@ export class PostgresScheduledJobStore {
       sql += ` LIMIT $${args.push(Math.max(1, Math.min(Number(limit) || 50, 101)))} OFFSET $${args.push(Math.max(0, Number(offset) || 0))}`;
     }
     const result = await this.pool.query(sql, args);
-    return Promise.all(result.rows.map(row => this.resolved(row)));
+    return Promise.all(result.rows.map(async row => {
+      const job = await this.resolved(row);
+      return portable && row.generated_session ? { ...job, generatedSession: true } : job;
+    }));
   }
   // One statement gives count and limit+1 under the same MVCC snapshot.
   async listJobsPage({ agentId = null, ownerModId = undefined, enabled = null, limit = 50, after = null, includeTotal = true } = {}) {
@@ -368,10 +405,11 @@ export class PostgresScheduledJobStore {
     const { rows } = await client.query('SELECT enabled FROM agents WHERE id=$1', [job.agentId]);
     if (rows[0]?.enabled !== true) throw groupTargetError('scheduled_job_group_agent_unavailable');
   }
-  async createJob(input = {}, { ownerModId = null } = {}) {
+  async createJob(input = {}, { ownerModId = null, restoreGenerated = false } = {}) {
+    if (ownerModId && input.jobKind === 'global_prompt') throw groupTargetError('scheduled_job_global_operator_required');
     if (input.jobKind === 'mod_callback' && !ownerModId) throw new Error('scheduled_job_callback_owner_required');
     const zone = await this.effective(null);
-    const job = jobInput(input, { timezone: zone });
+    const job = jobInput(input, { timezone: zone, restoreGenerated });
     await this.validateModel(job);
     await this.validateTaskTarget(job);
     await this.validateGroupTarget(job);
@@ -380,8 +418,8 @@ export class PostgresScheduledJobStore {
     const jobId = input.id ? id(input.id, 'scheduled_job_id') : randomUUID();
     const next = nextOccurrence(job, zone, stamp);
     await this.pool.query(
-      "INSERT INTO scheduled_jobs (id,owner_mod_id,agent_id,name,prompt,cron_expression,timezone,session_id,enabled,next_run_at,last_run_at,created_at,updated_at,model_connection_id,model,context_mode,job_kind,task_id,extra_instructions,schedule_kind,run_at,effective_timezone,group_channel_id,callback_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
-      [jobId, ownerModId ? id(ownerModId, 'scheduled_job_owner_mod_id') : null, job.agentId, job.name, job.prompt, job.cron, null, job.sessionId, job.enabled, next, null, stamp, job.modelConnectionId || null, job.model || null, job.contextMode, job.jobKind, job.taskId, job.extraInstructions, job.scheduleKind, job.runAt, zone, job.groupChannelId, job.callbackId]);
+      "INSERT INTO scheduled_jobs (id,owner_mod_id,agent_id,name,prompt,cron_expression,timezone,session_id,enabled,next_run_at,last_run_at,created_at,updated_at,model_connection_id,model,context_mode,job_kind,task_id,extra_instructions,schedule_kind,run_at,effective_timezone,group_channel_id,callback_id,target_mode,target_agent_ids,generated_session) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
+      [jobId, ownerModId ? id(ownerModId, 'scheduled_job_owner_mod_id') : null, job.agentId, job.name, job.prompt, job.cron, null, job.sessionId, job.enabled, next, null, stamp, job.modelConnectionId || null, job.model || null, job.contextMode, job.jobKind, job.taskId, job.extraInstructions, job.scheduleKind, job.runAt, zone, job.groupChannelId, job.callbackId, job.targetMode ?? null, job.targetAgentIds ?? [], job.generatedSession ?? false]);
     return this.getJob(jobId);
   }
   async registerCallback(ownerModId, input) {
@@ -405,7 +443,7 @@ export class PostgresScheduledJobStore {
       if ((input.jobKind !== undefined && input.jobKind !== current.jobKind && (input.jobKind === 'mod_callback' || current.jobKind === 'mod_callback')) || (input.callbackId !== undefined && input.callbackId !== current.callbackId)) throw new Error('scheduled_job_callback_identity_immutable');
       const zone = await this.effective(null, client);
       modelOverride(input); // reject half-pairs before merging with a saved override
-      const next = jobInput(input, { current, timezone: zone });
+      const next = jobInput(input, { current, timezone: zone, generatedSession: row.generated_session, restoreGenerated: scope.restoreGenerated });
       if (input.modelConnectionId !== undefined || input.model !== undefined) await this.validateModel(next, client);
       // Retain a changed/missing existing selection so it can still be paused.
       if (next.jobKind === 'task' && (current.jobKind !== 'task' || current.taskId !== next.taskId || current.agentId !== next.agentId)) await this.validateTaskTarget(next, client);
@@ -419,8 +457,8 @@ export class PostgresScheduledJobStore {
       const recompute = changedSchedule || next.enabled !== current.enabled || row.effective_timezone !== zone;
       const nextRun = recompute ? nextOccurrence(next, zone, stamp, consumedAt) : current.nextRunAt;
       await client.query(
-        "UPDATE scheduled_jobs SET agent_id=$1,name=$2,prompt=$3,cron_expression=$4,timezone=NULL,session_id=$5,enabled=$6,next_run_at=$7,updated_at=$8,model_connection_id=$9,model=$10,context_mode=$11,job_kind=$12,task_id=$13,extra_instructions=$14,schedule_kind=$15,run_at=$16,effective_timezone=$17,consumed_at=$18,group_channel_id=$19 WHERE id=$20",
-        [next.agentId,next.name,next.prompt,next.cron,next.sessionId,next.enabled,nextRun,stamp,next.modelConnectionId || null,next.model || null,next.contextMode,next.jobKind,next.taskId,next.extraInstructions,next.scheduleKind,next.runAt,zone,consumedAt,next.groupChannelId,current.id]);
+        "UPDATE scheduled_jobs SET agent_id=$1,name=$2,prompt=$3,cron_expression=$4,timezone=NULL,session_id=$5,enabled=$6,next_run_at=$7,updated_at=$8,model_connection_id=$9,model=$10,context_mode=$11,job_kind=$12,task_id=$13,extra_instructions=$14,schedule_kind=$15,run_at=$16,effective_timezone=$17,consumed_at=$18,group_channel_id=$19,target_mode=$21,target_agent_ids=$22,generated_session=$23 WHERE id=$20",
+        [next.agentId,next.name,next.prompt,next.cron,next.sessionId,next.enabled,nextRun,stamp,next.modelConnectionId || null,next.model || null,next.contextMode,next.jobKind,next.taskId,next.extraInstructions,next.scheduleKind,next.runAt,zone,consumedAt,next.groupChannelId,current.id,next.targetMode ?? null,next.targetAgentIds ?? [],next.generatedSession ?? false]);
       return this.resolved((await client.query(`${JOB_SELECT} WHERE j.id=$1`, [current.id])).rows[0], client);
     });
   }
@@ -558,12 +596,15 @@ export class PostgresScheduledJobStore {
       const { rows } = await client.query("SELECT r.*,t.execution_json AS task_execution FROM scheduled_job_runs r LEFT JOIN task_board_tasks t ON t.id=r.task_id WHERE r.status='running' ORDER BY r.id FOR UPDATE OF r");
       for (const row of rows) {
         const task = row.task_execution;
+        const partial = row.result_json?.agents;
+        const interrupted = Array.isArray(partial) ? globalSummary(partial.map(entry => entry.status === 'running'
+          ? { ...entry, status: 'failed', error: 'scheduler_restart_before_completion' } : entry)) : {};
         const taskTerminal = task && row.run_id && task.runId === row.run_id && task.agentId === row.agent_id && task.sessionId === row.session_id && ['completed','failed','cancelled'].includes(task.status);
         const staged = parseJson(row.result_json).scheduledTerminal;
         const stagedTerminal = staged && (!row.run_id || staged.runId === row.run_id) && ['completed','failed','cancelled','skipped'].includes(staged.status) ? staged : null;
         const terminal = stagedTerminal || (taskTerminal ? { ...task, ...classifyRuntimeOutcome(task) } : await this.completedChatTerminal(client, row));
         const outcome = terminal?.status === 'skipped' ? { status: 'skipped', ok: false } : terminal ? classifyRuntimeOutcome(terminal) : { status: 'missed', ok: false };
-        await client.query('UPDATE scheduled_job_runs SET status=$1,ok=$2,completed_at=$3,error=$4,trace_dir=$5,decision=$6,result_json=$7::jsonb,updated_at=$3,run_id=COALESCE(run_id,$9),dispatched_at=COALESCE(dispatched_at,$10) WHERE id=$8', [outcome.status,outcome.ok,when,terminal ? terminal.error || null : 'scheduler_restart_before_completion',terminal ? terminal.traceDir || null : null,terminal ? terminal.decision || null : null,json(terminal ? terminal.result : {}),row.id,terminal?.runId || null,terminal?.dispatchedAt || null]);
+        await client.query('UPDATE scheduled_job_runs SET status=$1,ok=$2,completed_at=$3,error=$4,trace_dir=$5,decision=$6,result_json=$7::jsonb,updated_at=$3,run_id=COALESCE(run_id,$9),dispatched_at=COALESCE(dispatched_at,$10) WHERE id=$8', [outcome.status,outcome.ok,when,terminal ? terminal.error || null : 'scheduler_restart_before_completion',terminal ? terminal.traceDir || null : null,terminal ? terminal.decision || null : null,json(terminal ? terminal.result : interrupted),row.id,terminal?.runId || null,terminal?.dispatchedAt || null]);
       }
       return rows.length;
     });
@@ -704,6 +745,17 @@ export class PostgresScheduledJobStore {
       }
       return claimed;
     });
+  }
+  async beginGlobalRun(runId, summary) {
+    const result = await this.pool.query(`UPDATE scheduled_job_runs SET dispatched_at=$2, updated_at=$2, result_json=$3::jsonb
+      WHERE id=$1 AND status='running' AND dispatched_at IS NULL`, [runId, timestamp(this.clock), json(summary)]);
+    if (!result.rowCount) throw new Error('scheduled_job_receipt_fenced');
+  }
+  async recordGlobalTarget(runId, index, entry) {
+    await this.pool.query(`UPDATE scheduled_job_runs SET result_json=jsonb_set(
+      jsonb_set(result_json, ARRAY['agents',$2::text], $3::jsonb), ARRAY[$5::text],
+      to_jsonb(COALESCE((result_json->>$5)::int,0) + 1)),updated_at=$4
+      WHERE id=$1 AND status='running' AND result_json->'agents'->$2::int->>'status'='running'`, [runId, index, json(entry), timestamp(this.clock), entry.status]);
   }
   async markDispatched(runId, { chatRunId, at: when = this.clock() } = {}) {
     await this.pool.query("UPDATE scheduled_job_runs SET run_id=$1,dispatched_at=$2,updated_at=$2 WHERE id=$3 AND status='running'", [chatRunId,when,id(runId,'scheduled_job_run_id')]);

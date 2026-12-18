@@ -625,4 +625,26 @@ SELECT 'brain-memory:promote-dreams','true',CURRENT_TIMESTAMP
 WHERE current_setting('burrow.upgrading', true) = 'yes'
 ON CONFLICT (key) DO NOTHING;
 ` },
+  { version: 150, name: 'global-prompt-schedules', sql: `
+ALTER TABLE scheduled_jobs
+ ADD COLUMN generated_session BOOLEAN NOT NULL DEFAULT FALSE,
+ ADD COLUMN target_mode TEXT,
+ ADD COLUMN target_agent_ids TEXT[] NOT NULL DEFAULT '{}',
+ DROP CONSTRAINT scheduled_jobs_job_kind_check,
+ DROP CONSTRAINT scheduled_jobs_target_check;
+ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_job_kind_check CHECK (job_kind IN ('prompt','task','mod_callback','global_prompt'));
+ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
+ CASE WHEN job_kind='global_prompt' THEN
+  owner_mod_id IS NULL AND agent_id IS NULL AND callback_id IS NULL AND task_id IS NULL
+  AND group_channel_id IS NULL AND prompt<>'' AND extra_instructions='' AND target_mode IS NOT NULL
+  AND ((target_mode='all' AND cardinality(target_agent_ids)=0) OR (target_mode='selected' AND cardinality(target_agent_ids)>0))
+ ELSE target_mode IS NULL AND cardinality(target_agent_ids)=0 AND (
+ (job_kind='mod_callback' AND owner_mod_id IS NOT NULL AND callback_id IS NOT NULL AND callback_id ~ '^[A-Za-z0-9._-]{1,96}$'
+  AND agent_id IS NULL AND task_id IS NULL AND group_channel_id IS NULL
+  AND model_connection_id IS NULL AND model IS NULL AND prompt='' AND extra_instructions=''
+  AND schedule_kind='cron' AND session_id='default' AND context_mode='continue')
+ OR (job_kind IN ('prompt','task') AND callback_id IS NULL AND agent_id IS NOT NULL AND
+  ((job_kind='prompt' AND task_id IS NULL) OR (job_kind='task' AND task_id IS NOT NULL AND session_id='default' AND context_mode='continue')))
+ ) END);
+` },
 ]);
