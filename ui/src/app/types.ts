@@ -4,6 +4,7 @@ export type SettingsTab =
   | 'agents'
   | 'skills'
   | 'connections'
+  | 'reporting'
   | 'mods'
   | `mod-settings:${string}:${string}`;
 export type ContextEvidence = {

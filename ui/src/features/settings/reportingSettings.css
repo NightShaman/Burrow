@@ -1,0 +1,45 @@
+.sql-form,
+.confirm-dialog.sql-password {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--settings-field-pair-gap, 12px);
+  overflow-wrap: anywhere;
+}
+.sql-account {
+  display: flex;
+  align-items: center;
+  gap: var(--settings-field-pair-gap, 12px);
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+.sql-account code {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.sql-views {
+  columns: 18rem;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.sql-actions,
+.sql-form > label:not(.field) {
+  display: flex;
+  align-items: center;
+  gap: var(--settings-control-gap);
+}
+.setting-section .sql-form .field,
+.setting-section .sql-form p {
+  margin: 0;
+}
+.sql-form textarea {
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-strong);
+  padding: 8px;
+  resize: vertical;
+  width: 100%;
+}
+.sql-account {
+  border-bottom: 1px solid var(--line-soft);
+}

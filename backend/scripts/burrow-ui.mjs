@@ -163,8 +163,6 @@ import { createAgentRoutes } from './ui/agent-routes.mjs';
 import { createSessionRoutes } from './ui/session-routes.mjs';
 import { createGeneralSettingsRoutes } from './ui/general-settings-routes.mjs';
 import { createObservabilityRoutes } from './ui/observability-routes.mjs';
-import { createReportingRoutes, reportingOperation } from './ui/reporting-routes.mjs';
-import { createPostgresReporting } from '../src/postgres-reporting.mjs';
 import { createScheduledChannelRoutes } from './ui/scheduled-channel-routes.mjs';
 import { createAuthRoutes } from './ui/auth-routes.mjs';
 import { createChatRoutes } from './ui/chat-routes.mjs';
@@ -810,7 +808,6 @@ function bearerToken(req) {
 function apiTokenScopeForRequest(req, url) {
   if (req.method !== 'GET') return null;
   const pathname = url.pathname;
-  if (pathname.startsWith('/api/reporting/')) return reportingOperation(req.method, pathname) ? 'reporting:read' : null;
   // Complete prompt records are an operator or agent diagnostic action, not
   // part of the general-purpose external diagnostics token projection.
   if (pathname.startsWith('/api/traces/') && pathname.endsWith('/provider-requests')) return null;
@@ -1649,6 +1646,8 @@ const skillApi = {
   agentSkills: async (id) => { const runtime = await resolveAgentContext(id); const assignments = await skillStoreCall(store => store.assignments(runtime.agentId)); const catalog = await loadEffectiveSkillCatalog({ workspaceRoot: runtime.workspaceRoot, agentRuntime: runtime, skillStore: postgresApplication.stores.skills }); return { ok: true, ...assignments, effectiveSkills: catalog.skills.map(skillManifest) }; },
   saveAgentSkills: async (id, body) => { const runtime = await resolveAgentContext(id); await skillStoreCall(store => store.replaceAssignments(runtime.agentId, body.skillIds)); return skillApi.agentSkills(runtime.agentId); },
 };
+import { createSqlReportingRoutes } from './ui/sql-reporting-routes.mjs';
+const sqlReportingRoute = createSqlReportingRoutes({ pool: postgresApplication.pool, runtimeRoot, readJsonBody, sendJson });
 const settingsRoute = createSettingsRoutes({ antigravityOAuth: createAntigravityOAuth({ dataRoot: runtimeRoot, credentialStore: modelsStore() }), globalProfileDocuments, timezoneSettings: async () => ({ ok: true, timezone: await operatorTimezone(postgresApplication.stores.metadata) }), saveTimezoneSettings: (body) => saveOperatorTimezone(postgresApplication.stores.metadata, body), ...skillApi, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection: async (agentId) => ({ ok: true, selection: await archiveSummarySelection((await resolveAgentRuntime(agentId)).agentId) }), saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection: async (id) => await modelsStore().remove(id), completeSetupOperation: async body => { try { return await completeSetupOperation({ pool: postgresApplication.pool, encryptionKey: modelsStore().key, body }); } catch (error) { return { ok: false, status: error.message === 'setup_operation_conflict' || error.message === 'agent_id_exists' ? 409 : 400, error: error.message }; } }, setupStatus: async () => postgresApplication.stores.setupState.readStatus(), completeSetup: async () => postgresApplication.stores.setupState.completeSetup() });
 const modReferenceImageRoute = createModReferenceImageContentRoute({ store: () => postgresApplication.stores.referenceImages, sendJson });
 const agentReferenceImageRoute = createAgentReferenceImageRoutes({ store: () => postgresApplication.stores.referenceImages, readJsonBody, sendJson });
@@ -1680,7 +1679,6 @@ const generalSettingsRoute = createGeneralSettingsRoutes({ readJsonBody, sendJso
 const observabilityRoute = createObservabilityRoutes({ providerPoolMetrics: () => postgresApplication.stores.models.providerPoolMetrics.summary(), readJsonBody, sendJson, validateBoundaryBody, runtimeStatus, runtimeMetrics, antigravityOauthUsage, anthropicOauthUsage, anthropicResetInventory, activateAnthropicFullReset, openaiOauthUsage, openaiResetCredits, consumeOpenaiResetCredit, currentActiveChatRunSummaries, selectedAgentRuntime, resolveAgentRuntime, listWorkspaceFiles, readWorkspaceFile, writeWorkspaceFile, listTraces, runtimeConfig, traceRootForRun, readProviderRequestHistory, resolveAgentContext, conversationStore: postgresApplication.stores.conversations, summarizeTrace, authorityExplanationFromTraceSummary, projectRoot });
 const scheduledChannelRoute = createScheduledChannelRoutes({ groupChatService, readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore: postgresApplication.stores.conversations });
 const authRoute = createAuthRoutes({ serverLogger, runtimeConfig, oidcLoginUrl, setOidcStateCookie, completeOidcCallback, sendOidcSessionCookie, clearOidcCookies, oidcCookieClearHeader, oidcSessionFromRequest, sendJson });
-const reportingRoute = createReportingRoutes({ reporting: createPostgresReporting(postgresApplication.pool), sendJson, authorizeRequest, bearerToken, serverLogger });
 const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime: resolveAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs });
 const modsRuntimeRoot = process.env.BURROW_RUNTIME_ROOT || process.env.BURROW_DATA_ROOT || '/mnt/local/burrow';
 const coreOnly = process.env.BURROW_CORE_ONLY === '1';
@@ -1939,7 +1937,6 @@ async function handleRequest(req, res) {
     }
     if (!internal && await applyApiCors(req, res, url)) return;
     if (internal && req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (url.pathname.startsWith('/api/reporting/') && await reportingRoute({ req, res, url, internal })) return;
     try { if (await authRoute({ req, res, url, origin })) return; }
     catch (error) { req.operationalFailureLogged = true; throw error; } // Auth routes already emit safe auth.failure.
     if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/health')) return sendJson(res, 200, { ok: true, runtime: 'burrow', version: releaseVersion, buildIdentity: healthBuildIdentity, ...(healthReleaseProvenance ? { releaseProvenance: healthReleaseProvenance } : {}), ...(process.env.BURROW_SMOKE_TOKEN && req.headers['x-burrow-smoke-token'] === process.env.BURROW_SMOKE_TOKEN ? { smokeToken: process.env.BURROW_SMOKE_TOKEN } : {}) });
@@ -2100,6 +2097,7 @@ async function handleRequest(req, res) {
     if (await dreamRoute({ req, res, url })) return;
     if (await skillSourceRoute({ req, res, url })) return;
     if ((url.pathname === '/api/settings/model-connections/antigravity-oauth' || url.pathname.startsWith('/api/settings/model-connections/antigravity-oauth/')) && (internal || req.burrowApiToken)) return sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });
+    if (await sqlReportingRoute({ req, res, url, internal })) return;
     if (await settingsRoute({ req, res, url })) return;
     if (req.method === 'GET' && url.pathname === '/api/memory/brain-promotion-candidates') return sendJson(res, 200, await brainPromotionCandidates(Object.fromEntries(url.searchParams)));
     if (req.method === 'PATCH' && url.pathname === '/api/memory/brain-promotion-candidates') return sendJson(res, 200, await updateBrainPromotionCandidate(await readJsonBody(req)));

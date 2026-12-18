@@ -41,10 +41,10 @@ describe('ApiTokensSettings', () => {
     expect(localStorage.getItem('secret-once')).toBeNull();
   });
 
-  it('offers advertised scopes and creates a reporting-only token', async () => {
+  it('offers advertised scopes and creates a fixture-only token', async () => {
     apiMock.mockResolvedValueOnce({
       ok: true,
-      supportedScopes: ['diagnostics:read', 'reporting:read'],
+      supportedScopes: ['diagnostics:read', 'fixture:read'],
       tokens: [],
     });
     render(
@@ -52,37 +52,36 @@ describe('ApiTokensSettings', () => {
         <ApiTokensSettings />
       </ConfirmProvider>,
     );
-    expect(await screen.findByRole('option', { name: 'Reporting (read-only)' })).toBeTruthy();
+    expect(await screen.findByRole('option', { name: 'fixture:read' })).toBeTruthy();
     expect(screen.getByRole('option', { name: 'Diagnostics (read-only)' })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'Grafana' } });
+    fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'Fixture' } });
     const create = screen.getByRole('button', { name: 'Create API token' });
     expect(create).toHaveProperty('disabled', true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Scope' }), {
-      target: { value: 'reporting:read' },
+      target: { value: 'fixture:read' },
     });
     expect(create).toHaveProperty('disabled', false);
     apiMock.mockResolvedValueOnce({
       ok: true,
-      token: { id: 'tok-2', name: 'Grafana', scopes: ['reporting:read'], token: 'fixture-token' },
+      token: { id: 'tok-2', name: 'Fixture', scopes: ['fixture:read'], token: 'fixture-token' },
     });
     fireEvent.click(create);
     expect(await screen.findByDisplayValue('fixture-token')).toBeTruthy();
     expect(apiMock).toHaveBeenLastCalledWith('/api/settings/api-tokens', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Grafana', scopes: ['reporting:read'] }),
+      body: JSON.stringify({ name: 'Fixture', scopes: ['fixture:read'] }),
     });
     expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveProperty('value', '');
   });
 
-  it('does not offer reporting to an older Core', async () => {
+  it('selects the sole diagnostics scope', async () => {
     render(
       <ConfirmProvider>
         <ApiTokensSettings />
       </ConfirmProvider>,
     );
     expect(await screen.findByRole('option', { name: 'Diagnostics (read-only)' })).toBeTruthy();
-    expect(screen.queryByRole('option', { name: 'Reporting (read-only)' })).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveProperty(
       'value',
       'diagnostics:read',

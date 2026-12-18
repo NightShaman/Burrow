@@ -23,13 +23,6 @@ function req(name, method, pathname, { query = [], body: requestBody = null, des
 }
 function folder(name, item, description = '') { return { name, description, item }; }
 
-const reportingAuth = { type: 'bearer', bearer: [{ key: 'token', value: '{{reportingToken}}', type: 'string' }] };
-const reportingRange = [
-  ['from', '2026-08-01T00:00:00Z', 'Inclusive UTC bound'],
-  ['to', '2026-08-02T00:00:00Z', 'Exclusive UTC bound'],
-  ['bucket', 'hour', 'hour or day'],
-];
-
 const collection = {
   info: {
     name: 'Burrow API',
@@ -45,7 +38,6 @@ const collection = {
   },
   variable: [
     { key: 'baseUrl', value: 'http://127.0.0.1:42817' },
-    { key: 'reportingToken', value: '' },
     { key: 'agentId', value: '' },
     { key: 'otherAgentId', value: '' },
     { key: 'sessionId', value: 'default' },
@@ -94,11 +86,6 @@ const collection = {
       req('Run steering status', 'GET', '/api/chat/{{runId}}/steering', { query: [['agentId', '{{agentId}}'], ['sessionId', '{{sessionId}}']] }),
       req('Active chat runs', 'GET', '/api/chat/runs/active', { query: [['agentId', '{{agentId}}'], ['sessionId', '{{sessionId}}']] }),
     ]),
-    folder('Reporting', [
-      req('Native OpenAI provider-pool usage', 'GET', '/api/reporting/usage', { auth: reportingAuth, query: reportingRange }),
-      req('Terminal agent runs', 'GET', '/api/reporting/runs', { auth: reportingAuth, query: reportingRange }),
-      req('Current task status counts', 'GET', '/api/reporting/tasks', { auth: reportingAuth }),
-    ], 'Set reportingToken in your local environment to a Burrow token scoped to reporting:read.'),
     folder('Agents', [
       req('List agents', 'GET', '/api/agents', { query: [['includeDisabled', 'true']] }),
       req('List execution hosts', 'GET', '/api/execution/hosts'),
@@ -137,6 +124,9 @@ const collection = {
       req('Update identities', 'PUT', '/api/settings/identities', { body: { operator: { name: 'Operator', avatar: '' }, agents: [] } }),
       req('Get UI preferences', 'GET', '/api/settings/ui-preferences'),
       req('Merge UI preferences', 'PATCH', '/api/settings/ui-preferences', { body: { values: { 'hc.theme': 'dark' }, seedOnly: false } }),
+      req('Get SQL reporting settings', 'GET', '/api/settings/sql-reporting', { description: 'Core operator UI authorization only; API tokens and internal access are not accepted. External databases are managed by the DBA.' }),
+      req('Replace SQL reporting listener', 'PUT', '/api/settings/sql-reporting', { body: { enabled: false, listenAddress: '127.0.0.1', port: 5432, allowedNetworks: [], certFile: null, keyFile: null }, description: 'Managed mode only. Supply the full listener. Enabling requires explicit CIDRs and absolute server TLS certificate and key paths; changes require restart.' }),
+      req('Create SQL reporting account', 'POST', '/api/settings/sql-reporting/accounts', { body: { action: 'create', name: 'analyst' }, description: 'Managed mode only. Use create, rotate, or revoke; omit the burrow_report_ prefix. A password may be returned.' }),
       req('Get curator settings', 'GET', '/api/settings/curator'),
       req('Update curator settings', 'PUT', '/api/settings/curator', { body: { kind: 'external', connectionId: '{{connectionId}}', model: 'gpt-5.4-mini', temperature: 0.2 } }),
       req('Get Tiddle rolling-continuity status', 'GET', '/api/settings/tiddle', { query: [['agentId', '{{agentId}}']] }),

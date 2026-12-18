@@ -1,3 +1,4 @@
+import { REPORTING_VIEWS_SQL } from './postgres-reporting-views.mjs';
 import { POSTGRES_TASK_FOCUS_SQL } from './postgres-task-focus.mjs';
 import { POSTGRES_CONVERSATION_STATISTICS_SQL } from './postgres-conversation-statistics.mjs';
 import { POSTGRES_MOD_CONVERSATION_SCHEMA_SQL, POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL } from './postgres-mod-conversation-store.mjs';
@@ -648,4 +649,5 @@ ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
  ) END);
 ` },
   { version: 151, name: 'sheet-reference-text', sql: 'ALTER TABLE agent_reference_sheets ADD COLUMN reference_text TEXT;' },
+  { version: 152, name: 'reporting-views', sql: REPORTING_VIEWS_SQL },
 ]);

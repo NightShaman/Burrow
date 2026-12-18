@@ -9,7 +9,7 @@ export function resolvePostgresRuntimeEnv({ env = process.env, runtimeRoot } = {
   const config = postgresLifecycleConfig({ env, ...(runtimeRoot ? { runtimeRoot } : {}) });
   const childEnv = { ...env, BURROW_UI_POSTGRES: '1' };
   if (config.mode === 'managed') {
-    // initdb creates the operating-system role and postgres database; TCP is disabled.
+    // initdb creates the operating-system role and postgres database; the application always uses the private socket.
     delete childEnv.BURROW_POSTGRES_URL; delete childEnv.DATABASE_URL;
     childEnv.BURROW_POSTGRES_HOST = config.socketDir;
     childEnv.BURROW_POSTGRES_PORT = '5432';

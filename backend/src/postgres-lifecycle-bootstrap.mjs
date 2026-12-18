@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readReportingListener } from './reporting-listener.mjs';
 import { createPostgresPool, postgresConfig } from './postgres-foundation.mjs';
 import { createPostgresLifecycle, createExternalPostgresLifecycle } from './postgres-lifecycle.mjs';
 
@@ -24,6 +25,7 @@ export function postgresLifecycleConfig({ env = process.env, runtimeRoot = env.B
   return Object.freeze({
     mode,
     expectedMajor,
+    reportingListener: readReportingListener(runtimeRoot),
     dataDir: path.resolve(env.BURROW_POSTGRES_DATA_DIR || path.join(runtimeRoot, 'postgres')),
     socketDir: path.resolve(env.BURROW_POSTGRES_SOCKET_DIR || path.join(runtimeRoot, 'postgres-socket')),
     logFile: path.resolve(env.BURROW_POSTGRES_LOG_FILE || path.join(runtimeRoot, 'postgres.log')),

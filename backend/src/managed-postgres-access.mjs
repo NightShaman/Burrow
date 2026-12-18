@@ -16,7 +16,7 @@ export function managedAccessConnection(env = process.env) {
   if (config.mode !== 'managed') throw new Error('postgres-access requires managed PostgreSQL mode');
   return { host: config.socketDir, port: 5432, database: 'postgres', user: userInfo().username };
 }
-function credentials() {
+export function credentials() {
   const password = randomBytes(32).toString('base64url');
   const salt = randomBytes(16);
   const salted = pbkdf2Sync(password, salt, 4096, 32, 'sha256');
@@ -30,7 +30,7 @@ function credentials() {
  * removing it would reintroduce trust if a role is recreated outside this tool.
  * The transaction advisory lock serializes all managed access writers.
  */
-async function enforceSocketPassword(client, role) {
+export async function enforceSocketPassword(client, role) {
   const file = (await client.query('SHOW hba_file')).rows[0].hba_file;
   const rule = `local all ${role} scram-sha-256`;
   const original = await readFile(file, 'utf8');

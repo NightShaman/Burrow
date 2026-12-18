@@ -27,7 +27,7 @@ export class PostgresApiTokenStore {
    if(stored.length!==presented.length||!timingSafeEqual(stored,presented))continue;
    if(row.expires_at&&Date.parse(row.expires_at)<=current)return null;
    const tokenScopes=scopes(row.scopes_json);
-   if(requiredScope&&!tokenScopes.includes(requiredScope))return null;
+   if(!tokenScopes.length || (requiredScope&&!tokenScopes.includes(requiredScope)))return null;
    const ts=this.clock();
    const claimed=await this.pool.query('UPDATE api_tokens SET last_used_at=$1,updated_at=$1 WHERE id=$2 AND revoked_at IS NULL RETURNING *,scopes_json::text AS scopes_json',[ts,row.id]);
    if(!claimed.rowCount)return null;

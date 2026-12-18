@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
+import { validateReportingListener } from './reporting-listener.mjs';
 
 const EXPECTED_MAJOR = 17;
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -46,10 +47,11 @@ function configOf(options = {}) {
   if (!Number.isInteger(expectedMajor) || expectedMajor < 1) throw new PostgresLifecycleError('expectedMajor must be a positive integer');
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new PostgresLifecycleError('timeoutMs must be a positive number');
+  const reportingListener = validateReportingListener(options.reportingListener);
   const dataDir = path.resolve(options.dataDir || options.directory || './.burrow/postgres');
   const socketDir = path.resolve(options.socketDir || path.join(dataDir, 'socket'));
   const logFile = path.resolve(options.logFile || path.join(dataDir, 'postgres.log'));
-  return Object.freeze({ ...options, dataDir, socketDir, logFile, expectedMajor, timeoutMs, initdb: options.initdb || 'initdb', pgCtl: options.pgCtl || 'pg_ctl', postgres: options.postgres || 'postgres', initdbArgs: options.initdbArgs || [], pgCtlArgs: options.pgCtlArgs || [] });
+  return Object.freeze({ ...options, reportingListener, dataDir, socketDir, logFile, expectedMajor, timeoutMs, initdb: options.initdb || 'initdb', pgCtl: options.pgCtl || 'pg_ctl', postgres: options.postgres || 'postgres', initdbArgs: options.initdbArgs || [], pgCtlArgs: options.pgCtlArgs || [] });
 }
 
 export function createManagedPostgresLifecycle(options = {}) {
@@ -86,10 +88,33 @@ export function createManagedPostgresLifecycle(options = {}) {
       await command(config.pgCtl, ['-D', config.dataDir, 'status'], { timeoutMs: config.timeoutMs });
       throw new PostgresLifecycleError('Managed PostgreSQL is already running; refusing to adopt an unowned cluster');
     } catch (error) { if (error.exitCode !== 3) throw error; }
+    // Install the complete TCP policy before starting the postmaster. Existing
+    // local rules, including rules managed by access writers, remain intact.
+    if (config.reportingListener.enabled) {
+      const hba = path.join(config.dataDir, 'pg_hba.conf');
+      const original = await fs.readFile(hba, 'utf8');
+      const begin = '# BEGIN burrow reporting listener';
+      const end = '# END burrow reporting listener';
+      const block = new RegExp(`^${begin}\\n[\\s\\S]*?^${end}\\n`, 'gm');
+      const remainder = original.replace(block, '');
+      if (remainder.includes(begin) || remainder.includes(end)) throw new PostgresLifecycleError('Malformed reporting listener HBA block');
+      const rules = config.reportingListener.allowedNetworks.map(network => `hostssl postgres +burrow_reporting ${network} scram-sha-256`);
+      const policy = [begin, ...rules, 'host all all 0.0.0.0/0 reject', 'host all all ::/0 reject', 'host replication all 0.0.0.0/0 reject', 'host replication all ::/0 reject', end, ''].join('\n');
+      // Atomic replacement prevents a truncated file after a crash.
+      const temp = `${hba}.reporting-${process.pid}-${Date.now()}`;
+      try {
+        const handle = await fs.open(temp, 'wx', 0o600);
+        try { await handle.writeFile(policy + remainder); await handle.sync(); } finally { await handle.close(); }
+        await fs.rename(temp, hba);
+      } finally { await fs.unlink(temp).catch(() => {}); }
+    }
     state = 'starting';
     try {
       const socketOption = `-c ${shellQuote(`unix_socket_directories=${config.socketDir}`)}`;
-      const listenOption = `-c ${shellQuote('listen_addresses=')}`;
+      const listener = config.reportingListener;
+      const assignments = [`listen_addresses=${listener.enabled ? listener.listenAddress : ''}`];
+      if (listener.enabled) assignments.push('port=5432', `hba_file=${path.join(config.dataDir, 'pg_hba.conf')}`, 'ssl=on', `ssl_cert_file=${listener.certFile}`, `ssl_key_file=${listener.keyFile}`);
+      const listenOption = assignments.map(value => `-c ${shellQuote(value)}`).join(' ');
       await command(config.pgCtl, ['-D', config.dataDir, '-o', `${socketOption} ${listenOption}`, '-l', config.logFile, '-w', 'start', ...config.pgCtlArgs], { timeoutMs: config.timeoutMs });
       running = true; state = 'running'; return { state, socketDir: config.socketDir, major: binary };
     } catch (error) {

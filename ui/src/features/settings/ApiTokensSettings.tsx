@@ -19,10 +19,7 @@ type ApiTokensResponse = { ok: boolean; supportedScopes: string[]; tokens: ApiTo
 type CreatedTokenResponse = { ok: boolean; token: ApiTokenMetadata & { token: string } };
 
 const diagnosticsScope = 'diagnostics:read';
-const scopeLabels = new Map([
-  [diagnosticsScope, 'Diagnostics (read-only)'],
-  ['reporting:read', 'Reporting (read-only)'],
-]);
+const scopeLabels = new Map([[diagnosticsScope, 'Diagnostics (read-only)']]);
 
 function formatDate(value?: string | null) {
   if (!value) return 'Never';
