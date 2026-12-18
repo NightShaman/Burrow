@@ -145,8 +145,8 @@ function ListenerEditor({
     setNotice('');
   }
   async function save() {
-    if (body.enabled && (!body.listenAddress || !body.allowedNetworks.length)) {
-      setError('Enter a listen IP and at least one allowed network.');
+    if (body.enabled && !body.listenAddress) {
+      setError('Enter a listen IP.');
       return false;
     }
     if (body.enabled && Boolean(body.certFile) !== Boolean(body.keyFile)) {
@@ -198,11 +198,11 @@ function ListenerEditor({
               onChange={(e) => edit({ listenAddress: e.target.value })}
             />
           </Field>
-          <Field label="Allowed networks (one CIDR per line)">
+          <Field label="Allowed networks (optional, one CIDR per line)">
             <textarea
               rows={3}
               disabled={busy}
-              placeholder="192.0.2.0/24"
+              placeholder="Blank allows login attempts from any reachable source"
               value={draft.allowedNetworks}
               onChange={(e) => edit({ allowedNetworks: e.target.value })}
             />

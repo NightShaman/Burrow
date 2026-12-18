@@ -35,13 +35,29 @@ function mount(mode = 'managed', overrides = {}) {
     </ConfirmProvider>,
   );
 }
+it.each([false, true])('allows blank networks (previously restricted: %s)', async (restricted) => {
+  mount('managed', { listener: restricted ? enabledListener : listener });
+  const toggle = await screen.findByRole('checkbox');
+  if (restricted)
+    fireEvent.change(screen.getByLabelText(/Allowed networks/), { target: { value: '' } });
+  else fireEvent.click(toggle);
+  fireEvent.click(screen.getByText('Save listener'));
+  await screen.findByText(/Listener saved/);
+  expect(JSON.parse(String(apiMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+    ...listener,
+    enabled: true,
+  });
+});
 it('submits full listener and shows restart only when requested', async () => {
   mount();
   fireEvent.click(await screen.findByRole('checkbox'));
   const save = screen.getByText('Save listener');
+  const address = screen.getByLabelText(/Listen address/);
+  fireEvent.change(address, { target: { value: '' } });
   fireEvent.click(save);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(apiMock).toHaveBeenCalledTimes(1);
+  fireEvent.change(address, { target: { value: listener.listenAddress } });
   for (const [label, value] of [
     [/Allowed networks/, '192.0.2.0/24\n::1/128'],
     [/TLS certificate/, '/cert'],
