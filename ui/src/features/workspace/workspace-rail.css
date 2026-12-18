@@ -174,9 +174,6 @@
 .chevron-left {
   transform: rotate(180deg);
 }
-.chevron-down {
-  transform: rotate(90deg);
-}
 .agent-toggle {
   display: grid;
   place-items: center;
@@ -351,19 +348,6 @@
   min-width: 0;
   margin-left: auto;
   overflow-wrap: anywhere;
-}
-.workspace-path {
-  padding: 0 12px 8px;
-  color: var(--muted);
-  font:
-    11px/1.2 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--line-soft);
 }
 @keyframes agent-pulse {
   50% {
@@ -744,12 +728,4 @@
 }
 .subagent-line .agent-toggle {
   flex: 0 0 24px;
-}
-
-.workspace-listing-notice {
-  margin: 8px 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
 }

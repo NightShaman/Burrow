@@ -32,8 +32,6 @@ const agent = (id: string): Agent => ({
   model: '',
   effort: '',
   temperature: 0,
-  workspace: '',
-  files: [],
   subagents: [],
 });
 const room = (id = 'one', extra = {}) => ({

@@ -74,8 +74,6 @@ describe('Archive detail selection', () => {
         model: '',
         effort: '',
         temperature: 0,
-        workspace: '',
-        files: [],
         subagents: [],
       },
     ];
@@ -643,8 +641,6 @@ it('filters agent choices without filtering archive records or attribution', asy
     model: '',
     effort: '',
     temperature: 0,
-    workspace: '',
-    files: [],
     subagents: [],
   };
   vi.spyOn(archiveRepository, 'listSessions').mockResolvedValue(

@@ -210,8 +210,6 @@ it('hides disabled assignee choices without losing existing task attribution or 
     model: '',
     effort: '',
     temperature: 0,
-    workspace: '',
-    files: [],
     subagents: [],
   };
   const writes: unknown[] = [];

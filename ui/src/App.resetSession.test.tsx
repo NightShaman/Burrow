@@ -39,7 +39,6 @@ vi.mock('./app/useRuntimeAgents', () => ({
         model: '',
         effort: '',
         temperature: 0.2,
-        files: [],
         subagents: [],
       },
     ],
@@ -50,9 +49,6 @@ vi.mock('./app/useRuntimeDashboard', () => ({
     savedProviders: [],
     operatorProfile: { name: 'Rob', avatar: 'R' },
   }),
-}));
-vi.mock('./features/workspace/useWorkspaceFiles', () => ({
-  useWorkspaceFiles: () => ({ workspaceFiles: [] }),
 }));
 vi.mock('./features/workspace/WorkspaceRail', () => ({ WorkspaceRail: () => null }));
 vi.mock('./features/panels/RightRail', () => ({ RightRail: () => null }));

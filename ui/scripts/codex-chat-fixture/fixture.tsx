@@ -18,8 +18,6 @@ const parent: Agent = {
   model: 'test',
   effort: 'off',
   temperature: 0.2,
-  workspace: '',
-  files: [],
   subagents: [],
 };
 const child: Subagent = {

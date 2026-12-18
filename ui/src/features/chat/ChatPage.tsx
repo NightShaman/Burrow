@@ -565,4 +565,3 @@ export function Chat({
 }
 
 export { ChatModelSelector } from './ChatModelSelector';
-export { Editor } from './WorkspaceEditor';

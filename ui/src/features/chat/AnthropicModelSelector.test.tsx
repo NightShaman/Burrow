@@ -38,8 +38,6 @@ const agent = {
   avatar: '',
   context: null,
   activity: '',
-  workspace: '',
-  files: [],
   subagents: [],
 } satisfies Agent;
 const props = {

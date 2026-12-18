@@ -69,7 +69,7 @@ describe('persisted layout state', () => {
     expect(result.current.leftRailLayout).toBe('divided');
     expect(result.current.rightRailLayout).toBe('divided');
     expect(result.current.leftTopPanel).toBe('agents');
-    expect(result.current.leftBottomPanel).toBe('workspace');
+    expect(result.current.leftBottomPanel).toBe('none');
 
     act(() => result.current.setLeftRailLayout('bottom'));
     await waitFor(() =>
@@ -79,7 +79,7 @@ describe('persisted layout state', () => {
       }),
     );
     expect(result.current.leftTopPanel).toBe('agents');
-    expect(result.current.leftBottomPanel).toBe('workspace');
+    expect(result.current.leftBottomPanel).toBe('none');
   });
 });
 
@@ -95,7 +95,7 @@ it('keeps single selection separate from remembered divided selections and split
   expect(result.current.leftSinglePanel).toBe('system');
   act(() => result.current.setLeftRailLayout('divided'));
   expect(result.current.leftTopPanel).toBe('agents');
-  expect(result.current.leftBottomPanel).toBe('workspace');
+  expect(result.current.leftBottomPanel).toBe('none');
   expect(result.current.leftSplit).toBe(45);
 });
 
@@ -116,7 +116,7 @@ it.each([24, 76, 99])('rejects out-of-range persisted split %s on both rails', (
   hook.unmount();
 });
 
-it.each(['codex', JSON.stringify({ version: 1, value: 'codex' })])(
+it.each(['workspace', JSON.stringify({ version: 1, value: 'workspace' }), 'codex'])(
   'falls back for removed panel ID payload %s without losing native Accounts',
   (payload) => {
     localStorage.setItem('hc.rightPanelDefaultsVersion', '3');
@@ -130,10 +130,22 @@ it.each(['codex', JSON.stringify({ version: 1, value: 'codex' })])(
     ]) {
       localStorage.setItem(`hc.${slot}`, payload);
     }
+    localStorage.setItem('hc.leftRailLayout', 'bottom');
+    localStorage.setItem('hc.rightRailLayout', 'single');
+    localStorage.setItem('hc.leftSplit', '67');
+    localStorage.setItem('hc.rightCollapsed', 'true');
+    localStorage.setItem('hc.chatSettingsSide', 'left');
     const hook = renderHook(() => usePersistedLayout());
+    expect(hook.result.current).toMatchObject({
+      leftRailLayout: 'bottom',
+      rightRailLayout: 'single',
+      leftSplit: 67,
+      rightCollapsed: true,
+      chatSettingsSide: 'left',
+    });
     expect(hook.result.current.leftTopPanel).toBe('agents');
-    expect(hook.result.current.leftBottomPanel).toBe('workspace');
-    expect(hook.result.current.leftSinglePanel).toBe('agents');
+    expect(hook.result.current.leftBottomPanel).toBe('none');
+    expect(hook.result.current.leftSinglePanel).toBe('none');
     expect(hook.result.current.rightTopPanel).toBe('none');
     expect(hook.result.current.rightBottomPanel).toBe('none');
     expect(hook.result.current.rightSinglePanel).toBe('none');
@@ -153,10 +165,10 @@ it.each(['paper', 'high-contrast'])('falls back when the removed %s theme was sa
 
 it('retains operator panel choices when adopting a new defaults version', () => {
   localStorage.setItem('hc.rightPanelDefaultsVersion', '2');
-  localStorage.setItem('hc.leftTopPanel', 'workspace');
+  localStorage.setItem('hc.leftTopPanel', 'system');
   localStorage.setItem('hc.rightTopPanel', 'agents');
   const { result } = renderHook(() => usePersistedLayout());
-  expect(result.current.leftTopPanel).toBe('workspace');
+  expect(result.current.leftTopPanel).toBe('system');
   expect(result.current.rightTopPanel).toBe('agents');
   expect(localStorage.getItem('hc.rightPanelDefaultsVersion')).toBe('3');
 });

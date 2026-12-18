@@ -18,7 +18,6 @@ const agents = ['Ada', 'Bea'].map((name, index) => ({
   targetId: 'local',
   activity: 'Idle',
   context: 0,
-  files: [],
   provider: 'Fixture provider',
   model: 'model-a',
   effort: 'off',
@@ -122,8 +121,8 @@ function Fixture() {
         <main className="workspace">
           <DocumentTabs
             tabs={[
-              { id: 'a', kind: 'file', label: 'First' },
-              { id: 'b', kind: 'file', label: 'Second' },
+              { id: 'a', kind: 'group', label: 'First' },
+              { id: 'b', kind: 'group', label: 'Second' },
             ]}
             activeTabId={tab}
             onSelect={setTab}

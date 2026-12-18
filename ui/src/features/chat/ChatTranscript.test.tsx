@@ -25,8 +25,6 @@ const parent: Agent = {
   model: '',
   effort: '',
   temperature: 1,
-  workspace: '',
-  files: [],
   subagents: [child],
 };
 function show(turns: SessionTurn[], selected: Agent | Subagent = child) {

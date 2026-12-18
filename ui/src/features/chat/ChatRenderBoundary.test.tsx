@@ -23,8 +23,6 @@ const agent: Agent = {
   model: '',
   effort: '',
   temperature: 0.2,
-  workspace: '',
-  files: [],
   subagents: [],
 };
 const turns: SessionTurn[] = [

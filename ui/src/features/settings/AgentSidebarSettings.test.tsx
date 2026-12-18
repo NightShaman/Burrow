@@ -16,8 +16,6 @@ const agents: Agent[] = [
     model: '',
     effort: '',
     temperature: 0.7,
-    workspace: '',
-    files: [],
     subagents: [],
   },
   {
@@ -30,8 +28,6 @@ const agents: Agent[] = [
     model: '',
     effort: '',
     temperature: 0.7,
-    workspace: '',
-    files: [],
     subagents: [],
   },
 ];

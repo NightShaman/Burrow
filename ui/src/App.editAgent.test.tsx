@@ -81,8 +81,6 @@ vi.mock('./app/useRuntimeAgents', () => ({
             model: '',
             effort: '',
             temperature: 0.2,
-            workspace: '',
-            files: [],
             subagents: [],
           },
           {
@@ -106,8 +104,6 @@ vi.mock('./app/useRuntimeAgents', () => ({
             model: '',
             effort: '',
             temperature: 0.2,
-            workspace: '',
-            files: [],
             subagents: [],
           },
         ],
@@ -127,13 +123,9 @@ vi.mock('./app/useRuntimeDashboard', () => ({
     setOperatorProfile: vi.fn(),
   }),
 }));
-vi.mock('./features/workspace/useWorkspaceFiles', () => ({
-  useWorkspaceFiles: () => ({ workspaceFiles: [], openFile: vi.fn(), saveFile: vi.fn() }),
-}));
 vi.mock('./features/workspace/WorkspaceRail', () => ({
   AgentsPanel: () => null,
   SystemPanel: () => null,
-  WorkspacePanel: () => null,
   WorkspaceRail: () => null,
   Chevron: () => null,
 }));

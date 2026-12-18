@@ -263,7 +263,6 @@ window.fetch = async (input, init) => {
       members[id] = [...new Set([...members[id], ...body.participantAgentIds])];
     return json({ ok: true, channel: group(id, url.searchParams.has('before')) });
   }
-  if (path === '/api/workspace/files') return json({ files: [], complete: true, nextCursor: null });
   if (path === '/api/mods' || path === '/api/mod-panels') return json({ mods: [], panels: [] });
   if (path === '/api/settings/ui-preferences') return json({ preferences: {} });
   return json({});

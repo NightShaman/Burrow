@@ -18,9 +18,6 @@ vi.mock('./app/useRuntimeDashboard', () => ({
     operatorProfile: { name: 'Operator', avatar: 'O' },
   }),
 }));
-vi.mock('./features/workspace/useWorkspaceFiles', () => ({
-  useWorkspaceFiles: () => ({ workspaceFiles: [] }),
-}));
 
 // Real App navigation, lazy Archive, shelves, readers and repository. Only
 // unrelated dashboard/workspace I/O and the API transport boundary are stubbed.

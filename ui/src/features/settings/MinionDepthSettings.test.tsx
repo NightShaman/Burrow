@@ -222,8 +222,6 @@ describe('Per-agent minion depth', () => {
       model: '',
       effort: '',
       temperature: 0.2,
-      workspace: '',
-      files: [],
       subagents: [],
     };
     const form = (selected: Agent) => (

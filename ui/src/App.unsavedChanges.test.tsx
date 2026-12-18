@@ -35,9 +35,6 @@ vi.mock('./app/useRuntimeDashboard', () => ({
     setOperatorProfile: mocks.setOperatorProfile,
   }),
 }));
-vi.mock('./features/workspace/useWorkspaceFiles', () => ({
-  useWorkspaceFiles: () => ({ workspaceFiles: [] }),
-}));
 vi.mock('./features/workspace/WorkspaceRail', () => ({
   WorkspaceRail: () => null,
   Chevron: () => null,

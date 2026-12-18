@@ -10,8 +10,8 @@ it('arrows and Home/End select and focus document tabs', () => {
     return (
       <DocumentTabs
         tabs={[
-          { id: 'a', label: 'A', kind: 'file' },
-          { id: 'b', label: 'B', kind: 'file' },
+          { id: 'a', label: 'A', kind: 'group' },
+          { id: 'b', label: 'B', kind: 'group' },
         ]}
         activeTabId={active}
         onSelect={setActive}

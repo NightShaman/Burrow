@@ -4,7 +4,6 @@
 @import './features/forge/forge.css';
 @import './features/chat/chat.css';
 @import './styles/markdown-tables.css';
-@import './features/chat/editor.css';
 @import './features/panels/panels.css';
 @import './styles/pages.css';
 @import './features/tasks/archive.css';

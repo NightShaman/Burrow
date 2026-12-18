@@ -431,12 +431,9 @@
   grid-template-rows: subgrid;
 }
 
-.antigravity-group-row {
-  display: grid;
-  gap: 4px;
-  padding-block: 3px;
-}
-
-.antigravity-group-row > b {
-  font-size: 11px;
+.accounts-v2 .account-top .antigravity-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

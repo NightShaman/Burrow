@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
-import { antigravityGroups, antigravityWindowLabels } from '../../app/antigravityUsage';
+import {
+  antigravityGroups,
+  antigravityWindowLabels,
+  type AntigravityUsageWindow,
+} from '../../app/antigravityUsage';
 import type { SavedProvider } from '../../app/types';
 import { AccountRailSettings } from '../settings/AccountRailSettings';
 import { AccountStatus, AccountStatusV2 } from './AccountStatus';
@@ -21,7 +25,11 @@ const providers: SavedProvider[] = ['First / +?', 'Second'].map((id, index) => (
   oauthConfigured: true,
 }));
 
-const windowFor = (group: number, index: number, remainingPercent: number) => ({
+const windowFor = (
+  group: number,
+  index: number,
+  remainingPercent: number,
+): AntigravityUsageWindow => ({
   key: String(index),
   group: antigravityGroups[group],
   label: antigravityWindowLabels[index],
@@ -74,6 +82,33 @@ it('keeps a slow account independent and replaces missing or zero windows on ref
   expect(within(gemini).queryByText('71%')).toBeNull();
 });
 
+it('renders compact model rows with accessible window names and shared countdowns', async () => {
+  const resetAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+  vi.mocked(api).mockResolvedValue(
+    response({ ...windowFor(0, 0, 32), resetAt }, windowFor(1, 1, 75)),
+  );
+  const account = { ...providers[0], provider: 'Antigravity' };
+  render(<AccountStatusV2 providers={[account, providers[1]]} />);
+  await act(async () => {});
+
+  const rail = within(screen.getByRole('region', { name: 'Antigravity' }));
+  expect(rail.getByRole('heading', { name: 'Antigravity' })).toBeTruthy();
+  const gemini = within(rail.getByRole('group', { name: 'Gemini' }));
+  expect(gemini.getByText('Gemini')).toBeTruthy();
+  const shortWindow = within(gemini.getByRole('group', { name: antigravityWindowLabels[0] }));
+  expect(shortWindow.getByText('32%')).toBeTruthy();
+  expect(shortWindow.getByText('2h')).toBeTruthy();
+  const claude = within(rail.getByRole('group', { name: 'Claude/GPT · Work' }));
+  expect(claude.getByText('Claude/GPT · Work')).toBeTruthy();
+  const longWindow = within(claude.getByRole('group', { name: antigravityWindowLabels[1] }));
+  expect(longWindow.getByText('75%')).toBeTruthy();
+  for (const label of antigravityWindowLabels) {
+    expect(rail.queryByText(label)).toBeNull();
+  }
+  expect(rail.queryByText('Gemini Models')).toBeNull();
+  expect(rail.queryByRole('button')).toBeNull();
+});
+
 it.each([AccountStatus, AccountStatusV2])(
   'persists group visibility and account order in %s',
   async (Rail) => {
@@ -97,11 +132,16 @@ it.each([AccountStatus, AccountStatusV2])(
     await act(async () => {});
 
     const rail = within(screen.getByTestId('rail'));
-    expect(rail.getAllByText('Gemini Models')).toHaveLength(1);
-    expect(rail.getAllByText('Claude and GPT models')).toHaveLength(2);
+    const compact = Rail === AccountStatusV2;
+    expect(rail.getAllByText(compact ? /^Gemini · / : 'Gemini Models')).toHaveLength(1);
+    expect(rail.getAllByText(compact ? /^Claude\/GPT · / : 'Claude and GPT models')).toHaveLength(
+      2,
+    );
     expect(rail.getAllByText('11%')).toHaveLength(1);
     expect(rail.getAllByText('22%')).toHaveLength(2);
-    expect(rail.getAllByText(/^(Work|Personal)$/)[0].textContent).toBe('Work');
+    expect(
+      rail.getAllByText(compact ? / · (Work|Personal)$/ : /^(Work|Personal)$/)[0].textContent,
+    ).toBe(compact ? 'Gemini · Work' : 'Work');
     expect(
       (
         screen.getByRole('checkbox', {

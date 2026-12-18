@@ -6,7 +6,7 @@ const props = {
   side: 'Left' as const,
   singlePanel: 'agents' as const,
   topPanel: 'agents' as const,
-  bottomPanel: 'workspace' as const,
+  bottomPanel: 'none' as const,
   setLayout: vi.fn(),
   setSinglePanel: vi.fn(),
   setTopPanel: vi.fn(),
@@ -18,8 +18,9 @@ it('offers two layout choices and only one panel selector in single mode', () =>
   expect(screen.queryByText('Left · top')).toBeNull();
   expect(screen.queryByText('Left · bottom')).toBeNull();
   expect(screen.getByRole('option', { name: '1 panel' })).toBeTruthy();
-  fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'workspace' } });
-  expect(props.setSinglePanel).toHaveBeenCalledWith('workspace');
+  expect(screen.queryByRole('option', { name: 'Workspace' })).toBeNull();
+  fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'none' } });
+  expect(props.setSinglePanel).toHaveBeenCalledWith('none');
   expect(props.setTopPanel).not.toHaveBeenCalled();
   expect(props.setBottomPanel).not.toHaveBeenCalled();
 });

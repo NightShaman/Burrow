@@ -39,8 +39,6 @@ const agent = {
   model: 'fixture',
   effort: '',
   temperature: 1,
-  workspace: '',
-  files: [],
   subagents: [],
 } as Agent;
 const at = '2026-11-05T20:00:00Z';

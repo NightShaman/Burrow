@@ -2,7 +2,7 @@ import { contextUsageLabel } from './contextUsageLabel';
 import { agentRailMembers, supportsAgentMinions } from '../../app/agentCatalog';
 import { nativeMinionLabels } from '../../app/minionLabels';
 import { useEffect, useId, useState, type PointerEvent, type ReactNode } from 'react';
-import type { Agent, FileNode, PanelId } from '../../app/types';
+import type { Agent, PanelId } from '../../app/types';
 import type { RailLayout } from '../../app/usePersistedLayout';
 import { api, type RuntimeHealth, type RuntimeMetrics } from '../../app/api';
 import type { ProviderConnectionStatus } from '../../app/useRuntimeDashboard';
@@ -12,7 +12,7 @@ import { minionTree, type MinionNode } from './minionTree';
 import { childStreamId } from '../../app/useRuntimeSelection';
 import './workspace-rail.css';
 
-export function Chevron({ direction }: { direction: 'left' | 'right' | 'down' }) {
+export function Chevron({ direction }: { direction: 'left' | 'right' }) {
   return (
     <svg className={`chevron chevron-${direction}`} viewBox="0 0 16 16" aria-hidden="true">
       <path d="m5.5 2.75 5.25 5.25-5.25 5.25" />
@@ -35,17 +35,6 @@ export function RailExpander({
     </button>
   );
 }
-
-export type WorkspacePanelContext = {
-  agents: Agent[];
-  selected: Agent;
-  selectedStreamId: string;
-  expandedAgents: Set<string>;
-  onToggleAgent: (id: string) => void;
-  onSelectAgent: (agent: Agent) => void;
-  onSelectSubagent: (agentId: string, subagentId: string) => void;
-  onOpenFile: (node: FileNode) => void;
-};
 
 export function WorkspaceRail({
   collapsed,
@@ -148,15 +137,17 @@ export function AgentsPanel({
   onToggleAgent,
   onSelectAgent,
   onSelectSubagent,
-}: Pick<
-  WorkspacePanelContext,
-  | 'agents'
-  | 'selectedStreamId'
-  | 'expandedAgents'
-  | 'onToggleAgent'
-  | 'onSelectAgent'
-  | 'onSelectSubagent'
-> & { ownerModId?: string; view?: AgentRailView; order?: string[] }) {
+}: {
+  ownerModId?: string;
+  agents: Agent[];
+  view?: AgentRailView;
+  order?: string[];
+  selectedStreamId: string;
+  expandedAgents: Set<string>;
+  onToggleAgent: (id: string) => void;
+  onSelectAgent: (agent: Agent) => void;
+  onSelectSubagent: (agentId: string, subagentId: string) => void;
+}) {
   const members = orderAgents(agentRailMembers(agents, ownerModId), order);
   return (
     <section className={`agent-pane ${view === 'compact' ? 'compact' : ''}`}>
@@ -172,28 +163,6 @@ export function AgentsPanel({
           onSelectSubagent={(subagentId) => onSelectSubagent(agent.id, subagentId)}
         />
       ))}
-    </section>
-  );
-}
-
-export function WorkspacePanel({
-  selected,
-  onOpenFile,
-  listingError,
-  listingStale = false,
-}: { listingError?: string | null; listingStale?: boolean } & Pick<
-  WorkspacePanelContext,
-  'selected' | 'onOpenFile'
->) {
-  return (
-    <section className="workspace-pane">
-      {listingError && (
-        <p className="workspace-listing-notice" role="status">
-          {listingError}
-          {listingStale && ' Showing last complete listing (stale).'}
-        </p>
-      )}
-      <FileTree nodes={selected.files} openFile={onOpenFile} />
     </section>
   );
 }
@@ -532,39 +501,6 @@ function ContextUsage({
       <em>{value === null ? '—' : `${value}%`}</em>
     </span>
   );
-}
-
-function FileTree({ nodes, openFile }: { nodes: FileNode[]; openFile: (node: FileNode) => void }) {
-  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
-  const toggleDirectory = (path: string) =>
-    setExpandedPaths((current) => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  const renderNodes = (items: FileNode[], depth = 0) =>
-    items.map((node) => {
-      const isDirectory = node.type === 'directory';
-      const isExpanded = expandedPaths.has(node.path);
-      return (
-        <div key={node.path}>
-          <button
-            className="file-row"
-            style={{ paddingLeft: `${12 + depth * 16}px` }}
-            onClick={() => (isDirectory ? toggleDirectory(node.path) : openFile(node))}
-            {...(isDirectory ? { 'aria-expanded': isExpanded } : {})}
-          >
-            <span className="file-toggle" aria-hidden="true">
-              {isDirectory ? <Chevron direction={isExpanded ? 'down' : 'right'} /> : '·'}
-            </span>
-            {node.name}
-          </button>
-          {isDirectory && isExpanded && node.children && renderNodes(node.children, depth + 1)}
-        </div>
-      );
-    });
-  return <>{renderNodes(nodes)}</>;
 }
 
 function statusClass(activity: string) {

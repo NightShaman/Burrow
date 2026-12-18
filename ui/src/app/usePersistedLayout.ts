@@ -153,7 +153,7 @@ export function usePersistedLayout() {
   );
   const [leftBottomPanel, setLeftBottomPanel] = useStoredState<PanelId>(
     'hc.leftBottomPanel',
-    'workspace',
+    'none',
     isPanel,
     (raw) => (isPanel(raw) ? raw : undefined),
   );

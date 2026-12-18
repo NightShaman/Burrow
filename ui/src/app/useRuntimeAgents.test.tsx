@@ -1034,10 +1034,8 @@ it('retains hidden mod attribution without engineering hydration or provider fal
   const hydrated = result.current.agents[0];
   expect(hydrated).toMatchObject({
     modAgent,
-    workspace: '',
     provider: '',
     model: '',
-    files: [],
     subagents: [],
   });
   expect(hydrated.targetId).toBeUndefined();
@@ -1147,7 +1145,6 @@ it.each([true, false])(
       model: 'gpt-6-luna',
       effort: 'high',
       temperature: 0.7,
-      workspace: '',
       subagents: [],
     });
     const [missing] = reconcileModelCatalog([resident], [google]);
@@ -1181,7 +1178,6 @@ it('hydrates a saved resident LB selection in the legacy overview path without e
     provider: 'OpenAI All',
     modelConnectionId: 'lb',
     model: 'luna',
-    workspace: '',
     subagents: [],
   });
   expect(reportError).not.toHaveBeenCalled();
@@ -1233,7 +1229,6 @@ describe('resident context hydration', () => {
       const { result } = renderRuntimeAgents('gerald');
       await waitFor(() => expect(result.current.agents[0]?.context).toBe(42));
       expect(result.current.agents[0]).toMatchObject({
-        workspace: '',
         provider: '',
         subagents: [],
         contextDetails: {

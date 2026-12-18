@@ -35,12 +35,25 @@ describe('persisted app tabs', () => {
     expect(readPersistedGroupTabs()).toEqual([]);
   });
 
+  it('restores Chat and valid saved groups when an old file tab is present', () => {
+    const file = { id: 'file:notes.md', label: 'Notes', kind: 'file', path: 'notes.md' };
+    const group = { id: 'group:one', label: 'One', kind: 'group', channelId: 'one' };
+    localStorage.setItem(groupTabsStorageKey, JSON.stringify({ version: 1, value: [file, group] }));
+    const { result } = renderHook(() => useAppTabs());
+
+    expect(result.current.activeTabId).toBe('chat');
+    expect(result.current.tabs).toEqual([{ id: 'chat', label: 'Chat', kind: 'chat' }, group]);
+    expect(JSON.parse(localStorage.getItem(groupTabsStorageKey) ?? '{}')).toEqual({
+      version: 1,
+      value: [group],
+    });
+  });
+
   it('persists only group tabs in a versioned payload', async () => {
     const { result } = renderHook(() => useAppTabs());
     act(() =>
       result.current.setTabs((tabs) => [
         ...tabs,
-        { id: 'file:/tmp/a', label: 'a', kind: 'file', path: '/tmp/a' },
         {
           id: 'group:node-1:one',
           label: 'One',

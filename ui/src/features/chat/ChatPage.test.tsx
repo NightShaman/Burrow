@@ -13,8 +13,6 @@ const agent: Agent = {
   model: 'test-model',
   effort: 'off',
   temperature: 0.2,
-  workspace: '',
-  files: [],
   subagents: [],
 };
 

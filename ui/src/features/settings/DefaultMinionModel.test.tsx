@@ -78,8 +78,6 @@ describe('Default minion provider autosave', () => {
       model: '',
       effort: '',
       temperature: 0.2,
-      workspace: '',
-      files: [],
       subagents: [],
     };
     const rendered = render(

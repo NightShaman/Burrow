@@ -232,7 +232,6 @@ window.fetch = async (input, init) => {
   if (path === '/api/chat/inputs') return json({ generation: 1, inputs: [] });
   if (path === '/api/task-board/conversation-project') return json({ project: null });
   if (path === '/api/task-board/projects') return json({ projects: [] });
-  if (path === '/api/workspace/files') return json({ files: [] });
   if (path === '/api/metrics/provider-pools') return json({ pools: [] });
   if (path === '/api/metrics') return json({ filesystem: {}, process: {}, load: {} });
   unexpected++;

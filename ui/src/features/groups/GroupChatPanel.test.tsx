@@ -17,8 +17,6 @@ it('shows Menagerie avatar in group selection without changing checkbox behavior
     model: '',
     effort: '',
     temperature: 1,
-    workspace: '',
-    files: [],
     subagents: [],
     modAgent: { ownerModId: 'burrow-menagerie', capabilities: {}, visibility: { agents: false } },
   };

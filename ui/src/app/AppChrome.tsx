@@ -19,7 +19,7 @@ export function DocumentTabs({ tabs, activeTabId, onSelect, onClose }: DocumentT
     >
       {tabs.map((tab) => {
         const active = activeTabId === tab.id;
-        const closeable = tab.kind === 'file' || tab.kind === 'group';
+        const closeable = tab.kind === 'group';
         return (
           <div
             className={`document-tab${active ? ' active' : ''}${closeable ? ' closeable' : ''}${tab.kind === 'group' ? ' document-tab-group' : ''}`}

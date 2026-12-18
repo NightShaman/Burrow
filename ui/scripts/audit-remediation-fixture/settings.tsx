@@ -791,15 +791,15 @@ function Fixture() {
           }
           leftTopPanel={'agents' as PanelId}
           setLeftTopPanel={panel}
-          leftBottomPanel={'workspace' as PanelId}
+          leftBottomPanel={'none' as PanelId}
           setLeftBottomPanel={panel}
           rightTopPanel={'accounts' as PanelId}
           setRightTopPanel={panel}
-          rightBottomPanel={'workspace' as PanelId}
+          rightBottomPanel={'none' as PanelId}
           setRightBottomPanel={panel}
           leftSinglePanel={(ownerOnly ? 'owner-agents:fixture-extension' : 'agents') as PanelId}
           setLeftSinglePanel={panel}
-          rightSinglePanel={(ownerOnly ? 'owner-agents:fixture-extension' : 'workspace') as PanelId}
+          rightSinglePanel={(ownerOnly ? 'owner-agents:fixture-extension' : 'none') as PanelId}
           setRightSinglePanel={panel}
           leftRailLayout="single"
           setLeftRailLayout={panel}

@@ -55,8 +55,6 @@ it('keeps the other participant’s live row when one participant’s answer is 
     model: '',
     effort: '',
     temperature: 0,
-    workspace: '',
-    files: [],
     subagents: [],
   }));
   const view = render(<GroupChannelsPage channelId={channel.id} agents={agents} />, {

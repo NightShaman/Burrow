@@ -53,7 +53,6 @@ export type RuntimeRegistryState = 'loading' | 'ready' | 'empty' | 'unavailable'
 
 const avatarFor = (agent: RuntimeAgent) =>
   agent.avatar || agent.name.slice(0, 1).toUpperCase() || 'A';
-const workspacePathFor = (agentId: string) => `/workspace/${agentId}`;
 const modelFields = (agent: Agent) => ({
   provider: agent.provider,
   modelConnectionId: agent.modelConnectionId,
@@ -82,8 +81,6 @@ const asAgent = (entry: AgentOverviewEntry): Agent => ({
   effort: entry.selection?.reasoningEffort ?? 'medium',
   thinkingMode: entry.selection?.thinkingMode ?? null,
   temperature: entry.selection?.temperature ?? 0.2,
-  workspace: entry.agent.modAgent ? '' : workspacePathFor(entry.agent.id),
-  files: [],
   subagents: [],
   executionEnvironment: entry.agent.executionEnvironment ?? null,
   executionTargets: entry.agent.executionTargets,

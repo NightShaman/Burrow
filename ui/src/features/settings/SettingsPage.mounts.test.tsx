@@ -163,7 +163,7 @@ it('shows agent options from active rail selections without focusing a dropdown'
         : { wizardStep: 'ready' },
   );
   function Parent() {
-    const [leftSinglePanel, setLeftSinglePanel] = useState<'agents' | 'workspace'>('agents');
+    const [leftSinglePanel, setLeftSinglePanel] = useState<'agents' | 'none'>('agents');
     const [leftRailLayout, setLeftRailLayout] = useState<'single' | 'divided'>('single');
     return (
       <Settings
@@ -181,11 +181,11 @@ it('shows agent options from active rail selections without focusing a dropdown'
           leftRailLayout,
           setLeftRailLayout,
           leftTopPanel: 'agents',
-          leftBottomPanel: 'workspace',
+          leftBottomPanel: 'none',
           rightRailLayout: 'single',
-          rightSinglePanel: 'workspace',
+          rightSinglePanel: 'none',
           rightTopPanel: 'agents',
-          rightBottomPanel: 'workspace',
+          rightBottomPanel: 'none',
         } as unknown as ComponentProps<typeof Settings>)}
       />
     );
@@ -201,7 +201,7 @@ it('shows agent options from active rail selections without focusing a dropdown'
   fireEvent.focus(screen.getByLabelText('Right · panel'));
   expect(screen.getByText('Agent panel options')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Left · panel'), {
-    target: { value: 'workspace' },
+    target: { value: 'none' },
   });
   expect(screen.queryByText('Agent panel options')).toBeNull();
   expect(selector.closest('.settings-prototype-overflow')).toBeTruthy();
@@ -243,7 +243,7 @@ it('shares visibility and cross-provider order from the column 3 selector with b
           selected: { id: '', name: '' },
           savedProviders: providers,
           onOperatorProfileChanged: vi.fn(),
-          leftSinglePanel: 'workspace',
+          leftSinglePanel: 'none',
           rightSinglePanel: 'system',
           leftRailLayout: 'single',
           rightRailLayout: 'single',

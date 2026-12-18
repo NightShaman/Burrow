@@ -306,8 +306,6 @@ it('excludes disabled group members and mentions without removing their historic
     model: '',
     effort: '',
     temperature: 0,
-    workspace: '',
-    files: [],
     subagents: [],
   };
   vi.mocked(api).mockImplementation(async (path) =>

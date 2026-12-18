@@ -89,8 +89,6 @@ it('toolbar sends a changed agent through the shared navigation boundary', () =>
     model: '',
     effort: '',
     temperature: 0,
-    workspace: '',
-    files: [],
     subagents: [],
   });
   const select = vi.fn();

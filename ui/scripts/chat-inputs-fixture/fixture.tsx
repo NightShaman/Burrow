@@ -136,8 +136,6 @@ const agent: Agent = {
   model: '',
   effort: '',
   temperature: 1,
-  workspace: '',
-  files: [],
   subagents: [],
 };
 function Fixture() {

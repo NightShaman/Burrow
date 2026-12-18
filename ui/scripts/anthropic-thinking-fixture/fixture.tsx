@@ -69,8 +69,6 @@ const initial: Agent = {
   thinkingMode: null,
   effort: 'off',
   temperature: 0.2,
-  workspace: '',
-  files: [],
   subagents: [],
 };
 let mainSelection = {

@@ -17,18 +17,15 @@ function isGroupTab(value: unknown): value is Tab {
   );
 }
 
-const isGroupTabList = (value: unknown): value is Tab[] =>
-  Array.isArray(value) && value.every(isGroupTab);
-
 export function readPersistedGroupTabs(storage?: Storage | null): Tab[] {
-  return readStoredValue({
+  return readStoredValue<unknown[]>({
     key: groupTabsStorageKey,
     version: groupTabsStorageVersion,
     fallback: [],
-    validate: isGroupTabList,
-    decodeLegacy: (_raw, parsed) => (Array.isArray(parsed) ? parsed.filter(isGroupTab) : undefined),
+    validate: Array.isArray,
+    decodeLegacy: (_raw, parsed) => (Array.isArray(parsed) ? parsed : undefined),
     storage,
-  });
+  }).filter(isGroupTab);
 }
 
 export function useAppTabs() {

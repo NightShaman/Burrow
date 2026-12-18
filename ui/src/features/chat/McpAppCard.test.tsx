@@ -164,8 +164,6 @@ it('renders an App-only persisted assistant turn without requiring an answer bub
     model: '',
     effort: '',
     temperature: 1,
-    workspace: '',
-    files: [],
     subagents: [],
   };
   const { container } = render(

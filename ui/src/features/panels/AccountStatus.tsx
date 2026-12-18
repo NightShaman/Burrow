@@ -421,10 +421,10 @@ function UsageMeter({
   bar,
   tone,
   now,
-  showLabel = false,
+  windowLabel,
 }: {
   bar: UsageBar;
-  showLabel?: boolean;
+  windowLabel?: 'visible' | 'accessible';
   tone: 'primary' | 'secondary';
   now: number | null;
 }) {
@@ -432,8 +432,12 @@ function UsageMeter({
   const level =
     remaining === null ? 'unknown' : remaining <= 15 ? 'low' : remaining <= 50 ? 'medium' : 'high';
   return (
-    <div className={`account-meter ${tone}`}>
-      {showLabel && <small className="account-window-label">{bar.label}</small>}
+    <div
+      className={`account-meter ${tone}`}
+      role={windowLabel === 'accessible' ? 'group' : undefined}
+      aria-label={windowLabel === 'accessible' ? bar.label : undefined}
+    >
+      {windowLabel === 'visible' && <small className="account-window-label">{bar.label}</small>}
       <div className="usage">
         <i style={{ width: `${remaining ?? 0}%` }} />
       </div>
@@ -579,21 +583,23 @@ function AntigravityMeters({
   card,
   bars,
   now,
+  compact = false,
 }: {
   card: AccountUsageCard;
   bars: UsageBar[];
   now: number;
+  compact?: boolean;
 }) {
   return (
     <>
       {card.state === 'error' && <small className="hint">Usage unavailable</small>}
       {bars.length ? (
-        <div className="account-meters two-up antigravity-meters">
+        <div className={`account-meters two-up${compact ? '' : ' antigravity-meters'}`}>
           {bars.map((bar, index) => (
             <UsageMeter
               key={bar.label}
               bar={bar}
-              showLabel
+              windowLabel={compact ? 'accessible' : 'visible'}
               tone={index === 0 ? 'primary' : 'secondary'}
               now={serverNow(card.clock, now)}
             />
@@ -607,6 +613,11 @@ function AntigravityMeters({
     </>
   );
 }
+
+const compactAntigravityLabels: Record<AntigravityGroup, string> = {
+  'Gemini Models': 'Gemini',
+  'Claude and GPT models': 'Claude/GPT',
+};
 
 export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
   const { visibleCards, antigravityGroupsFor, allHidden, hasSavedOrder, now, refresh } =
@@ -642,28 +653,33 @@ export function AccountStatusV2({ providers }: { providers: SavedProvider[] }) {
             <h3>{vendor}</h3>
             {group.map((card) => {
               if (card.vendor === 'Antigravity') {
-                return (
-                  <div className="account-line" key={card.id}>
-                    <div className="account-top">
-                      <b>{card.name}</b>
-                    </div>
-                    {antigravityGroupsFor(card.id).map((group) => (
-                      <div
-                        className="antigravity-group-row"
-                        key={group}
-                        role="group"
-                        aria-label={group}
-                      >
-                        <b>{group}</b>
-                        <AntigravityMeters
-                          card={card}
-                          bars={antigravityBars(card, group)}
-                          now={now}
-                        />
+                const accountName = card.name.trim();
+                const showAccountName =
+                  accountName && accountName.toLowerCase() !== vendor.toLowerCase();
+                return antigravityGroupsFor(card.id).map((modelGroup) => {
+                  const model = compactAntigravityLabels[modelGroup];
+                  const label = showAccountName ? `${model} · ${accountName}` : model;
+                  return (
+                    <div
+                      className="account-line"
+                      key={JSON.stringify([card.id, modelGroup])}
+                      role="group"
+                      aria-label={label}
+                    >
+                      <div className="account-top">
+                        <b className="antigravity-row-label" title={label}>
+                          {label}
+                        </b>
                       </div>
-                    ))}
-                  </div>
-                );
+                      <AntigravityMeters
+                        card={card}
+                        bars={antigravityBars(card, modelGroup)}
+                        now={now}
+                        compact
+                      />
+                    </div>
+                  );
+                });
               }
               const status = accountUsageStatus(card, now);
               return (

@@ -5,7 +5,6 @@ export type PanelDefinition = { id: PanelId; label: string; title?: string };
 export const panelRegistry: readonly PanelDefinition[] = [
   { id: 'none', label: 'None' },
   { id: 'agents', label: 'Agents' },
-  { id: 'workspace', label: 'Workspace' },
   { id: 'accounts', label: 'Accounts', title: 'Account Status' },
   { id: 'accounts-v2', label: 'Accounts V2', title: 'Account Status V2' },
   { id: 'system', label: 'System' },

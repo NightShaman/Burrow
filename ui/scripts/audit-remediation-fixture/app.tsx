@@ -1,4 +1,4 @@
-// Real App polling gate, with a strictly local in-memory API responder.
+// Real App with legacy rail preferences and a local in-memory API responder.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../../src/App';
@@ -12,10 +12,22 @@ window.addEventListener('error', (e) => errors.push(e.message));
 window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
 window.localStorage.setItem('hc.leftRailLayout', JSON.stringify({ version: 1, value: 'single' }));
 window.localStorage.setItem('hc.leftSinglePanel', JSON.stringify({ version: 1, value: 'agents' }));
+window.localStorage.setItem('hc.rightTopPanel', 'system');
+window.localStorage.setItem('hc.leftBottomPanel', 'workspace');
 window.localStorage.setItem('hc.rightRailLayout', JSON.stringify({ version: 1, value: 'single' }));
 window.localStorage.setItem(
   'hc.rightSinglePanel',
   JSON.stringify({ version: 1, value: 'workspace' }),
+);
+window.localStorage.setItem(
+  'hc.groupChatTabs',
+  JSON.stringify({
+    version: 1,
+    value: [
+      { id: 'file:notes.md', label: 'Legacy file', kind: 'file' },
+      { id: 'group:fixture', label: 'Fixture group', kind: 'group', channelId: 'fixture' },
+    ],
+  }),
 );
 window.localStorage.setItem('hc.selectedAgentId', JSON.stringify({ version: 1, value: 'hatchet' }));
 Object.assign(window, {
@@ -71,8 +83,6 @@ window.fetch = async (input, init) => {
   else if (url.pathname === '/api/settings/identities')
     data = { operator: { name: 'Fixture operator', avatar: '' }, agents: [] };
   else if (url.pathname === '/api/settings/model-connections') data = { connections: [] };
-  else if (url.pathname === '/api/workspace/files')
-    data = { files: [{ path: '/workspace/hatchet/fixture.txt', type: 'file' }] };
   else if (url.pathname === '/api/sessions')
     data = {
       sessions: [
@@ -93,7 +103,7 @@ window.fetch = async (input, init) => {
   else if (url.pathname === '/api/agents/status') data = { status: { agents: [] } };
   else if (url.pathname === '/api/session/context-status') data = { status: {} };
   else if (url.pathname === '/api/mods' || url.pathname === '/api/mod-panels')
-    data = { mods: [], panels: [] };
+    data = { ok: true, mods: [], panels: [] };
   else if (url.pathname === '/api/metrics')
     data = {
       ok: true,

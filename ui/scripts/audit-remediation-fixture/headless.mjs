@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { browserPipe } from '../fidgit-settings-fixture/browser-pipe.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -106,12 +107,44 @@ try {
   await screenshot('after-api01-invalid');
   await note('API01-invalid', "document.querySelector('[role=status]').textContent");
   await nav('route=app');
-  await new Promise((resolve) => setTimeout(resolve, 850));
-  await screenshot('after-ui03-right-only');
-  await note(
-    'UI03-right-only',
-    "({workspaceRequests:window.fixtureEvidence.requests.filter(r=>r.path.startsWith('/api/workspace/files')),errors:window.fixtureEvidence.errors,right:document.querySelector('.right-rail')?.textContent.slice(0,150),left:document.querySelector('.left-rail')?.textContent.slice(0,100)})",
+  await wait(
+    "!!document.querySelector('.left-rail .agent-card') && !!document.querySelector('.right-rail .system-pane')",
   );
+  const inspectLegacyRails = `({
+    viewport: innerWidth,
+    workspaceRequests: window.fixtureEvidence.requests.filter(r => r.path.split('?')[0] === '/api/workspace/files' || r.path.split('?')[0] === '/api/workspace/file'),
+    leftBottom: JSON.parse(localStorage.getItem('hc.leftBottomPanel')).value,
+    rightSingle: JSON.parse(localStorage.getItem('hc.rightSinglePanel')).value,
+    tabs: [...document.querySelectorAll('.document-tabs [role="tab"]')].map(tab => tab.textContent.trim()),
+    activeTab: document.querySelector('.document-tabs [role="tab"][aria-selected="true"]')?.textContent.trim(),
+    errors: window.fixtureEvidence.errors,
+  })`;
+  const checkLegacyRails = async (size) => {
+    const result = await note(`UI03-legacy-rail-fallback-${size}`, inspectLegacyRails);
+    assert.equal(result.leftBottom, 'none');
+    assert.equal(result.rightSingle, 'system');
+    assert.deepEqual(result.tabs, ['Chat', 'Fixture group']);
+    assert.equal(result.activeTab, 'Chat');
+    assert.deepEqual(result.workspaceRequests, []);
+    assert.deepEqual(result.errors, []);
+    await screenshot(`after-ui03-legacy-rail-fallback-${size}`);
+  };
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  await checkLegacyRails('desktop');
+  await c('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await wait('innerWidth === 390');
+  await checkLegacyRails('narrow');
+  await c('Emulation.setDeviceMetricsOverride', {
+    width: 1920,
+    height: 1200,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   await note(
     'UI01-UI02-chat-readiness',
     "({composer:!!document.querySelector('#chat-message'),send:document.querySelector('button[aria-label]')?.disabled,session:document.body.innerText.slice(0,250)})",

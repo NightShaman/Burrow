@@ -126,35 +126,6 @@
   border-radius: inherit;
   background: var(--accent);
 }
-.files {
-  overflow-x: auto;
-  overflow-y: auto;
-  min-height: 0;
-}
-.file-row {
-  width: max-content;
-  min-width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-  text-align: left;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.file-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-}
-.file-row:hover {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
 .resize-handle {
   position: absolute;
   z-index: 3;
@@ -200,8 +171,7 @@
   max-width: 100%;
   overflow: hidden;
 }
-.agent-pane,
-.workspace-pane {
+.agent-pane {
   min-width: 0;
   min-height: 0;
   max-width: 100%;

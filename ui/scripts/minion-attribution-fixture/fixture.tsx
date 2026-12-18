@@ -27,8 +27,6 @@ function Fixture() {
     model: '',
     effort: '',
     temperature: 1,
-    workspace: '',
-    files: [],
     subagents: [child],
   };
   const runtime = projectChatActivity(

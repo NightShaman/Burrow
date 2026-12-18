@@ -28,8 +28,6 @@ const agent: Agent = {
   model: '',
   effort: '',
   temperature: 0.2,
-  workspace: '',
-  files: [],
   subagents: [],
   contextConfig,
 };
@@ -60,9 +58,6 @@ vi.mock('./app/useRuntimeDashboard', () => ({
     savedProviders: [],
     operatorProfile: { name: 'Rob', avatar: 'R' },
   }),
-}));
-vi.mock('./features/workspace/useWorkspaceFiles', () => ({
-  useWorkspaceFiles: () => ({ workspaceFiles: [] }),
 }));
 vi.mock('./features/workspace/WorkspaceRail', () => ({ WorkspaceRail: () => null }));
 vi.mock('./features/panels/RightRail', () => ({ RightRail: () => null }));

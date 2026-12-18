@@ -27,9 +27,6 @@ vi.mock('./app/useRuntimeDashboard', () => ({
     operatorProfile: { name: 'Operator', avatar: 'O' },
   }),
 }));
-vi.mock('./features/workspace/useWorkspaceFiles', () => ({
-  useWorkspaceFiles: () => ({ workspaceFiles: [] }),
-}));
 
 const runtimeAgents = [
   { id: 'hatchet', name: 'Hatchet', enabled: true },

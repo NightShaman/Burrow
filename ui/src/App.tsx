@@ -9,7 +9,6 @@ import { UnsavedChangesProvider, useUnsavedNavigation } from './app/UnsavedChang
 import { useBrowserTabTitle } from './app/browserTab';
 import { useAppMutations } from './app/useAppMutations';
 import { useModelSelectionWriter } from './app/useModelSelectionWriter';
-import { useConfirm } from './app/ConfirmDialog';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Agent, Page, PanelId, SettingsTab } from './app/types';
@@ -31,12 +30,7 @@ import { useRuntimeDashboard } from './app/useRuntimeDashboard';
 import { useRuntimeAgents } from './app/useRuntimeAgents';
 import { agentRailActivity } from './app/agentRailActivity';
 import { childStreamId, useRuntimeSelection } from './app/useRuntimeSelection';
-import {
-  AgentsPanel,
-  SystemPanel,
-  WorkspacePanel,
-  WorkspaceRail,
-} from './features/workspace/WorkspaceRail';
+import { AgentsPanel, SystemPanel, WorkspaceRail } from './features/workspace/WorkspaceRail';
 import { RightRail } from './features/panels/RightRail';
 import { AccountStatus, AccountStatusV2 } from './features/panels/AccountStatus';
 import { Chat } from './features/chat/ChatPage';
@@ -47,14 +41,12 @@ import {
   conversationAgent,
   useConversationSettings,
 } from './features/chat/useConversationSettings';
-import { Editor } from './features/chat/WorkspaceEditor';
 import { useChatRun } from './features/chat/useChatRun';
 import { useChatComposers } from './features/chat/useChatComposers';
 import { ChatComposerDialogs } from './features/chat/ChatComposerDialogs';
 import { AppStatusBar, DocumentTabs } from './app/AppChrome';
 import { OperatorDecisions } from './features/decisions/OperatorDecisions';
 
-import { useWorkspaceFiles } from './features/workspace/useWorkspaceFiles';
 import { useChatSession } from './features/chat/useChatSession';
 import { observeConversationOperator } from './features/chat/chatConversationCache';
 const Settings = lazy(() =>
@@ -198,25 +190,6 @@ function AppContent() {
     rightSinglePanel,
     setRightSinglePanel,
   } = usePersistedLayout();
-  const workspacePanelVisible =
-    page === 'chat' &&
-    !activeMod &&
-    ((!leftCollapsed &&
-      (leftRailLayout === 'divided'
-        ? leftTopPanel === 'workspace' || leftBottomPanel === 'workspace'
-        : leftSinglePanel === 'workspace')) ||
-      (!rightCollapsed &&
-        (rightRailLayout === 'divided'
-          ? rightTopPanel === 'workspace' || rightBottomPanel === 'workspace'
-          : rightSinglePanel === 'workspace')));
-  const { workspaceFiles, workspaceListingError, workspaceListingStale, openFile, saveFile } =
-    useWorkspaceFiles({
-      tabs,
-      selectedAgentId,
-      setTabs,
-      setActiveTabId,
-      pollingEnabled: workspacePanelVisible,
-    });
   const {
     composerResetGeneration,
     isAttachmentScopeCurrent,
@@ -299,8 +272,6 @@ function AppContent() {
     model: '',
     effort: '',
     temperature: 0.7,
-    workspace: '',
-    files: [],
     subagents: [],
   };
   const {
@@ -387,7 +358,7 @@ function AppContent() {
   const roomId = activeTab.kind === 'group' ? activeTab.channelId : undefined;
   const resourceAgentId = selected.resourceId ?? selectedAgentId;
   const nativePrivate = Boolean(loadedSelected && !loadedSelected.modAgent);
-  const inChat = page === 'chat' && !activeMod && activeTab.kind !== 'file';
+  const inChat = page === 'chat' && !activeMod;
   const settings = useConversationSettings(
     !inChat
       ? null
@@ -526,22 +497,8 @@ function AppContent() {
     setAttachment,
   });
 
-  const confirmDiscard = useConfirm();
-  const closeTab = async (id: string) => {
+  const closeTab = (id: string) => {
     if (id === 'chat') return;
-    const tab = tabs.find((item) => item.id === id);
-    if (
-      tab?.kind === 'file' &&
-      tab.savedContent !== undefined &&
-      tab.content !== tab.savedContent &&
-      !(await confirmDiscard({
-        title: 'Discard unsaved edits?',
-        message: `Close ${tab.label} without saving?`,
-        confirmLabel: 'Discard edits',
-        tone: 'danger',
-      }))
-    )
-      return;
     setTabs((all) => all.filter((tab) => tab.id !== id));
     if (activeTabId === id) setActiveTabId('chat');
   };
@@ -725,15 +682,6 @@ function AppContent() {
         <SystemPanel
           provider={selected.provider}
           providerConnectionStatus={providerConnectionStatus}
-        />
-      );
-    if (panel === 'workspace')
-      return (
-        <WorkspacePanel
-          selected={{ ...selected, files: workspaceFiles }}
-          onOpenFile={openFile}
-          listingError={workspaceListingError}
-          listingStale={workspaceListingStale}
         />
       );
     if (panel === 'accounts-v2') return <AccountStatusV2 providers={savedProviders} />;
@@ -1118,9 +1066,7 @@ function AppContent() {
                 onSelect={setActiveTabId}
                 onClose={closeTab}
               />
-              {activeTab.kind === 'file' ? (
-                <Editor tab={activeTab} setTabs={setTabs} onSave={saveFile} />
-              ) : activeTab.kind === 'group' && activeTab.channelId ? (
+              {activeTab.kind === 'group' && activeTab.channelId ? (
                 <GroupChannelsPage
                   key={activeTab.channelId}
                   channelId={activeTab.channelId}

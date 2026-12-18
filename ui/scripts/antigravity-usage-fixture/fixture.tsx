@@ -9,7 +9,7 @@ import '../../src/app.css';
 import '../../src/features/settings/settingsFoundation.css';
 
 const providers: SavedProvider[] = [
-  { id: 'personal / +?', provider: 'Google Personal' },
+  { id: 'personal / +?', provider: 'Antigravity' },
   { id: 'work', provider: 'Google Work' },
 ].map((account) => ({
   ...account,
@@ -20,9 +20,46 @@ const providers: SavedProvider[] = [
   models: [],
 }));
 
+const compactProviders: SavedProvider[] = [
+  ...providers,
+  {
+    ...providers[0],
+    id: 'openai',
+    apiType: 'openai-responses',
+    provider: 'GPT',
+  },
+];
+
 const requests = new Map<string, number>();
 window.fetch = async (input) => {
   const url = new URL(String(input), window.location.origin);
+  if (url.pathname === '/api/openai/oauth/usage') {
+    const now = Date.now();
+    return Response.json(
+      {
+        usage: {
+          windows: [
+            {
+              key: 'primary',
+              label: 'Five Hour',
+              usedPercent: 42,
+              resetAt: new Date(now + 7_200_000).toISOString(),
+            },
+            {
+              key: 'secondary',
+              label: 'Weekly',
+              usedPercent: 27,
+              resetAt: new Date(now + 86_400_000).toISOString(),
+            },
+          ],
+        },
+      },
+      { headers: { Date: new Date(now).toUTCString() } },
+    );
+  }
+  if (url.pathname === '/api/openai/oauth/reset-credits') {
+    return Response.json({ ok: true, credits: { availableCount: 0, available: [] } });
+  }
   const id = url.searchParams.get('connectionId');
   if (
     url.pathname !== '/api/antigravity/oauth/usage' ||
@@ -79,7 +116,7 @@ createRoot(document.getElementById('root')!).render(
           style={{ width: 340, maxWidth: '100%', height: 408 }}
         >
           <header className="rail-head">Accounts V2</header>
-          <AccountStatusV2 providers={providers} />
+          <AccountStatusV2 providers={compactProviders} />
         </aside>
       </div>
       <div style={{ marginTop: 14 }}>

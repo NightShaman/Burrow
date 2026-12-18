@@ -168,8 +168,6 @@ const base = {
   model: '',
   effort: '',
   temperature: 0,
-  workspace: '',
-  files: [],
   subagents: [],
 };
 function ChatFixture() {
