@@ -107,7 +107,7 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
   async function dispatch(job, run, admit = null, callbackRegistration = null) {
     const controller = new AbortController();
     const runId = job.jobKind === 'mod_callback' ? null : createRunId({ sessionId: job.sessionId, prefix: 'scheduled' });
-    const record = { callbackRegistration, jobId: job.id, runId: run.id, chatRunId: runId, controller, startedAt: clock() };
+    const record = { callbackRegistration, ownerModId: job.ownerModId, jobId: job.id, runId: run.id, chatRunId: runId, controller, startedAt: clock() };
     active.set(run.id, record);
     let taskAdmitted = false, retryTaskReceipt = null;
     const taskTerminal = result => {
@@ -262,7 +262,7 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     let callbackRegistration;
     try {
       callbackRegistration = callbackRegistrationFor(job);
-      run = await store.createManualRun(job.id, { at: clock(), ownerModId, expectedAgentId });
+      run = await store.createManualRun(job.id, { at: clock(), ownerModId, expectedAgentId, ownerAvailable });
       if (!run) return { ok: false, error: 'scheduled_job_not_found' };
       job = run.job || job;
       if (run.onceConsumed) return { ok: false, error: 'scheduled_job_once_consumed', job };
@@ -286,7 +286,7 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     for (const record of active.values()) record.controller.abort(lifecycle.signal.reason);
   }
   function close() { stop(); return closing ||= lifecycle.close().then(() => flushReceipts()); }
-  const scheduler = { prepareModCallbacks, start, stop, close, tick, trigger, cancel, health: () => ({ stopped: lifecycle.stopped, pending: lifecycle.health().pending, terminalReceipts: receipts.size, failureCount, lastFailure: lastFailure && { ...lastFailure }, retryAt }), activeRuns: () => [...active.values()].map(({ controller, callbackRegistration, ...record }) => ({ ...record, cancelled: controller.signal.aborted })) };
+  const scheduler = { ownerAvailable, prepareModCallbacks, start, stop, close, tick, trigger, cancel, health: () => ({ stopped: lifecycle.stopped, pending: lifecycle.health().pending, terminalReceipts: receipts.size, failureCount, lastFailure: lastFailure && { ...lastFailure }, retryAt }), activeRuns: () => [...active.values()].filter(ownerAvailable).map(({ controller, callbackRegistration, ownerModId, ...record }) => ({ ...record, cancelled: controller.signal.aborted })) };
   if (stores) applicationSchedulers.set(stores, scheduler);
   return scheduler;
 }

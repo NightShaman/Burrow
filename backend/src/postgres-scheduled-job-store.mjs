@@ -183,6 +183,30 @@ const JOB_SELECT = `SELECT j.*, (SELECT json_build_object(
  'status',r.status,'ok',r.ok,'error',left(r.error,2000),'decision',r.decision,
  'scheduled_for',r.scheduled_for,'dispatched_at',r.dispatched_at,'completed_at',r.completed_at,'created_at',r.created_at,'updated_at',r.updated_at
 ) FROM scheduled_job_runs r WHERE r.job_id=j.id ORDER BY r.created_at DESC,r.scheduled_for DESC,r.id DESC LIMIT 1) AS last_run FROM scheduled_jobs j`;
+// Serialize operator mutations with durable disablement. Also fence runtime
+// withdrawal (including a stopped host) after all asynchronous SQL work.
+async function mutateJob(pool, jobId, scope, work) {
+  const withdrawn = new Error('scheduled_job_owner_inactive');
+  let owner;
+  try {
+    return await withPostgresTransaction(pool, async client => {
+      const row = await lockJob(client, jobId, scope);
+      if (!row) return null;
+      if (row.owner_mod_id && scope.ownerAvailable) {
+        owner = { ownerModId: row.owner_mod_id };
+        const { rows } = await client.query('SELECT enabled FROM mod_lifecycle WHERE mod_id=$1 FOR SHARE', [owner.ownerModId]);
+        if (rows[0]?.enabled === false || !scope.ownerAvailable(owner)) return null;
+      }
+      return work(client, row);
+    }, { beforeCommit() {
+      if (owner && !scope.ownerAvailable(owner)) throw withdrawn;
+    } });
+  } catch (error) {
+    if (error === withdrawn) return null;
+    throw error;
+  }
+}
+
 async function lockJob(client, jobId, { ownerModId, expectedAgentId }) {
   const args = [id(jobId, 'scheduled_job_id')];
   const where = ['id=$1'];
@@ -375,8 +399,7 @@ export class PostgresScheduledJobStore {
     });
   }
   async updateJob(jobId, input = {}, scope = {}) {
-    return withPostgresTransaction(this.pool, async client => {
-      const row = await lockJob(client, jobId, scope);
+    return mutateJob(this.pool, jobId, scope, async (client, row) => {
       const current = jobRow(row);
       if (!current) return null;
       if ((input.jobKind !== undefined && input.jobKind !== current.jobKind && (input.jobKind === 'mod_callback' || current.jobKind === 'mod_callback')) || (input.callbackId !== undefined && input.callbackId !== current.callbackId)) throw new Error('scheduled_job_callback_identity_immutable');
@@ -402,9 +425,7 @@ export class PostgresScheduledJobStore {
     });
   }
   async deleteJob(jobId, scope = {}) {
-    return withPostgresTransaction(this.pool, async client => {
-      const row = await lockJob(client, jobId, scope);
-      if (!row) return null;
+    return mutateJob(this.pool, jobId, scope, async (client, row) => {
       const current = await this.resolved((await client.query(`${JOB_SELECT} WHERE j.id=$1`, [row.id])).rows[0], client);
       await client.query('DELETE FROM scheduled_jobs WHERE id=$1', [row.id]);
       return current;
@@ -457,11 +478,9 @@ export class PostgresScheduledJobStore {
     );
     return runRow(result.rows[0]);
   }
-  async createManualRun(jobId, { at: when = this.clock(), ownerModId, expectedAgentId } = {}) {
-    return withPostgresTransaction(this.pool, async (client) => {
-      // Share the due-claim serialization boundary, not receipt ordering.
-      const job = jobRow(await lockJob(client, jobId, { ownerModId, expectedAgentId }));
-      if (!job) return null;
+  async createManualRun(jobId, { at: when = this.clock(), ownerModId, expectedAgentId, ownerAvailable } = {}) {
+    return mutateJob(this.pool, jobId, { ownerModId, expectedAgentId, ownerAvailable }, async (client, row) => {
+      const job = jobRow(row);
       const active = await client.query("SELECT * FROM scheduled_job_runs WHERE job_id=$1 AND status='running' LIMIT 1", [job.id]);
       if (active.rows[0]) return { ...runRow(active.rows[0]), overlap: true };
       if (job.scheduleKind === 'once' && job.consumedAt) return { onceConsumed: true };

@@ -2,16 +2,55 @@ import { readPersistent } from '../../src/persistent-turn.mjs';
 import { resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
 export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore, groupChatService } = {}) {
   return async function handleScheduledChannelRoute({ req, res, url } = {}) {
-    if (req.method === 'GET' && url.pathname === '/api/scheduled-jobs') { sendJson(res, 200, await withScheduledJobs(async (store) => ({ ok: true, jobs: await store.listJobs({ agentId: url.searchParams.get('agentId'), enabled: url.searchParams.has('enabled') ? url.searchParams.get('enabled') === 'true' : null }), activeRuns: scheduler().activeRuns() }))); return true; }
+    if (req.method === 'GET' && url.pathname === '/api/scheduled-jobs') {
+      const jobs = await withScheduledJobs(store => store.listJobs({
+        agentId: url.searchParams.get('agentId'),
+        enabled: url.searchParams.has('enabled') ? url.searchParams.get('enabled') === 'true' : null,
+      }));
+      const service = scheduler();
+      const visible = jobs.filter(service.ownerAvailable);
+      sendJson(res, 200, { ok: true, jobs: visible, activeRuns: service.activeRuns() });
+      return true;
+    }
     if (req.method === 'POST' && url.pathname === '/api/scheduled-jobs') { const body = validateBoundaryBody('scheduled-job-create', await readJsonBody(req)); sendJson(res, 201, await withScheduledJobs(async (store) => ({ ok: true, job: await store.createJob(body) }))); return true; }
     if (url.pathname.startsWith('/api/scheduled-jobs/')) {
-      const parts = url.pathname.slice('/api/scheduled-jobs/'.length).split('/').map(decodeURIComponent); const jobId = parts[0]; const action = parts[1] || null;
-      if (req.method === 'GET' && !action) { const job = await withScheduledJobs(async (store) => await store.getJob(jobId)); sendJson(res, job ? 200 : 404, job ? { ok: true, job } : { ok: false, error: 'scheduled_job_not_found' }); return true; }
-      if (req.method === 'PATCH' && !action) { const body = await readJsonBody(req); const job = await withScheduledJobs(async (store) => await store.updateJob(jobId, body)); sendJson(res, job ? 200 : 404, job ? { ok: true, job } : { ok: false, error: 'scheduled_job_not_found' }); return true; }
-      if (req.method === 'DELETE' && !action) { const job = await withScheduledJobs(async (store) => await store.deleteJob(jobId)); sendJson(res, job ? 200 : 404, job ? { ok: true, job } : { ok: false, error: 'scheduled_job_not_found' }); return true; }
-      if (req.method === 'GET' && action === 'runs') { sendJson(res, 200, await withScheduledJobs(async (store) => ({ ok: true, runs: await store.listRuns(jobId, { limit: url.searchParams.get('limit') }) }))); return true; }
-      if (req.method === 'POST' && action === 'trigger') { sendJson(res, 202, await scheduler().trigger(jobId)); return true; }
-      if (req.method === 'POST' && action === 'runs' && parts[3] === 'cancel') { const body = await readJsonBody(req); const runId = parts[2]; const cancelled = scheduler().cancel(runId, body.reason); if (!cancelled) { sendJson(res, 404, { ok: false, error: 'scheduled_job_run_not_active' }); return true; } sendJson(res, 200, { ok: true, runId, status: 'cancelling' }); return true; }
+      const [jobId, action, runId, command] = url.pathname.slice('/api/scheduled-jobs/'.length).split('/').map(decodeURIComponent);
+      const service = scheduler();
+      const missing = () => { sendJson(res, 404, { ok: false, error: 'scheduled_job_not_found' }); return true; };
+      const job = await withScheduledJobs(store => store.getJob(jobId));
+      const visible = () => job && service.ownerAvailable(job);
+      if (!visible()) return missing();
+      const scope = { ownerModId: job.ownerModId, ownerAvailable: service.ownerAvailable };
+      if (req.method === 'GET' && !action) {
+        sendJson(res, 200, { ok: true, job }); return true;
+      }
+      if (!action && (req.method === 'PATCH' || req.method === 'DELETE')) {
+        const patch = req.method === 'PATCH';
+        const body = patch ? await readJsonBody(req) : null;
+        if (!visible()) return missing();
+        const result = await withScheduledJobs(store => patch ? store.updateJob(jobId, body, scope) : store.deleteJob(jobId, scope));
+        if (!result || !visible()) return missing();
+        sendJson(res, 200, { ok: true, job: result }); return true;
+      }
+      if (req.method === 'GET' && action === 'runs') {
+        const runs = await withScheduledJobs(store => store.listRuns(jobId, { limit: url.searchParams.get('limit') }));
+        if (!visible()) return missing();
+        sendJson(res, 200, { ok: true, runs }); return true;
+      }
+      if (req.method === 'POST' && action === 'trigger') {
+        const result = await service.trigger(jobId, { ownerModId: job.ownerModId });
+        if (!visible() || ['scheduled_job_owner_inactive', 'scheduled_job_not_found'].includes(result.error)) return missing();
+        sendJson(res, 202, result); return true;
+      }
+      if (req.method === 'POST' && action === 'runs' && command === 'cancel') {
+        const body = await readJsonBody(req);
+        if (!visible()) return missing();
+        const matches = service.activeRuns().some(run => run.jobId === jobId && run.runId === runId);
+        if (!matches || !service.cancel(runId, body.reason)) {
+          sendJson(res, 404, { ok: false, error: 'scheduled_job_run_not_active' }); return true;
+        }
+        sendJson(res, 200, { ok: true, runId, status: 'cancelling' }); return true;
+      }
     }
     if (url.pathname === '/api/group-channels') {
       if (req.method === 'GET') { sendJson(res, 200, { ok: true, channels: await listGroupChannels({ rootDir: await runtimeDataRoot() }) }); return true; }
