@@ -10,7 +10,9 @@ import { REPORTING_VIEWS } from '../../src/postgres-reporting-views.mjs';
 async function saveListener(root, input) {
   if (typeof input?.enabled !== 'boolean') throw new Error('enabled is required');
   const listener = validateReportingListener(input);
-  if (listener.enabled) {
+  if (listener.enabled && !listener.certFile && (input.certFile !== null || input.keyFile !== null))
+    throw new Error('Set certFile and keyFile to null to explicitly disable TLS');
+  if (listener.enabled && listener.certFile) {
     try {
       const { certFile, keyFile } = listener;
       const [crt, pem] = await Promise.all([stat(certFile), stat(keyFile)]);

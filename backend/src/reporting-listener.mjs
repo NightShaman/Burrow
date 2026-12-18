@@ -31,8 +31,9 @@ export function validateReportingListener(input = {}) {
     if (value !== null && (typeof value !== 'string' || !path.isAbsolute(value) || /[\0\r\n]/.test(value)))
       throw new Error(`${name} must be an absolute file path`);
   }
-  if (enabled && (!allowedNetworks.length || !certFile || !keyFile))
-    throw new Error('enabled reporting listener requires CIDRs, certFile and keyFile');
+  if (enabled && !allowedNetworks.length) throw new Error('enabled reporting listener requires explicit CIDRs');
+  if (enabled && (certFile === null) !== (keyFile === null))
+    throw new Error('Provide both TLS paths or leave both blank');
   return Object.freeze({
     enabled,
     listenAddress,

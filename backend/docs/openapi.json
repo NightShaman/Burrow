@@ -12643,7 +12643,7 @@
         ],
         "summary": "Replace managed SQL reporting listener settings",
         "operationId": "putSqlReportingSettings",
-        "description": "Core operator UI authorization required; internal access and API tokens are not accepted. In external mode SQL reporting is managed by the DBA and cannot be edited. Submit the complete listener. Changes require restart. When enabled, explicit CIDRs and absolute server TLS certificate and key paths are required.",
+        "description": "Core operator UI authorization required; internal access and API tokens are not accepted. In external mode SQL reporting is managed by the DBA and cannot be edited. Submit the complete listener. Changes require restart. When enabled, supply explicit CIDRs. Set both TLS paths to null for unencrypted SQL or provide both absolute paths to require TLS.",
         "requestBody": {
           "required": true,
           "content": {
@@ -30426,14 +30426,14 @@
               "string",
               "null"
             ],
-            "description": "Absolute server certificate file path; required when enabled."
+            "description": "Absolute server certificate file path for TLS; null without TLS."
           },
           "keyFile": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Absolute server private key file path; required when enabled."
+            "description": "Absolute server private key file path for TLS; null without TLS."
           }
         },
         "additionalProperties": false

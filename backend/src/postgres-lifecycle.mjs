@@ -98,7 +98,8 @@ export function createManagedPostgresLifecycle(options = {}) {
       const block = new RegExp(`^${begin}\\n[\\s\\S]*?^${end}\\n`, 'gm');
       const remainder = original.replace(block, '');
       if (remainder.includes(begin) || remainder.includes(end)) throw new PostgresLifecycleError('Malformed reporting listener HBA block');
-      const rules = config.reportingListener.allowedNetworks.map(network => `hostssl postgres +burrow_reporting ${network} scram-sha-256`);
+      const transport = config.reportingListener.certFile ? 'hostssl' : 'hostnossl';
+      const rules = config.reportingListener.allowedNetworks.map(network => `${transport} postgres +burrow_reporting ${network} scram-sha-256`);
       const policy = [begin, ...rules, 'host all all 0.0.0.0/0 reject', 'host all all ::/0 reject', 'host replication all 0.0.0.0/0 reject', 'host replication all ::/0 reject', end, ''].join('\n');
       // Atomic replacement prevents a truncated file after a crash.
       const temp = `${hba}.reporting-${process.pid}-${Date.now()}`;
@@ -113,7 +114,11 @@ export function createManagedPostgresLifecycle(options = {}) {
       const socketOption = `-c ${shellQuote(`unix_socket_directories=${config.socketDir}`)}`;
       const listener = config.reportingListener;
       const assignments = [`listen_addresses=${listener.enabled ? listener.listenAddress : ''}`];
-      if (listener.enabled) assignments.push('port=5432', `hba_file=${path.join(config.dataDir, 'pg_hba.conf')}`, 'ssl=on', `ssl_cert_file=${listener.certFile}`, `ssl_key_file=${listener.keyFile}`);
+      if (listener.enabled) {
+        assignments.push('port=5432', `hba_file=${path.join(config.dataDir, 'pg_hba.conf')}`);
+        if (listener.certFile) assignments.push('ssl=on', `ssl_cert_file=${listener.certFile}`, `ssl_key_file=${listener.keyFile}`);
+        else assignments.push('ssl=off');
+      }
       const listenOption = assignments.map(value => `-c ${shellQuote(value)}`).join(' ');
       await command(config.pgCtl, ['-D', config.dataDir, '-o', `${socketOption} ${listenOption}`, '-l', config.logFile, '-w', 'start', ...config.pgCtlArgs], { timeoutMs: config.timeoutMs });
       running = true; state = 'running'; return { state, socketDir: config.socketDir, major: binary };
