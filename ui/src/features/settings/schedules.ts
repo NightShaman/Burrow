@@ -2,6 +2,24 @@ export type JobKind = 'prompt' | 'task';
 export type ScheduleKind = 'cron' | 'once';
 export type JobModel = { modelConnectionId?: string | null; model?: string | null };
 export type ScheduleRun = {
+  id?: string;
+  dispatchedAt?: string | null;
+  scheduledFor?: string | null;
+  createdAt?: string;
+  result?: {
+    targeted: number;
+    completed: number;
+    failed: number;
+    skipped: number;
+    cancelled: number;
+    agents: Array<{
+      agentId: string;
+      status: string;
+      runId?: string | null;
+      answerText?: string | null;
+      error?: string | null;
+    }>;
+  } | null;
   status: string;
   error?: string | null;
   completedAt?: string | null;
@@ -12,9 +30,11 @@ export type ScheduleRun = {
 export type ScheduledJob = JobModel & {
   id: string;
   ownerModId?: string | null;
-  agentId: string;
+  agentId: string | null;
+  targetMode?: 'all' | 'selected';
+  targetAgentIds?: string[];
   name: string;
-  jobKind?: JobKind;
+  jobKind?: JobKind | 'global_prompt';
   prompt: string;
   taskId?: string | null;
   groupChannelId?: string | null;
@@ -42,6 +62,9 @@ export type ScheduleTask = {
 export type ScheduleProject = { id: string; name: string };
 export type ScheduleRoom = { id: string; name: string; participantAgentIds: string[] };
 export type ScheduleDraft = {
+  targetMode: 'all' | 'selected';
+  targetAgentIds: string[];
+  contextMode: 'continue' | 'fresh';
   name: string;
   jobKind: JobKind;
   prompt: string;
@@ -59,7 +82,10 @@ export type ScheduleDraft = {
 export function scheduleDraft(job?: ScheduledJob): ScheduleDraft {
   return {
     name: job?.name ?? '',
-    jobKind: job?.jobKind ?? 'prompt',
+    jobKind: job?.jobKind === 'task' ? 'task' : 'prompt',
+    targetMode: job?.targetMode ?? 'all',
+    targetAgentIds: job?.targetAgentIds ?? [],
+    contextMode: job?.contextMode ?? 'continue',
     prompt: job?.prompt ?? '',
     taskId: job?.taskId ?? '',
     groupChannelId: job?.jobKind === 'task' ? null : (job?.groupChannelId ?? null),

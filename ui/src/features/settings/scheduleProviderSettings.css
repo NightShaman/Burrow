@@ -141,3 +141,38 @@
 .model-saved .provider-card > .danger {
   flex: 0 0 auto;
 }
+.schedule-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 8px;
+  max-height: 12rem;
+  overflow: auto;
+  padding: 4px;
+}
+.schedule-targets label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.schedule-targets input[type='checkbox'] {
+  width: auto;
+  flex: none;
+}
+.schedule-history {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.schedule-history summary {
+  cursor: pointer;
+  padding-block: 5px;
+}
+.schedule-history small {
+  display: block;
+  white-space: pre-wrap;
+}
+.schedule-history > div {
+  padding-block: 6px;
+  border-top: 1px solid var(--line-soft);
+}

@@ -6,7 +6,12 @@ import './settingsWorkspace.css';
 import './normalizedWorkspace.css';
 import './personalizationWorkspace.css';
 import './settingsSizing.css';
-import { agentRailMembers, enabledAgents, settingsAgents } from '../../app/agentCatalog';
+import {
+  agentRailMembers,
+  enabledAgents,
+  operationalAgents,
+  settingsAgents,
+} from '../../app/agentCatalog';
 import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { OpenTelemetrySettings } from './OpenTelemetrySettings';
 import { BrowserTabSettings } from './BrowserTabSettings';
@@ -24,6 +29,7 @@ import { AgentToolbar } from './AgentToolbar';
 import { ModelConnections } from './ModelConnections';
 import { OperatorTimezone } from './OperatorTimezone';
 import { OperatorProfile } from './OperatorProfile';
+import { AgentSchedules } from './AgentSchedules';
 import { AgentSettings } from './AgentSettings';
 import { AgentMcpTools } from './AgentMcpTools';
 import { ExportSettings } from './ExportSettings';
@@ -139,7 +145,7 @@ export function Settings({
   const [settingsAgentId, setSettingsAgentId] = useState(selected.id);
   const [agentGlobal, setAgentGlobal] = useState(false);
   const [globalSection, setGlobalSection] = useState<
-    'global-documents' | 'execution-boundaries' | 'minions'
+    'crons' | 'global-documents' | 'execution-boundaries' | 'minions'
   >('global-documents');
   const [agentSection, setAgentSection] = useState<
     | 'minions'
@@ -291,7 +297,8 @@ export function Settings({
     if (tab === 'skills') return skillsSection === 'installed' ? 'inventory' : 'single';
     if (tab === 'mods') return modsSection === 'automatic-checks' ? 'single' : 'inventory';
     if (tab === 'agents') {
-      if (agentGlobal && globalSection === 'execution-boundaries') return 'inventory';
+      if (agentGlobal && (globalSection === 'execution-boundaries' || globalSection === 'crons'))
+        return 'inventory';
       if (!agentGlobal && (agents.length === 0 || agentSection === 'skills')) return 'single';
       if (
         (agentGlobal && globalSection === 'global-documents') ||
@@ -312,15 +319,17 @@ export function Settings({
         ? 'rails'
         : null;
   const schedulingFamily =
-    tab === 'agents' && !agentGlobal && agents.length > 0
-      ? (
-          {
-            'cron-jobs': 'cron',
-            'workflow-events': 'workflow',
-            dreams: 'dreams',
-          } as Partial<Record<typeof agentSection, string>>
-        )[agentSection]
-      : undefined;
+    tab === 'agents' && agentGlobal && globalSection === 'crons'
+      ? 'cron'
+      : tab === 'agents' && !agentGlobal && agents.length > 0
+        ? (
+            {
+              'cron-jobs': 'cron',
+              'workflow-events': 'workflow',
+              dreams: 'dreams',
+            } as Partial<Record<typeof agentSection, string>>
+          )[agentSection]
+        : undefined;
   const composition = selectedContribution
     ? 'extension'
     : workspaceLayout === 'split'
@@ -545,6 +554,7 @@ export function Settings({
               {(
                 [
                   ['global-documents', 'Global documents'],
+                  ['crons', 'Crons'],
                   ['execution-boundaries', 'Execution boundaries'],
                   ['minions', 'Minions'],
                 ] as const
@@ -747,7 +757,16 @@ export function Settings({
 
             {tab === 'agents' &&
               (agentGlobal ? (
-                globalSection === 'minions' ? (
+                globalSection === 'crons' ? (
+                  <AgentSchedules
+                    agentId={null}
+                    targets={enabledAgents(
+                      operationalAgents(catalog, activeModOwners ?? new Set()),
+                    )}
+                    savedProviders={selectableProviders}
+                    overflowTarget={overflowColumn}
+                  />
+                ) : globalSection === 'minions' ? (
                   <MinionSettings key="global-minions" overflowTarget={overflowColumn} />
                 ) : globalSection === 'global-documents' ? (
                   <GlobalProfileDocuments overflowTarget={overflowColumn} />

@@ -39,16 +39,22 @@ function unavailableModelLabel(model: JobModel) {
 
 export function AgentSchedules({
   agentId,
+  targets = [],
   savedProviders,
   overflowTarget,
   onOpenChat,
 }: {
-  agentId: string;
+  agentId: string | null;
+  targets?: Array<{ id: string; resourceId?: string; name: string }>;
   savedProviders: SavedProvider[];
   overflowTarget?: HTMLElement | null;
   onOpenChat?: OpenChat;
 }) {
-  const resourceId = agentId.includes('::') ? agentId.slice(agentId.indexOf('::') + 2) : agentId;
+  const global = agentId === null;
+  const directory = new Map(targets.map((a) => [a.resourceId ?? a.id, a.name]));
+  const resourceId = agentId?.includes('::')
+    ? agentId.slice(agentId.indexOf('::') + 2)
+    : (agentId ?? '');
   const confirm = useConfirm();
   const navigate = useUnsavedNavigation();
   const modelOptions = savedProviders.flatMap((provider) =>
@@ -89,7 +95,9 @@ export function AgentSchedules({
     const jobsRequest = ++jobsVersion.current;
     try {
       const result = await api<{ jobs: ScheduledJob[] }>(
-        `/api/scheduled-jobs?agentId=${encodeURIComponent(resourceId)}`,
+        global
+          ? '/api/scheduled-jobs?scope=global'
+          : `/api/scheduled-jobs?agentId=${encodeURIComponent(resourceId)}`,
         { signal },
       );
       if (
@@ -97,7 +105,7 @@ export function AgentSchedules({
         version === requestVersion.current &&
         jobsRequest === jobsVersion.current
       ) {
-        setJobs(result.jobs ?? []);
+        setJobs((result.jobs ?? []).filter((job) => (job.jobKind === 'global_prompt') === global));
         setJobsLoaded(true);
         return true;
       }
@@ -224,7 +232,7 @@ export function AgentSchedules({
     setRooms([]);
     setRoomsState('loading');
     setRoomsError('');
-    void loadRooms(controller.signal, version);
+    if (!global) void loadRooms(controller.signal, version);
     void loadTimezone(controller.signal, version);
     void load(controller.signal, version).finally(() => {
       if (!controller.signal.aborted && version === requestVersion.current) setState('idle');
@@ -321,6 +329,10 @@ export function AgentSchedules({
       setError('Prompt is required.');
       return false;
     }
+    if (global && draft.targetMode === 'selected' && !draft.targetAgentIds.length) {
+      setError('Select at least one agent or choose All Enabled Agents.');
+      return false;
+    }
     if (
       draft.jobKind === 'task' &&
       (!draft.taskId ||
@@ -352,6 +364,15 @@ export function AgentSchedules({
         jsonMutation(editingId ? 'PATCH' : 'POST', {
           ...(editingId ? {} : { agentId: resourceId }),
           ...schedulePayload(draft),
+          ...(global
+            ? {
+                agentId: null,
+                jobKind: 'global_prompt',
+                targetMode: draft.targetMode,
+                targetAgentIds: draft.targetMode === 'all' ? [] : draft.targetAgentIds,
+                contextMode: draft.contextMode,
+              }
+            : {}),
         }),
       );
       if (version !== requestVersion.current) return false;
@@ -402,7 +423,7 @@ export function AgentSchedules({
       reset();
     if (version === requestVersion.current) {
       if (needsBoard) void loadBoard(undefined, version);
-      void loadRooms(undefined, version);
+      if (!global) void loadRooms(undefined, version);
     }
   };
   const runNow = async (job: ScheduledJob) => {
@@ -492,7 +513,9 @@ export function AgentSchedules({
       ) : !jobsLoaded ? (
         <p className="settings-empty">Schedules unavailable. Refresh jobs to retry.</p>
       ) : jobs.length === 0 ? (
-        <p className="settings-empty">No scheduled jobs for this agent.</p>
+        <p className="settings-empty">
+          {global ? 'No global schedules.' : 'No scheduled jobs for this agent.'}
+        </p>
       ) : (
         <div className="schedule-list">
           {jobs.map((job) => {
@@ -514,6 +537,13 @@ export function AgentSchedules({
                     aria-pressed={selected}
                   >
                     <strong>{job.name}</strong>
+                    {global && (
+                      <small>
+                        {job.targetMode === 'all'
+                          ? 'All Enabled Agents'
+                          : `Selected Agents · ${(job.targetAgentIds ?? []).map((id) => directory.get(id) ?? `${id} (unavailable)`).join(', ')}`}
+                      </small>
+                    )}
                     {job.ownerModId && <small>Managed by {job.ownerModId}</small>}
                     <small>
                       {job.jobKind === 'task' ? 'Board task' : 'Prompt'} ·{' '}
@@ -547,6 +577,9 @@ export function AgentSchedules({
                         ? ` · ${scheduleTime(last?.completedAt || job.lastRunAt, zoneFor(job))}`
                         : ''}
                     </small>
+                    {global && (
+                      <GlobalHistory job={job} zone={zoneFor(job)} directory={directory} />
+                    )}
                     {last?.error && (
                       <small className={last.status === 'failed' ? 'schedule-result-error' : ''}>
                         {last.error}
@@ -565,8 +598,8 @@ export function AgentSchedules({
                                 (room) => `group-${room.id}` === last.sessionId,
                               )?.name;
                               if (groupName)
-                                onOpenChat(last.sessionId!, last.agentId || job.agentId, groupName);
-                              else onOpenChat(last.sessionId!, last.agentId || job.agentId);
+                                onOpenChat(last.sessionId!, last.agentId || resourceId, groupName);
+                              else onOpenChat(last.sessionId!, last.agentId || resourceId);
                             })
                           }
                         >
@@ -612,20 +645,34 @@ export function AgentSchedules({
         disabled={state !== 'idle' || !jobsLoaded || committed.current}
       >
         <div className="schedule-field-pair">
-          <Field label="Run">
-            <select
-              value={draft.jobKind}
-              onChange={(event) =>
-                change({
-                  jobKind: event.target.value as ScheduleDraft['jobKind'],
-                  groupChannelId: null,
-                })
-              }
-            >
-              <option value="prompt">Prompt</option>
-              <option value="task">Board task</option>
-            </select>
-          </Field>
+          {global ? (
+            <Field label="Target">
+              <select
+                value={draft.targetMode}
+                onChange={(e) =>
+                  change({ targetMode: e.target.value as ScheduleDraft['targetMode'] })
+                }
+              >
+                <option value="all">All Enabled Agents</option>
+                <option value="selected">Selected Agents</option>
+              </select>
+            </Field>
+          ) : (
+            <Field label="Run">
+              <select
+                value={draft.jobKind}
+                onChange={(event) =>
+                  change({
+                    jobKind: event.target.value as ScheduleDraft['jobKind'],
+                    groupChannelId: null,
+                  })
+                }
+              >
+                <option value="prompt">Prompt</option>
+                <option value="task">Board task</option>
+              </select>
+            </Field>
+          )}
           <Field label="Schedule">
             <select
               value={draft.scheduleKind}
@@ -638,7 +685,41 @@ export function AgentSchedules({
             </select>
           </Field>
         </div>
-        {draft.jobKind === 'prompt' && (
+        {global && draft.targetMode === 'selected' && (
+          <div role="group" aria-label="Selected Agents" className="schedule-targets">
+            {[...new Set([...directory.keys(), ...draft.targetAgentIds])].map((id) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={draft.targetAgentIds.includes(id)}
+                  onChange={(e) =>
+                    change({
+                      targetAgentIds: e.target.checked
+                        ? [...draft.targetAgentIds, id]
+                        : draft.targetAgentIds.filter((item) => item !== id),
+                    })
+                  }
+                />
+                {directory.get(id) ?? `${id} (unavailable)`}
+              </label>
+            ))}
+            {!directory.size && !draft.targetAgentIds.length && 'No enabled agents.'}
+          </div>
+        )}
+        {global && (
+          <Field label="Private context">
+            <select
+              value={draft.contextMode}
+              onChange={(e) =>
+                change({ contextMode: e.target.value as ScheduleDraft['contextMode'] })
+              }
+            >
+              <option value="continue">Continuing context</option>
+              <option value="fresh">Fresh context</option>
+            </select>
+          </Field>
+        )}
+        {!global && draft.jobKind === 'prompt' && (
           <div>
             <Field label="Conversation">
               <select
@@ -967,6 +1048,78 @@ export function AgentSchedules({
           </div>,
           overflowTarget,
         )}
+    </>
+  );
+}
+function counts(result: NonNullable<ScheduleRun['result']>) {
+  return `${result.targeted} targeted · ${result.completed} completed · ${result.failed} failed · ${result.skipped} skipped · ${result.cancelled} cancelled`;
+}
+function GlobalHistory({
+  job,
+  zone,
+  directory,
+}: {
+  job: ScheduledJob;
+  zone: string;
+  directory: Map<string, string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [runs, setRuns] = useState<ScheduleRun[]>([]);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setMessage('Loading history…');
+    setRuns([]);
+    api<{ runs: ScheduleRun[] }>(`/api/scheduled-jobs/${encodeURIComponent(job.id)}/runs`, {
+      signal,
+    })
+      .then((data) => {
+        if (!signal.aborted) {
+          setRuns(data.runs);
+          setMessage(data.runs.length ? '' : 'No runs yet.');
+        }
+      })
+      .catch((error) => {
+        if (!signal.aborted) setMessage(`Could not load history: ${error.message}`);
+      });
+    return () => controller.abort();
+  }, [open, job]);
+  return (
+    <>
+      {job.lastRun?.result && <small>{counts(job.lastRun.result)}</small>}
+      <details className="schedule-history" onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>Run history</summary>
+        {message && <small role="status">{message}</small>}
+        {runs.map((run) => (
+          <div key={run.id}>
+            <strong>
+              {scheduleTime(
+                run.dispatchedAt ?? run.scheduledFor ?? run.createdAt ?? run.completedAt,
+                zone,
+              )}{' '}
+              · {scheduleRunLabel(run.status)}
+            </strong>
+            {run.error && <small className="schedule-result-error">{run.error}</small>}
+            {run.result && (
+              <>
+                <small>{counts(run.result)}</small>
+                {run.result.agents.map((a) => (
+                  <details key={a.agentId}>
+                    <summary>
+                      {directory.get(a.agentId) ?? a.agentId} · {a.status}
+                    </summary>
+                    {a.runId && <small>Run · {a.runId}</small>}
+                    {a.error && <small className="schedule-result-error">{a.error}</small>}
+                    {a.answerText && <small>{a.answerText}</small>}
+                  </details>
+                ))}
+              </>
+            )}
+          </div>
+        ))}
+      </details>
     </>
   );
 }

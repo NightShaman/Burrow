@@ -12,6 +12,7 @@ import {
 } from './schedules';
 
 const draft = (changes: Partial<ScheduleDraft> = {}): ScheduleDraft => ({
+  ...scheduleDraft(),
   name: '  Daily briefing  ',
   jobKind: 'prompt',
   prompt: '  Summarize today.  ',
@@ -39,6 +40,9 @@ const task = (changes: Partial<ScheduleTask> = {}): ScheduleTask => ({
 describe('scheduleDraft', () => {
   it('provides prompt/cron defaults for blank and legacy schedule records', () => {
     expect(scheduleDraft()).toEqual({
+      targetMode: 'all',
+      targetAgentIds: [],
+      contextMode: 'continue',
       name: '',
       jobKind: 'prompt',
       prompt: '',
@@ -62,6 +66,9 @@ describe('scheduleDraft', () => {
       enabled: false,
     };
     expect(scheduleDraft(legacy)).toEqual({
+      targetMode: 'all',
+      targetAgentIds: [],
+      contextMode: 'continue',
       name: 'Legacy job',
       jobKind: 'prompt',
       prompt: 'Keep the legacy prompt',
