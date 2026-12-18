@@ -27,16 +27,16 @@ const data = {
   restartRequired: false,
   views: ['tasks'],
 };
-function mount(section: 'Accounts' | 'Listener' | 'Views', mode = 'managed', overrides = {}) {
+function mount(mode = 'managed', overrides = {}) {
   apiMock.mockReset().mockResolvedValue({ ...data, mode, ...overrides });
   render(
     <ConfirmProvider>
-      <ReportingSettings section={section} />
+      <ReportingSettings />
     </ConfirmProvider>,
   );
 }
 it('submits full listener and shows restart only when requested', async () => {
-  mount('Listener');
+  mount();
   fireEvent.click(await screen.findByRole('checkbox'));
   const save = screen.getByText('Save listener');
   fireEvent.click(save);
@@ -62,16 +62,16 @@ it('submits full listener and shows restart only when requested', async () => {
     keyFile: '/key',
   });
 });
-it.each(['Listener', 'Accounts'] as const)('DBA owns external %s', async (section) => {
-  mount(section, 'external');
-  await screen.findByText(/database administrator/);
+it('keeps both external sections read-only', async () => {
+  mount('external');
+  expect(await screen.findAllByText(/database administrator/)).toHaveLength(2);
   expect(screen.queryAllByRole('button')).toHaveLength(0);
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 it.each(['create', 'rotate', 'revoke'])(
   'handles %s with correct account suffix and secret lifetime',
   async (action) => {
-    mount('Accounts');
+    mount();
     await screen.findByText(username);
     apiMock.mockResolvedValueOnce({
       ok: true,
@@ -103,7 +103,7 @@ it.each(['create', 'rotate', 'revoke'])(
   },
 );
 it('saves edited networks even when toggled back off', async () => {
-  mount('Listener');
+  mount();
   const toggle = await screen.findByRole('checkbox');
   fireEvent.click(toggle);
   fireEvent.change(screen.getByLabelText(/Allowed networks/), {
@@ -125,7 +125,8 @@ it.each([
   ['managed', undefined, 'tasks'],
   ['external', 'analytics', 'reporting_tasks'],
 ] as const)('shows actual %s view names in schema %s', async (mode, viewSchema, view) => {
-  mount('Views', mode, { viewSchema, views: [view] });
+  mount(mode, { viewSchema, views: [view] });
+  fireEvent.click(await screen.findByText('Reporting views'));
   await screen.findByText(viewSchema ?? 'reporting');
   expect(screen.getByRole('listitem').textContent).toBe(view);
 });
@@ -133,7 +134,7 @@ const enabledListener = { ...listener, enabled: true, allowedNetworks: ['192.0.2
 it.each([/TLS certificate/, /TLS private/])(
   'rejects a lone %s and allows both paths blank',
   async (label) => {
-    mount('Listener', 'managed', { listener: { ...enabledListener, enabled: false } });
+    mount('managed', { listener: { ...enabledListener, enabled: false } });
     fireEvent.click(await screen.findByRole('checkbox'));
     const input = screen.getByLabelText(label);
     fireEvent.change(input, { target: { value: '/path' } });
@@ -149,7 +150,7 @@ it.each([/TLS certificate/, /TLS private/])(
 );
 it('preserves existing TLS when changing the listen IP', async () => {
   const tls = { ...enabledListener, certFile: '/cert', keyFile: '/key' };
-  mount('Listener', 'managed', { listener: tls });
+  mount('managed', { listener: tls });
   fireEvent.change(await screen.findByLabelText(/Listen address/), {
     target: { value: '192.0.2.1' },
   });

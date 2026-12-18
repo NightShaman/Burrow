@@ -6,8 +6,6 @@ import { useUnsavedChanges } from '../../app/UnsavedChanges';
 import { Field, SettingSection } from './SettingsPrimitives';
 import './reportingSettings.css';
 
-export const reportingSections = ['Listener', 'Accounts', 'Views'] as const;
-export type ReportingSection = (typeof reportingSections)[number];
 type Listener = {
   enabled: boolean;
   listenAddress: string;
@@ -42,7 +40,7 @@ async function request<T>(method: 'GET' | 'PUT' | 'POST', body?: unknown) {
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'Reporting request failed.';
 }
-export function ReportingSettings({ section }: { section: ReportingSection }) {
+export function ReportingSettings() {
   const [data, setData] = useState<Settings>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -81,9 +79,21 @@ export function ReportingSettings({ section }: { section: ReportingSection }) {
         )}
       </SettingSection>
     );
-  if (section === 'Views')
-    return (
-      <SettingSection title="Reporting views">
+  const managed = data.mode === 'managed';
+  return (
+    <>
+      <SettingSection title="SQL reporting">
+        {!managed ? (
+          <p>Your database administrator manages the external PostgreSQL listener.</p>
+        ) : data.listener ? (
+          <ListenerEditor initial={data.listener} restartRequired={data.restartRequired} />
+        ) : (
+          <p role="alert">Listener configuration unavailable.</p>
+        )}
+      </SettingSection>
+      <Accounts managed={managed} initial={data.roles} />
+      <details>
+        <summary>Reporting views</summary>
         <p>
           Read-only PostgreSQL schema: <code>{data.viewSchema || 'reporting'}</code>
         </p>
@@ -98,20 +108,8 @@ export function ReportingSettings({ section }: { section: ReportingSection }) {
         ) : (
           <p>No views published.</p>
         )}
-      </SettingSection>
-    );
-  const managed = data.mode === 'managed';
-  if (section === 'Accounts') return <Accounts managed={managed} initial={data.roles} />;
-  return (
-    <SettingSection title="SQL reporting">
-      {!managed ? (
-        <p>Your database administrator manages the external PostgreSQL listener.</p>
-      ) : data.listener ? (
-        <ListenerEditor initial={data.listener} restartRequired={data.restartRequired} />
-      ) : (
-        <p role="alert">Listener configuration unavailable.</p>
-      )}
-    </SettingSection>
+      </details>
+    </>
   );
 }
 function draftOf(listener: Listener) {

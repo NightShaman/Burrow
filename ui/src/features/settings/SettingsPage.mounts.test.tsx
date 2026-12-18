@@ -45,6 +45,8 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
     if (path === '/api/settings/browser-tab') return { suffix: '' };
     if (path === '/api/settings/timezone') return { timezone: 'America/Chicago' };
     if (path === '/api/settings/ui-auth') return { auth: { mode: 'none' } };
+    if (path === '/api/settings/sql-reporting')
+      return { ok: true, mode: 'external', roles: [], views: [] };
     if (path === '/api/settings/opentelemetry')
       return {
         settings: { enabled: false, destinations: [] },
@@ -69,7 +71,7 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
       />
     );
   }
-  const { container } = render(<Parent />);
+  const { container } = render(<Parent />, { wrapper: ConfirmProvider });
   await screen.findByDisplayValue('Test');
   expect(container.querySelector('.settings-baseline-hidden')).toBeNull();
   expect(
@@ -129,6 +131,10 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
   expect(screen.queryByRole('button', { name: 'Browser origin' })).toBeNull();
   expect(screen.queryByRole('checkbox', { name: 'Check browser origin' })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Browser origin' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^(Reporting|Views)$/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'SQL Reporting' }));
+  await screen.findByRole('heading', { name: 'Reporting accounts' });
+  expect(screen.getByText(/external PostgreSQL listener/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'OpenTelemetry' }));
   await screen.findByRole('heading', { name: 'OpenTelemetry' });
   fireEvent.click(screen.getByRole('button', { name: /^Authentication$/ }));

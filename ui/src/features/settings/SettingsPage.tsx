@@ -36,7 +36,7 @@ import { ExportSettings } from './ExportSettings';
 import { Field, SettingSection } from './SettingsPrimitives';
 import { McpConnections } from './McpConnections';
 import { McpAppsSettings } from './McpAppsSettings';
-import { ReportingSettings, reportingSections, type ReportingSection } from './ReportingSettings';
+import { ReportingSettings } from './ReportingSettings';
 import { ApiTokensSettings } from './ApiTokensSettings';
 import { AuthenticationSettings } from './AuthenticationSettings';
 import { BrainEmbeddingSettings } from './BrainEmbeddingSettings';
@@ -163,6 +163,7 @@ export function Settings({
   >('personalization');
   const [railOptions, setRailOptions] = useState<'agents' | 'accounts'>('agents');
   const [connectionSection, setConnectionSection] = useState<
+    | 'sql-reporting'
     | 'opentelemetry'
     | 'authentication'
     | 'model-providers'
@@ -278,26 +279,21 @@ export function Settings({
   const selectedModSettings: ModSettingsContribution | undefined =
     selectedContribution?.settings?.find((item) => item.id === nativeSettingMatch?.[2]) ??
     selectedContribution?.settings?.[0];
-  const [reportingSection, setReportingSection] = useState<ReportingSection>('Listener');
-  const builtInTabs = [
-    'general',
-    'agents',
-    'skills',
-    'connections',
-    'reporting',
-    'mods',
-  ] as SettingsTab[];
+  const builtInTabs = ['general', 'agents', 'skills', 'connections', 'mods'] as SettingsTab[];
   const modSettingsTab = (modId: string, settingId: string) =>
     `mod-settings:${modId}:${settingId}` as SettingsTab;
   // One shared working surface; selection precedes editing without moving its left edge.
   // Portals retain their existing API contract without reserving an empty pane.
   const workspaceLayout = (() => {
-    if (tab === 'reporting') return 'single';
     if (tab === 'general') {
       if (generalSection === 'trace-retention') return 'single';
     }
     if (tab === 'connections') {
-      if (['authentication', 'model-providers', 'mcp-apps'].includes(connectionSection))
+      if (
+        ['sql-reporting', 'authentication', 'model-providers', 'mcp-apps'].includes(
+          connectionSection,
+        )
+      )
         return 'single';
       if (
         ['mcp-servers', 'api-tokens', 'load-balancing', 'opentelemetry'].includes(connectionSection)
@@ -531,26 +527,6 @@ export function Settings({
               ))}
             </nav>
           )}
-          {tab === 'reporting' && (
-            <nav
-              className="settings-prototype-section-items"
-              aria-label="Reporting settings sections"
-            >
-              {reportingSections.map((item) => (
-                <button
-                  type="button"
-                  key={item}
-                  className={item === reportingSection ? 'active' : ''}
-                  aria-current={item === reportingSection ? 'page' : undefined}
-                  onClick={() => {
-                    if (item !== reportingSection) navigate(() => setReportingSection(item));
-                  }}
-                >
-                  {item}
-                </button>
-              ))}
-            </nav>
-          )}
           {tab === 'general' && (
             <nav
               className="settings-prototype-section-items"
@@ -643,6 +619,7 @@ export function Settings({
                 [
                   ['authentication', 'Authentication'],
                   ['opentelemetry', 'OpenTelemetry'],
+                  ['sql-reporting', 'SQL Reporting'],
                   ['model-providers', 'Models'],
                   ['load-balancing', 'Load Balancing'],
                   ['mcp-servers', 'MCP servers'],
@@ -724,8 +701,8 @@ export function Settings({
             key="configuration"
             className="settings-blank-column settings-prototype-configuration"
           >
-            {tab === 'reporting' && (
-              <ReportingSettings key={reportingSection} section={reportingSection} />
+            {tab === 'connections' && connectionSection === 'sql-reporting' && (
+              <ReportingSettings />
             )}
             {tab === 'connections' && connectionSection === 'opentelemetry' && (
               <OpenTelemetrySettings overflowTarget={overflowColumn} />
