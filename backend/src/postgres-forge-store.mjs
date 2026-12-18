@@ -1,3 +1,4 @@
+import { groupReferences, composeReferences } from './forge-reference-board.mjs';
 import { admitPrompt } from './prompt-admission.mjs';
 import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { PostgresModelUsage } from './postgres-model-usage.mjs';
@@ -732,7 +733,7 @@ export class PostgresForgeStore {
       ? await this.referenceSnapshots({ selfOnly, agentId, referenceAgentIds, useAgentReferenceImage, useOperatorReferenceImage, catalog, ownerModId, privateReferences, maxBytes: snapshotMaxBytes }) : [];
     const hasSheets = snapshots.some(s => s.referenceImage.role);
     const legacySelf = selfOnly && !hasSheets;
-    const requestedImages = snapshots.length + artifactReferences.length + attachmentIds.length;
+    let requestedImages = snapshots.length + artifactReferences.length + attachmentIds.length;
     if (!hasSheets && model?.kind === 'video' && model.referenceArtifacts?.maxImages && requestedImages > model.referenceArtifacts.maxImages) fail(model.videoOptions ? 'generation_options_unsupported' : 'forge_video_reference_image_limit_exceeded');
     for (const ref of artifactReferences) {
       const snapshot = await this.artifactReferenceSnapshot(ref);
@@ -748,11 +749,20 @@ export class PostgresForgeStore {
       ? { key: ref.key, id: ref.id, name: ref.name, mimeType: ref.mimeType, sizeBytes: ref.sizeBytes, sha256: ref.sha256 }
       : ref) : null;
     const dispatch = snapshots.length ? { sourceImages: snapshots.flatMap(snapshot => snapshot.sourceImages) } : null;
+    // Keep original metadata and hashes for archive, preview and replay. Only
+    // the provider sees boards, rendered once after winning the claim.
+    const wireRefs = hasSheets && model?.kind === 'image' && !privateReferences
+      ? groupReferences(multiReferences) : multiReferences;
+    if (wireRefs && wireRefs.length < requestedImages) {
+      requestedImages = wireRefs.length;
+      dispatch.compose = () => composeReferences(wireRefs, multiReferences, dispatch.sourceImages, maxReferenceBytes);
+    }
     if (dispatch && multiReferences && multiReferences.some(ref => !ref.jobId && !(ref.attachmentId && ref.sessionId))) {
       // Keep the selected identities aligned with the adapter's image order.
       // Only the provider prompt gets this mapping; the job's caller prompt
       // stays unchanged and no single-self exact prompt changes.
-      dispatch.prompt = `${body.prompt}\n\n${hasSheets ? 'Multiple sheets for the same agent describe one character; follow the assigned role of each sheet. ' : ''}Use the supplied portrait reference images as canonical character identities: preserve each character's face, species, build and distinctive features. Do not blend identities; depict only the characters called for by the scene.\nReference images (in the order supplied):\n${multiReferences.map((ref, index) =>
+      dispatch.prompt = `${body.prompt}\n\n${hasSheets ? 'Multiple sheets for the same agent describe one character; follow the assigned role of each sheet. ' : ''}Use the supplied portrait reference images as canonical character identities: preserve each character's face, species, build and distinctive features. Do not blend identities; depict only the characters called for by the scene.\nReference images (in the order supplied):\n${wireRefs.map((ref, index) =>
+        ref.panels ? `${index + 1}. Image ${index + 1} for ${JSON.stringify(ref.name)} (agent ${JSON.stringify(ref.agentId)}): ${ref.panels.map((sheet, i) => `Panel ${i + 1} (${i ? 'supporting' : 'left'}): ${guidanceForSheet(sheet)}`).join(' ')}` :
         ref.role ? `${index + 1}. Image ${index + 1} for ${JSON.stringify(ref.name)} (agent ${JSON.stringify(ref.agentId)}): ${guidanceForSheet(ref)}` :
         (ref.jobId || (ref.attachmentId && ref.sessionId)) ? `${index + 1}. Image ${index + 1} is the Forge source image ${JSON.stringify(ref.name)}; follow the scene instructions for this image.` : `${index + 1}. Image ${index + 1} depicts ${JSON.stringify(ref.name)}${ref.agentId ? ` (agent ${JSON.stringify(ref.agentId)})` : ref.operatorId ? ' (operator)' : ''}.`).join('\n')}`;
     }
@@ -819,7 +829,7 @@ export class PostgresForgeStore {
         if (!model?.available || (explicit && body.mode && !this.selectionMatches(body.mode, model, catalog))) fail("forge_model_unavailable", 409);
         assertRequestBytes(body);
         admitPrompt({ config: model, request: { prompt: dispatch?.prompt ?? body.prompt, imageOptions, videoOptions },
-          imageCount: dispatch?.sourceImages?.length ?? 0 });
+          imageCount: requestedImages });
         if (imageOptions) {
           if (model.kind !== 'image' || !model.imageOptions?.outputFormats.includes(imageOptions.outputFormat)) fail('generation_options_unsupported');
           // Shape/bounds were normalized before claiming; support comes from
@@ -851,7 +861,7 @@ export class PostgresForgeStore {
           if (dispatch.configurationUnavailable) fail('forge_model_unavailable', 409);
           if (!referenceImageCapability(dispatch.config).available) fail('agent_reference_image_unsupported', 409);
           const referenceLimit = forgeMediaContract(dispatch.config)?.referenceImageLimit;
-          if (referenceLimit && dispatch.sourceImages.length > referenceLimit) fail(model.kind === 'video' ? 'forge_video_reference_image_limit_exceeded' : 'forge_reference_image_limit_exceeded');
+          if (referenceLimit && requestedImages > referenceLimit) fail(model.kind === 'video' ? 'forge_video_reference_image_limit_exceeded' : 'forge_reference_image_limit_exceeded');
         }
         const job = {
           id: randomUUID(),
@@ -1009,6 +1019,10 @@ export class PostgresForgeStore {
       if (job.kind === 'video') {
         validateVideoRequest(config, job.videoOptions, dispatch?.sourceImages?.length ?? 0);
         config = withVideoOptions(config, job.videoOptions);
+      }
+      if (dispatch?.compose) {
+        dispatch.sourceImages = await dispatch.compose();
+        delete dispatch.compose;
       }
       const adapter = this.mediaAdapterFactory({ config: {...config,[MODEL_USAGE_RECORDER]:undefined}, adapterFactory: this.adapterFactory,
         googleAdapterFactory: this.googleAdapterFactory, videoAdapterFactory: this.videoAdapterFactory });
