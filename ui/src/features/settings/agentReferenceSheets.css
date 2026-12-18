@@ -14,9 +14,6 @@
   padding: 1rem;
   overflow: auto;
 }
-.reference-sheets-dialog::backdrop {
-  background: #0009;
-}
 .reference-sheets-dialog header,
 .reference-sheets-toolbar {
   display: flex;
@@ -91,4 +88,27 @@
   background: var(--surface-input);
   border: 1px solid var(--line);
   border-radius: 6px;
+}
+.reference-sheet-new-text {
+  margin-top: 0.625rem;
+}
+.reference-sheet-new-text summary {
+  cursor: pointer;
+}
+.reference-sheet-editor {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.reference-sheet-editor label {
+  display: grid;
+  min-width: 0;
+}
+.reference-sheets-dialog textarea {
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.625rem;
+  width: 100%;
+  resize: vertical;
 }

@@ -33,7 +33,13 @@ const Context = createContext<{
 
 // Explicit navigation boundaries call this shared guard; ordinary controls and
 // immediate actions are not intercepted. Drafts remain memory-only in the form.
-export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
+export function UnsavedChangesProvider({
+  children,
+  discardOnlyMessage,
+}: {
+  children: ReactNode;
+  discardOnlyMessage?: string;
+}) {
   const active = useRef(new Set<Registration>());
   const pending = useRef<(() => void) | null>(null);
   // Only imperative mount disposal invalidates an outstanding destination.
@@ -224,7 +230,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
           </div>
           <div className="confirm-dialog-content">
             <h2 id="unsaved-title">Unsaved changes</h2>
-            <p id="unsaved-message">Save your changes before leaving?</p>
+            <p id="unsaved-message">{discardOnlyMessage ?? 'Save your changes before leaving?'}</p>
             <div className="confirm-dialog-actions">
               <button className="secondary" type="button" disabled={busy} onClick={stay}>
                 Stay
@@ -237,14 +243,16 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
               >
                 Discard
               </button>
-              <button
-                className="primary"
-                type="button"
-                disabled={busy}
-                onClick={() => void finish(true)}
-              >
-                {busy ? 'Saving…' : 'Save'}
-              </button>
+              {!discardOnlyMessage && (
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void finish(true)}
+                >
+                  {busy ? 'Saving…' : 'Save'}
+                </button>
+              )}
             </div>
           </div>
         </AccessibleModal>

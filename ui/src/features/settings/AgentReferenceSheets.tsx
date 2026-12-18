@@ -1,3 +1,9 @@
+import { AccessibleModal } from '../../app/AccessibleModal';
+import {
+  UnsavedChangesProvider,
+  useUnsavedChanges,
+  useUnsavedNavigation,
+} from '../../app/UnsavedChanges';
 import { useEffect, useRef, useState } from 'react';
 import { api, fetchApi } from '../../app/api';
 import { AgentReferencePhoto } from './AgentReferencePhoto';
@@ -6,7 +12,12 @@ import './agentReferenceSheets.css';
 const roles = { look: 'Look', colors: 'Colors', tattoos: 'Tattoos' };
 type Role = keyof typeof roles;
 type Image = { id: string; fileName: string; contentUrl: string; mimeType: string };
-type Sheet = Image & { role: Role | 'custom'; name?: string; customRole?: string | null };
+type Sheet = Image & {
+  role: Role | 'custom';
+  name?: string;
+  referenceText?: string | null;
+  customRole?: string | null;
+};
 const sheetName = (sheet: Sheet) => sheet.name || sheet.fileName;
 const roleLabel = (sheet: Sheet) =>
   sheet.role === 'custom' ? sheet.customRole || '' : roles[sheet.role];
@@ -50,19 +61,52 @@ function Preview({ image }: { image?: Image | null }) {
   );
 }
 
-export function AgentReferenceSheets({
-  agentId,
-  name,
-  disabled,
-  onBusyChange,
-}: {
+type Props = {
   agentId: string;
   name: string;
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
+};
+// Upload text belongs to the library, not the selected sheet or the parent agent form.
+export function AgentReferenceSheets(props: Props) {
+  return (
+    <UnsavedChangesProvider discardOnlyMessage="Discard the new sheet reference text? Add or paste an image to save it.">
+      <UploadScope {...props} />
+    </UnsavedChangesProvider>
+  );
+}
+function UploadScope(props: Props) {
+  const [newText, setNewText] = useState('');
+  const leaveLibrary = useUnsavedNavigation();
+  useUnsavedChanges({
+    dirty: !!newText.trim(),
+    busy: false,
+    save: async () => false,
+    discard: () => setNewText(''),
+  });
+  return (
+    <UnsavedChangesProvider>
+      <SheetLibrary {...props} {...{ newText, setNewText, leaveLibrary }} />
+    </UnsavedChangesProvider>
+  );
+}
+function SheetLibrary({
+  agentId,
+  name,
+  disabled,
+  onBusyChange,
+  newText,
+  setNewText,
+  leaveLibrary,
+}: Props & {
+  newText: string;
+  setNewText: (value: string) => void;
+  leaveLibrary: ReturnType<typeof useUnsavedNavigation>;
 }) {
+  const [open, setOpen] = useState(false);
+  const navigate = useUnsavedNavigation();
   const base = `/api/agents/${encodeURIComponent(agentId)}/reference-sheets`;
-  const dialog = useRef<HTMLDialogElement>(null);
+
   const fileInput = useRef<HTMLInputElement>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const pasteTarget = useRef<HTMLTextAreaElement>(null);
@@ -78,6 +122,8 @@ export function AgentReferenceSheets({
   const [selectedId, setSelectedId] = useState('');
   const [uploadRole, setUploadRole] = useState<Role>('look');
   const [editing, setEditing] = useState(false);
+
+  const [sheetText, setSheetText] = useState('');
   const [sheetLabel, setSheetLabel] = useState('');
   const [sheetRole, setSheetRole] = useState('');
   const [removeId, setRemoveId] = useState('');
@@ -94,6 +140,42 @@ export function AgentReferenceSheets({
     ? (portrait ?? library?.legacyPortrait)
     : (defaultSheets[0] ?? library?.legacyPortrait);
   const locked = disabled || busy || legacyBusy;
+  const dirty = !!(
+    editing &&
+    selected &&
+    (sheetText !== (selected.referenceText ?? '') ||
+      sheetLabel !== sheetName(selected) ||
+      sheetRole !== roleLabel(selected))
+  );
+  async function saveDetails() {
+    if (!selected || !sheetLabel.trim()) {
+      setError('Enter a sheet name.');
+      return false;
+    }
+    const roleChanged = sheetRole.trim() !== roleLabel(selected);
+    return mutate(`/${encodeURIComponent(selected.id)}`, 'PATCH', {
+      name: sheetLabel.trim(),
+      ...(sheetText !== (selected.referenceText ?? '')
+        ? { referenceText: sheetText.trim() ? sheetText : null }
+        : {}),
+      ...(roleChanged ? { role: 'custom', customRole: sheetRole.trim() || null } : {}),
+    });
+  }
+  useUnsavedChanges({ dirty, busy: locked, save: saveDetails, discard: () => setEditing(false) });
+  function close() {
+    if (locked) return;
+    navigate(() =>
+      leaveLibrary(() => {
+        pasteAttempt.current++;
+        setOpen(false);
+        setPasteOpen(false);
+        setEditing(false);
+        setRemoveId('');
+        setNewText('');
+        setLegacyOpen(false);
+      }),
+    );
+  }
   async function load(signal?: AbortSignal) {
     setError('');
     try {
@@ -124,7 +206,7 @@ export function AgentReferenceSheets({
     return () => controller.abort();
   }, [base]);
   async function mutate(suffix: string, method: string, body?: object | (() => Promise<object>)) {
-    if (locked || lock.current) return;
+    if (locked || lock.current) return false;
     lock.current = true;
     setBusy(true);
     onBusyChange(true);
@@ -138,15 +220,18 @@ export function AgentReferenceSheets({
           : {}),
       });
       accept(result);
-      if (method === 'PATCH') setEditing(false);
-      if (method === 'POST')
+      if (method === 'PATCH' || method === 'DELETE') setEditing(false);
+      if (method === 'POST') setNewText('');
+      if (method === 'POST' && !editing)
         setSelectedId(
           result.sheets.find((sheet) => !library?.sheets.some((old) => old.id === sheet.id))?.id ??
             '',
         );
       setRemoveId('');
+      return true;
     } catch (cause) {
       fail(cause);
+      return false;
     } finally {
       lock.current = false;
       setBusy(false);
@@ -165,6 +250,7 @@ export function AgentReferenceSheets({
         ? {
             role: 'custom',
             customRole: null,
+            ...(newText.trim() ? { referenceText: newText } : {}),
             name: /^pasted-reference\./.test(file.name)
               ? 'Pasted image'
               : (file.name || 'Pasted image').slice(0, 120),
@@ -180,7 +266,7 @@ export function AgentReferenceSheets({
   }
   async function paste() {
     const attempt = ++pasteAttempt.current;
-    const current = () => attempt === pasteAttempt.current && dialog.current?.open && !lock.current;
+    const current = () => attempt === pasteAttempt.current && open && !lock.current;
     setError('');
     try {
       if (navigator.clipboard?.read) {
@@ -242,333 +328,347 @@ export function AgentReferenceSheets({
                     : 'Loading…'}
           </div>
         </div>
-        <button
-          className="secondary"
-          type="button"
-          disabled={locked}
-          onClick={() => dialog.current?.showModal()}
-        >
+        <button className="secondary" type="button" disabled={locked} onClick={() => setOpen(true)}>
           Manage sheets
         </button>
       </div>
-      <dialog
-        ref={dialog}
-        className="reference-sheets-dialog"
-        aria-label={`${name} reference sheets`}
-        onCancel={(event) => {
-          if (locked) event.preventDefault();
-        }}
-        onClose={() => {
-          pasteAttempt.current += 1;
-          setPasteOpen(false);
-          setEditing(false);
-          setRemoveId('');
-          setLegacyOpen(false);
-        }}
-      >
-        <header>
-          <h2>Reference sheets</h2>
-          <button
-            className="secondary"
-            type="button"
-            disabled={locked}
-            onClick={() => dialog.current?.close()}
-          >
-            Close
-          </button>
-        </header>
-        {error && (
-          <p role="alert" className="settings-request-error">
-            {error}
-          </p>
-        )}
-        {!library && error && (
-          <button type="button" className="secondary" onClick={() => void load()}>
-            Retry loading
-          </button>
-        )}
-        {library && (
-          <>
-            <div className="reference-sheets-toolbar">
-              {!supportsMetadata && (
-                <label>
-                  New sheet role{' '}
-                  <select
-                    value={uploadRole}
-                    disabled={locked}
-                    onChange={(event) => setUploadRole(event.target.value as Role)}
-                  >
-                    {Object.entries(roles).map(([id, label]) => (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <button
-                className="secondary"
-                type="button"
-                disabled={locked}
-                onClick={() => fileInput.current?.click()}
-              >
-                Add sheet
-              </button>
-              <button
-                className="secondary"
-                type="button"
-                disabled={locked}
-                onClick={() => void paste()}
-              >
-                Paste
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                aria-label="Add reference sheet image"
-                hidden
-                accept={imageTypes.join(',')}
-                disabled={locked}
-                onChange={(event) => {
-                  upload(event.target.files?.[0]);
-                  event.currentTarget.value = '';
-                }}
-              />
-            </div>
-            {pasteOpen && (
-              <label className="field">
-                Paste reference sheet (Ctrl+V or ⌘V)
-                <textarea
-                  ref={pasteTarget}
-                  rows={2}
-                  readOnly
+      {open && (
+        <AccessibleModal
+          role="dialog"
+          className="reference-sheets-dialog"
+          aria-label={`${name} reference sheets`}
+          onClose={close}
+        >
+          <header>
+            <h2>Reference sheets</h2>
+            <button className="secondary" type="button" disabled={locked} onClick={close}>
+              Close
+            </button>
+          </header>
+          {error && (
+            <p role="alert" className="settings-request-error">
+              {error}
+            </p>
+          )}
+          {!library && error && (
+            <button type="button" className="secondary" onClick={() => void load()}>
+              Retry loading
+            </button>
+          )}
+          {library && (
+            <>
+              <div className="reference-sheets-toolbar">
+                {!supportsMetadata && (
+                  <label>
+                    New sheet role{' '}
+                    <select
+                      value={uploadRole}
+                      disabled={locked}
+                      onChange={(event) => setUploadRole(event.target.value as Role)}
+                    >
+                      {Object.entries(roles).map(([id, label]) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  className="secondary"
+                  type="button"
                   disabled={locked}
-                  onPaste={(event) => {
-                    event.preventDefault();
-                    if (locked) return;
-                    const file = Array.from(event.clipboardData.items)
-                      .find((item) => imageTypes.includes(item.type))
-                      ?.getAsFile();
-                    if (!file) {
-                      setError('No supported image found on the clipboard.');
-                      return;
-                    }
-                    pasteAttempt.current += 1;
-                    setPasteOpen(false);
-                    upload(file);
+                  onClick={() => fileInput.current?.click()}
+                >
+                  Add sheet
+                </button>
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={locked}
+                  onClick={() => void paste()}
+                >
+                  Paste
+                </button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  aria-label="Add reference sheet image"
+                  hidden
+                  accept={imageTypes.join(',')}
+                  disabled={locked}
+                  onChange={(event) => {
+                    upload(event.target.files?.[0]);
+                    event.currentTarget.value = '';
                   }}
                 />
-              </label>
-            )}
-            <div className="reference-sheets-grid">
-              <ul aria-label="Saved sheets">
-                {library.sheets.map((sheet) => (
-                  <li key={sheet.id}>
-                    <button
-                      className="secondary"
-                      type="button"
-                      aria-pressed={selected?.id === sheet.id}
-                      onClick={() => {
-                        setSelectedId(sheet.id);
-                        setEditing(false);
-                        setRemoveId('');
-                      }}
-                    >
-                      <span>{sheetName(sheet)}</span>
-                      <small>
-                        {[
-                          roleLabel(sheet),
-                          defaults.includes(sheet.id) && 'Default',
-                          portrait?.id === sheet.id && 'Settings portrait',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </small>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {selected ? (
-                <div className="reference-sheets-detail">
-                  <div className="reference-sheet-image">
-                    <Preview key={selected.contentUrl} image={selected} />
-                  </div>
-                  <div className="reference-sheets-toolbar">
-                    {supportsMetadata &&
-                      (editing ? (
-                        <div className="field">
-                          <label>
-                            Sheet name
-                            <input
-                              value={sheetLabel}
-                              maxLength={120}
-                              onChange={(event) => setSheetLabel(event.target.value)}
-                            />
-                          </label>
-                          <label>
-                            Role (optional)
-                            <input
-                              value={sheetRole}
-                              maxLength={80}
-                              onChange={(event) => setSheetRole(event.target.value)}
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={locked || !sheetLabel.trim()}
-                            onClick={async () => {
-                              const roleChanged = sheetRole.trim() !== roleLabel(selected);
-                              await mutate(`/${encodeURIComponent(selected.id)}`, 'PATCH', {
-                                name: sheetLabel.trim(),
-                                ...(roleChanged
-                                  ? { role: 'custom', customRole: sheetRole.trim() || null }
-                                  : {}),
-                              });
-                            }}
-                          >
-                            Save details
-                          </button>
+              </div>
+              {supportsMetadata && (
+                <details className="reference-sheet-new-text">
+                  <summary>
+                    Reference text for new sheet{' '}
+                    {newText.trim() ? '· Ready to attach' : '(optional)'}
+                  </summary>
+                  <textarea
+                    aria-label="New sheet reference text"
+                    rows={3}
+                    disabled={locked}
+                    value={newText}
+                    onChange={(event) => {
+                      pasteAttempt.current++;
+                      setNewText(event.target.value);
+                    }}
+                  />
+                </details>
+              )}
+              {pasteOpen && (
+                <label className="field">
+                  Paste reference sheet (Ctrl+V or ⌘V)
+                  <textarea
+                    ref={pasteTarget}
+                    rows={2}
+                    readOnly
+                    disabled={locked}
+                    onPaste={(event) => {
+                      event.preventDefault();
+                      if (locked) return;
+                      const file = Array.from(event.clipboardData.items)
+                        .find((item) => imageTypes.includes(item.type))
+                        ?.getAsFile();
+                      if (!file) {
+                        setError('No supported image found on the clipboard.');
+                        return;
+                      }
+                      pasteAttempt.current += 1;
+                      setPasteOpen(false);
+                      upload(file);
+                    }}
+                  />
+                </label>
+              )}
+              <div className="reference-sheets-grid">
+                <ul aria-label="Saved sheets">
+                  {library.sheets.map((sheet) => (
+                    <li key={sheet.id}>
+                      <button
+                        className="secondary"
+                        type="button"
+                        disabled={locked}
+                        aria-pressed={selected?.id === sheet.id}
+                        onClick={() => {
+                          if (selected?.id === sheet.id) return;
+                          navigate(() => {
+                            setSelectedId(sheet.id);
+                            setEditing(false);
+                            setRemoveId('');
+                          });
+                        }}
+                      >
+                        <span>{sheetName(sheet)}</span>
+                        <small>
+                          {[
+                            roleLabel(sheet),
+                            defaults.includes(sheet.id) && 'Default',
+                            portrait?.id === sheet.id && 'Settings portrait',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {selected ? (
+                  <div className="reference-sheets-detail">
+                    <div className="reference-sheet-image">
+                      <Preview key={selected.contentUrl} image={selected} />
+                    </div>
+                    <div className="reference-sheets-toolbar">
+                      {supportsMetadata &&
+                        (editing ? (
+                          <div className="field reference-sheet-editor">
+                            <label>
+                              Sheet name
+                              <input
+                                disabled={locked}
+                                value={sheetLabel}
+                                maxLength={120}
+                                onChange={(event) => setSheetLabel(event.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Role (optional)
+                              <input
+                                disabled={locked}
+                                value={sheetRole}
+                                maxLength={80}
+                                onChange={(event) => setSheetRole(event.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Reference text (optional)
+                              <textarea
+                                rows={4}
+                                disabled={locked}
+                                value={sheetText}
+                                onChange={(event) => setSheetText(event.target.value)}
+                              />
+                            </label>
+                            <div className="reference-sheets-toolbar">
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={locked || !dirty || !sheetLabel.trim()}
+                                onClick={() => void saveDetails()}
+                              >
+                                Save details
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={locked}
+                                onClick={() => setEditing(false)}
+                              >
+                                Cancel edit
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
                           <button
                             type="button"
                             className="secondary"
                             disabled={locked}
-                            onClick={() => setEditing(false)}
+                            onClick={() => {
+                              setSheetLabel(sheetName(selected));
+                              setSheetRole(roleLabel(selected));
+                              setSheetText(selected.referenceText ?? '');
+                              pasteAttempt.current++;
+                              setEditing(true);
+                            }}
                           >
-                            Cancel edit
+                            Edit details
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="secondary"
-                          disabled={locked}
-                          onClick={() => {
-                            setSheetLabel(sheetName(selected));
-                            setSheetRole(roleLabel(selected));
-                            setEditing(true);
-                          }}
-                        >
-                          Edit details
-                        </button>
-                      ))}
-                    {supportsMetadata && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={locked}
-                        onClick={() =>
-                          void mutate('/portrait', 'PUT', {
-                            portraitSheetId: portrait?.id === selected.id ? null : selected.id,
-                          })
-                        }
-                      >
-                        {portrait?.id === selected.id
-                          ? 'Clear Settings portrait'
-                          : 'Use as Settings portrait'}
-                      </button>
-                    )}
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={selectedIndex >= 0}
-                        disabled={locked}
-                        onChange={(event) =>
-                          saveDefaults(
-                            event.target.checked
-                              ? [...defaults, selected.id]
-                              : defaults.filter((id) => id !== selected.id),
-                          )
-                        }
-                      />{' '}
-                      Use by default
-                    </label>
-                    {!supportsMetadata && selectedIndex >= 0 && (
-                      <>
-                        <button
-                          type="button"
-                          className="secondary"
-                          disabled={locked || selectedIndex === 0}
-                          onClick={() => move(-1)}
-                        >
-                          Move earlier
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          disabled={locked || selectedIndex === defaults.length - 1}
-                          onClick={() => move(1)}
-                        >
-                          Move later
-                        </button>
-                      </>
-                    )}
-                    {removeId === selected.id ? (
-                      <>
+                        ))}
+                      {supportsMetadata && (
                         <button
                           type="button"
                           className="secondary"
                           disabled={locked}
                           onClick={() =>
-                            void mutate(`/${encodeURIComponent(selected.id)}`, 'DELETE')
+                            void mutate('/portrait', 'PUT', {
+                              portraitSheetId: portrait?.id === selected.id ? null : selected.id,
+                            })
                           }
                         >
-                          Confirm removal
+                          {portrait?.id === selected.id
+                            ? 'Clear Settings portrait'
+                            : 'Use as Settings portrait'}
                         </button>
+                      )}
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={selectedIndex >= 0}
+                          disabled={locked}
+                          onChange={(event) =>
+                            saveDefaults(
+                              event.target.checked
+                                ? [...defaults, selected.id]
+                                : defaults.filter((id) => id !== selected.id),
+                            )
+                          }
+                        />{' '}
+                        Use by default
+                      </label>
+                      {!supportsMetadata && selectedIndex >= 0 && (
+                        <>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={locked || selectedIndex === 0}
+                            onClick={() => move(-1)}
+                          >
+                            Move earlier
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={locked || selectedIndex === defaults.length - 1}
+                            onClick={() => move(1)}
+                          >
+                            Move later
+                          </button>
+                        </>
+                      )}
+                      {removeId === selected.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={locked}
+                            onClick={() =>
+                              navigate(
+                                () => void mutate(`/${encodeURIComponent(selected.id)}`, 'DELETE'),
+                              )
+                            }
+                          >
+                            Confirm removal
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={locked}
+                            onClick={() => setRemoveId('')}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="secondary"
                           disabled={locked}
-                          onClick={() => setRemoveId('')}
+                          onClick={() => setRemoveId(selected.id)}
                         >
-                          Cancel
+                          Remove sheet
                         </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={locked}
-                        onClick={() => setRemoveId(selected.id)}
-                      >
-                        Remove sheet
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <p>No sheets yet. Add or paste an image.</p>
-              )}
-            </div>
-            {library.legacyPortrait && (
-              <>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={locked}
-                  aria-expanded={legacyOpen}
-                  onClick={() => setLegacyOpen(!legacyOpen)}
-                >
-                  Manage legacy reference
-                </button>
-                {legacyOpen && (
-                  <AgentReferencePhoto
-                    agentId={agentId}
-                    name={name}
-                    disabled={disabled || busy}
-                    onBusyChange={(value) => {
-                      setLegacyBusy(value);
-                      onBusyChange(value);
-                      if (!value) void load();
-                    }}
-                  />
+                ) : (
+                  <p>No sheets yet. Add or paste an image.</p>
                 )}
-              </>
-            )}
-          </>
-        )}
-        {busy && <p role="status">Saving reference sheets…</p>}
-      </dialog>
+              </div>
+              {library.legacyPortrait && (
+                <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={locked}
+                    aria-expanded={legacyOpen}
+                    onClick={() => setLegacyOpen(!legacyOpen)}
+                  >
+                    Manage legacy reference
+                  </button>
+                  {legacyOpen && (
+                    <AgentReferencePhoto
+                      agentId={agentId}
+                      name={name}
+                      disabled={disabled || busy}
+                      onBusyChange={(value) => {
+                        setLegacyBusy(value);
+                        onBusyChange(value);
+                        if (!value) void load();
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </>
+          )}
+          {busy && <p role="status">Saving reference sheets…</p>}
+        </AccessibleModal>
+      )}
     </div>
   );
 }
