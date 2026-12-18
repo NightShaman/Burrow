@@ -129,3 +129,34 @@ it.each([
   await screen.findByText(viewSchema ?? 'reporting');
   expect(screen.getByRole('listitem').textContent).toBe(view);
 });
+const enabledListener = { ...listener, enabled: true, allowedNetworks: ['192.0.2.0/24'] };
+it.each([/TLS certificate/, /TLS private/])(
+  'rejects a lone %s and allows both paths blank',
+  async (label) => {
+    mount('Listener', 'managed', { listener: { ...enabledListener, enabled: false } });
+    fireEvent.click(await screen.findByRole('checkbox'));
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value: '/path' } });
+    const save = screen.getByText('Save listener');
+    fireEvent.click(save);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/both TLS paths/);
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: '  ' } });
+    fireEvent.click(save);
+    await screen.findByText(/Listener saved/);
+    expect(JSON.parse(String(apiMock.mock.calls[1][1]?.body))).toEqual(enabledListener);
+  },
+);
+it('preserves existing TLS when changing the listen IP', async () => {
+  const tls = { ...enabledListener, certFile: '/cert', keyFile: '/key' };
+  mount('Listener', 'managed', { listener: tls });
+  fireEvent.change(await screen.findByLabelText(/Listen address/), {
+    target: { value: '192.0.2.1' },
+  });
+  fireEvent.click(screen.getByText('Save listener'));
+  await screen.findByText(/Listener saved/);
+  expect(JSON.parse(String(apiMock.mock.calls[1][1]?.body))).toEqual({
+    ...tls,
+    listenAddress: '192.0.2.1',
+  });
+});

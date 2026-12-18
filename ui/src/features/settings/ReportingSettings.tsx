@@ -132,6 +132,8 @@ function ListenerEditor({
   const [notice, setNotice] = useState('');
   const body = {
     ...draft,
+    certFile: draft.certFile?.trim() || null,
+    keyFile: draft.keyFile?.trim() || null,
     listenAddress: draft.listenAddress.trim(),
     allowedNetworks: draft.allowedNetworks
       .split(/[\n,]/)
@@ -145,11 +147,12 @@ function ListenerEditor({
     setNotice('');
   }
   async function save() {
-    if (
-      body.enabled &&
-      (!body.listenAddress || !body.allowedNetworks.length || !body.certFile || !body.keyFile)
-    ) {
-      setError('Enter a listen IP, allowed networks and both TLS paths.');
+    if (body.enabled && (!body.listenAddress || !body.allowedNetworks.length)) {
+      setError('Enter a listen IP and at least one allowed network.');
+      return false;
+    }
+    if (body.enabled && Boolean(body.certFile) !== Boolean(body.keyFile)) {
+      setError('Enter both TLS paths or leave both blank.');
       return false;
     }
     setBusy(true);
@@ -189,10 +192,7 @@ function ListenerEditor({
       </label>
       {draft.enabled && (
         <>
-          <p>
-            Embedded PostgreSQL · Port {draft.port}. In Docker, map the host port to this container
-            port.
-          </p>
+          <p>Embedded PostgreSQL · Port {draft.port}</p>
           <Field label="Listen address (one IP)">
             <input
               disabled={busy}
@@ -209,6 +209,10 @@ function ListenerEditor({
               onChange={(e) => edit({ allowedNetworks: e.target.value })}
             />
           </Field>
+          <p>
+            TLS is optional. Enter both paths to require TLS or leave both blank for unencrypted
+            connections.
+          </p>
           {(['certFile', 'keyFile'] as const).map((key) => (
             <Field
               key={key}
