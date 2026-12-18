@@ -99,7 +99,8 @@ export function createManagedPostgresLifecycle(options = {}) {
       const remainder = original.replace(block, '');
       if (remainder.includes(begin) || remainder.includes(end)) throw new PostgresLifecycleError('Malformed reporting listener HBA block');
       const transport = config.reportingListener.certFile ? 'hostssl' : 'hostnossl';
-      const rules = config.reportingListener.allowedNetworks.map(network => `${transport} postgres +burrow_reporting ${network} scram-sha-256`);
+      const { allowedNetworks } = config.reportingListener;
+      const rules = (allowedNetworks.length ? allowedNetworks : ['all']).map(network => `${transport} postgres +burrow_reporting ${network} scram-sha-256`);
       const policy = [begin, ...rules, 'host all all 0.0.0.0/0 reject', 'host all all ::/0 reject', 'host replication all 0.0.0.0/0 reject', 'host replication all ::/0 reject', end, ''].join('\n');
       // Atomic replacement prevents a truncated file after a crash.
       const temp = `${hba}.reporting-${process.pid}-${Date.now()}`;

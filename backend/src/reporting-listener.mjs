@@ -10,7 +10,7 @@ export function validateReportingListener(input = {}) {
   if (typeof enabled !== 'boolean') throw new Error('reporting listener enabled must be boolean');
   const listenAddress = input.listenAddress ?? '127.0.0.1';
   const port = input.port ?? 5432;
-  const allowedNetworks = input.allowedNetworks ?? [];
+  const allowedNetworks = enabled ? input.allowedNetworks : (input.allowedNetworks ?? []);
   const certFile = input.certFile ?? null;
   const keyFile = input.keyFile ?? null;
   if (typeof listenAddress !== 'string' || listenAddress.includes('%') || !isIP(listenAddress))
@@ -26,12 +26,11 @@ export function validateReportingListener(input = {}) {
       return !family || Number(match[2]) > (family === 4 ? 32 : 128);
     })
   )
-    throw new Error('allowedNetworks must contain explicit IPv4 or IPv6 CIDRs');
+    throw new Error('allowedNetworks must be an array of IPv4 or IPv6 CIDRs; use [] for any source');
   for (const [name, value] of Object.entries({ certFile, keyFile })) {
     if (value !== null && (typeof value !== 'string' || !path.isAbsolute(value) || /[\0\r\n]/.test(value)))
       throw new Error(`${name} must be an absolute file path`);
   }
-  if (enabled && !allowedNetworks.length) throw new Error('enabled reporting listener requires explicit CIDRs');
   if (enabled && (certFile === null) !== (keyFile === null))
     throw new Error('Provide both TLS paths or leave both blank');
   return Object.freeze({
