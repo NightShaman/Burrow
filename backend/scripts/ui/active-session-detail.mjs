@@ -20,7 +20,7 @@ export async function activeSessionDetail({ store, agentId, sessionId, cursorSec
   const turns = merged.map(entry => ({ ...compactChatTurn(entry),
     ...(isReplyEligibleChatMessage(entry) ? { replyEligible: true } : {}),
   }));
-  return { id: sessionId, turnCount: page.turnCount, metadata: page.metadata,
+  return { id: sessionId, ...(page.sessionUuid ? { sessionUuid: page.sessionUuid } : {}), turnCount: page.turnCount, metadata: page.metadata,
     summary: page.metadata.summary || summarizeSessionTurns(page.entries, { maxChars: 2000 }), turns,
     activities: activity.filter(turn => turn.metadata?.toolActivity).map(turn => ({ ...turn.metadata.toolActivity, runId: turn.runId || null })),
     hasMore: page.hasMore, nextCursor: page.nextCursor, historyStatus: page.historyStatus };

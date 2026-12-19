@@ -5,7 +5,9 @@ import { api } from './app/api';
 import { ConfirmProvider } from './app/ConfirmDialog';
 
 const mocks = vi.hoisted(() => ({
+  child: false,
   resetSession: vi.fn(),
+  captureSessionIdentity: vi.fn(),
   refreshSessions: vi.fn(),
   reportError: vi.fn(),
   clearError: vi.fn(),
@@ -62,7 +64,8 @@ vi.mock('./features/chat/useChatSession', () => ({
   useChatSession: () => ({
     ...mocks,
     toolActivityForRun: vi.fn(),
-    sessionId: 'default',
+    isChildSession: mocks.child,
+    sessionId: mocks.child ? 'child' : 'default',
     sessions: [{ id: 'default' }],
     attached: [],
     turns: [],
@@ -97,6 +100,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.child = false;
   localStorage.clear();
   mocks.activeRunId = '';
   mocks.isAttachmentScopeCurrent.mockReturnValue(true);
@@ -279,4 +283,50 @@ it('places the group reset in Sessions and keeps the room confirmation', async (
     }),
   );
   expect(mocks.resetSession).not.toHaveBeenCalled();
+});
+it('pins default deletion before confirmation and preserves the draft on conflict', async () => {
+  mocks.captureSessionIdentity.mockResolvedValue('old-uuid');
+  mocks.resetSession.mockRejectedValue({ status: 409, code: 'session_identity_changed' });
+  renderApp();
+  fireEvent.click(resetButton('Delete Session'));
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain('transcript and archived conversation history');
+  expect(dialog.textContent).toContain('memories, backups, and exports are not deleted');
+  expect(mocks.resetSession).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(within(dialog).getByText('Delete Session')));
+  expect(mocks.resetSession).toHaveBeenCalledWith({ expectedSessionUuid: 'old-uuid' });
+  expect(mocks.setDraft).not.toHaveBeenCalled();
+  expect(mocks.reportError).toHaveBeenCalledWith(expect.stringContaining('changed'));
+});
+it('clears the composer only after confirmed deletion', async () => {
+  const pending = deferred<boolean>();
+  mocks.captureSessionIdentity.mockResolvedValue('old-uuid');
+  mocks.resetSession.mockReturnValue(pending.promise);
+  renderApp();
+  fireEvent.click(resetButton('Delete Session'));
+  const dialog = await screen.findByRole('alertdialog');
+  await act(async () => fireEvent.click(within(dialog).getByText('Delete Session')));
+  expect(mocks.setDraft).not.toHaveBeenCalled();
+  expect(resetButton().disabled).toBe(true);
+  await act(async () => pending.resolve(true));
+  expect(mocks.setDraft).toHaveBeenCalledWith('');
+  expect(mocks.clearAttachment).toHaveBeenCalled();
+  expect(mocks.refreshSessions).toHaveBeenCalled();
+});
+
+it('omits deletion in a child session', () => {
+  mocks.child = true;
+  renderApp();
+  expect(resetButton()).toBeTruthy();
+  expect(screen.queryByText('Delete Session')).toBeNull();
+});
+it('reports unsupported deletion without suggesting stale identity', async () => {
+  mocks.captureSessionIdentity.mockResolvedValue('old-uuid');
+  mocks.resetSession.mockRejectedValue({ status: 409, code: 'session_delete_unsupported' });
+  renderApp();
+  fireEvent.click(resetButton('Delete Session'));
+  const dialog = await screen.findByRole('alertdialog');
+  await act(async () => fireEvent.click(within(dialog).getByText('Delete Session')));
+  expect(mocks.reportError).toHaveBeenCalledWith('This type of session cannot be deleted.');
+  expect(mocks.setDraft).not.toHaveBeenCalled();
 });

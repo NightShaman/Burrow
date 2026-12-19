@@ -22,6 +22,8 @@ export function ChatModelSelector({
   sessionId,
   onSessionChange,
   onNewSession,
+  onDeleteSession,
+  deleting = false,
   onNewNamedSession,
   onCreateGroup,
   ownerEditor,
@@ -39,6 +41,8 @@ export function ChatModelSelector({
   sessions: import('../../app/api').SessionSummary[];
   sessionId: string;
   onSessionChange: (sessionId: string) => void;
+  onDeleteSession?: () => void;
+  deleting?: boolean;
   onNewSession: () => void;
   onNewNamedSession: () => void;
   onCreateGroup?: () => void;
@@ -382,7 +386,7 @@ export function ChatModelSelector({
           <button
             className="new-session"
             onClick={onNewSession}
-            disabled={locked || isResettingSession}
+            disabled={locked || isResettingSession || deleting}
           >
             {isResettingSession ? 'Resetting…' : 'Reset Session'}
           </button>
@@ -415,6 +419,16 @@ export function ChatModelSelector({
               ))}
             </select>
           </label>
+          {onDeleteSession && (
+            <button
+              type="button"
+              className="new-session delete-session"
+              disabled={locked || isResettingSession || deleting}
+              onClick={onDeleteSession}
+            >
+              {deleting ? 'Deleting…' : 'Delete Session'}
+            </button>
+          )}
         </div>
       )}
       {section !== 'room' && ownerEditor && (

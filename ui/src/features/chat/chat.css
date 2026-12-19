@@ -1883,3 +1883,8 @@
 .message-fold:hover {
   text-decoration: underline;
 }
+
+.chat-settings-rail .new-session.delete-session {
+  color: var(--danger);
+  border-color: var(--danger-border);
+}

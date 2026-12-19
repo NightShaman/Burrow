@@ -1,3 +1,4 @@
+import { useConfirm } from './app/ConfirmDialog';
 import { taskIdFromLocation } from './features/tasks/taskLinks';
 import {
   loadModSettingsContributions,
@@ -218,6 +219,7 @@ function AppContent() {
     prepareAgentSelection,
     selectChildSession,
     parentSessionIdForAgent,
+    captureSessionIdentity,
     resetSession,
     appendTurn,
     appendTransientTurn,
@@ -232,6 +234,8 @@ function AppContent() {
     retireRuntimeRun,
     observeChatInputs,
   } = useChatSession(selectedAgentId);
+  const confirmDelete = useConfirm();
+  const [deleting, setDeleting] = useState(false);
   const [isResettingSession, setIsResettingSession] = useState(false);
   const resettingSessionRef = useRef(false);
   const runtimeProviders = useRef([]);
@@ -502,12 +506,32 @@ function AppContent() {
     setTabs((all) => all.filter((tab) => tab.id !== id));
     if (activeTabId === id) setActiveTabId('chat');
   };
-  const startNewSession = async () => {
+  const startNewSession = async (permanent = false) => {
+    if (permanent && !allowPrivatePersistent) return;
     if (!selectedAgentId || resettingSessionRef.current || activeRunId) return;
     resettingSessionRef.current = true;
-    setIsResettingSession(true);
+    const setPending = permanent ? setDeleting : setIsResettingSession;
+    let deleted = false;
+    setPending(true);
     try {
-      if (!(await resetSession()) || !isAttachmentScopeCurrent()) return;
+      if (permanent) {
+        const expectedSessionUuid = await captureSessionIdentity();
+        if (
+          !isAttachmentScopeCurrent() ||
+          !(await confirmDelete({
+            title: `Delete session “${sessionId || 'default'}” for ${selected.name}?`,
+            message:
+              'Permanently delete this session’s transcript and archived conversation history, then start fresh under the same name. This cannot be undone. Separately saved memories, backups, and exports are not deleted.',
+            confirmLabel: 'Delete Session',
+            tone: 'danger',
+          })) ||
+          !isAttachmentScopeCurrent()
+        )
+          return;
+        if (!(await resetSession({ expectedSessionUuid }))) return;
+        deleted = true;
+      } else if (!(await resetSession())) return;
+      if (!isAttachmentScopeCurrent()) return;
       setDraft('');
       clearAttachment();
       settings.refresh();
@@ -515,6 +539,20 @@ function AppContent() {
       await refreshSessions();
     } catch (error) {
       if (!isAttachmentScopeCurrent()) return;
+      if (deleted) return reportError('Session deleted. Refresh to reload the session list.');
+      if (permanent) {
+        const { code, status } = (error ?? {}) as { code?: string; status?: number };
+        reportError(
+          code === 'session_delete_busy'
+            ? 'Session is busy. Try again when activity stops.'
+            : code === 'session_delete_unsupported'
+              ? 'This type of session cannot be deleted.'
+              : code === 'session_identity_changed' || status === 404
+                ? 'Session changed or no longer exists. Refresh before deleting.'
+                : 'Deletion could not be confirmed. Refresh the session before trying again.',
+        );
+        return;
+      }
       reportError(
         error instanceof Error
           ? `Could not start a new session: ${error.message}`
@@ -522,7 +560,7 @@ function AppContent() {
       );
     } finally {
       resettingSessionRef.current = false;
-      setIsResettingSession(false);
+      setPending(false);
     }
   };
   const reconcileParentActivity = (_agentId: string, status: string) => {
@@ -886,7 +924,9 @@ function AppContent() {
             sessions={sessions}
             sessionId={sessionId}
             onSessionChange={selectSession}
-            onNewSession={startNewSession}
+            onNewSession={() => startNewSession()}
+            deleting={deleting}
+            onDeleteSession={allowPrivatePersistent ? () => startNewSession(true) : undefined}
             onNewNamedSession={composers.session.open}
             locked={Boolean(displayedRun)}
             isResettingSession={isResettingSession}

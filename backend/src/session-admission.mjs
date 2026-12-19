@@ -23,8 +23,10 @@ function supersededError() {
 // admissions retain their old generation and fail before their operation can
 // start. New admissions queue behind this barrier until the durable reset has
 // rotated conversation ownership.
-export function beginSessionAdmissionSupersession(queues, key) {
+export function beginSessionAdmissionSupersession(queues, key, { idleOnly = false } = {}) {
   const state = stateFor(queues, key);
+  // Conditional deletion cannot cancel work before validating the UUID.
+  if (idleOnly && (state.barrier || queues.has(key) || state.executing)) throw Object.assign(new Error("session_delete_busy"), { statusCode: 409 });
   if (state.barrier) throw Object.assign(new Error('session_reset_in_progress'), { statusCode: 409 });
   state.generation += 1;
   let release;
@@ -89,9 +91,11 @@ export function serializeSessionAdmission(queues, key, operation, signal = null,
     signal?.throwIfAborted();
     if (stateFor(queues, key).generation !== generation) throw supersededError();
     admitted = true;
+    // Count detached work until it drains, even after reset releases the queue.
+    state.executing = (state.executing || 0) + 1;
     return operation();
   });
-  const observeDrain = () => { if (overdue) { overdue = false; operationalTelemetry('run-drain-overdue',{ operationToken, outcome:'drained',durationMs:Math.max(0,performance.now()-overdueAt) }); } };
+  const observeDrain = () => { if (admitted) state.executing--; if (overdue) { overdue = false; operationalTelemetry('run-drain-overdue',{ operationToken, outcome:'drained',durationMs:Math.max(0,performance.now()-overdueAt) }); } };
   execution.then(observeDrain,observeDrain);
   const current = hasDeadline
     ? Promise.race([execution, deadline])

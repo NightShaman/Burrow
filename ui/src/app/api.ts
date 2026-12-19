@@ -771,6 +771,7 @@ export type ArchiveRunListResponse = { ok: true; runs: ArchiveRunSummary[] };
 export type ArchiveRunResponse = { ok: true; run: ArchiveRunDetail };
 
 export type ChatSession = {
+  sessionUuid?: string;
   hasMore?: boolean;
   nextCursor?: string | null;
   id: string;

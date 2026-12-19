@@ -437,11 +437,12 @@ async function supersedeSessionRuns({ agentId, sessionId, reason = 'superseded b
   return superseded.filter((run, index, all) => all.findIndex((candidate) => candidate.agentId === run.agentId && candidate.runId === run.runId) === index);
 }
 
-async function beginSessionAdmissionsReset({ agentId, sessionId } = {}) {
+async function beginSessionAdmissionsReset({ agentId, sessionId, idleOnly = false } = {}) {
   const agentRuntime = await resolveAgentRuntime(agentId);
-  const http = beginSessionAdmissionSupersession(sessionChatQueues, sessionChatQueueKey(agentId, sessionId));
+  const http = beginSessionAdmissionSupersession(sessionChatQueues, sessionChatQueueKey(agentId, sessionId), { idleOnly });
   try {
-    const runtime = beginRuntimeSessionExecutionSupersession({ rootDir: projectRoot, sessionId, agentRuntime });
+    const runtime = beginRuntimeSessionExecutionSupersession({ rootDir: projectRoot, sessionId, agentRuntime, idleOnly });
+    if (idleOnly) return { http, runtime };
     try {
       // The reset barriers already exclude successors. Signal current owners
       // before waiting for durable queue/reset rows they may themselves hold.

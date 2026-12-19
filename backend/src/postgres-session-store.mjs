@@ -1,3 +1,4 @@
+import { purgeSessionDerivedData } from "./postgres-session-erasure.mjs";
 import { scopedHistoryEntry } from './mod-conversation-images.mjs';
 import { PostgresSessionReadStore, sessionReadQuery } from './postgres-session-read.mjs';
 import { readPostgresAgentActivity, readPostgresAgentActivitySnapshot } from './postgres-agent-activity.mjs';
@@ -151,6 +152,52 @@ export class PostgresSessionStore {
       }
       const result = await client.query('DELETE FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', [agentId, sessionId]);
       return {deleted:result.rowCount === 1};
+    });
+  }
+
+  async replaceDeletedSession({ agentId: rawAgent, sessionId: rawSession, expectedSessionUuid } = {}) {
+    const agentId = required(rawAgent, 'agentId'), sessionId = required(rawSession, 'sessionId');
+    const fail = (status, error) => ({ ok: false, status, error });
+    if (typeof expectedSessionUuid !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(expectedSessionUuid)) return fail(400, 'session_uuid_required');
+    return withPostgresTransaction(this.pool, async client => {
+      await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [migrationLockKey(`burrow-session-boundary:${JSON.stringify([agentId,sessionId])}`)]);
+      const ids = [agentId, sessionId];
+      const row = (await client.query('SELECT metadata,session_uuid FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 FOR UPDATE', ids)).rows[0];
+      if (!row) return fail(404, 'not_found');
+      if (row.session_uuid !== expectedSessionUuid.toLowerCase()) return fail(409, 'session_identity_changed');
+      if (agentId === 'group-channel' || row.metadata.groupChannelId || row.metadata.sessionKind === 'group-channel'
+        || row.metadata.externalModOwnerId || row.metadata.contextIsolation?.historySessionId
+        || row.metadata.parentChild || ['group','subagent'].includes(row.metadata.kind) || row.metadata.sessionKind === 'subagent') return fail(409, 'session_delete_unsupported');
+      if (sessionId.startsWith('group-') && await this.hasProofProjection(client)) {
+        const { rows: [match] } = await client.query(`SELECT ${groupParticipantRunProvenanceSQL('$1::text','$2::text')} AS owned`, ids);
+        if (match.owned) return fail(409, 'session_delete_unsupported');
+      }
+      const state = (await client.query('SELECT head_state,queue_status FROM continuity_state WHERE agent_id=$1 AND session_id=$2', ids)).rows[0];
+      if (['running','finalizing'].includes(state?.head_state) || state?.queue_status === 'running') return fail(409, 'session_delete_busy');
+      const exists = async name => (await client.query('SELECT to_regclass($1) AS relation', [name])).rows[0].relation !== null;
+      if (await exists('chat_inputs') && (await client.query(`SELECT 1 FROM chat_inputs WHERE agent_id=$1 AND session_id=$2 AND status='running' LIMIT 1`, ids)).rowCount) return fail(409, 'session_delete_busy');
+      await purgeSessionDerivedData(client, ...ids);
+      if (await exists('tiddle_envelopes')) {
+        await client.query('LOCK TABLE tiddle_entries,tiddle_envelopes IN SHARE ROW EXCLUSIVE MODE');
+        await purgeModContinuitySource(client, ...ids);
+      }
+      // Task history belongs to the board. Fence pending resumes, not past outcomes.
+      if (await exists('task_workflow_waits')) await client.query(`UPDATE task_workflow_waits
+        SET status='skipped',reason_code='session_deleted',reason='Origin session deleted',finished_at=now()
+        WHERE agent_id=$1 AND session_id=$2 AND status IN ('waiting','matched')`, ids);
+      for (const table of ['conversation_project_bindings', 'workflow_follow_through_waits', 'mod_follow_through_returns']) {
+        if (await exists(table)) await client.query(`DELETE FROM ${table} WHERE agent_id=$1 AND session_id=$2`, ids);
+      }
+      if (await exists('operator_decisions')) await client.query(`DELETE FROM operator_decisions
+        WHERE origin->>'agentId'=$1 AND origin->>'sessionId'=$2 AND origin->>'modId' IS NULL`, ids);
+      // The authority row owns the transcript, archives, and live state by FK.
+      // No reset snapshot or handoff is written. Reuse the route, not the identity.
+      await client.query('DELETE FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', ids);
+      const generation = Math.max(Number(row.metadata.generation || 0), Number(row.metadata.resetGeneration || 0)) + 1;
+      const metadata = { generation, resetGeneration: generation, turnCount: 0, chatTurnCount: 0 };
+      const { rows: [replacement] } = await client.query(`INSERT INTO conversation_sessions(agent_id,session_id,metadata,created_at,updated_at)
+        VALUES($1,$2,$3::jsonb,$4,$4) RETURNING session_uuid`, [...ids, JSON.stringify(metadata), this.clock()]);
+      return { ok: true, agentId, sessionId, deletedSessionUuid: row.session_uuid, sessionUuid: replacement.session_uuid };
     });
   }
 
@@ -468,6 +515,8 @@ export class PostgresSessionStore {
     return withArchiveRead(this.pool, async transactionClient => {
       const page = await readArchiveTranscriptPage(this.pool, args, transactionClient);
       if (!page || page.archiveSnapshot) return { page, activity: [], liveChat: [] };
+      const { rows: [identity] } = await transactionClient.query('SELECT session_uuid FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', [args.agentId, args.sessionId]);
+      page.sessionUuid = identity?.session_uuid;
       const minion = page.metadata.sessionKind === 'subagent' || page.metadata.parentChild === true;
       const pageActivity = minion ? await this.minionPageToolActivity({ ...args, entries: page.entries, transactionClient }) : [];
       if (args.before) return { page, activity: pageActivity, liveChat: [] };
@@ -515,9 +564,9 @@ export class PostgresSessionStore {
     });
   }
 
-  async patchMetadata({ agentId, sessionId, metadata = {} } = {}) {
+  async patchMetadata({ agentId, sessionId, expectedSessionUuid = null, metadata = {} } = {}) {
     const now = this.clock();
-    const result = await this.pool.query(`UPDATE conversation_sessions SET metadata=metadata || $3::jsonb,updated_at=$4 WHERE agent_id=$1 AND session_id=$2 RETURNING metadata`, [required(agentId,'agentId'),required(sessionId,'sessionId'),JSON.stringify(metadata),now]);
+    const result = await this.pool.query(`UPDATE conversation_sessions SET metadata=metadata || $3::jsonb,updated_at=$4 WHERE agent_id=$1 AND session_id=$2 AND ($5::uuid IS NULL OR session_uuid=$5) RETURNING metadata`, [required(agentId,'agentId'),required(sessionId,'sessionId'),JSON.stringify(metadata),now,expectedSessionUuid]);
     return result.rows[0]?.metadata || null;
   }
 
@@ -889,9 +938,9 @@ export class PostgresSessionStore {
   async archive({ agentId: rawAgentId, sessionId: rawSessionId, archived = true } = {}) {
     const agentId = required(rawAgentId, 'agentId'); const sid = required(rawSessionId, 'sessionId'); const now = this.clock();
     return withPostgresTransaction(this.pool, async (client) => {
-      const result = await client.query('UPDATE conversation_sessions SET metadata=jsonb_set(metadata, ARRAY[\'archived\'], $3::jsonb, true),updated_at=$4 WHERE agent_id=$1 AND session_id=$2 RETURNING metadata,created_at,updated_at', [agentId, sid, JSON.stringify(Boolean(archived)), now]);
+      const result = await client.query('UPDATE conversation_sessions SET metadata=jsonb_set(metadata, ARRAY[\'archived\'], $3::jsonb, true),updated_at=$4 WHERE agent_id=$1 AND session_id=$2 RETURNING metadata,created_at,updated_at,session_uuid', [agentId, sid, JSON.stringify(Boolean(archived)), now]);
       if (!result.rows[0]) return null;
-      return { ok: true, agentId, sessionId: sid, archived: Boolean(archived), metadata: { ...result.rows[0].metadata, createdAt: result.rows[0].created_at, updatedAt: result.rows[0].updated_at } };
+      return { ok: true, agentId, sessionId: sid, sessionUuid: result.rows[0].session_uuid, archived: Boolean(archived), metadata: { ...result.rows[0].metadata, createdAt: result.rows[0].created_at, updatedAt: result.rows[0].updated_at } };
     });
   }
 

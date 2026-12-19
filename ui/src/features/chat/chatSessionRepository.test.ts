@@ -482,3 +482,36 @@ it('does not let an old same-session older page overwrite the newer request afte
   const loaded = await repo.loadSession('agent', 'a');
   expect(loaded.turns?.some((turn) => turn.id === 'stale')).toBe(false);
 });
+it.each(['default', 'design/chat'])(
+  'deletes only the captured identity of %s',
+  async (sessionId) => {
+    const repo = createChatSessionRepository();
+    const agentId = 'test';
+    request.mockResolvedValueOnce({ session: { id: sessionId, sessionUuid: 'old', turns: [] } });
+    const expectedSessionUuid = await repo.captureIdentity(agentId, sessionId);
+    request.mockResolvedValueOnce({
+      ok: true,
+      agentId,
+      sessionId,
+      deletedSessionUuid: 'old',
+      sessionUuid: 'new',
+    });
+    await repo.resetSession(agentId, sessionId, { expectedSessionUuid });
+    expect(request).toHaveBeenLastCalledWith(
+      `/api/sessions/${encodeURIComponent(sessionId)}?agentId=test`,
+      expect.objectContaining({ method: 'DELETE', body: '{"expectedSessionUuid":"old"}' }),
+      expect.anything(),
+    );
+    request.mockResolvedValueOnce({
+      ok: true,
+      agentId,
+      sessionId,
+      deletedSessionUuid: 'old',
+      sessionUuid: 'old',
+    });
+    await expect(repo.resetSession(agentId, sessionId, { expectedSessionUuid })).rejects.toThrow(
+      'confirmed',
+    );
+    expect(request).toHaveBeenCalledTimes(3);
+  },
+);

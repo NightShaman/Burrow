@@ -673,6 +673,155 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Permanently delete and replace a private session",
+        "description": "Operator-only. Irreversibly removes the transcript and archives and creates an empty session at the same route in one transaction. No reset snapshot is saved. External exports and backups are unaffected.",
+        "operationId": "deleteSession",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathSessionId"
+          },
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session replaced with a new identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed expectedSessionUuid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "status",
+                    "error"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": false
+                    },
+                    "status": {
+                      "const": 400
+                    },
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "session_uuid_required"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator authorization required. Internal callers and scoped API tokens cannot delete sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "error"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": false
+                    },
+                    "error": {
+                      "const": "boss_authorization_required"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "status",
+                    "error"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": false
+                    },
+                    "status": {
+                      "const": 404
+                    },
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The identity changed, the session is busy, or this session type does not support deletion. Nothing was deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "status",
+                    "error"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": false
+                    },
+                    "status": {
+                      "const": 409
+                    },
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "session_identity_changed",
+                        "session_delete_busy",
+                        "session_delete_unsupported"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/sessions/{sessionId}/reset": {
@@ -18222,6 +18371,11 @@
             "items": {
               "$ref": "#/components/schemas/SessionToolActivity"
             }
+          },
+          "sessionUuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Current session identity. Supply this value as expectedSessionUuid when deleting this session."
           }
         },
         "additionalProperties": true
@@ -30582,6 +30736,50 @@
           }
         },
         "additionalProperties": false
+      },
+      "DeleteSessionRequest": {
+        "type": "object",
+        "required": [
+          "expectedSessionUuid"
+        ],
+        "properties": {
+          "expectedSessionUuid": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+            "description": "session.sessionUuid from GET for this agent and session. Compared case-insensitively."
+          }
+        }
+      },
+      "DeleteSessionResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "agentId",
+          "sessionId",
+          "deletedSessionUuid",
+          "sessionUuid"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "deletedSessionUuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sessionUuid": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identity of the new empty session."
+          }
+        }
       }
     },
     "securitySchemes": {

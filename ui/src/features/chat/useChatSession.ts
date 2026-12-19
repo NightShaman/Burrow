@@ -451,37 +451,43 @@ export function useChatSession(selectedAgentId: string) {
       setIsLoadingConversation,
       setIsNewSession,
     });
-  const resetSession = useCallback(async () => {
-    if (
-      !selectedAgentId ||
-      ownerGeneration !== conversationOwnerGeneration ||
-      conversationAuthBlocked
-    )
-      return false;
-    const resetSessionId = sessionId || 'default';
-    navigationReads.current.delete(
-      JSON.stringify([conversationCacheGeneration, selectedAgentId, resetSessionId]),
-    );
-    await sessionRepository.resetSession(selectedAgentId, resetSessionId);
-    if (ownerGeneration !== conversationOwnerGeneration || conversationAuthBlocked) return false;
-    const cacheKey = conversationCacheKey(selectedAgentId, resetSessionId);
-    resetSnapshot(cacheKey);
-    if (!isAttachmentScopeCurrent()) return false;
-    noteComposerReset();
-    setSessionId(resetSessionId);
-    sessionIdByAgentRef.current[selectedAgentId] = resetSessionId;
-    setTurns([]);
-    setIsNewSession(true);
-    setChatError('');
-    return true;
-  }, [
-    selectedAgentId,
-    sessionId,
-    sessionRepository,
-    isAttachmentScopeCurrent,
-    noteComposerReset,
-    ownerGeneration,
-  ]);
+  const captureSessionIdentity = () =>
+    sessionRepository.captureIdentity(selectedAgentId, sessionId || 'default');
+  const resetSession = useCallback(
+    async (deletion?: { expectedSessionUuid: string }) => {
+      if (
+        !selectedAgentId ||
+        ownerGeneration !== conversationOwnerGeneration ||
+        conversationAuthBlocked
+      )
+        return false;
+      const resetSessionId = sessionId || 'default';
+      navigationReads.current.delete(
+        JSON.stringify([conversationCacheGeneration, selectedAgentId, resetSessionId]),
+      );
+      if (deletion) await sessionRepository.resetSession(selectedAgentId, resetSessionId, deletion);
+      else await sessionRepository.resetSession(selectedAgentId, resetSessionId);
+      if (ownerGeneration !== conversationOwnerGeneration || conversationAuthBlocked) return false;
+      const cacheKey = conversationCacheKey(selectedAgentId, resetSessionId);
+      resetSnapshot(cacheKey);
+      if (!isAttachmentScopeCurrent()) return false;
+      noteComposerReset();
+      setSessionId(resetSessionId);
+      sessionIdByAgentRef.current[selectedAgentId] = resetSessionId;
+      setTurns([]);
+      setIsNewSession(true);
+      setChatError('');
+      return true;
+    },
+    [
+      selectedAgentId,
+      sessionId,
+      sessionRepository,
+      isAttachmentScopeCurrent,
+      noteComposerReset,
+      ownerGeneration,
+    ],
+  );
   const leaveNewSessionForMessage = useCallback(() => {
     if (!isAttachmentScopeCurrent() || !isNewSessionRef.current) return;
     skipNextConversationLoadRef.current = attachmentKey;
@@ -600,6 +606,7 @@ export function useChatSession(selectedAgentId: string) {
     prepareAgentSelection,
     selectChildSession,
     parentSessionIdForAgent,
+    captureSessionIdentity,
     resetSession,
     appendTurn,
     appendTransientTurn,

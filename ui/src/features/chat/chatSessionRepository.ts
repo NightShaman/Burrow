@@ -89,7 +89,12 @@ export type ChatSessionRepository = {
     signal: AbortSignal,
   ) => Promise<ChatSession | null>;
   loadOlder: (agentId: string, sessionId: string) => Promise<ChatSession>;
-  resetSession: (agentId: string, sessionId: string) => Promise<void>;
+  captureIdentity: (agentId: string, sessionId: string) => Promise<string>;
+  resetSession: (
+    agentId: string,
+    sessionId: string,
+    deletion?: { expectedSessionUuid: string },
+  ) => Promise<void>;
   revokeAgentAccess: (agentId: string, sessionIds: string[], error: unknown) => void;
 };
 
@@ -146,6 +151,7 @@ export function createChatSessionRepository(
     return response.session;
   };
   const sameGeneration = (a: ChatSession, b: ChatSession) =>
+    a.sessionUuid === b.sessionUuid &&
     (a.metadata?.resetGeneration ?? 0) === (b.metadata?.resetGeneration ?? 0) &&
     a.metadata?.resetAt === b.metadata?.resetAt;
   const merge = (older: ChatSession, newer: ChatSession): ChatSession => {
@@ -223,6 +229,7 @@ export function createChatSessionRepository(
     const previous = loaded.get(key(agentId, sessionId));
     if (
       previous &&
+      previous.sessionUuid === page.sessionUuid &&
       (previous.metadata?.resetGeneration ?? 0) > (page.metadata?.resetGeneration ?? 0)
     )
       return previous;
@@ -344,10 +351,53 @@ export function createChatSessionRepository(
         if (olderRequests.get(cacheKey) === request) olderRequests.delete(cacheKey);
       }
     },
-    async resetSession(agentId, sessionId) {
+    async captureIdentity(agentId, sessionId) {
+      syncCacheGeneration();
+      const known = loaded.get(key(agentId, sessionId))?.sessionUuid;
+      if (known) return known;
+      const session = await read(agentId, sessionId);
+      if (
+        session.id !== sessionId ||
+        typeof session.sessionUuid !== 'string' ||
+        !session.sessionUuid.trim()
+      )
+        throw new Error('Session identity unavailable. Refresh the session.');
+      return session.sessionUuid;
+    },
+    async resetSession(agentId, sessionId, deletion) {
+      const sessionPath = `/api/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}`;
+      if (deletion) {
+        const result = await api<{
+          ok: boolean;
+          deletedSessionUuid: string;
+          sessionUuid: string;
+          sessionId: string;
+          agentId: string;
+        }>(
+          sessionPath,
+          {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(deletion),
+          },
+          { deadlineMs: clientBudgets.sessionResetDeadlineMs },
+        );
+        if (
+          result?.ok !== true ||
+          result.agentId !== agentId ||
+          result.sessionId !== sessionId ||
+          result.deletedSessionUuid !== deletion.expectedSessionUuid ||
+          typeof result.sessionUuid !== 'string' ||
+          !result.sessionUuid.trim() ||
+          result.sessionUuid === result.deletedSessionUuid
+        )
+          throw new Error('Deletion could not be confirmed. Refresh the session.');
+        pages.forget(key(agentId, sessionId));
+        olderPrefixIds.delete(key(agentId, sessionId));
+        return;
+      }
       pages.forget(key(agentId, sessionId));
       olderPrefixIds.delete(key(agentId, sessionId));
-      const sessionPath = `/api/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}`;
       const operationId = secureUuid();
       try {
         await api(
@@ -389,12 +439,12 @@ export function createChatSessionRepository(
   };
   return {
     ...repository,
-    resetSession(agentId, sessionId) {
+    resetSession(agentId, sessionId, deletion) {
       syncCacheGeneration();
       const cacheKey = key(agentId, sessionId);
       epochs.set(cacheKey, (epochs.get(cacheKey) ?? 0) + 1);
       const reset = (resets.get(cacheKey) ?? Promise.resolve()).then(() =>
-        repository.resetSession(agentId, sessionId),
+        repository.resetSession(agentId, sessionId, deletion),
       );
       resets.set(cacheKey, reset);
       void reset

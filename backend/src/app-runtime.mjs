@@ -91,8 +91,8 @@ export async function serializeSessionExecution(options, operation) {
   );
 }
 
-export function beginRuntimeSessionExecutionSupersession({ rootDir, sessionId, args = {}, agentRuntime = null } = {}) {
-  return beginSessionAdmissionSupersession(sessionExecutionQueues, sessionExecutionKey({ rootDir, sessionId, args, agentRuntime }));
+export function beginRuntimeSessionExecutionSupersession({ rootDir, sessionId, args = {}, agentRuntime = null, idleOnly = false } = {}) {
+  return beginSessionAdmissionSupersession(sessionExecutionQueues, sessionExecutionKey({ rootDir, sessionId, args, agentRuntime }), { idleOnly });
 }
 
 export function finishRuntimeSessionExecutionSupersession(token) {
