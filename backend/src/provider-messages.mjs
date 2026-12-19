@@ -65,6 +65,7 @@ export function normalizeProviderMessage(message = {}) {
     Object.defineProperty(normalized, 'metadata', {
       value: {
         providerMessageSource: String(message.metadata.providerMessageSource),
+        ...(message.metadata.steeringId ? { steeringId: message.metadata.steeringId } : {}),
         ...(message.metadata.providerSpeaker ? { providerSpeaker: String(message.metadata.providerSpeaker) } : {}),
       },
       enumerable: false,
@@ -352,7 +353,7 @@ export function conversationProviderMessages({ priorSummary = '', recentMessages
           const isOperatorTask = entry?.metadata?.providerMessageSource === 'current-task'
             && entry.role === 'user'
             && (entry.metadata?.providerSpeaker === 'operator' || (!entry.metadata?.providerSpeaker && message.role === 'user' && !['Scheduler', 'Runtime'].includes(conversationSpeaker(message))));
-          const legacySpeaker = !entry.metadata?.providerSpeaker && ['Scheduler', 'Runtime'].includes(conversationSpeaker(message)) ? conversationSpeaker(message) : null;
+          const legacySpeaker = entry.role === 'user' && !entry.metadata?.providerSpeaker && ['Scheduler', 'Runtime'].includes(conversationSpeaker(message)) ? conversationSpeaker(message) : null;
           const labeled = isOperatorTask ? {
             ...entry,
             content: Array.isArray(entry.content)

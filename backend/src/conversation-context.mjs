@@ -140,7 +140,7 @@ export function buildConversationContext({ transcript = [], limits = {} } = {}) 
         type: 'message',
         role: String(entry.role),
         content: String(entry.content || '').trim(),
-        metadata: { ...(entry.metadata || {}), ...(!entry.metadata?.providerTurn && providerTurn ? { providerTurn } : {}) },
+        metadata: { ...(entry.metadata || {}), ...(providerTurn ? { providerTurn } : {}) },
       });
       continue;
     }

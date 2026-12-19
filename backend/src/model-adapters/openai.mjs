@@ -3,7 +3,7 @@ import { applyPersistent } from './persistent-responses.mjs';
 import { createHash } from 'node:crypto';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback } from './provider-fetch.mjs';
-import { providerErrorSecrets, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult } from '../model-failure.mjs';
+import { emptyGenerationFailure, classifyModelFailure, providerErrorSecrets, markProviderEnvelopeFailure, providerFailureResult } from '../model-failure.mjs';
 import { apiMode, isChatGptBackendBaseUrl, isCodexBackendConfig, responsesUrl, completionUrl } from './openai-transport.mjs';
 import { toolNames, responseApiTool, messagesToResponsesInput, readResponseSseBounded, normalizeResponseChoice, normalizeChoice, validateOpenAIEnvelope, portableResponsesOutputOrder } from './openai-transport.mjs';
 import { responseReasoningMessage, isResponsesReasoning } from './openai-reasoning.mjs';
@@ -329,6 +329,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
       // Capture parser/HTTP provenance before response diagnostics can throw.
       if (!ok && !responseBody.ok) result.modelFailure = classifyModelFailure(responseBody, { signal });
       if (!ok && providerErrorEnvelope && (!streaming || !response.ok || providerReturnedJson)) result.modelFailure = classifyModelFailure(markProviderEnvelopeFailure({}, providerErrorEnvelope));
+      if (!ok && response.ok && validation.validEmpty) result.modelFailure = emptyGenerationFailure();
       if (!ok && signal?.aborted) result.cancelled = true;
       const settledResult = recordResult(providerFailureResult(result));
       if (result.choice?.text || result.choice?.toolCalls?.length) timing.useful(result.choice?.toolCalls?.length ? 'tool' : 'final-text');

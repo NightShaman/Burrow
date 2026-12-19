@@ -1,3 +1,4 @@
+import { interruptedSegments } from './provider-turn-replay.mjs';
 import { toolsProfileWrites } from './agent-profile-tool.mjs';
 import { finalAnswerAfterToolLoopPrompt } from './runtime-final-synthesis-prompt.mjs';
 import { accumulateCompletionEvidence } from './completion-addendum.mjs';
@@ -313,6 +314,7 @@ export async function runPlainModelTurn({
   // Responses chains server-side by response ID. Chat Completions needs this
   // local, provider-native transcript so prior call/result pairs survive.
   let nativeTranscript = null;
+  let interruptedInput = null;
   const executionPolicy = normalizeExecutionPolicyInput(executionPolicyInput || authorityDecision);
   const executionToolSchemas = executionContext?.toolSchemas || nativeToolSchemas();
   let closePeerExchangeAfterReply = false;
@@ -383,7 +385,13 @@ export async function runPlainModelTurn({
         return prepared.messages || [{ role: 'user', content: prepared.prompt }];
       };
       const inputs = await liveSteering.boundary({ terminal, project, precedingAssistant: terminal && !finishedByGroupReply ? model?.choice?.text : null });
-      return inputs.flatMap(input => input.providerMessages || project(input));
+      return inputs.flatMap(input => {
+        const messages = input.providerMessages || project(input);
+        // Non-wire attribution survives native preparation. Interrupted pairs
+        // belong after the input that prompted them, not ahead of steering.
+        return !input.id ? messages : messages.map(message => normalizeProviderMessage({ ...message,
+          metadata: { providerMessageSource: 'live-steering', steeringId: input.id } }));
+      });
     };
     const initialSteering = await steeringMessages();
     if (initialSteering.length) modelInput = { ...modelInput, prompt: null, messages: [...(modelInput.messages || [{ role: 'user', content: modelInput.prompt || prompt.text }]), ...initialSteering] };
@@ -707,6 +715,9 @@ export async function runPlainModelTurn({
             ...(emitThoughtDelta ? { onThoughtDelta: emitThoughtDelta } : {}),
             ...(emitContextUsage ? { onContextUsage: emitContextUsage, modelCall } : {}),
           });
+      // Only the already-budgeted request, never partial provider output or
+      // an executor graph, can supply an interrupted turn's historical pairs.
+      if (!model?.ok) interruptedInput = nativeContinuation?.messages;
       if (!useNativeContinuation && followupInput.messages) {
         nativeTranscript = followupInput.messages;
         if (liveSteering) modelInput = { ...modelInput, messages: nativeTranscript, prompt: null };
@@ -795,6 +806,7 @@ export async function runPlainModelTurn({
     model = await adapter.complete({ sessionId, conversationId, previousModel: model, messages: nativeTranscript, ...toolArgs, traceLogger, signal: abortSignal || undefined,
       ...(emitTextDelta ? { onTextDelta: emitTextDelta } : {}), ...(emitThoughtDelta ? { onThoughtDelta: emitThoughtDelta } : {}),
       ...(emitContextUsage ? { onContextUsage: emitContextUsage, modelCall } : {}) });
+    if (!model?.ok) interruptedInput = nativeTranscript;
     toolLoopNoProgress = false;
     terminalLoopVerdict = null;
     }
@@ -830,7 +842,7 @@ export async function runPlainModelTurn({
     metadata: { calledModel: true, modelUsage: model?.usage ?? null, ...(outputArtifacts.length ? { outputArtifacts } : {}), attachments: { images: modelInput.imageCount || 0, visionUsed: Boolean(modelInput.vision), visionFallback: Boolean(modelInput.fallback) }, chatToolLoop: { enabled: chatToolLoop.enabled, iterations: chatToolLoop.iterations.length, toolResults: chatToolLoop.toolResults.length, noProgress: Boolean(chatToolLoop.noProgress), loopWarnings: chatToolLoop.loopWarnings.length, terminal: chatToolLoop.terminal, semanticInspectionStalls: chatToolLoop.semanticInspectionStalls.length, omittedPromptEvidenceResults: chatToolLoop.omittedPromptEvidenceResults || 0 } },
   });
 
-  return { model, proposal, answerText, streamedAnswer: visibleAnswerText, streamedThoughts, ...(thoughtPartial ? { thoughtPartial: true } : {}), finishedByGroupReply: finishedByGroupReply && Boolean(model?.ok), finishedByWorkflowWait: finishedByWorkflowWait && Boolean(model?.ok), outputArtifacts, generatedArtifactSources, chatToolLoop, contextUsage: latestContextUsage || model?.contextUsage || null, runtime };
+  return { model, proposal, answerText, ...(interruptedInput ? { interruptedSegments: interruptedSegments(interruptedInput) } : {}), streamedAnswer: visibleAnswerText, streamedThoughts, ...(thoughtPartial ? { thoughtPartial: true } : {}), finishedByGroupReply: finishedByGroupReply && Boolean(model?.ok), finishedByWorkflowWait: finishedByWorkflowWait && Boolean(model?.ok), outputArtifacts, generatedArtifactSources, chatToolLoop, contextUsage: latestContextUsage || model?.contextUsage || null, runtime };
 }
 
 export const __test__ = Object.freeze({

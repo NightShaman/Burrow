@@ -341,6 +341,17 @@ export async function finalizePlainChatRuntimeResult({
     });
   }
   if (model && !model.ok) {
+    const failure = recoveryMetadata.modelFailure;
+    if (decision === 'model_failed' && !model.cancelled && failure?.origin !== 'cancelled' && !executionContext?.groupChatContinuation) {
+      const count = chatToolLoop?.consequences?.executed ?? chatToolLoop?.toolResults?.length ?? 0;
+      const segments = modelTurn.interruptedSegments || [];
+      // One-turn handles are unusable next turn, including in nested tool JSON.
+      const content = JSON.stringify({ version: 1, interruption: { code: failure.code, count, segments } })
+        .replace(/protected:\/\/[A-Za-z0-9_-]+/g, '[expired reference]');
+      await appendRuntimeSessionEntry({ stores, agentId, sessionRoot, sessionId,
+        type: 'provider_history', content,
+        runId: logger.runId, traceDir: logger.traceDir, visibility: 'debug', entersPrompt: false, maxContentChars: Infinity });
+    }
     assistantTurn = await appendRuntimeSessionTurn({
       stores, agentId, sessionRoot,
       sessionId,

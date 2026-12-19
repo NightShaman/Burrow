@@ -6,7 +6,7 @@ import { buildProviderMessageManifest } from './adapter-primitives.mjs';
 import { randomUUID, normalizeProviderMessages, normalizeToolCall, toolOutputText, providerInputAccounting, contextUsageFromRequest, contextUsageFromResponse, contextUsageCallback, providerResponseModel, providerResponseIdentifier, readResponseTextBounded, DEFAULT_MAX_RESPONSE_BYTES } from './adapter-primitives.mjs';
 import { googleNativeBase, googleNativeHeaders, googleModelId, googleSupportsChat } from './google-native-catalog.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
-import { providerErrorSecrets, classifyModelFailure, providerFailureResult, markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
+import { emptyGenerationFailure, providerErrorSecrets, classifyModelFailure, providerFailureResult, markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
 
 function partsFor(content) {
   if (!Array.isArray(content)) return content ? [{ text: String(content) }] : [];
@@ -107,11 +107,11 @@ function isEmptyGoogleEnvelope(data, { partial = false, metadataOnly = false } =
 // Completion owns the answer. Allow a short, absolute metadata-only grace
 // period for usage in a following chunk, never a new response-sized wait.
 const TRAILING_METADATA_DRAIN_MS = 50;
-export async function readGoogleSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_BYTES, onTextDelta, onThoughtDelta, onToolDelta, signal, allowEmptyResponse = false } = {}) {
+export async function readGoogleSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_BYTES, onTextDelta, onThoughtDelta, onToolDelta, signal } = {}) {
   const parts = []; let carry = '', bytes = 0, finishReason = null, usageMetadata = null, responseModel = null, responseId = null, saw = false;
   // Keep evidence from every event because the normalized result keeps only
   // the selected output and terminal reason.
-  let validEmptyStream = allowEmptyResponse === true;
+  let validEmptyStream = true;
   const finishes = new Map();
   const terminal = () => finishes.size > 0 && [...finishes.values()].every(Boolean);
   const consume = async (chunk, final = false, metadataOnly = false) => {
@@ -238,7 +238,7 @@ export function createGoogleNativeModelAdapter({ config = {}, fetchImpl = fetch,
       await providerDiagnostic(() => traceLogger?.model?.({ stage:'model-request', providerTiming:timing.projected, ...timing.ownership, requestId, provider:'google', api, model, modelCall, url, providerRequestArtifact, providerMessageManifest:buildProviderMessageManifest(source), messageCount:body.contents.length, bodyChars:JSON.stringify(body).length, ts:clock() }));
       const response = await invokeProviderFetch(fetchImpl, streaming ? url.replace(':generateContent', ':streamGenerateContent?alt=sse') : url, { method:'POST', headers, body:JSON.stringify(body), ...(signal ? { signal } : {}) }, { traceLogger, requestId, provider:'google', api, model, modelCall, recoveryContext, clock, timing });
       let data;
-      if (response.ok && streaming) data = await readGoogleSse(response, { signal, allowEmptyResponse, maxBytes: config.maxResponseBytes, onTextDelta:timing.wrap(onTextDelta,'text'), onThoughtDelta:timing.wrap(onThoughtDelta,'thought'), onToolDelta:() => { try { timing.stream('tool'); } catch {} } });
+      if (response.ok && streaming) data = await readGoogleSse(response, { signal, maxBytes: config.maxResponseBytes, onTextDelta:timing.wrap(onTextDelta,'text'), onThoughtDelta:timing.wrap(onThoughtDelta,'thought'), onToolDelta:() => { try { timing.stream('tool'); } catch {} } });
       else {
         const bounded = await readResponseTextBounded(response, config.maxResponseBytes);
         if (!bounded.ok && response.ok) throw new Error(bounded.error);
@@ -251,17 +251,16 @@ export function createGoogleNativeModelAdapter({ config = {}, fetchImpl = fetch,
       const hasOutput = parts.some(part =>
         (!part.thought && typeof part.text === 'string' && part.text.trim()) ||
         (typeof part.functionCall?.name === 'string' && part.functionCall.name.trim()));
-      const emptyResponse = stopped && !hasOutput && allowEmptyResponse === true && !signal?.aborted &&
+      const validEmpty = stopped && !hasOutput && !signal?.aborted &&
         (streaming ? data.validEmptyStream === true : isEmptyGoogleEnvelope(data));
-      // Keep ordinary provider output handling unchanged. Only the internal
-      // no-op request applies the stricter empty-vs-malformed distinction.
-      const ok = stopped && (emptyResponse || (allowEmptyResponse === true ? hasOutput : text.length > 0 || calls.length > 0));
+      const emptyResponse = validEmpty && allowEmptyResponse === true;
+      const ok = stopped && (emptyResponse || hasOutput);
       const assistant = { role:'assistant', content:parts.map(part => ({ type:'google_part', part })), ...(calls.length ? { tool_calls:calls.map(c => ({ id:c.id, type:'function', function:{ name:c.name, arguments:c.rawArguments } })) } : {}) };
       const cachedTokens = data.usageMetadata?.cachedContentTokenCount ?? null;
       const usage = googleUsageMetadata(data.usageMetadata);
       const normalizedUsage = { ...providerUsageValues(usage, { provider:'google', api }), ...(data.usageMetadata?.thoughtsTokenCount != null ? {reasoning:usage.completion_tokens_details.reasoning_tokens} : {}) };
       const contextUsage = contextUsageFromResponse(requestContext, usage, clock);
-      const result = recordResult(providerFailureResult({ ok, ...(emptyResponse ? { emptyResponse: true } : {}), requestId, modelCall, provider:'google', api, model, responseModel:providerResponseModel(data.modelVersion), responseId:providerResponseIdentifier(data.responseId), status:response.status, choice:{ index:0, finishReason:candidate?.finishReason, text, message:{ role:'assistant', content:text }, toolCalls:calls }, usage, normalizedUsage, contextUsage, error:ok ? null : `google_generation_failed:${response.status}:${candidate?.finishReason || 'no_candidate'}`, raw:{ usageMetadata:data.usageMetadata }, nativeTranscript:[...source,...(parts.length ? [assistant] : [])], ...(!ok && data.error ? { modelFailure: classifyModelFailure(markProviderEnvelopeFailure({}, data.error)) } : {}), ...(!ok && signal?.aborted ? { cancelled: true } : {}) }));
+      const result = recordResult(providerFailureResult({ ok, ...(emptyResponse ? { emptyResponse: true } : {}), requestId, modelCall, provider:'google', api, model, responseModel:providerResponseModel(data.modelVersion), responseId:providerResponseIdentifier(data.responseId), status:response.status, choice:{ index:0, finishReason:candidate?.finishReason, text, message:{ role:'assistant', content:text }, toolCalls:calls }, usage, normalizedUsage, contextUsage, error:ok ? null : `google_generation_failed:${response.status}:${candidate?.finishReason || 'no_candidate'}`, raw:{ usageMetadata:data.usageMetadata }, nativeTranscript:[...source,...(parts.length ? [assistant] : [])], ...(!ok && validEmpty ? { modelFailure: emptyGenerationFailure() } : {}), ...(!ok && data.error ? { modelFailure: classifyModelFailure(markProviderEnvelopeFailure({}, data.error)) } : {}), ...(!ok && signal?.aborted ? { cancelled: true } : {}) }));
       await providerCallback(() => onContextUsage?.(contextUsageCallback(requestContext, contextUsage, {
         stage:'response', ...callbackIdentity, responseModel:result.responseModel, responseId:result.responseId,
         responseStatus:response.status, responseOk:ok,

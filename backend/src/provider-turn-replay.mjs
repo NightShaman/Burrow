@@ -1,3 +1,5 @@
+import { redactStructuredJsonText } from './redaction.mjs';
+
 // A user-role tool image can split a parallel batch at the history boundary.
 // Results before the first retained assistant belong to calls outside this
 // snapshot. Keep the subsequent rounds verbatim, including their wire order.
@@ -55,4 +57,56 @@ export function historicalProviderTurnMessages(snapshot, { attachments = [] } = 
       .includes(message?.metadata?.providerMessageSource));
   const lastUser = messages.findLastIndex(message => message?.role === 'user');
   return messages.map((message, index) => historicalProviderMessage(message, { attachments: index === lastUser ? attachments : [] }));
+}
+
+// Keep only paired function calls and their results from this request. Never
+// carry the abandoned assistant text, reasoning, inline images, or old support.
+// Some adapters also have a signed assistant immediately before a normalized
+// round. Only the assistant adjacent to the matching outputs owns that round.
+export function interruptedSegments(input) {
+  const segments = [];
+  let end = input.length;
+  for (let i = end - 1; i >= 0; i--) {
+    const item = input[i];
+    if (item?.role !== 'user' || item.metadata?.providerMessageSource === 'attachment-view-image') continue;
+    const steeringId = item.metadata?.providerMessageSource === 'live-steering' ? item.metadata.steeringId : null;
+    segments.unshift({ steeringId, messages: interruptedToolHistory(input.slice(i + 1, end)) });
+    if (!steeringId) break;
+    end = i;
+  }
+  return segments;
+}
+
+// Earlier Anthropic rounds carry their calls in native content blocks. Project
+// only the tool_use fields; never copy thought signatures or abandoned text.
+function interruptionCalls(item) {
+  if (item.tool_calls != null || !Array.isArray(item.content)) return item.tool_calls;
+  return item.content.filter(part => part?.type === 'tool_use').map(({ id, name, input }) => ({
+    id, function: { name, arguments: JSON.stringify(input ?? {}) },
+  }));
+}
+
+// Never retain a partial parallel batch or pass through non-protocol fields.
+export function interruptedToolHistory(input = [], resultCount = Infinity) {
+  if (!Array.isArray(input) || !resultCount) return [];
+  const rounds = [];
+  let outputs = [];
+  for (let i = input.length - 1; i >= 0 && resultCount > 0; i--) {
+    const item = input[i];
+    if (item?.role === 'tool') {
+      if (!item.tool_call_id || typeof item.content !== 'string') break;
+      outputs.push({ role: 'tool', tool_call_id: item.tool_call_id, content: redactStructuredJsonText(item.content) });
+    } else if (item?.role === 'assistant' && outputs.length) {
+      const calls = interruptionCalls(item);
+      outputs.reverse();
+      if (!Array.isArray(calls) || calls.length !== outputs.length || calls.length > resultCount ||
+          !calls.every((call, index) => call?.id === outputs[index].tool_call_id && call.function?.name)) break;
+      const tool_calls = calls.map(({ id, function: fn }) => ({ id, type: 'function',
+        function: { name: fn.name, arguments: redactStructuredJsonText(typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {})) } }));
+      rounds.push([{ role: 'assistant', content: '', tool_calls }, ...outputs]);
+      resultCount -= outputs.length;
+      outputs = [];
+    } else if (item?.role === 'user' && item.metadata?.providerMessageSource !== 'attachment-view-image') break;
+  }
+  return rounds.reverse().flat();
 }

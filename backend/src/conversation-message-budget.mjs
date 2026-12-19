@@ -1,4 +1,4 @@
-import { assistantHistorySuffix, historicalProviderTurnMessages, isCurrentTurnSupport } from './provider-turn-replay.mjs';
+import { interruptedToolHistory, assistantHistorySuffix, historicalProviderTurnMessages, isCurrentTurnSupport } from './provider-turn-replay.mjs';
 import { messagesToResponsesInput } from './model-adapters/openai-transport.mjs';
 import { contextUsageFromRequest, providerInputAccounting } from './model-adapters/adapter-primitives.mjs';
 
@@ -7,10 +7,20 @@ import { contextUsageFromRequest, providerInputAccounting } from './model-adapte
 // Complete dispatch snapshots remain immutable archival evidence.
 export function providerTurnsFromTranscript(entries = []) {
   const turns = new Map();
+  const interruptions = new Map();
+  const steering = new Map();
   for (const entry of entries) {
+    if (entry?.metadata?.steering?.status === 'delivered' && entry.metadata.providerTurn) {
+      if (!steering.has(entry.runId)) steering.set(entry.runId, new Map());
+      steering.get(entry.runId).set(entry.metadata.steering.id, entry.metadata.providerTurn);
+    }
     if (entry?.type !== 'provider_history' || !entry.runId) continue;
     try {
       const snapshot = JSON.parse(entry.content);
+      if (snapshot?.version === 1 && snapshot.interruption) {
+        interruptions.set(entry.runId, snapshot.interruption);
+        continue;
+      }
       if (snapshot?.version === 1 && Array.isArray(snapshot.messages) && snapshot.messages.length > 0
         && snapshot.messages.at(-1)?.role === 'assistant'
         && snapshot.messages.every(item => ['assistant', 'tool'].includes(item?.role))
@@ -30,6 +40,29 @@ export function providerTurnsFromTranscript(entries = []) {
       }
     } catch { /* Malformed diagnostics are not replayable input. */ }
   }
+  // The original prompt-visible user turn owns retention, accounting and
+  // deletion. A diagnostic by itself must never resurrect a hidden turn.
+  for (const [runId, record] of interruptions) {
+    if (!turns.has(runId) || turns.has(`${runId}:assistant`)) continue;
+    const { count, code, segments } = record;
+    if (!Number.isSafeInteger(count) || count < 0 || typeof code !== 'string' || !/^[a-z0-9_]+$/.test(code) || !Array.isArray(segments)) continue;
+    const delivered = steering.get(runId);
+    let retained = 0;
+    for (const segment of segments) {
+      const key = segment?.steeringId ? delivered?.get(segment.steeringId) : runId;
+      const owner = turns.get(key) ?? key; // Steering uses the delivered snapshot itself as its key.
+      if (!Array.isArray(owner?.messages)) continue;
+      const pairs = interruptedToolHistory(segment?.messages, count - retained);
+      retained += pairs.filter(item => item.role === 'tool').length;
+      turns.set(key, { ...owner, messages: [...owner.messages, ...pairs] });
+    }
+    const key = delivered ? [...delivered.values()].at(-1) : runId;
+    const owner = turns.get(key) || key;
+    if (!Array.isArray(owner?.messages)) continue;
+    const reason = code === 'provider_response_empty' ? 'empty model response' : code;
+    const content = `[Runtime interruption record, historical only: ${reason}. No final answer delivered. Tool results retained: ${retained}/${count}. Run ID: ${runId}.]`;
+    turns.set(key, { ...owner, messages: [...owner.messages, { role: 'assistant', content }] });
+  }
   return turns;
 }
 
@@ -38,7 +71,7 @@ export function providerTurnForEntry(entry, turns) {
   // neither record is that run's provider input. An inbound peer message is
   // still external speech even when a run ID collides with a local snapshot.
   if (entry?.role === 'agent' && ['outbound', 'inbound'].includes(entry?.metadata?.direction)) return null;
-  if (entry?.metadata?.providerTurn) return entry.metadata.providerTurn; // Delivered steering owns its own snapshot.
+  if (entry?.metadata?.providerTurn) return turns.get(entry.metadata.providerTurn) || entry.metadata.providerTurn;
   if (entry?.runId && entry.role === 'assistant') return turns.get(`${entry.runId}:assistant`) || null;
   if (!entry?.runId || !['user', 'agent'].includes(entry.role)) return null;
   return turns.get(entry.runId) || null;

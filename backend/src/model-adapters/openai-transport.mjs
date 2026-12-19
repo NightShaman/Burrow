@@ -29,6 +29,11 @@ function isEmptyChatMessage(message) {
     (message.tool_calls == null || (Array.isArray(message.tool_calls) && !message.tool_calls.length));
 }
 
+function emptyGeneration(valid, allowEmptyResponse) {
+  if (!valid) return { error: 'model_response_empty' };
+  return allowEmptyResponse === true ? { emptyResponse: true } : { error: 'model_response_empty', validEmpty: true };
+}
+
 export function validateOpenAIEnvelope(data, mode, allowEmptyResponse = false) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'model_response_malformed_envelope' };
   if (data.error) return { error: data.error.message || 'model_response_provider_error' };
@@ -43,7 +48,7 @@ export function validateOpenAIEnvelope(data, mode, allowEmptyResponse = false) {
     if (choice.toolCalls.some(call => call.argumentsError)) return { error: 'model_tool_call_arguments_invalid' };
     const media = Array.isArray(data.output) && data.output.some(item => item?.type === 'image_generation_call' && typeof item.result === 'string' && item.result.length);
     if (choice.text.trim() || choice.toolCalls.length || media) return {};
-    return allowEmptyResponse === true && isEmptyResponsesOutput(data) ? { emptyResponse: true } : { error: 'model_response_empty' };
+    return emptyGeneration(isEmptyResponsesOutput(data), allowEmptyResponse);
   }
   const choice = data.choices?.[0];
   if (!Array.isArray(data.choices) || !choice || !choice.message || typeof choice.message !== 'object' || Array.isArray(choice.message)) {
@@ -62,9 +67,8 @@ export function validateOpenAIEnvelope(data, mode, allowEmptyResponse = false) {
   const media = choice.message.audio && typeof choice.message.audio === 'object'
     && (typeof choice.message.audio.data === 'string' || typeof choice.message.audio.id === 'string');
   if (normalized.text.trim() || normalized.toolCalls.length || media) return {};
-  return allowEmptyResponse === true && choice.finish_reason === 'stop' && isEmptyChatMessage(choice.message) &&
-    (choice.message.role === 'assistant' || Object.hasOwn(choice.message, 'content'))
-    ? { emptyResponse: true } : { error: 'model_response_empty' };
+  return emptyGeneration(choice.finish_reason === 'stop' && isEmptyChatMessage(choice.message) &&
+    (choice.message.role === 'assistant' || Object.hasOwn(choice.message, 'content')), allowEmptyResponse);
 }
 export function isChatGptBackendBaseUrl(value) { const raw=trimSlash(value); if (!raw) return false; try { const url=new URL(raw); const pathname=url.pathname.replace(/\/+$/,''); return url.hostname.toLowerCase()==='chatgpt.com' && ['/backend-api','/backend-api/v1','/backend-api/codex','/backend-api/codex/v1'].includes(pathname); } catch { return false; } }
 
@@ -578,7 +582,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
       }
       if ((typeof event.type === 'string' && event.type.startsWith('response.refusal.')) ||
         (['response.content_part.added', 'response.content_part.done'].includes(event.type) && event.part?.type === 'refusal')) { streamError = 'model_response_refusal'; return; }
-      if (allowEmptyResponse === true && emptyStream &&
+      if (emptyStream &&
         (event.type === 'response.output_item.added' || event.type === 'response.output_item.done')) {
         const item = event.type === 'response.output_item.added' && event.item
           ? { ...event.item, status: null }
@@ -612,7 +616,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
       if (event?.type === 'response.completed') terminalEventSeen = true;
       if (event?.type === 'response.completed' && event.response && typeof event.response === 'object') {
         terminalSeen = event.response.status === 'completed';
-        emptyTerminal = allowEmptyResponse === true && isEmptyResponsesOutput(event.response);
+        emptyTerminal = !event.response.error && isEmptyResponsesOutput(event.response);
         if (Array.isArray(event.response.output) && event.response.output.some(item =>
           Array.isArray(item?.content) && item.content.some(part => part?.type === 'refusal'))) {
           streamError = 'model_response_refusal';
@@ -799,11 +803,12 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
   // responses. Do this before returning any data so callers cannot execute
   // tool calls or persist a transcript from length/content-filter/refusal,
   // incomplete, malformed, or empty terminals.
-  const allowEmptyTerminal = allowEmptyResponse === true && emptyStream && (mode !== 'openai-responses' || emptyTerminal);
-  const validation = mode === 'openai-responses' && !allowEmptyTerminal && data.output.length === 0 && !data.output_text
+  const validEmptyTerminal = emptyStream && (mode !== 'openai-responses' || emptyTerminal);
+  const validation = mode === 'openai-responses' && !validEmptyTerminal && data.output.length === 0 && !data.output_text
     ? { error: 'model_response_malformed_envelope' }
-    : validateOpenAIEnvelope(data, mode, allowEmptyTerminal);
-  if (validation.error) return { ok: false, bytes, error: validation.error, data: null, streamedTextChars: text.length };
+    : validateOpenAIEnvelope(data, mode, validEmptyTerminal && allowEmptyResponse);
+  if (validation.error) return { ok: false, bytes, error: validation.error, data: null, streamedTextChars: text.length,
+    ...(validEmptyTerminal && validation.validEmpty ? { validEmpty: true } : {}) };
   return { ok: true, bytes, error: null, errorDetails: streamErrorDetails, data, streamedTextChars: text.length, ...validation };
 }
 

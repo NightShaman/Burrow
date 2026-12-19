@@ -234,12 +234,19 @@ export function markProviderEnvelopeFailure(value, error = {}) {
   return value;
 }
 
+// Only a provider parser that verified a normal, empty terminal may issue
+// this classification. Matching an error message would also retry malformed
+// tool calls, refusals and arbitrary local exceptions.
+export function emptyGenerationFailure() {
+  return { origin: 'upstream', code: 'provider_response_empty', retryable: true, message: 'model_response_empty' };
+}
+
 function safeClassification(value) {
   if (!isObject(value)) return null;
   const origin = get(value, 'origin'), code = get(value, 'code'), retryable = get(value, 'retryable'), status = get(value, 'status');
   if (origin === 'upstream' && failureHttpStatus(status) && code === `provider_http_${status}` && retryable === transientStatus(status)) return httpFailure(status);
   if (origin === 'upstream' && code === 'provider_generation_failed' && typeof retryable === 'boolean') return { origin, code, retryable };
-  if (origin === 'upstream' && ['provider_unavailable', 'provider_rate_limited', 'provider_stream_truncated', 'provider_read_failed', 'provider_transport_failed'].includes(code) && retryable === true) return { origin, code, retryable };
+  if (origin === 'upstream' && ['provider_response_empty', 'provider_unavailable', 'provider_rate_limited', 'provider_stream_truncated', 'provider_read_failed', 'provider_transport_failed'].includes(code) && retryable === true) return { origin, code, retryable };
   if (origin === 'cancelled' && code === 'model_cancelled' && retryable === false) return cancellation();
   if (origin === 'unknown' && code === 'model_failure_unknown' && retryable === false) return unknown();
   if (origin === 'burrow' && retryable === false && (BURROW_CODES.has(code) || ['model_configuration_invalid', 'model_request_invalid', 'provider_transport_configuration_invalid'].includes(code))) return { origin, code, retryable };

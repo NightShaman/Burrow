@@ -1,7 +1,7 @@
 import { requestWindow } from '../request-window.mjs';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
-import { providerErrorSecrets, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult, markProviderStreamTruncated } from '../model-failure.mjs';
+import { providerErrorSecrets, emptyGenerationFailure, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult, markProviderStreamTruncated } from '../model-failure.mjs';
 import { CLAUDE_CODE_VERSION, CLAUDE_CODE_BILLING_SYSTEM_BLOCK } from './anthropic-transport.mjs';
 import { redactStructuredJsonText } from '../redaction.mjs';
 import { DEFAULT_MODEL_OUTPUT_TOKENS } from '../config.mjs';
@@ -669,6 +669,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
       const result = { ok: success, ...(success && validation.emptyResponse ? { emptyResponse: true } : {}), requestId, provider: 'anthropic', api: 'anthropic-messages', model, status: response.status, choice, modelCall, responseId: providerResponseIdentifier(data?.id), responseModel: providerResponseModel(data?.model), usage: data?.usage || null, normalizedUsage, contextUsage: normalizedUsage.input === null ? requestContextUsage : contextUsageFromResponse(requestContextUsage, { input_tokens:normalizedUsage.input }, clock), error: success ? null : failureMessage, raw: success ? { responseBytes: responseBody.bytes, ...(streaming ? { streamedTextChars: choice?.text?.length || 0 } : {}) } : { error: { message: failureMessage, ...(failureDetails ? { details: failureDetails } : {}) } }, nativeTranscript, ...(choice?.anthropic?.assistantBlocks?.length ? { anthropicContinuation: { assistantBlocks: choice.anthropic.assistantBlocks } } : {}) };
       if (!success && !responseBody.ok) result.modelFailure = classifyModelFailure(responseBody, { signal });
       if (!success && providerErrorEnvelope) result.modelFailure = classifyModelFailure(markProviderEnvelopeFailure({}, providerErrorEnvelope));
+      if (!success && response.ok && validation.validEmpty && (!streaming || responseBody.validEmptyStream)) result.modelFailure = emptyGenerationFailure();
       if (!success && signal?.aborted) result.cancelled = true;
       const settledResult = recordResult(providerFailureResult(result));
       if (result.choice?.text || result.choice?.toolCalls?.length) timing.useful(result.choice?.toolCalls?.length ? 'tool' : 'final-text');
@@ -740,6 +741,6 @@ function validateAnthropicEnvelope(data, allowEmptyResponse) {
     (block?.type === 'text' && typeof block.text === 'string' && !block.text.trim()) ||
     (block?.type === 'thinking' && typeof block.thinking === 'string' && typeof block.signature === 'string') ||
     (block?.type === 'redacted_thinking' && typeof block.data === 'string'));
-  return allowEmptyResponse && data.stop_reason !== 'tool_use' && empty
-    ? { emptyResponse: true } : { error: 'model_response_empty' };
+  if (!empty || data.stop_reason === 'tool_use') return { error: 'model_response_empty' };
+  return allowEmptyResponse ? { emptyResponse: true } : { error: 'model_response_empty', validEmpty: true };
 }
