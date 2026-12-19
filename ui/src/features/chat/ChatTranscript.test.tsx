@@ -2259,3 +2259,61 @@ it('folds tall prompts and older replies without truncating message content', ()
     vi.unstubAllGlobals();
   }
 });
+
+it('hydrates the live peer by entry ID without impersonating or hiding an operator', () => {
+  const content = 'Review the interface';
+  const run = {
+    agentId: parent.id,
+    sessionId: 'default',
+    runId: 'nested',
+    status: 'running',
+    source: 'a2a',
+    a2a: { senderAgentId: 'peer', inboundEntryId: 'incoming' },
+    latestUserMessage: content,
+  };
+  const { runtimeRun } = projectChatActivity(
+    { ok: true, runs: [run], subagents: [] },
+    { agentId: parent.id, sessionId: 'default', isChildSession: false, hadRuns: true, now: 0 },
+  );
+  const saved = {
+    type: 'message',
+    role: 'agent',
+    id: 'incoming',
+    runId: 'sender',
+    content,
+    metadata: { fromAgentId: 'peer', fromAgentName: 'Peer' },
+  };
+  const view = (turns: React.ComponentProps<typeof ChatTranscript>['turns']) => (
+    <ChatTranscript
+      selected={parent}
+      parent={parent}
+      agents={[{ ...parent, id: 'peer', name: 'Peer' }]}
+      operator={{ name: 'Rob', avatar: 'R' }}
+      isNewSession={false}
+      turns={turns}
+      isLoading={!turns.length}
+      error=""
+      isSending
+      activeRunId="nested"
+      liveProgress={[]}
+      liveAnswer=""
+      runtimeUserMessage={runtimeRun?.latestUserMessage}
+      runtimeUserMessageMetadata={runtimeRun?.userMessageMetadata}
+    />
+  );
+  const { container, rerender } = render(view([]));
+  const check = (count: number) => {
+    expect(container.textContent?.split(content)).toHaveLength(count + 1);
+    expect(container.textContent).toContain('PEER →');
+  };
+  check(1);
+  expect(container.textContent).not.toContain('ROB');
+  rerender(view([{ ...saved, id: 'older' }]));
+  check(2);
+  rerender(view([saved]));
+  check(1);
+  expect(container.textContent).not.toContain('ROB');
+  rerender(view([saved, { type: 'message', role: 'user', content, runId: 'nested' }]));
+  check(2);
+  expect(container.textContent).toContain('ROB');
+});

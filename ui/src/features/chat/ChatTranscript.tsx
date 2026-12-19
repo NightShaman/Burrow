@@ -157,6 +157,31 @@ export const ChatTranscript = memo(function ChatTranscript({
         isHiddenChatCommand(textFromChatValue(turn.content))
       ),
   );
+  // The inbound entry belongs to the sender's run, not the nested reply run.
+  const peer =
+    runtimeUserMessageMetadata?.source === 'a2a' ? runtimeUserMessageMetadata : undefined;
+  let livePeer: SessionTurn | undefined;
+  if (
+    peer &&
+    runtimeUserMessage &&
+    !messages.some((turn) => {
+      if (turn.role !== 'agent') return false;
+      if (peer.inboundEntryId && turn.id) return turn.id === peer.inboundEntryId;
+      return (
+        turn.metadata?.fromAgentId === peer.fromAgentId &&
+        textFromChatValue(turn.content) === runtimeUserMessage
+      );
+    })
+  ) {
+    livePeer = {
+      type: 'message',
+      role: 'agent',
+      id: peer.inboundEntryId,
+      metadata: peer,
+      content: runtimeUserMessage,
+    };
+    messages.push(livePeer);
+  }
   // A locally sent chat should show the operator turn before its live reply.
   // Background runs and commands whose input is intentionally hidden need no bubble.
   const waitingForUserTurn =
@@ -291,7 +316,8 @@ export const ChatTranscript = memo(function ChatTranscript({
         </>
       }
       rows={[
-        Boolean(runtimeUserMessage) &&
+        !peer &&
+          Boolean(runtimeUserMessage) &&
           !messages.some(
             (turn) =>
               turn.role === 'user' &&
@@ -335,7 +361,11 @@ export const ChatTranscript = memo(function ChatTranscript({
                 [agent.id, agent.resourceId].includes(senderId),
               )
             : undefined;
-          const senderName = turn.metadata?.fromAgentName ?? turn.metadata?.fromAgentId ?? 'Agent';
+          const senderName =
+            turn.metadata?.fromAgentName ??
+            (turn === livePeer ? sender?.name : undefined) ??
+            turn.metadata?.fromAgentId ??
+            'Agent';
           const recipientName = turn.metadata?.toAgentId ?? selected.name;
           const messageName = isAgentMessage ? `${senderName} → ${recipientName}` : selected.name;
           const text = textFromChatValue(turn.content);
@@ -393,9 +423,12 @@ export const ChatTranscript = memo(function ChatTranscript({
                   : isAgentMessage && !fromCurrentAgent
                     ? sender?.avatar?.trim() || senderName.slice(0, 1).toUpperCase()
                     : selected.avatar),
-              time: turn.metadata?.steering
-                ? `${formatTime(turn.ts)} · ${turn.metadata.steering.status === 'pending' ? 'Pending — next model boundary' : turn.metadata.steering.status === 'delivered' ? 'Delivered to run' : 'Not delivered — retained as follow-up'}`
-                : formatTime(turn.ts),
+              time:
+                turn === livePeer
+                  ? 'Now'
+                  : turn.metadata?.steering
+                    ? `${formatTime(turn.ts)} · ${turn.metadata.steering.status === 'pending' ? 'Pending — next model boundary' : turn.metadata.steering.status === 'delivered' ? 'Delivered to run' : 'Not delivered — retained as follow-up'}`
+                    : formatTime(turn.ts),
               text,
               replyTo: turn.metadata?.replyTo,
               replyTarget,

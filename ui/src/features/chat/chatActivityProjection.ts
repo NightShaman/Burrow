@@ -131,14 +131,23 @@ function runtimeRunForSelection(
   };
   return {
     targetId,
-    ...(run.source === 'workflow-event'
+    ...(run.source === 'a2a' || run.a2a?.inboundEntryId
       ? {
           userMessageMetadata: {
-            source: 'workflow-event' as const,
-            completionEvent: run.completionEvent,
+            source: 'a2a' as const,
+            inboundEntryId: run.a2a?.inboundEntryId,
+            fromAgentId: run.a2a?.senderAgentId || run.a2a?.parentAgentId,
+            toAgentId: run.agentId,
           },
         }
-      : {}),
+      : run.source === 'workflow-event'
+        ? {
+            userMessageMetadata: {
+              source: 'workflow-event' as const,
+              completionEvent: run.completionEvent,
+            },
+          }
+        : {}),
     runId: run.runId,
     agentId: run.agentId,
     sessionId: run.sessionId,

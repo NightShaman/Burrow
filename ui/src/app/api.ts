@@ -445,7 +445,13 @@ export type ActiveChatRun = MinionAncestry & {
   }>;
   source?: string | null;
   completionEvent?: WorkflowCompletionEvent | null;
-  a2a?: { parentAgentId?: string; parentRunId?: string; messageMode?: string } | null;
+  a2a?: {
+    senderAgentId?: string;
+    inboundEntryId?: string;
+    parentAgentId?: string;
+    parentRunId?: string;
+    messageMode?: string;
+  } | null;
   a2aActivities?: ActiveA2AActivity[];
 };
 export type WorkflowWaitRecovery = {
@@ -526,7 +532,8 @@ export type SessionTurn = {
   metadata?: {
     thoughtPartial?: boolean;
     replyTo?: ChatReplyReference;
-    source?: 'workflow-event';
+    source?: 'workflow-event' | 'a2a';
+    inboundEntryId?: string;
     completionEvent?: WorkflowCompletionEvent | null;
     lane?: 'main' | 'side_question';
     chatInput?: import('../features/chat/chatInputs').ChatInputMetadata;
