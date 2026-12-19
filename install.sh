@@ -519,6 +519,12 @@ PACKAGE
   GEMINI_EXECUTABLE="$STAGING/integrations/gemini-cli/node_modules/.bin/gemini"
   # Validate the launcher without executing it or initializing provider state.
   [ -x "$GEMINI_EXECUTABLE" ] || { echo "Burrow install: staged Gemini CLI integration does not provide executable gemini." >&2; exit 1; }
+  # Older release payloads have no managed Antigravity entry.
+  MANAGE_ANTIGRAVITY=$(node -e 'console.log(Object.hasOwn(require(process.argv[1]), "antigravity-cli"))' "$INTEGRATION_MANIFEST")
+  if [ "$MANAGE_ANTIGRAVITY" = true ]; then
+    update_log "staging Antigravity CLI integration..."
+    BURROW_RUNTIME_ROOT="$STAGING" node "$STAGING/backend/scripts/ensure-runtime-integrations.mjs" --antigravity-only
+  fi
 fi
 if [ ! -f "$ENV_FILE" ]; then
   umask 077
@@ -609,7 +615,8 @@ mv -f "$WRAPPER_TMP" "$INSTALL_DIR/bin/burrow"
 if ! mv "$STAGING" "$INSTALL_DIR/app"; then [ ! -d "$PREVIOUS" ] || mv "$PREVIOUS" "$INSTALL_DIR/app"; echo "Burrow install: could not activate new app payload." >&2; exit 1; fi
 if [ "$INSTALL_DEPS" -eq 1 ]; then
   mkdir -p "$PREVIOUS/integrations"
-  for integration in mcporter claude-code codex gemini-cli; do
+  for integration in mcporter claude-code codex gemini-cli antigravity; do
+    if [ "$integration" = antigravity ] && [ ! -d "$INSTALL_DIR/app/integrations/antigravity" ]; then continue; fi
     [ ! -d "$INSTALL_DIR/integrations/$integration" ] || mv "$INSTALL_DIR/integrations/$integration" "$PREVIOUS/integrations/$integration"
     mv "$INSTALL_DIR/app/integrations/$integration" "$INSTALL_DIR/integrations/$integration"
   done

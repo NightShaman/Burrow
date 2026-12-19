@@ -18,5 +18,9 @@
     "packageName": "@google/gemini-cli",
     "version": "latest",
     "executable": "gemini"
+  },
+  "antigravity-cli": {
+    "version": "latest",
+    "executable": "agy"
   }
 }

@@ -2,7 +2,9 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { refreshAntigravityCli, supportedAntigravityPlatform } from '../src/antigravity-cli.mjs';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 
 const execFileAsync = promisify(execFile);
 
@@ -47,7 +49,19 @@ async function npmPackageVersion(packageName, tag) {
   return Array.isArray(parsed) ? parsed.at(-1) : parsed;
 }
 
-export async function ensureIntegration(spec, { integrationsRoot, runCommand = run, resolvePackageVersion = npmPackageVersion, logger = console } = {}) {
+export async function ensureIntegration(spec, { integrationsRoot, runCommand = run, resolvePackageVersion = npmPackageVersion, fetchImpl, logger = console } = {}) {
+  if (spec.id === 'antigravity-cli') {
+    if (spec.version !== 'latest' || spec.executable !== 'agy' || spec.packageName !== undefined) throw new Error('invalid_antigravity_integration');
+    if (!supportedAntigravityPlatform()) {
+      logger.log?.('Skipping Burrow integration antigravity-cli: unsupported platform.');
+      return { id: spec.id, changed: false, skipped: true };
+    }
+    const { executable, version, changed } = await refreshAntigravityCli(path.dirname(integrationsRoot), {
+      fetchImpl, onInstall: version => logger.log?.(`Installing Burrow integration ${spec.id}@${version}...`),
+    });
+    logger.log?.(`Burrow integration ${spec.id}@${version} is ready.`);
+    return { id: spec.id, version, changed, root: path.dirname(executable) };
+  }
   const destination = path.join(integrationsRoot, spec.id);
   const version = await resolveVersion(spec, resolvePackageVersion);
   if (await installedVersion(destination, spec.packageName) === version && await executableWorks(destination, spec.executable)) {
@@ -78,14 +92,15 @@ export async function ensureIntegration(spec, { integrationsRoot, runCommand = r
   } finally { await fs.rm(staging, { recursive: true, force: true }).catch(() => {}); }
 }
 
-export async function ensureRuntimeIntegrations({ runtimeRoot = process.env.BURROW_RUNTIME_ROOT, integrations = INTEGRATIONS, runCommand, resolvePackageVersion, logger = console } = {}) {
+export async function ensureRuntimeIntegrations({ runtimeRoot = process.env.BURROW_RUNTIME_ROOT, integrations = INTEGRATIONS, runCommand, resolvePackageVersion, fetchImpl, logger = console } = {}) {
   if (!runtimeRoot) throw new Error('burrow_runtime_root_required');
   const integrationsRoot = path.join(path.resolve(runtimeRoot), 'integrations');
   const results = [];
-  for (const spec of integrations) results.push(await ensureIntegration(spec, { integrationsRoot, runCommand, resolvePackageVersion, logger }));
+  for (const spec of integrations) results.push(await ensureIntegration(spec, { integrationsRoot, runCommand, resolvePackageVersion, fetchImpl, logger }));
   return results;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  await ensureRuntimeIntegrations().catch((error) => { console.error(`Burrow integration bootstrap failed: ${String(error?.message || error)}`); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const integrations = process.argv[2] === '--antigravity-only' ? INTEGRATIONS.filter(spec => spec.id === 'antigravity-cli') : INTEGRATIONS;
+  await ensureRuntimeIntegrations({ integrations }).catch((error) => { console.error(`Burrow integration bootstrap failed: ${String(error?.message || error)}`); process.exitCode = 1; });
 }
