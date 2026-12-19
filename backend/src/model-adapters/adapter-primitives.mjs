@@ -250,6 +250,7 @@ function nativeToolReceipt(result = {}) {
   // real provider budget with coverage metadata if it must compact them.
   if (result?.tool === 'session_search' && result.ok === false && result.origin === 'tool') receipt.origin = 'tool';
   if (result?.tool === 'session_search' && Array.isArray(result.results)) {
+    if (result.retrieval?.lexical !== undefined) receipt.retrieval.lexical = result.retrieval.lexical;
     receipt.scope = typeof result.scope === 'string' ? result.scope : null;
     receipt.searchedSessionCount = Number.isFinite(result.searchedSessionCount) ? result.searchedSessionCount : null;
     receipt.count = Number.isFinite(result.count) ? result.count : result.results.length;

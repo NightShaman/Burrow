@@ -1,3 +1,4 @@
+import { recallLexicalQuery } from './session-recall-query.mjs';
 // Unicode 17.0 / ECMAScript default lower mappings, generated from Node.
 // PostgreSQL collation-dependent lower() is NOT the search authority. Originals
 // stay in their native tables; this additive projection stores stable keys only.
@@ -508,8 +509,7 @@ const gramsFor = value => [...new Set(Array.from({length:Math.max(0,value.length
 /** Exported query builder allows representative EXPLAIN without duplicating SQL. */
 export function recallCandidateQuery({agentId,query='',sourceId=null,sourceSessionId=null,currentSessionId='default',since=null,until=null,role='any',includeSummaries=false,includeResetHistory=true,limit=12,legacyClockTokens=null}={}) {
   if(typeof agentId!=='string'||!agentId.trim()) throw new Error('agentId is required');
-  const exact=String(query||'').toLowerCase().trim();
-  const terms=[...new Set(exact.match(/[a-z0-9][a-z0-9._-]*/gu)?.filter(t=>t.length>=3)||[])];
+  const { phrase: exact, fallbackTerms: terms } = recallLexicalQuery(query);
   const values=[agentId,sourceSessionId,sourceId?utf16Key(String(sourceId)):null,validTime(since),validTime(until),utf16Key(exact),terms.map(utf16Key),currentSessionId,Math.min(200,Math.max(1,Number(limit)||12)),role==='any'?null:role,includeSummaries,includeResetHistory,legacyClockTokens,Boolean(since||until)];
   // Every exact phrase contains all its extracted terms. A single term can
   // use the grams index. For multiple terms the old OR fetched large toasted

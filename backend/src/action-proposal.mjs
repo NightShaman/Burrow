@@ -397,12 +397,12 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
       type: 'function',
       function: {
         name: 'session_search',
-        description: 'Find what was said or decided in this agent’s past conversations, including reset archives. Use for exact wording, ambiguous callbacks, contradictions, or shared history beyond saved memories. Filter by date or expand an original with sourceId and sourceSessionId for wording and context.',
+        description: 'Find what was said or decided in this agent’s conversations, including reset archives. Check retrieval.lexical and each matchType; optional semantic hits may lack the words. Expand an original with sourceId and sourceSessionId.',
         parameters: {
           type: 'object',
           additionalProperties: false,
           properties: {
-            query: { type: 'string' },
+            query: { type: 'string', description: 'Use plain text. Quotes are literal, not exact-only syntax. Whole phrase preferred; substring fallback drops tokens under 3 characters (gate 42 can match gateway). With no retained terms, fallback is unfiltered.' },
             since: { type: 'string' }, until: { type: 'string' },
             sourceId: { type: 'string' }, sourceSessionId: { type: 'string' },
             neighborCount: { type: 'number' },

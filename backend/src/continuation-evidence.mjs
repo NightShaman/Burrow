@@ -20,6 +20,14 @@ function collectionReceipt(label, value) {
 
 function projection(result = {}) {
   const base = { tool: result.tool || 'unknown', ok: result.ok ?? null, error: result.error || null, failureClass: result.failureClass || null, artifacts: result.artifacts || null, retentionOmissions: result.retentionOmissions || null };
+  // Query text and passages are budgeted excerpts, not compact receipt data.
+  if (result.tool === 'session_search' && result.ok && Array.isArray(result.results)) {
+    const lexical = result.retrieval?.lexical;
+    Object.assign(base, { mode: result.retrieval?.mode, count: result.results.length,
+      matchTypesInOrder: result.results.map(hit => hit?.matchType ?? null),
+      ...(lexical ? { fallbackTermCount: lexical.fallbackTerms?.length,
+        omittedShortTermCount: lexical.omittedShortTerms?.length, minimumMatches: lexical.minimumMatches } : {}) });
+  }
   const scheduled = scheduledResultReceipt(result);
   if (scheduled) return { ...base, ...scheduled };
   // Traversal is an executed fact, not a budgeted text excerpt. Preserve the
@@ -77,6 +85,8 @@ function rawFields(result = {}) {
   if (result.tool === 'files_search') return [];
   if (result.tool === 'files_list') return jsonField('files_list entries', result.entries);
   if (result.tool === 'files_find') return typeof result.hasMore === 'boolean' && result.paths?.length <= TRAVERSAL_RECEIPT_ROWS ? [] : jsonField('files_find paths', result.paths);
+  if (result.tool === 'session_search' && result.retrieval?.lexical) return [
+    { label: 'session_search lexical', text: JSON.stringify(result.retrieval.lexical) }, ...jsonField('session_search results', result.results)];
   if (result.tool === 'session_search' || result.tool === 'memory_working_search' || result.tool === 'memory_rolling_search') return jsonField(`${result.tool} results`, result.results);
   if (result.tool === 'spawn_subagent' && result.summary) return [{ label: 'subagent summary', text: result.summary }];
   const fields = {
@@ -111,10 +121,12 @@ export function serializeContinuationEvidence({ toolResults = [], modelConfig = 
   const initial = inspectAssembledPromptBudget({ prompt: preparePrompt(buildPrompt(render({ included: cards, raw: [] }))), modelConfig, tools });
   // Genuinely unknown capacity never licenses raw evidence. Keep the complete
   // deterministic receipt projection, which is compact runtime fact data.
-  if (initial.contextTokens === null) return render({ included: cards, raw: [] });
-  // A missing/invalid runtime policy never revives legacy capped renderers.
-  // Keep deterministic receipts only rather than inventing a threshold.
-  if (!Number.isFinite(Number(contextThreshold)) || contextThreshold <= 0 || contextThreshold >= 1) return render({ included: cards, raw: [] });
+  if (initial.contextTokens === null || !Number.isFinite(Number(contextThreshold)) || contextThreshold <= 0 || contextThreshold >= 1) {
+    for (const card of cards) {
+      if (card.receipt.tool === 'session_search' && card.raw.length) card.receipt.omittedFields = card.raw.map(field => field.label);
+    }
+    return render({ included: cards, raw: [] });
+  }
   const budgetFailure = (evidence) => {
     const inspection = inspectAssembledPromptBudget({ prompt: preparePrompt(buildPrompt(evidence)), modelConfig, tools });
     const limitTokens = Math.floor(inspection.contextTokens * contextThreshold);

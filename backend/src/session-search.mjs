@@ -1,3 +1,4 @@
+import { recallLexicalQuery } from './session-recall-query.mjs';
 import { archiveReadCheckpoint, archiveReadTasks } from './archive-read-scope.mjs';
 import { archiveReadBudget } from './postgres-archive-read.mjs';
 import { isInternalContextSession, canonicalHistorySessionId } from './model-context-boundary.mjs';
@@ -59,8 +60,14 @@ function parseLimit(value, fallback = 50) {
   return Number.isInteger(n) && n > 0 ? Math.min(n, 200) : fallback;
 }
 
-function queryTerms(query) {
-  return [...new Set(String(query || '').toLowerCase().match(/[a-z0-9][a-z0-9._-]*/gu)?.filter((term) => term.length >= 3) || [])];
+function lexicalType(exact, lexical) {
+  if (!lexical) return 'source_id';
+  if (exact) return 'exact_phrase';
+  return lexical.fallbackTerms.length ? 'substring' : 'unfiltered';
+}
+
+function handoffMatch(h, query) {
+  return queryMatch({ id: h.id, type: 'handoff', content: `${h.title}\n${h.content}\n${h.evidenceSummary}` }, query);
 }
 
 function queryMatch(entry, query) {
@@ -75,13 +82,12 @@ function queryMatch(entry, query) {
   ].map(normalized).join('\n');
   const exact = normalized(query).trim();
   if (exact && exactPhrasePosition(haystack, exact) >= 0) return { matches: true, exact: true, score: 2000 };
-  const terms = queryTerms(query);
+  const { fallbackTerms: terms, minimumMatches } = recallLexicalQuery(query);
   if (!terms.length) return { matches: true, score: 0 };
   const positions = terms.map((term) => haystack.indexOf(term));
   const matchedPositions = positions.filter((position) => position >= 0);
   const matchedCount = matchedPositions.length;
-  const minimumCoverage = terms.length === 1 ? 1 : 2;
-  if (matchedCount < minimumCoverage) return { matches: false, score: 0 };
+  if (matchedCount < minimumMatches) return { matches: false, score: 0 };
   const allTerms = matchedCount === terms.length;
   const coverage = matchedCount / terms.length;
   const span = matchedCount > 1 ? Math.max(...matchedPositions) - Math.min(...matchedPositions) : Number.POSITIVE_INFINITY;
@@ -309,6 +315,7 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
   if (typeof conversationStore.searchRecallCandidates === 'function') return indexedAgentSessionEvidence({
     conversationStore, continuityStore, agentId, currentSessionId, query, role, includeSummaries, limit: max, since, until, sourceId, sourceSessionId, neighborCount, signal, deadline,
   });
+  const lexical = sourceId ? null : recallLexicalQuery(query);
   const sessionRecords = (await Promise.all(roots.map(async (candidateRoot) => (await evidenceSessions({ conversationStore, agentId, rootDir: candidateRoot, includeArchived: true, signal, deadline })).map((record) => ({ rootDir: candidateRoot, sessionId: record.id }))))).flat();
   const orderedSessions = [
     ...roots.map((candidateRoot) => ({ rootDir: candidateRoot, sessionId: currentSessionId })),
@@ -324,11 +331,14 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
       : await evidenceTranscript({ conversationStore, agentId, rootDir: candidate.rootDir, sessionId: candidate.sessionId, includeResetHistory: true, signal, deadline });
     for (const entry of transcript) {
       const entryKey = JSON.stringify([candidate.rootDir, candidate.sessionId, entry.id || [entry.ts, entry.role, entry.content]]);
-      if (seenEntries.has(entryKey) || !recallEligible(entry) || (!includeSummaries && entry.metadata?.compressionSummary) || !matchesRole(entry, role) || !matchesTime(entry, { since, until }) || (sourceId ? entry.id !== sourceId : !matchesQuery(entry, query))) continue;
+      if (seenEntries.has(entryKey) || !recallEligible(entry) || (!includeSummaries && entry.metadata?.compressionSummary) || !matchesRole(entry, role) || !matchesTime(entry, { since, until })) continue;
+      const hit = sourceId ? null : queryMatch(entry, query);
+      if (sourceId ? entry.id !== sourceId : !hit.matches) continue;
       seenEntries.add(entryKey);
 
       matches.push({
         ...compactEntry(entry, query),
+        matchType: lexicalType(hit?.exact, lexical),
         original: sourceId ? entry : undefined,
         sourceRef: { kind: 'conversation_entry', agentId, sessionId: candidate.sessionId, entryId: entry.id },
         expandable: Boolean(entry.id),
@@ -371,7 +381,7 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
     : [];
   const handoffMatches = handoffs
     .filter((handoff) => matchesTime({ ts: handoff.updatedAt }, { since, until }))
-    .filter((handoff) => matchesQuery({ id: handoff.id, type: 'handoff', content: `${handoff.title}\n${handoff.content}\n${handoff.evidenceSummary}` }, query))
+    .filter((handoff) => handoffMatch(handoff, query).matches)
     .map((handoff) => ({
       id: handoff.id,
       ts: handoff.updatedAt,
@@ -380,6 +390,7 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
       role: 'system',
       visibility: 'local',
       entersPrompt: false,
+      matchType: lexicalType(handoffMatch(handoff, query).exact, lexical),
       contentSnippet: snippet(handoff.content, query),
       handoff: { title: handoff.title, sourceRefs: handoff.sourceRefs, evidenceSummary: handoff.evidenceSummary, expiresAt: handoff.expiresAt },
       source: { kind: 'session_handoff', sessionId: handoff.sessionId, currentSession: handoff.sessionId === currentSessionId, store: 'postgres' },
@@ -397,6 +408,7 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
     ok: true,
     tool: 'session_search',
     query: query || null,
+    retrieval: { mode: 'lexical', lexical },
     scope: normalizedScope,
     sessionId: currentSessionId,
     searchedSessionCount: orderedSessions.length,
@@ -440,6 +452,7 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
     } catch(error) { archiveReadCheckpoint(options); }
     archiveReadCheckpoint(options);
   }
+  const lexical = sourceId ? null : recallLexicalQuery(query);
   const rows = [...found.rows];
   const identityOf = row => JSON.stringify([row.session_id,row.entry?.id || [row.source_store,row.source_id,String(row.ordinal)]]);
   const identities = new Map(rows.map((row,index) => [identityOf(row),index]));
@@ -451,9 +464,12 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
       rows[index]={...rows[index],semantic_score:row.semantic_score};
     }
   }
-  const matches = rows.map(row => {
+  const matches = rows.map((row, index) => {
+    // Merged rows keep their lexical slot; appended rows are semantic only.
+    const matchType = index >= found.rows.length ? 'semantic'
+      : lexicalType(row.lexical_exact === true, lexical) + (row.semantic_score !== undefined ? '+semantic' : '');
     const entry = recallRowEntry(row);
-    return { ...compactEntry(entry, query), original: sourceId ? entry : undefined,
+    return { ...compactEntry(entry, query), matchType, original: sourceId ? entry : undefined,
       sourceRef: { kind: 'conversation_entry', agentId, sessionId: row.session_id, entryId: entry.id },
       expandable: Boolean(entry.id),
       _relevanceTier: row.lexical_exact === true ? 2 : row.semantic_score !== undefined ? 1 : 0,
@@ -467,8 +483,9 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
     ? await continuityStore.list({ agentId, limit: 5, ...options }) : [];
   const handoffMatches = handoffs.filter(h => (!sourceSessionId || h.sessionId === sourceSessionId)
     && matchesTime({ ts: h.updatedAt }, { since, until })
-    && matchesQuery({ id: h.id, type: 'handoff', content: `${h.title}\n${h.content}\n${h.evidenceSummary}` }, query))
+    && handoffMatch(h, query).matches)
     .map(h => ({ id: h.id, ts: h.updatedAt, sessionId: h.sessionId, type: 'handoff', role: 'system', visibility: 'local', entersPrompt: false,
+      matchType: lexicalType(handoffMatch(h, query).exact, lexical),
       contentSnippet: snippet(h.content, query), handoff: { title: h.title, sourceRefs: h.sourceRefs, evidenceSummary: h.evidenceSummary, expiresAt: h.expiresAt },
       source: { kind: 'session_handoff', sessionId: h.sessionId, currentSession: h.sessionId === currentSessionId, store: 'postgres' },
       recallScore: 45 + (h.sessionId === currentSessionId ? 5 : 0) }));
@@ -488,7 +505,7 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
   return { ok: true, tool: 'session_search', query: query || null, scope: 'agent_sessions', sessionId: currentSessionId,
     searchedSessionCount: found.searchedSessionCount, count: selected.length,
     totalMatches: Math.max(found.totalMatches, matches.length) + handoffMatches.length,
-    retrieval: {mode: semanticRows.length ? 'hybrid' : 'lexical', semanticCandidates:semanticRows.length,...(found.readiness?{readiness:found.readiness}:{})},
+    retrieval: {mode: semanticRows.length ? 'hybrid' : 'lexical', semanticCandidates:semanticRows.length, lexical,...(found.readiness?{readiness:found.readiness}:{})},
     results: selected.map(({ recallScore: _score, _occurrence: _row, _relevanceTier: _tier, ...entry }) => entry) };
 }
 
