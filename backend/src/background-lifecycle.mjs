@@ -1,3 +1,4 @@
+import { withoutChangeActor } from './change-actor.mjs';
 import { operationalEvent, infrastructureErrorCode, operationalId } from './operational-log.mjs';
 
 // A producer owns every promise it starts, including admission/claim reads.
@@ -15,7 +16,7 @@ export function createBackgroundLifecycle({ name, clock = () => new Date().toISO
     else console.error(`${name}_failure`, JSON.stringify(lastFailure));
   }
   function track(operation, phase = 'tick') {
-    const promise = Promise.resolve().then(operation);
+    const promise = withoutChangeActor(() => Promise.resolve().then(operation));
     pending.add(promise);
     // This handler owns detached failures without changing the caller's result.
     promise.then(() => pending.delete(promise), error => { pending.delete(promise); reportFailure(error, phase); });

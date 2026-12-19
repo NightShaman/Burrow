@@ -1,3 +1,4 @@
+import { withPostgresChangeTransaction } from './postgres-change-actor.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { closePostgresPool, withPostgresTransaction } from './postgres-foundation.mjs';
 import {
@@ -62,7 +63,7 @@ export class PostgresAgentProfileStore {
   async replaceGlobal(documents = []) {
     const normalized = (Array.isArray(documents) ? documents : []).map(item => ({ kind: String(item?.kind || '').toUpperCase(), markdown: markdown(item?.markdown) }));
     if (normalized.length !== 2 || new Set(normalized.map(item => item.kind)).size !== 2 || normalized.some(item => !GLOBAL_PROFILE_KINDS.includes(item.kind))) throw new Error('global_profile_documents_complete_set_required');
-    return withPostgresTransaction(this.pool, async client => {
+    return withPostgresChangeTransaction(this.pool, async client => {
       const stamp = this.clock();
       for (const item of normalized) await client.query('INSERT INTO global_profile_documents(kind,markdown,created_at,updated_at) VALUES($1,$2,$3,$3) ON CONFLICT(kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=EXCLUDED.updated_at', [item.kind,item.markdown,stamp]);
       const result = await client.query("SELECT kind,markdown,created_at,updated_at FROM global_profile_documents ORDER BY CASE kind WHEN 'RULES' THEN 0 ELSE 1 END");
@@ -74,7 +75,7 @@ export class PostgresAgentProfileStore {
     const id = agentId(agent);
     const normalized = (Array.isArray(documents) ? documents : []).map((item) => ({ kind: kind(item?.kind), markdown: markdown(item?.markdown) }));
     if (normalized.length !== AGENT_PROFILE_KINDS.length || new Set(normalized.map((item) => item.kind)).size !== AGENT_PROFILE_KINDS.length) throw new Error('agent_profile_documents_complete_set_required');
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withPostgresChangeTransaction(this.pool, async (client) => {
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
       const stamp = this.clock();
@@ -101,7 +102,7 @@ export class PostgresAgentProfileStore {
     const id = agentId(agent);
     const normalized = (Array.isArray(documents) ? documents : []).map((item) => ({ kind: kind(item?.kind), markdown: markdown(item?.markdown) }));
     if (normalized.length !== AGENT_PROFILE_KINDS.length || new Set(normalized.map((item) => item.kind)).size !== AGENT_PROFILE_KINDS.length) throw new Error('agent_profile_documents_complete_set_required');
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withPostgresChangeTransaction(this.pool, async (client) => {
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
       const stamp = this.clock();
@@ -113,7 +114,7 @@ export class PostgresAgentProfileStore {
   async ensure(agent, documents = []) {
     const id = agentId(agent);
     const byKind = new Map((Array.isArray(documents) ? documents : []).map((item) => [String(item?.kind || '').toUpperCase(), String(item?.markdown || '')]));
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withPostgresChangeTransaction(this.pool, async (client) => {
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
       const existing = await client.query('SELECT kind,markdown,created_at,updated_at FROM agent_profile_documents WHERE agent_id=$1 ORDER BY ' + order, [id]);
@@ -129,7 +130,7 @@ export class PostgresAgentProfileStore {
   }
   async editOwnRules(agent, expectedMarkdown, replacement) {
     const id = agentId(agent), expected = markdown(expectedMarkdown), content = markdown(replacement);
-    return withPostgresTransaction(this.pool, async client => {
+    return withPostgresChangeTransaction(this.pool, async client => {
       // Same owning-row lock as Settings, imports and other profile writers.
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows.length) throw new Error('agent_not_found');
@@ -152,7 +153,7 @@ export class PostgresAgentProfileStore {
   }
   async changeOwnTools(agent, change) {
     const id = agentId(agent);
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withPostgresChangeTransaction(this.pool, async (client) => {
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
       const row = (await client.query("SELECT kind,markdown,created_at,updated_at,xmin::text AS row_version FROM agent_profile_documents WHERE agent_id=$1 AND kind='TOOLS'", [id])).rows[0];
@@ -171,7 +172,7 @@ export class PostgresAgentProfileStore {
       const { rowVersion: _rowVersion, ...result } = await this.changeOwnTools(id, () => content);
       return result;
     }
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withPostgresChangeTransaction(this.pool, async (client) => {
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows[0]) throw new Error('agent_not_found');
       const stamp = this.clock();

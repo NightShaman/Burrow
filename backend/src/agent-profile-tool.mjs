@@ -1,3 +1,4 @@
+import { withChangeActor } from './change-actor.mjs';
 import { createHash } from 'node:crypto';
 
 export const readToolsProfile = 'agent_read_tools_profile';
@@ -100,7 +101,8 @@ export async function executeToolsProfile({ tool, args = {}, agentId, store } = 
     }
     if (!toolsProfileWrites.includes(tool)) return fail('agent_profile_tool_unknown');
     if (!store?.changeOwnTools) return fail('agent_profile_store_required');
-    const doc = await store.changeOwnTools(agentId, current => nextMarkdown(tool, args, current));
+    const doc = await withChangeActor({ type: 'agent', id: agentId }, () =>
+      store.changeOwnTools(agentId, current => nextMarkdown(tool, args, current)));
     return { tool, ok: true, status: doc.changed ? 'updated' : 'already_current',
       document: { kind: 'TOOLS', chars: doc.markdown.length, updatedAt: doc.updatedAt, revision: profileRevision(doc) } };
   } catch (error) {

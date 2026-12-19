@@ -1,3 +1,4 @@
+import { withPostgresChangeTransaction } from './postgres-change-actor.mjs';
 import { archiveCursor, archiveCursorBoundary } from './archive-pagination.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
@@ -96,7 +97,7 @@ export class PostgresAgentRegistryStore {
   }
   async bootstrap() {
     if (!this.bootstrapSampleIdentities) return null;
-    return withPostgresTransaction(this.pool, async (c) => {
+    return withPostgresChangeTransaction(this.pool, async (c) => {
       // Explicit demo installs only. A populated, imported or previously deleted
       // identity must never be overwritten or resurrected by a restart.
       await c.query("SELECT pg_advisory_xact_lock(hashtext('setup-state:default'))");
@@ -162,7 +163,7 @@ export class PostgresAgentRegistryStore {
   }
   async create(input = {}, { activeAgentRuns = null } = {}) {
     const a = assertAgent(input);
-    return withPostgresTransaction(this.pool, async (c) => {
+    return withPostgresChangeTransaction(this.pool, async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);
       if (
         (await c.query("SELECT 1 FROM agents WHERE id=$1 FOR UPDATE", [a.id]))
@@ -194,7 +195,7 @@ export class PostgresAgentRegistryStore {
     });
   }
   async update(id, input = {}) {
-    return withPostgresTransaction(this.pool, async (c) => {
+    return withPostgresChangeTransaction(this.pool, async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [text(id)]);
       const locked = await c.query(
         "SELECT * FROM agents WHERE id=$1 FOR UPDATE",
@@ -237,7 +238,7 @@ export class PostgresAgentRegistryStore {
   async restorePortable(input = {}, { conflictPolicy = 'replace' } = {}) {
     const a = assertAgent(input, { requireName: false, allowReserved: true });
     const metadata = input.modAgent == null ? null : normalizeModAgent(input.modAgent);
-    return withPostgresTransaction(this.pool, async c => {
+    return withPostgresChangeTransaction(this.pool, async c => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);
       if ((await c.query("SELECT 1 FROM identity_deletion_events WHERE agent_id=$1 AND state<>'complete' LIMIT 1", [a.id])).rows[0]) throw Object.assign(new Error('agent_deletion_cleanup_pending'),{statusCode:409});
       let locked = await c.query('SELECT * FROM agents WHERE id=$1 FOR UPDATE', [a.id]);
@@ -286,7 +287,7 @@ export class PostgresAgentRegistryStore {
   async createOwned(input, { ownerModId, modelConnectionId, model } = {}) {
     const a = assertAgent(input);
     const metadata = normalizeModAgent(input.modAgent, { ownerModId });
-    return withPostgresTransaction(this.pool, async c => {
+    return withPostgresChangeTransaction(this.pool, async c => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);
       if ((await c.query("SELECT 1 FROM identity_deletion_events WHERE agent_id=$1 AND state<>'complete' LIMIT 1", [a.id])).rows[0]) throw Object.assign(new Error('agent_deletion_cleanup_pending'),{statusCode:409});
       await this.assertOwnedModel(c, modelConnectionId, model);
@@ -320,7 +321,7 @@ export class PostgresAgentRegistryStore {
     });
   }
   async updateOwned(id, input, { ownerModId, modelConnectionId, model } = {}) {
-    return withPostgresTransaction(this.pool, async c => {
+    return withPostgresChangeTransaction(this.pool, async c => {
       const locked = await c.query('SELECT * FROM agents WHERE id=$1 FOR UPDATE', [text(id)]);
       const current = row(locked.rows[0]);
       if (!current || current.modAgent?.ownerModId !== ownerModId) throw Error('mod_owned_agent_not_found');
@@ -362,7 +363,7 @@ export class PostgresAgentRegistryStore {
   async deleteIdentity(id, ownerModId = null, activeAgentRuns = null, sessionContinuityHeads = null) {
     let storageReference, additionalReferences = [];
     let deletionEventId;
-    const deleted = await withPostgresTransaction(this.pool, async (c) => {
+    const deleted = await withPostgresChangeTransaction(this.pool, async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [text(id)]);
       const locked = await c.query(
         "SELECT * FROM agents WHERE id=$1 FOR UPDATE",

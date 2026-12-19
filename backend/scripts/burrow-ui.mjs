@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { agentHistoryRoute } from "./ui/agent-history-routes.mjs";
 import { createConversationSettingsRoutes } from './ui/conversation-settings-routes.mjs';
 import { effectiveAgentModelSelection } from '../src/agent-model-selection.mjs';
 import { commandText, contextMeterLines } from '../src/chat-command-presentation.mjs';
@@ -45,6 +46,7 @@ import { createModMinionDispatcher } from '../src/mod-minions.mjs';
 import { createModMinionBridgeRuntime } from '../src/mod-minion-bridge-runtime.mjs';
 import { createModTextGenerator } from '../src/mod-capabilities.mjs';
 import { migrateLegacyExecutionProviderApproval } from '../src/execution-provider-approval.mjs';
+import { authorizedChangeActor, withChangeActor } from '../src/change-actor.mjs';
 import { createCoreApiDispatcher, coreApiCaller } from '../src/core-api-dispatch.mjs';
 import { createModAuthority, createModAuthorityRoute } from '../src/mod-authority.mjs';
 import { createProviderUsageService } from '../src/provider-usage-service.mjs';
@@ -1944,6 +1946,8 @@ async function handleRequest(req, res) {
     if (await completionEventRoute({ req, res, url, webhookOnly: true })) return;
     if (!internal && !(await authorizeRequest(req, res, url))) return;
     diagnosticsAuthorized = true;
+    const dispatch = async () => {
+      if (await agentHistoryRoute({req,res,url,internal,pool:postgresApplication.pool,sendJson,readJsonBody})) return;
     if (await mcpAppRoute({ req, res, url, authority, internal })) return;
     // Reset inventory/activation are Boss UI actions, never Core-agent or scoped-token actions.
     if (url.pathname.startsWith('/api/models/anthropic/reset-') && (internal || req.burrowApiToken)) return sendJson(res, 403, {ok:false,error:'boss_authorization_required'});
@@ -2110,6 +2114,9 @@ async function handleRequest(req, res) {
     if (await workbenchRoute({ req, res, url })) return;
     if (await chatRoute({ req, res, url })) return;
     return sendJson(res, 404, { ok: false, error: 'not_found' });
+    };
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return await dispatch();
+    return await withChangeActor(authorizedChangeActor(req, internal), dispatch);
   } catch (error) {
     const status = Number(error?.statusCode) >= 400 && Number(error.statusCode) < 500 ? Number(error.statusCode) : 500;
     const failure = httpFailureResponse(error, { authorized: diagnosticsAuthorized });

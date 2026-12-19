@@ -1,3 +1,4 @@
+import { withPostgresChangeTransaction } from './postgres-change-actor.mjs';
 import { POSTGRES_MOD_AUTHORITY_SCHEMA_SQL } from './mod-authority.mjs';
 import { normalizePostgresPool, postgresTransactionContext, withPostgresTransaction } from './postgres-foundation.mjs';
 
@@ -220,7 +221,7 @@ export function createPostgresModDistributionRepository({ pool } = {}) {
           for (const g of metadata.grants || []) await query('INSERT INTO agent_mcp_tools(agent_id,connection_id,tool_name,enabled,created_at,updated_at) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM agents WHERE id=$1) ON CONFLICT(agent_id,connection_id,tool_name) DO NOTHING',[g.agent_id,g.connection_id,g.tool_name,g.enabled,g.created_at,g.updated_at]);
         }
  if(metadata.installation) await query('INSERT INTO mod_installations (mod_id,source_id,version,archive_sha256,installed_at,updated_at,auto_update_enabled,auto_update_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(mod_id) DO UPDATE SET source_id=EXCLUDED.source_id,version=EXCLUDED.version,archive_sha256=EXCLUDED.archive_sha256,installed_at=EXCLUDED.installed_at,updated_at=EXCLUDED.updated_at,auto_update_enabled=EXCLUDED.auto_update_enabled,auto_update_reason=EXCLUDED.auto_update_reason',[metadata.installation.mod_id,metadata.installation.source_id,metadata.installation.version,metadata.installation.archive_sha256,metadata.installation.installed_at,metadata.installation.updated_at,metadata.installation.auto_update_enabled ?? false,metadata.installation.auto_update_reason ?? null]); if(metadata.lifecycle) await query('INSERT INTO mod_lifecycle (mod_id,enabled,created_at,updated_at) VALUES ($1,$2,$3,$4) ON CONFLICT(mod_id) DO UPDATE SET enabled=EXCLUDED.enabled,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at',[metadata.lifecycle.mod_id,metadata.lifecycle.enabled,metadata.lifecycle.created_at,metadata.lifecycle.updated_at]); },
-      async transaction(callback) { return withPostgresTransaction(queryer === pool ? pool : postgresTransactionContext(queryer), (client) => callback(make(client))); },
+      async transaction(callback) { return withPostgresChangeTransaction(queryer === pool ? pool : postgresTransactionContext(queryer), (client) => callback(make(client))); },
     };
   }
   return make(pool);

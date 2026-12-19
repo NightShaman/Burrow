@@ -1,3 +1,4 @@
+import { withPostgresChangeTransaction } from './postgres-change-actor.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { discoverAntigravityModels } from './antigravity-catalog.mjs';
 import { parseAntigravityCredential } from './antigravity-credential.mjs';
@@ -161,7 +162,7 @@ export class PostgresModelSettingsStore {
   async identities() { return this.identitySnapshot(); }
   async saveIdentity(input = {}) {
     const identity = assertIdentity(input);
-    return withPostgresTransaction(this.pool, async (client) => {
+    return withPostgresChangeTransaction(this.pool, async (client) => {
       let registeredName = '';
       if (identity.kind === 'agent') {
         const { rows } = await client.query('SELECT name FROM agents WHERE id=$1 FOR KEY SHARE', [identity.id]);

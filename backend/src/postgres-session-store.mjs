@@ -863,8 +863,8 @@ export class PostgresSessionStore {
       // Steering is a mutable run/input directory with cascading owner FKs.
       // Reserve parents before copying inputs, then source deletion is safe.
       if (await exists('chat_steering_runs')) {
-        await client.query(`INSERT INTO chat_steering_runs(agent_id,session_id,run_id,accepting,generation)
-          SELECT agent_id,$3,run_id,accepting,generation FROM chat_steering_runs WHERE agent_id=$1 AND session_id=$2`, [agentId,source,target]);
+        await client.query(`INSERT INTO chat_steering_runs(agent_id,session_id,run_id,accepting,generation,agent_revision_ids)
+          SELECT agent_id,$3,run_id,accepting,generation,agent_revision_ids FROM chat_steering_runs WHERE agent_id=$1 AND session_id=$2`, [agentId,source,target]);
         await client.query(`INSERT INTO chat_steering_inputs
           (agent_id,session_id,run_id,ordinal,input_id,idempotency_key,payload,status,created_at,delivered_at) OVERRIDING SYSTEM VALUE
           SELECT agent_id,$3,run_id,ordinal,input_id,idempotency_key,payload,status,created_at,delivered_at

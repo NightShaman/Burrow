@@ -1,3 +1,4 @@
+import { RUN_REVISION_IDS_SQL } from './agent-history-runs.mjs';
 import { randomUUID } from 'node:crypto';
 import { withPostgresTransaction } from './postgres-foundation.mjs';
 
@@ -35,7 +36,9 @@ export class PostgresLiveRunSteering {
     await withPostgresTransaction(this.pool, async client => {
       await client.query(`INSERT INTO conversation_sessions(agent_id,session_id,metadata,created_at,updated_at) VALUES($1,$2,'{}',$3,$3) ON CONFLICT DO NOTHING`, [ids[0],ids[1],now]);
       await client.query('SELECT 1 FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 FOR UPDATE', ids.slice(0,2));
-      const opened = await client.query(`INSERT INTO chat_steering_runs(agent_id,session_id,run_id,generation) SELECT $1,$2,$3,COALESCE((metadata->>'resetGeneration')::bigint,0) FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 ON CONFLICT DO NOTHING RETURNING run_id`, ids);
+      const opened = await client.query(`INSERT INTO chat_steering_runs(agent_id,session_id,run_id,generation,agent_revision_ids)
+        SELECT $1,$2,$3,COALESCE((metadata->>'resetGeneration')::bigint,0),${RUN_REVISION_IDS_SQL}
+        FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 ON CONFLICT DO NOTHING RETURNING run_id`, ids);
       if (!opened.rows.length) throw Object.assign(new Error('chat_run_id_already_used'), { statusCode: 409 });
     });
   }

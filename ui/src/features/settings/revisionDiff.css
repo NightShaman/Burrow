@@ -1,0 +1,78 @@
+.revision-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.revision-pair pre,
+.revision-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.5rem 0;
+  padding: 0.8rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.revision-pair pre:empty:after {
+  content: 'Empty text';
+  color: var(--muted);
+  font-style: italic;
+}
+.revision-pair mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--danger, #ef6a7a) 24%, transparent);
+}
+.revision-pair > :last-child mark {
+  background: color-mix(in srgb, var(--ok, #58d68d) 24%, transparent);
+}
+.revision-row {
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  padding-block: 0.35rem;
+}
+.revision-row summary {
+  cursor: pointer;
+  padding-block: 0.65rem;
+  font-weight: 700;
+}
+.revision-row summary:hover,
+.revision-row[open] > summary {
+  color: var(--accent);
+}
+.revision-row small {
+  display: block;
+  color: var(--muted);
+  margin: 0.4rem 0 0 1rem;
+  font-weight: 400;
+  font-size: 12px;
+}
+.revision-actions {
+  overflow-wrap: anywhere;
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 0.75rem;
+}
+.revision-row > button[aria-pressed] {
+  width: 100%;
+  display: block;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0.7rem;
+  background: transparent;
+  border: 0;
+  height: auto;
+}
+.revision-row > button[aria-pressed]:is(:hover, [aria-pressed='true']) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.revision-row > button small {
+  margin-left: 0;
+}
