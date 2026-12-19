@@ -191,6 +191,7 @@ export async function buildContextForTurn({
       selectedSkills,
       promptSkills,
       availableSkills,
+      tools,
       conversationContext: conversationContextFromEngine(context),
       modelProfile,
       modelConfig,

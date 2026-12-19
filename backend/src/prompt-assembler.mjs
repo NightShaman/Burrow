@@ -47,6 +47,7 @@ function sourceForSection(name) {
     'support-operational-continuity': 'operational-continuity-provider',
     'support-working-context': 'working-context-provider',
     'runtime-host-context': 'runtime-execution-context-provider',
+    'runtime-tool-context': 'runtime-execution-context-provider',
     'turn-time-context': 'conversation-store-provider',
     'active-ui-target': 'agent-context-provider',
     'verified-child-evidence': 'child-evidence-provider',
@@ -499,6 +500,17 @@ Action rules:
 - spawn_subagent runs an isolated child session (minion) for explicit task/target work. It requires target.kind exactly "filesystem" and target.root as an absolute existing directory. Do not use repository, repo, directory, folder, or project as target.kind. Choose harness explicitly per task: "burrow" for the Burrow tools loop, "codex" for native Codex, "claude" for native Claude Code, "gemini" for native Gemini CLI, or "antigravity" for native Google Antigravity. Native harnesses must be enabled and configured in effective Minion settings (Agents Global, or an enabled agent override); each uses its own connection/model defaults. Antigravity uses a Google sign-in from Settings → Connections → Models, its exact configured Minion model, and the CLI on the selected execution host. Explicit selection does not change settings or disable other harnesses. Omitted harness uses the effective stored compatibility harness setting; specify harness to avoid relying on that legacy fallback. There is no default-profile selection or profile roster in the normal spawn interface.`;
 }
 
+function renderRuntimeToolContext(tools) {
+  if (!Array.isArray(tools)) return '';
+  // Describe the offered interfaces, not provider health or the contents of tool schemas.
+  const names = new Set(tools.map(tool => tool?.function?.name).filter(Boolean));
+  if (!names.size) return '';
+  const native = 'Native tools offered with the current request are available even if not used earlier in this conversation.';
+  return names.has('mcp_providers') && names.has('mcp_capabilities')
+    ? `${native} MCP discovery is available through mcp_providers and mcp_capabilities for additional tools and integrations. Service availability and permissions vary.`
+    : native;
+}
+
 function renderRuntimeHostContext(context = null) {
   if (!context || typeof context !== 'object') return '';
   const agentHost = String(context.agentHost || '').trim();
@@ -565,6 +577,7 @@ export async function assemblePrompt({
   selectedSkills = [],
   promptSkills = selectedSkills,
   availableSkills = [],
+  tools = null,
   conversationContext = null,
   recentDialogue = [],
   modelProfile = null,
@@ -709,6 +722,7 @@ export async function assemblePrompt({
       omittedItems: entry.omitted.map(file => file.name), files: entry.included, omittedFiles: entry.omitted, omittedChars: entry.omittedChars,
     })),
     section('runtime-host-context', clampText(renderRuntimeHostContext(supportContext?.runtimeHost || null), limits.runtimeHostChars ?? 1_000)),
+    section('runtime-tool-context', renderRuntimeToolContext(tools)),
     section('turn-time-context', renderTurnTimeContext(supportContext?.temporalContext || null)),
     section('verified-child-evidence', clampText(renderVerifiedChildEvidence(supportContext?.childEvidence || []), limits.childEvidenceChars ?? 10_000)),
     section('support-extra-eyes', clampText(renderExtraEyesReview(supportContext?.extraEyesReview || null), limits.extraEyesChars ?? 6_000)),
