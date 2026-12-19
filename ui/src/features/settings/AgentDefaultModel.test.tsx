@@ -14,7 +14,7 @@ function Leave({ leave }: { leave: () => void }) {
   const navigate = useUnsavedNavigation();
   return <button onClick={() => navigate(leave)}>Leave</button>;
 }
-function setup(leave = vi.fn()) {
+function setup(leave = vi.fn(), native = false) {
   const refresh = vi.fn().mockResolvedValue(undefined);
   render(
     <ConfirmProvider>
@@ -30,14 +30,33 @@ function setup(leave = vi.fn()) {
               provider: 'Cloud',
               model: 'first',
               effort: 'medium',
+              temperature: 0.6,
+              thinkingMode: native ? 'adaptive' : null,
             } as Agent
           }
           savedProviders={[
             {
               id: 'c',
+              url: '',
+              apiKey: '',
               provider: 'Cloud',
               models: ['first', 'second'],
-              apiType: 'openai-responses',
+              apiType: native ? 'anthropic-messages' : 'openai-responses',
+              modelEfforts: { first: ['medium', 'high'] },
+              ...(native
+                ? {
+                    connectionModels: [
+                      {
+                        id: 'first',
+                        name: 'first',
+                        selected: true,
+                        supportsTemperature: false,
+                        thinkingModes: ['adaptive', 'disabled'],
+                        thinkingEfforts: { adaptive: ['medium'] },
+                      },
+                    ],
+                  }
+                : {}),
             } as SavedProvider,
           ]}
           onAgentsChanged={refresh}
@@ -114,4 +133,63 @@ it('shows acknowledged choice without a dirty guard if refresh fails', async () 
   expect(model.value).toBe('second');
   fireEvent.click(screen.getByText('Leave'));
   expect(leave).toHaveBeenCalledOnce();
+});
+it('keeps same-model acknowledged effort through zero temperature retry and stale refresh', async () => {
+  const selection = { model: 'first', reasoningEffort: 'high', temperature: 0.6 };
+  vi.mocked(api)
+    .mockResolvedValueOnce({ selection })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ selection: { ...selection, temperature: 0 } });
+  const refresh = setup();
+  const effort = screen.getByLabelText('Effort') as HTMLSelectElement;
+  fireEvent.change(effort, { target: { value: 'high' } });
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(effort.value).toBe('high');
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } });
+  await screen.findByText(/offline/);
+  expect(screen.getByText('Temperature 0.0')).toBeTruthy();
+  expect((screen.getByText('Reset all to default') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText('Retry'));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  for (const [, options] of vi.mocked(api).mock.calls.slice(1))
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      model: 'first',
+      reasoningEffort: 'high',
+      temperature: 0,
+    });
+  expect(screen.getByText('Temperature 0.0')).toBeTruthy();
+});
+it('requires a compatible native pair and hides unsupported temperature', async () => {
+  vi.mocked(api).mockResolvedValueOnce({
+    selection: { model: 'first', thinkingMode: 'disabled', reasoningEffort: 'off' },
+  });
+  const leave = vi.fn();
+  const refresh = setup(leave, true);
+  expect(screen.queryByRole('slider')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Thinking'), { target: { value: 'disabled' } });
+  expect(api).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Effort'), { target: { value: 'off' } });
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body))).toMatchObject({
+    thinkingMode: 'disabled',
+    reasoningEffort: 'off',
+  });
+});
+it('commits once on release and isolates failed adjustments until retry or discard', async () => {
+  vi.mocked(api).mockRejectedValueOnce(new Error('offline'));
+  setup();
+  const slider = screen.getByRole('slider') as HTMLInputElement;
+  fireEvent.pointerDown(slider);
+  for (const value of ['0.4', '0.2', '0']) fireEvent.change(slider, { target: { value } });
+  expect(api).not.toHaveBeenCalled();
+  fireEvent.pointerUp(slider);
+  fireEvent.blur(slider);
+  await screen.findByText(/offline/);
+  expect(api).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)).temperature).toBe(0);
+  expect((screen.getByLabelText('Effort') as HTMLSelectElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText('Discard changes'));
+  expect(slider.value).toBe('0.6');
+  expect(api).toHaveBeenCalledOnce();
 });

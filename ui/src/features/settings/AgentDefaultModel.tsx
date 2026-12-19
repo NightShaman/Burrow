@@ -1,16 +1,20 @@
 import { useUnsavedChanges } from '../../app/UnsavedChanges';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
 import {
   defaultReasoningEffort,
   isNativeThinkingProvider,
   selectableChatProviders,
+  nativeThinkingOptions,
+  reasoningEffortsForModel,
+  thinkingModeLabel,
 } from '../../app/modelSelectionOptions';
 import { useModelSelectionWriter } from '../../app/useModelSelectionWriter';
 import type { AgentSettingsProps } from './AgentSettings';
 import { ProviderModelFields } from './ProviderModelFields';
-import { SettingSection } from './SettingsPrimitives';
+import type { Agent } from '../../app/types';
+import { Field, SettingSection } from './SettingsPrimitives';
 
 export function AgentDefaultModel({
   selected,
@@ -22,58 +26,129 @@ export function AgentDefaultModel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  type Choice = { modelConnectionId: string; model: string };
+  type Choice = Pick<
+    Agent,
+    'modelConnectionId' | 'model' | 'effort' | 'thinkingMode' | 'temperature'
+  >;
   const [draft, setDraft] = useState<Choice>();
   const [ack, setAck] = useState<Choice>();
+  const adjusting = useRef(false);
+  const adjustment = useRef<Choice | undefined>(undefined);
+  const saving = useRef(false);
   const shown = draft ?? ack ?? selected;
+  const provider = providers.find((item) => item.id === shown.modelConnectionId);
+  const native = isNativeThinkingProvider(provider);
+  const thinking = nativeThinkingOptions(provider, shown.model, shown.thinkingMode, shown.effort);
+  const efforts = native ? thinking.efforts : reasoningEffortsForModel(provider, shown.model);
+  const catalog = provider?.connectionModels?.find((item) => item.id === shown.model);
   useEffect(() => {
-    if (ack && selected.modelConnectionId === ack.modelConnectionId && selected.model === ack.model)
+    if (
+      ack &&
+      selected.modelConnectionId === ack.modelConnectionId &&
+      selected.model === ack.model &&
+      selected.effort === ack.effort &&
+      (selected.thinkingMode ?? null) === (ack.thinkingMode ?? null) &&
+      selected.temperature === ack.temperature
+    )
       setAck(undefined);
-  }, [ack, selected.modelConnectionId, selected.model]);
+  }, [ack, selected]);
   const write = useModelSelectionWriter(
     providers,
     (_, patch) => {
-      setAck({ modelConnectionId: patch.modelConnectionId!, model: patch.model! });
+      setAck({
+        modelConnectionId: patch.modelConnectionId,
+        model: patch.model!,
+        effort: patch.effort!,
+        thinkingMode: patch.thinkingMode,
+        temperature: patch.temperature!,
+      });
       setDraft(undefined);
     },
     setError,
   );
-  const save = async (id: string | null, model: string | null) => {
-    const provider = providers.find((item) => item.id === id);
-    if (!provider || !model || busy) return false;
-    setDraft({ modelConnectionId: provider.id, model });
-    setBusy(true);
-    setError('');
+  const save = async (choice: Choice) => {
+    if (busy || saving.current) return false;
+    adjustment.current = undefined;
+    adjusting.current = false;
+    setDraft(choice);
     setNotice('');
-    const native = isNativeThinkingProvider(provider);
-    try {
-      if (
-        !(await write(selected, {
-          modelConnectionId: provider.id,
-          provider: provider.provider,
-          model,
-          effort: native ? 'off' : defaultReasoningEffort(provider, model),
-          thinkingMode: native ? 'default' : null,
-        }))
-      )
+    setError('');
+    const connection = providers.find((item) => item.id === choice.modelConnectionId);
+    if (!connection) {
+      setError('Choose an available provider.');
+      return false;
+    }
+    if (isNativeThinkingProvider(connection)) {
+      const { issue } = nativeThinkingOptions(
+        connection,
+        choice.model,
+        choice.thinkingMode,
+        choice.effort,
+      );
+      if (issue) {
+        setError(issue);
         return false;
+      }
+    }
+    saving.current = true;
+    setBusy(true);
+
+    try {
+      if (!(await write(selected, { ...choice, provider: connection.provider }))) return false;
+      setNotice('Default model saved.');
       await onAgentsChanged();
     } catch {
+      setNotice('');
       setError('Default model saved, but agent settings could not be refreshed.');
     } finally {
+      saving.current = false;
       setBusy(false);
     }
     return true;
   };
+  const changeModel = (id: string | null, model: string | null) => {
+    const next = providers.find((item) => item.id === id);
+    if (!next || !model) return;
+    const isNative = isNativeThinkingProvider(next);
+    void save({
+      modelConnectionId: next.id,
+      model,
+      effort: isNative ? 'off' : defaultReasoningEffort(next, model),
+      thinkingMode: isNative ? 'default' : null,
+      temperature: shown.temperature,
+    });
+  };
+  const choiceWith = (patch: Partial<Choice>): Choice => ({
+    modelConnectionId: shown.modelConnectionId,
+    model: shown.model,
+    effort: shown.effort,
+    thinkingMode: shown.thinkingMode,
+    temperature: shown.temperature,
+    ...patch,
+  });
+  const tune = (patch: Partial<Choice>) => save(choiceWith(patch));
+  const discard = () => {
+    adjusting.current = false;
+    adjustment.current = undefined;
+    setDraft(undefined);
+    setError('');
+  };
+  const commitTemperature = () => {
+    adjusting.current = false;
+    const next = adjustment.current;
+    if (!next) return;
+    if (next.temperature === (ack ?? selected).temperature) discard();
+    else void save(next);
+  };
+  const pairInvalid = native && Boolean(thinking.issue);
+  const failed = Boolean(draft && error && !pairInvalid);
+  const locked = busy || (Boolean(draft) && !pairInvalid);
   useUnsavedChanges({
     dirty: Boolean(draft),
     busy,
     resumeAfterAutosave: true,
-    save: () => (draft ? save(draft.modelConnectionId, draft.model) : Promise.resolve(true)),
-    discard: () => {
-      setDraft(undefined);
-      setError('');
-    },
+    save: () => (draft ? save(draft) : Promise.resolve(true)),
+    discard,
   });
   const reset = async () => {
     if (
@@ -101,22 +176,121 @@ export function AgentDefaultModel({
       setBusy(false);
     }
   };
+  const temperature = shown.temperature ?? 0.2;
+  const temperatureControl = (
+    <Field label={`Temperature ${temperature.toFixed(1)}`}>
+      <input
+        type="range"
+        min="0"
+        max="2"
+        step="0.1"
+        value={temperature}
+        disabled={busy || failed || pairInvalid}
+        onPointerDown={(e) => {
+          adjusting.current = true;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        }}
+        onPointerUp={commitTemperature}
+        onPointerCancel={commitTemperature}
+        onLostPointerCapture={commitTemperature}
+        onKeyDown={(e) => {
+          if (
+            [
+              'ArrowLeft',
+              'ArrowRight',
+              'ArrowUp',
+              'ArrowDown',
+              'PageUp',
+              'PageDown',
+              'Home',
+              'End',
+            ].includes(e.key)
+          )
+            adjusting.current = true;
+        }}
+        onKeyUp={commitTemperature}
+        onBlur={commitTemperature}
+        onChange={(e) => {
+          if (busy || failed || pairInvalid) return;
+          setNotice('');
+          setError('');
+          adjustment.current = choiceWith({ temperature: e.target.valueAsNumber });
+          setDraft(adjustment.current);
+          if (!adjusting.current) commitTemperature();
+        }}
+      />
+    </Field>
+  );
   return (
     <SettingSection title="Default model">
       <ProviderModelFields
         providers={providers}
         connectionId={shown.modelConnectionId}
         model={shown.model}
-        disabled={busy}
-        onChange={save}
+        disabled={locked}
+        onChange={changeModel}
       />
+      {provider?.models.includes(shown.model) && (
+        <>
+          <div className="field-pair">
+            {native && (
+              <Field label="Thinking">
+                <select
+                  disabled={locked}
+                  value={shown.thinkingMode ?? ''}
+                  aria-invalid={thinking.modeInvalid || undefined}
+                  onChange={(e) => void tune({ thinkingMode: e.target.value })}
+                >
+                  {shown.thinkingMode == null ? (
+                    <option value="">{thinking.legacyLabel}</option>
+                  ) : (
+                    !thinking.modes.includes(shown.thinkingMode) && (
+                      <option value={shown.thinkingMode}>
+                        Unavailable · {thinkingModeLabel(shown.thinkingMode)}
+                      </option>
+                    )
+                  )}
+                  {thinking.modes.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {thinkingModeLabel(mode)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label="Effort">
+              <select
+                disabled={locked || (native && shown.thinkingMode == null)}
+                value={shown.effort}
+                aria-invalid={(native && thinking.effortInvalid) || undefined}
+                onChange={(e) => void tune({ effort: e.target.value })}
+              >
+                {!efforts.includes(shown.effort) && (
+                  <option disabled value={shown.effort}>
+                    Unavailable · {shown.effort}
+                  </option>
+                )}
+                {efforts.map((value) => (
+                  <option key={value} value={value}>
+                    {native && shown.thinkingMode != null && value === 'off' ? 'Default' : value}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {!native && catalog?.supportsTemperature !== false && temperatureControl}
+          </div>
+          {native && catalog?.supportsTemperature !== false && temperatureControl}
+        </>
+      )}
       <div className="setting-actions">
-        {draft && !busy && (
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => void save(draft.modelConnectionId, draft.model)}
-          >
+        {busy && draft && <span role="status">Saving…</span>}
+        {draft && !busy && error && (
+          <button className="secondary" type="button" onClick={discard}>
+            Discard changes
+          </button>
+        )}
+        {draft && !busy && failed && (
+          <button className="secondary" type="button" onClick={() => void save(draft)}>
             Retry
           </button>
         )}

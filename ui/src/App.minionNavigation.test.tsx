@@ -142,7 +142,9 @@ beforeEach(() => {
         agents: runtimeAgents.map((agent) => ({
           agent,
           sessionId: sessions[agent.id],
-          selection: null,
+          selection: overrideChat
+            ? { connectionId: 'c', model: 'second', reasoningEffort: 'high', temperature: 0 }
+            : null,
           contexts: {},
           status: {
             ...(workingSessions[agent.id] && {
@@ -248,7 +250,14 @@ beforeEach(() => {
         models:
           !overrideChat || options?.method === 'PATCH'
             ? {}
-            : { hatchet: { modelConnectionId: 'c', model: 'second' } },
+            : {
+                hatchet: {
+                  modelConnectionId: 'c',
+                  model: 'second',
+                  effort: 'low',
+                  temperature: 1.4,
+                },
+              },
         projectId: null,
       };
     if (url.pathname === '/api/task-board/conversation-project') return { ok: true, project: null };
@@ -615,7 +624,11 @@ it('selects Use default model for the current private chat', async () => {
     );
   });
   await click('Chat Settings');
+  const effort = screen.getByLabelText('Effort') as HTMLSelectElement;
+  const temp = screen.getByRole('slider') as HTMLInputElement;
+  expect([effort.value, temp.value]).toEqual(['low', '1.4']);
   await click('Use default model');
+  expect([effort.value, temp.value]).toEqual(['high', '0']);
   expect(screen.getByText('Using default model')).toBeTruthy();
   expect(
     vi
