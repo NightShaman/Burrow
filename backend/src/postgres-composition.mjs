@@ -136,7 +136,7 @@ export async function createPostgresApplication({
     opentelemetry: new PostgresOtelSettingsStore({ ...common, key: encryptionKey, ...(clock ? { clock } : {}) }),
     metadata: new PostgresSettingsMetadataStore({ ...common, ...(clock ? { clock } : {}) }),
     chatInputs: new PostgresChatInputStore({ ...common, ...(clock ? { clock } : {}) }),
-    completionEvents: new PostgresCompletionEventStore(common),
+    completionEvents: new PostgresCompletionEventStore({ ...common, key: encryptionKey }),
     taskWorkflowWaits: new PostgresTaskWorkflowWaitStore(common),
     workflowFollowThrough: new PostgresWorkflowFollowThroughStore(common),
     completionEventSettings: new PostgresCompletionEventSettingsStore({ ...common, key: encryptionKey, ...(clock ? { clock } : {}) }),

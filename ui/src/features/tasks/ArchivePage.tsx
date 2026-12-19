@@ -36,7 +36,7 @@ const archiveKinds: { id: ArchiveKind; label: string; detail: string }[] = [
   {
     id: 'workflow-events',
     label: 'Workflow Events',
-    detail: 'Retained GitHub workflow deliveries and agent handling.',
+    detail: 'Retained workflow and webhook deliveries and agent handling.',
   },
   { id: 'proof', label: 'Proof', detail: 'Operator-readable run outcomes and evidence.' },
 ];

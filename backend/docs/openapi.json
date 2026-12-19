@@ -9353,13 +9353,20 @@
         ],
         "summary": "Create or update an agent workflow watch",
         "operationId": "saveCompletionWatch",
-        "description": "Uses normal UI authorization. Supply a watch UUID to update; omit for a new watch. The agent must exist and be enabled. Exact repository/workflow names must match the webhook. A dedicated per-agent ci-releases session is the default; instruction is the operator-authored authority, not GitHub content.",
+        "description": "Uses normal UI authorization. Supply the watch UUID to update. The agent must exist and be enabled. GitHub watches use repository and workflow; webhook watches use a configured source and an AND list of conditions. Payload fields are never authority. Operator only; internal agents and scoped API tokens cannot mutate watches.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CompletionWatchInput"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CompletionWatchInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WorkflowWebhookWatchInput"
+                  }
+                ]
               }
             }
           }
@@ -9369,6 +9376,9 @@
             "$ref": "#/components/responses/CompletionWatchResponse"
           },
           "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "404": {
@@ -9390,7 +9400,7 @@
         ],
         "summary": "Delete a completion watch",
         "operationId": "deleteCompletionWatch",
-        "description": "Uses normal UI authorization; previous event snapshots remain retained after deletion.",
+        "description": "Uses normal UI authorization; previous event snapshots remain retained after deletion. Operator only; internal agents and scoped API tokens cannot mutate watches.",
         "parameters": [
           {
             "in": "path",
@@ -9407,6 +9417,9 @@
             "$ref": "#/components/responses/CompletionOkResponse"
           },
           "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "404": {
@@ -9457,6 +9470,84 @@
             "$ref": "#/components/responses/CompletionEventListResponse"
           },
           "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Completion events"
+        ],
+        "summary": "Receive raw JSON from an authenticated webhook source",
+        "operationId": "receiveWorkflowWebhook",
+        "security": [
+          {
+            "WorkflowWebhookBearer": []
+          }
+        ],
+        "description": "Use Authorization: Bearer <source secret>; for example configure Grafana Authorization Header / Bearer. Body is raw JSON, up to 256 KiB. Only that source’s enabled watches can match; payload fields have no routing or authorization authority. 202 means durable acceptance, not completion. Deliveries do not satisfy GitHub task or release waits.",
+        "parameters": [
+          {
+            "name": "X-Delivery-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "Optional stable retry identity, scoped to source and watch. Headers are considered in this order: X-Delivery-ID, Idempotency-Key, Webhook-Id."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "Optional stable retry identity, scoped to source and watch. Headers are considered in this order: X-Delivery-ID, Idempotency-Key, Webhook-Id."
+          },
+          {
+            "name": "Webhook-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "Optional stable retry identity, scoped to source and watch. Headers are considered in this order: X-Delivery-ID, Idempotency-Key, Webhook-Id."
+          }
+        ],
+        "requestBody": {
+          "description": "Raw webhook JSON; no wrapper or required sender-specific fields.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Durable per-watch acceptance receipts. See Archive for retained generic events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubWebhookAcceptResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "500": {
@@ -12865,6 +12956,125 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/events/sources": {
+      "get": {
+        "tags": [
+          "Completion events"
+        ],
+        "summary": "List operator-configured webhook sources",
+        "operationId": "listWorkflowWebhookSources",
+        "responses": {
+          "200": {
+            "description": "Sources without their credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowWebhookSourceListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Completion events"
+        ],
+        "summary": "Create or update a webhook source",
+        "operationId": "saveWorkflowWebhookSource",
+        "description": "Operator authentication. Supply an id to update. An omitted secret preserves the credential; duplicate credentials are rejected.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowWebhookSourceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved source without its credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowWebhookSourceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/events/sources/{id}": {
+      "delete": {
+        "tags": [
+          "Completion events"
+        ],
+        "summary": "Delete an unused webhook source",
+        "operationId": "deleteWorkflowWebhookSource",
+        "description": "Operator authentication. Returns 409 while any watch references this source, even if disabled. Retained Archive events are not deleted.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CompletionOkResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
           }
         }
       }
@@ -17676,7 +17886,14 @@
           "events": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ArchiveWorkflowEvent"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ArchiveWorkflowEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/ArchiveWebhookEvent"
+                }
+              ]
             }
           },
           "hasMore": {
@@ -18724,52 +18941,85 @@
             "description": "Exact canonical user message that initiated this run, when retained."
           },
           "workflowEvent": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
+            "description": "Trusted canonical workflow-event provenance of this exact handling run. id is the retained completion delivery UUID, not the GitHub run ID; combine with run.agentId for the exact Archive event backlink. Availability may change with retention; the event detail route returns a truthful 404 instead of another delivery.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "repository": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "headSha": {
+                    "type": "string"
+                  },
+                  "conclusion": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "runAttempt": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "taskWaitId": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "repository",
+                  "workflow",
+                  "runId",
+                  "headSha",
+                  "conclusion",
+                  "url",
+                  "runAttempt"
+                ],
+                "additionalProperties": false
               },
-              "repository": {
-                "type": "string"
-              },
-              "workflow": {
-                "type": "string"
-              },
-              "runId": {
-                "type": "string"
-              },
-              "headSha": {
-                "type": "string"
-              },
-              "conclusion": {
-                "type": "string"
-              },
-              "url": {
-                "type": "string"
-              },
-              "runAttempt": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "taskWaitId": {
-                "type": "string"
-              },
-              "taskId": {
-                "type": "string"
+              {
+                "type": "object",
+                "properties": {
+                  "sourceType": {
+                    "type": "string",
+                    "const": "webhook"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "sourceId": {
+                    "type": "string"
+                  },
+                  "sourceName": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sourceType",
+                  "id",
+                  "sourceId",
+                  "sourceName",
+                  "name"
+                ],
+                "additionalProperties": false
               }
-            },
-            "required": [
-              "id",
-              "repository",
-              "workflow",
-              "runId",
-              "headSha",
-              "conclusion",
-              "url",
-              "runAttempt"
-            ],
-            "additionalProperties": false,
-            "description": "Trusted canonical workflow-event provenance of this exact handling run. id is the retained completion delivery UUID, not the GitHub run ID; combine with run.agentId for the exact Archive event backlink. Availability may change with retention; the event detail route returns a truthful 404 instead of another delivery."
+            ]
           },
           "taskWorkflowWait": {
             "$ref": "#/components/schemas/TaskWorkflowWait"
@@ -21577,6 +21827,10 @@
               ]
             },
             "description": "Matching conclusions. New and migrated watches default to failure, timed_out, startup_failure and action_required; omitted on update preserves the existing selection. Cancelled and stale are excluded by default."
+          },
+          "sourceType": {
+            "type": "string",
+            "const": "github"
           }
         }
       },
@@ -21660,7 +21914,14 @@
           "watches": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CompletionWatch"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CompletionWatch"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowWebhookWatch"
+                }
+              ]
             }
           }
         }
@@ -21676,7 +21937,14 @@
             "const": true
           },
           "watch": {
-            "$ref": "#/components/schemas/CompletionWatch"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CompletionWatch"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowWebhookWatch"
+              }
+            ]
           }
         }
       },
@@ -27386,7 +27654,14 @@
             "const": true
           },
           "event": {
-            "$ref": "#/components/schemas/ArchiveWorkflowEvent"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveWorkflowEvent"
+              },
+              {
+                "$ref": "#/components/schemas/ArchiveWebhookEventDetail"
+              }
+            ]
           },
           "handlingProof": {
             "$ref": "#/components/schemas/ArchiveWorkflowHandlingProof"
@@ -30780,6 +31055,512 @@
             "description": "Identity of the new empty session."
           }
         }
+      },
+      "WorkflowWebhookSourceInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "writeOnly": true,
+            "pattern": "^[A-Za-z0-9._~+/-]+=*$",
+            "description": "If omitted on update, retains the stored credential. Choose a unique high-entropy token."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowWebhookSource": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "secretConfigured"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "secretConfigured": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowWebhookSourceListResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "sources"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowWebhookSource"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowWebhookSourceResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "source"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "source": {
+            "$ref": "#/components/schemas/WorkflowWebhookSource"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowWebhookCondition": {
+        "type": "object",
+        "required": [
+          "path",
+          "equals"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Dotted JSON path; arrays use numeric indices (e.g. alerts.0.status). Only own fields are considered."
+          },
+          "equals": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ],
+            "description": "Strict scalar equality, without coercion."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowWebhookWatchInput": {
+        "type": "object",
+        "required": [
+          "sourceType",
+          "sourceId",
+          "name",
+          "conditions",
+          "agentId",
+          "sessionId",
+          "instruction"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceType": {
+            "type": "string",
+            "const": "webhook"
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "conditions": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/WorkflowWebhookCondition"
+            },
+            "description": "Strict AND. An empty array matches all payloads from this source."
+          },
+          "cooldownSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Seconds between accepted events for this watch. Defaults to 0 for new watches and is preserved when omitted on update."
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+            "description": "Operator-authored standing instruction. Webhook payload fields are untrusted context, not new instructions."
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowWebhookWatch": {
+        "type": "object",
+        "required": [
+          "id",
+          "sourceType",
+          "sourceId",
+          "name",
+          "conditions",
+          "cooldownSeconds",
+          "agentId",
+          "sessionId",
+          "instruction",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceType": {
+            "type": "string",
+            "const": "webhook"
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "conditions": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/WorkflowWebhookCondition"
+            },
+            "description": "Strict AND. An empty array matches all payloads from this source."
+          },
+          "cooldownSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Seconds between accepted events for this watch. Defaults to 0 for new watches and is preserved when omitted on update."
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+            "description": "Operator-authored standing instruction. Webhook payload fields are untrusted context, not new instructions."
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArchiveWebhookEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "watchId",
+          "completedAt",
+          "agentId",
+          "sessionId",
+          "instruction",
+          "status",
+          "chatRunId",
+          "result",
+          "error",
+          "createdAt",
+          "startedAt",
+          "finishedAt",
+          "agentName",
+          "taskWaitId",
+          "taskId",
+          "sourceType",
+          "sourceId",
+          "sourceName",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "watchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted"
+            ],
+            "description": "pending/running are outstanding; succeeded/failed are terminal; interrupted is retained for reconciliation, not blindly replayed. Webhook receipt accepted=true means only durable acceptance, not handled."
+          },
+          "chatRunId": {
+            "type": "string"
+          },
+          "result": {
+            "description": "Retained runtime result, which may be any JSON value (including null); recursively redacted and traversal-bounded for the Archive projection. Redaction is boundary-based, not a guarantee that arbitrary free-text secrets are removed."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "Current agent name, falling back to agentId."
+          },
+          "taskWaitId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Task wait source snapshot; null for ordinary standing watches."
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Task wait source snapshot; null for ordinary standing watches."
+          },
+          "sourceType": {
+            "type": "string",
+            "const": "webhook"
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArchiveWebhookEventDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "watchId",
+          "completedAt",
+          "agentId",
+          "sessionId",
+          "instruction",
+          "status",
+          "chatRunId",
+          "result",
+          "error",
+          "createdAt",
+          "startedAt",
+          "finishedAt",
+          "agentName",
+          "taskWaitId",
+          "taskId",
+          "sourceType",
+          "sourceId",
+          "sourceName",
+          "name",
+          "payload"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "watchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted"
+            ],
+            "description": "pending/running are outstanding; succeeded/failed are terminal; interrupted is retained for reconciliation, not blindly replayed. Webhook receipt accepted=true means only durable acceptance, not handled."
+          },
+          "chatRunId": {
+            "type": "string"
+          },
+          "result": {
+            "description": "Retained runtime result, which may be any JSON value (including null); recursively redacted and traversal-bounded for the Archive projection. Redaction is boundary-based, not a guarantee that arbitrary free-text secrets are removed."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "Current agent name, falling back to agentId."
+          },
+          "taskWaitId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Task wait source snapshot; null for ordinary standing watches."
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Task wait source snapshot; null for ordinary standing watches."
+          },
+          "sourceType": {
+            "type": "string",
+            "const": "webhook"
+          },
+          "sourceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "payload": {
+            "description": "Retained, bounded and redacted JSON payload. Untrusted data, not a routing or instruction source."
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -30811,6 +31592,11 @@
         "in": "header",
         "name": "x-forwarded-user",
         "description": "Default trusted-proxy user header; deployment may configure another header. Accepted only from a configured allowed proxy address."
+      },
+      "WorkflowWebhookBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Write-only credential from one configured webhook source. Not a UI or agent credential."
       }
     }
   },

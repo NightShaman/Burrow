@@ -89,6 +89,7 @@ export function boundedRedactedValue(value, {
   maxItems = 40,
   maxKeys = 60,
   protectedValues = [],
+  redactKeys = false,
 } = {}) {
   const state = { remaining: Math.max(0, Number(maxChars) || 0), seen: new WeakSet() };
   const marker = (text) => {
@@ -123,8 +124,9 @@ export function boundedRedactedValue(value, {
       if (!Object.hasOwn(item, key)) continue;
       if (count >= maxKeys || state.remaining <= 0) { omitted = true; break; }
       count += 1;
-      const safeKey = String(key).slice(0, 256);
-      if (isSensitiveField(safeKey)) result[safeKey] = '[redacted]';
+      const safeKey = (redactKeys ? redactProtectedText(key, protectedValues) : String(key)).slice(0, 256);
+      if (redactKeys && safeKey === '__proto__') continue;
+      if (isSensitiveField(redactKeys ? key : safeKey)) result[safeKey] = '[redacted]';
       else {
         try { result[safeKey] = visit(item[key], depth + 1); }
         catch { result[safeKey] = '[metadata field unreadable]'; }

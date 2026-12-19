@@ -1,3 +1,10 @@
+import {
+  useWebhookSources,
+  WebhookFields,
+  blankWebhook,
+  webhookBody,
+  type WebhookDraft,
+} from './WebhookFields';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, jsonMutation } from '../../app/api';
@@ -9,18 +16,27 @@ import './workflowEvents.css';
 
 export type WorkflowWatch = {
   id: string;
-  repository: string;
-  workflow: string;
+
   agentId: string;
   sessionId: string;
   instruction: string;
   enabled: boolean;
   createdAt?: string;
   updatedAt?: string;
-};
-type Draft = Pick<
+} & (
+  | { sourceType?: 'github'; repository: string; workflow: string }
+  | {
+      sourceType: 'webhook';
+      sourceId: string;
+      sourceName?: string;
+      name: string;
+      conditions: { path: string; equals: string | number | boolean | null }[];
+      cooldownSeconds?: number;
+    }
+);
+type Draft = { repository: string; workflow: string; webhook?: WebhookDraft } & Pick<
   WorkflowWatch,
-  'repository' | 'workflow' | 'sessionId' | 'instruction' | 'enabled'
+  'sessionId' | 'instruction' | 'enabled'
 >;
 const emptyDraft = (): Draft => ({
   repository: '',
@@ -29,13 +45,23 @@ const emptyDraft = (): Draft => ({
   instruction: '',
   enabled: false,
 });
-const draftFor = ({
-  repository,
-  workflow,
-  sessionId,
-  instruction,
-  enabled,
-}: WorkflowWatch): Draft => ({ repository, workflow, sessionId, instruction, enabled });
+const draftFor = (w: WorkflowWatch): Draft => ({
+  ...emptyDraft(),
+  sessionId: w.sessionId,
+  instruction: w.instruction,
+  enabled: w.enabled,
+  ...(w.sourceType === 'webhook'
+    ? {
+        webhook: {
+          name: w.name,
+          sourceId: w.sourceId,
+          cooldown: String(w.cooldownSeconds ?? ''),
+          conditions: w.conditions.map((c) => ({ path: c.path, value: JSON.stringify(c.equals) })),
+        },
+      }
+    : { repository: w.repository, workflow: w.workflow }),
+});
+const title = (w: WorkflowWatch) => (w.sourceType === 'webhook' ? w.name : w.workflow);
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : 'Request failed.');
 export function AgentWorkflowEvents({
   agentId,
@@ -59,6 +85,13 @@ function WorkflowEditor({
   const navigate = useUnsavedNavigation();
   const [watches, setWatches] = useState<WorkflowWatch[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const directory = useWebhookSources(
+    Boolean(draft.webhook) || watches.some((w) => w.sourceType === 'webhook'),
+  );
+  const origin = (w: WorkflowWatch) =>
+    w.sourceType === 'webhook'
+      ? directory.sources.find((s) => s.id === w.sourceId)?.name || w.sourceName || w.sourceId
+      : w.repository;
   const [baseline, setBaseline] = useState<Draft>(emptyDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,7 +126,11 @@ function WorkflowEditor({
     return () => lifetime.current.abort();
   }, []);
   const choose = (watch?: WorkflowWatch) => {
-    const next = watch ? draftFor(watch) : emptyDraft();
+    const next = watch
+      ? draftFor(watch)
+      : draft.webhook
+        ? { ...emptyDraft(), webhook: blankWebhook(), sessionId: 'default' }
+        : emptyDraft();
     setDraft(next);
     setBaseline(next);
     setEditingId(watch?.id ?? null);
@@ -104,9 +141,11 @@ function WorkflowEditor({
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((previous) => ({ ...previous, [key]: value }));
   const post = async (value: Draft, id?: string | null) => {
+    const { webhook, repository, workflow, ...common } = value;
+    const fields = webhook ? webhookBody(webhook) : { repository, workflow };
     const result = await api<{ ok: boolean; watch: WorkflowWatch }>(
       '/api/events/watches',
-      jsonMutation('POST', { ...value, ...(id ? { id } : {}), agentId }),
+      jsonMutation('POST', { ...common, ...fields, ...(id ? { id } : {}), agentId }),
     );
     if (!result.ok || !result.watch?.id) throw new Error('Watch was not saved.');
     return result.watch;
@@ -114,13 +153,15 @@ function WorkflowEditor({
   const save = async (): Promise<boolean> => {
     if (lock.current || loading || watchError) return false;
     if (
-      !/^[^/\s]+\/[^/\s]+$/.test(draft.repository.trim()) ||
-      !draft.workflow.trim() ||
+      (!draft.webhook &&
+        (!/^[^/\s]+\/[^/\s]+$/.test(draft.repository.trim()) || !draft.workflow.trim())) ||
       !draft.sessionId.trim() ||
       !draft.instruction.trim()
     ) {
       setError(
-        'Enter owner/repo, the exact workflow name, a destination session, and an instruction.',
+        draft.webhook
+          ? 'Enter a destination session and an instruction.'
+          : 'Enter owner/repo, the exact workflow name, a destination session, and an instruction.',
       );
       return false;
     }
@@ -188,7 +229,7 @@ function WorkflowEditor({
       lock.current ||
       !(await confirm({
         title: 'Delete workflow watch?',
-        message: `Stop watching ${watch.repository} · ${watch.workflow}? Recent events are retained.`,
+        message: `Stop watching ${origin(watch)} · ${title(watch)}? Recent events are retained.`,
         confirmLabel: 'Delete watch',
         tone: 'danger',
       })) ||
@@ -238,8 +279,8 @@ function WorkflowEditor({
                   disabled={busy}
                   onClick={() => navigate(() => choose(watch))}
                 >
-                  <strong>{watch.workflow}</strong>
-                  <small>{watch.repository}</small>
+                  <strong>{title(watch)}</strong>
+                  <small>{origin(watch)}</small>
                   <small>
                     {watch.enabled ? 'Enabled' : 'Disabled'} · {watch.sessionId}
                   </small>
@@ -274,28 +315,61 @@ function WorkflowEditor({
   return (
     <>
       <SettingSection title="Workflow events">
-        <p className="settings-description">Run an instruction when a GitHub workflow completes.</p>
         <div className="schedule-form">
-          <div className="schedule-field-pair">
-            <Field label="Repository">
-              <input
-                ref={firstInput}
-                value={draft.repository}
-                onChange={(event) => update('repository', event.target.value)}
-                placeholder="owner/repo"
-                disabled={busy}
-              />
-            </Field>
-            <Field label="Workflow name">
-              <input
-                value={draft.workflow}
-                onChange={(event) => update('workflow', event.target.value)}
-                placeholder="CI"
-                disabled={busy}
-              />
-              <small className="field-hint">Exact GitHub workflow name, not the filename.</small>
-            </Field>
-          </div>
+          <Field label="Event type">
+            <select
+              disabled={busy}
+              value={draft.webhook ? 'webhook' : 'github'}
+              onChange={(e) => {
+                const webhook = e.target.value === 'webhook';
+                navigate(() => {
+                  const next = {
+                    ...emptyDraft(),
+                    ...(webhook ? { webhook: blankWebhook(), sessionId: 'default' } : {}),
+                  };
+                  setEditingId(null);
+                  setDraft(next);
+                  setBaseline(next);
+                  setError('');
+                  setNotice('');
+                });
+              }}
+            >
+              <option value="github">GitHub workflow completion</option>
+              <option value="webhook">Webhook</option>
+            </select>
+          </Field>
+          {draft.webhook ? (
+            <WebhookFields
+              directory={directory}
+              busy={busy}
+              draft={draft.webhook}
+              change={(edit) =>
+                setDraft((d) => (d.webhook ? { ...d, webhook: edit(d.webhook) } : d))
+              }
+            />
+          ) : (
+            <div className="schedule-field-pair">
+              <Field label="Repository">
+                <input
+                  ref={firstInput}
+                  value={draft.repository}
+                  onChange={(event) => update('repository', event.target.value)}
+                  placeholder="owner/repo"
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Workflow name">
+                <input
+                  value={draft.workflow}
+                  onChange={(event) => update('workflow', event.target.value)}
+                  placeholder="CI"
+                  disabled={busy}
+                />
+                <small className="field-hint">Exact GitHub workflow name, not the filename.</small>
+              </Field>
+            </div>
+          )}
           <Field label="Destination session">
             <input
               value={draft.sessionId}
@@ -308,7 +382,11 @@ function WorkflowEditor({
               rows={4}
               value={draft.instruction}
               onChange={(event) => update('instruction', event.target.value)}
-              placeholder="Inspect the completed run and report the result…"
+              placeholder={
+                draft.webhook
+                  ? 'Respond to the incoming event…'
+                  : 'Inspect the completed run and report the result…'
+              }
               disabled={busy}
             />
           </Field>
@@ -348,22 +426,26 @@ function WorkflowEditor({
           </p>
         )}
         {notice && <p role="status">{notice}</p>}
-        <details className="workflow-setup">
-          <summary>GitHub webhook setup</summary>
-          <p>
-            Point a GitHub repository webhook at <code>/api/events/github</code>, select{' '}
-            <code>workflow_run</code> events, and use JSON payloads. Use the same secret configured
-            in the global receiver above. Burrow verifies each delivery signature; the secret is
-            never returned to this form.
-          </p>
-          <p>
-            GitHub conclusion describes the workflow. Burrow handling describes the agent work it
-            triggered. Open the destination session for existing live activity and conversation
-            history.
-          </p>
-        </details>
+        {!draft.webhook && (
+          <details className="workflow-setup">
+            <summary>GitHub webhook setup</summary>
+            <p>
+              Point a GitHub repository webhook at <code>/api/events/github</code>, select{' '}
+              <code>workflow_run</code> events, and use JSON payloads. Use the same secret
+              configured in the global receiver above. Burrow verifies each delivery signature; the
+              secret is never returned to this form.
+            </p>
+            <p>
+              GitHub conclusion describes the workflow. Burrow handling describes the agent work it
+              triggered. Open the destination session for existing live activity and conversation
+              history.
+            </p>
+          </details>
+        )}
       </SettingSection>
-      <WorkflowReceiverSettings />
+      <div hidden={Boolean(draft.webhook)}>
+        <WorkflowReceiverSettings />
+      </div>
       {overflowTarget
         ? createPortal(<div className="settings-overflow-content">{inventory}</div>, overflowTarget)
         : inventory}

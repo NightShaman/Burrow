@@ -185,11 +185,20 @@ function WorkflowEventsShelf({
                   <span>{agentName(event)}</span>
                   <span>Received {eventTime(event.createdAt)}</span>
                 </div>
-                <h3>{event.workflow || 'Workflow event'}</h3>
-                <p>
-                  {event.repository} · Run #{event.runId} · attempt {event.runAttempt}
-                </p>
-                <p>GitHub: {event.conclusion || 'unknown'}</p>
+                {event.sourceType === 'webhook' ? (
+                  <>
+                    <h3>{event.name}</h3>
+                    <p>Webhook · {event.sourceName || event.sourceId}</p>
+                  </>
+                ) : (
+                  <>
+                    <h3>{event.workflow || 'Workflow event'}</h3>
+                    <p>
+                      {event.repository} · Run #{event.runId} · attempt {event.runAttempt}
+                    </p>
+                    <p>GitHub: {event.conclusion || 'unknown'}</p>
+                  </>
+                )}
               </div>
               <div className="archive-session-side">
                 <span>Burrow handling</span>
@@ -294,7 +303,8 @@ function WorkflowEventReader({
   );
   const selected = detail?.event ?? summary;
   if (!selected) return <p className="archive-reader-empty">{readState}</p>;
-  const runUrl = workflowArchiveRunUrl(selected.url);
+  const webhook = selected.sourceType === 'webhook';
+  const runUrl = !webhook && workflowArchiveRunUrl(selected.url ?? '');
   const proof = detail?.handlingProof;
   const handlingRun = (
     <span className="archive-handling-proof">
@@ -318,9 +328,10 @@ function WorkflowEventReader({
       <div className="archive-reader-toolbar">
         <div>
           <span className="eyebrow">Workflow Event</span>
-          <h2>{selected.workflow || 'Workflow event'}</h2>
+          <h2>{webhook ? selected.name : selected.workflow || 'Workflow event'}</h2>
           <p>
-            {selected.repository} · {agentName(selected)}
+            {webhook ? selected.sourceName || selected.sourceId : selected.repository} ·{' '}
+            {agentName(selected)}
           </p>
         </div>
       </div>
@@ -328,10 +339,16 @@ function WorkflowEventReader({
         <dl className="tiddle-card-details">
           {(
             [
-              ['GitHub conclusion', selected.conclusion || 'unknown'],
+              ...(webhook
+                ? ([['Source ID', selected.sourceId]] as [string, ReactNode][])
+                : ([
+                    ['GitHub conclusion', selected.conclusion || 'unknown'],
+
+                    ['GitHub run', `#${selected.runId} · attempt ${selected.runAttempt}`],
+                    ['Commit', selected.headSha],
+                    ['Completed', eventTime(selected.completedAt)],
+                  ] as [string, ReactNode][])),
               ['Burrow handling', selected.status || 'unknown'],
-              ['GitHub run', `#${selected.runId} · attempt ${selected.runAttempt}`],
-              ['Commit', selected.headSha],
               ['Agent', agentName(selected)],
               ['Destination session', selected.sessionId],
               ['Event ID', selected.id],
@@ -343,7 +360,7 @@ function WorkflowEventReader({
                 ? [['Task ID', selected.taskId] as [string, string]]
                 : []),
               ['Burrow run', handlingRun],
-              ['Completed', eventTime(selected.completedAt)],
+
               ['Received', eventTime(selected.createdAt)],
               ['Started', eventTime(selected.startedAt)],
               ['Finished', eventTime(selected.finishedAt)],
@@ -361,6 +378,12 @@ function WorkflowEventReader({
               Open GitHub run #{selected.runId}
             </a>
           </p>
+        )}
+        {webhook && detail && (
+          <>
+            <h3>Payload</h3>
+            <pre>{resultText(detail.event.payload)}</pre>
+          </>
         )}
         <h3>Instruction</h3>
         <pre>{selected.instruction || 'No instruction retained.'}</pre>

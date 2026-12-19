@@ -1,6 +1,9 @@
 import { normalizeWaitTarget, lockWaitIdentity, matchTaskWaits } from './task-workflow-wait.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { settingsKeyFromEnvironment } from './settings-key.mjs';
+import { boundedRedactedValue } from './redaction.mjs';
+import { normalizeWebhookConditions, validWebhookSecret, webhookConditionsMatch } from './workflow-webhook.mjs';
 import { archiveCursorBoundary, archiveCursor, archiveUtcDay, archiveUtcMonth } from './archive-pagination.mjs';
 import { validateTimezone } from './timezone.mjs';
 import { createContinuityOwner } from './postgres-continuity-owner.mjs';
@@ -77,20 +80,39 @@ function validateConclusions(value) {
   return value;
 }
 function watchRow(r) { return { id: r.id, repository: r.repository, workflow: r.workflow, agentId: r.agent_id, sessionId: r.session_id, instruction: r.instruction, enabled: r.enabled, conclusions: r.conclusions, createdAt: r.created_at, updatedAt: r.updated_at }; }
-function eventRow(r) { return { id: r.id, watchId: r.watch_id, taskWaitId: r.task_wait_id ?? null, taskId: r.task_id ?? null, repository: r.repository, workflow: r.workflow, runId: r.run_id, runAttempt: r.run_attempt, headSha: r.head_sha, conclusion: r.conclusion, url: r.url, completedAt: r.completed_at, agentId: r.agent_id, sessionId: r.session_id, instruction: r.instruction, status: r.status, ownerId: r.owner_id, chatRunId: r.chat_run_id, result: r.result, error: r.error, traceDir: r.trace_dir, createdAt: r.created_at, startedAt: r.started_at, finishedAt: r.finished_at }; }
+function githubEventRow(r) { return { id: r.id, watchId: r.watch_id, taskWaitId: r.task_wait_id ?? null, taskId: r.task_id ?? null, repository: r.repository, workflow: r.workflow, runId: r.run_id, runAttempt: r.run_attempt, headSha: r.head_sha, conclusion: r.conclusion, url: r.url, completedAt: r.completed_at, agentId: r.agent_id, sessionId: r.session_id, instruction: r.instruction, status: r.status, ownerId: r.owner_id, chatRunId: r.chat_run_id, result: r.result, error: r.error, traceDir: r.trace_dir, createdAt: r.created_at, startedAt: r.started_at, finishedAt: r.finished_at }; }
+
+function webhookWatchRow(r) {
+  return { id: r.id, sourceType: 'webhook', sourceId: r.source_id, name: r.name, conditions: r.conditions,
+    cooldownSeconds: r.cooldown_seconds, agentId: r.agent_id, sessionId: r.session_id,
+    instruction: r.instruction, enabled: r.enabled, createdAt: r.created_at, updatedAt: r.updated_at };
+}
+function sourceRow(r) { return { id: r.id, name: r.name, secretConfigured: r.secret_configured }; }
+function eventRow(r, { includePayload = false } = {}) {
+  const projected = githubEventRow(r);
+  if (!r.source_id) return projected;
+  const { repository, workflow, runId, runAttempt, headSha, conclusion, url, ...event } = projected;
+  return { ...event, sourceType: 'webhook', sourceId: r.source_id, sourceName: r.source_name, name: r.name,
+    ...(includePayload ? { payload: r.payload } : {}) };
+}
 
 export class PostgresCompletionEventStore {
-  constructor({ pool } = {}) {
+  constructor({ pool, key } = {}) {
     if (!pool?.query || !pool?.connect) throw new Error('completion_event_postgres_pool_required');
     this.pool = pool;
+    this.webhookKey = key;
     this.owners = new Map();
     this.uncertainClaims = new Map();
   }
   async listWatches() {
     const { rows } = await this.pool.query('SELECT * FROM github_workflow_watches ORDER BY created_at,id');
-    return rows.map(watchRow);
+    const webhook = await this.pool.query('SELECT * FROM workflow_webhook_watches ORDER BY created_at,id');
+    return [...rows.map(watchRow), ...webhook.rows.map(webhookWatchRow)];
   }
-  async saveWatch({ id, repository, workflow, agentId, sessionId = 'ci-releases', instruction, enabled = true, conclusions } = {}) {
+  async saveWatch(body = {}) {
+    if (body.sourceType === 'webhook') return this.saveWebhookWatch(body);
+    if (body.sourceType !== undefined && body.sourceType !== 'github') throw new Error('completion_event_invalid_sourceType');
+    let { id, repository, workflow, agentId, sessionId = 'ci-releases', instruction, enabled = true, conclusions } = body;
     id = id == null ? randomUUID() : uuidValue(id);
     repository = repositoryValue(repository);
     workflow = bounded(workflow, 'workflow', 255);
@@ -108,7 +130,107 @@ export class PostgresCompletionEventStore {
   async deleteWatch(id) {
     // Historical event snapshots retain watch identity after deletion.
     const { rowCount } = await this.pool.query('DELETE FROM github_workflow_watches WHERE id=$1', [uuidValue(id)]);
-    return rowCount > 0;
+    if (rowCount) return true;
+    return (await this.pool.query('DELETE FROM workflow_webhook_watches WHERE id=$1', [id])).rowCount > 0;
+  }
+  credentialDigest(secret) {
+    const key = this.webhookKey ?? settingsKeyFromEnvironment();
+    return createHmac('sha256', key).update('burrow-workflow-webhook-credential-v1\0').update(secret).digest();
+  }
+  async listSources() {
+    const { rows } = await this.pool.query('SELECT id,name,credential_digest IS NOT NULL AS secret_configured FROM workflow_webhook_sources ORDER BY name,id');
+    return rows.map(sourceRow);
+  }
+  async saveSource({ id, name, secret } = {}) {
+    id = id === undefined ? randomUUID() : uuidValue(id);
+    name = bounded(name, 'name', 255);
+    if (secret !== undefined && !validWebhookSecret(secret)) throw new Error('completion_event_invalid_secret');
+    try {
+      const { rows } = await this.pool.query(`INSERT INTO workflow_webhook_sources(id,name,credential_digest) VALUES($1,$2,$3)
+        ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,credential_digest=COALESCE(EXCLUDED.credential_digest,workflow_webhook_sources.credential_digest)
+        RETURNING id,name,credential_digest IS NOT NULL AS secret_configured`, [id, name, secret === undefined ? null : this.credentialDigest(secret)]);
+      return sourceRow(rows[0]);
+    } catch (error) {
+      if (error.code === '23505') throw new Error('completion_event_source_secret_conflict');
+      throw error;
+    }
+  }
+  async deleteSource(id) {
+    try {
+      return (await this.pool.query('DELETE FROM workflow_webhook_sources WHERE id=$1', [uuidValue(id)])).rowCount > 0;
+    } catch (error) {
+      if (error.code === '23503') throw new Error('completion_event_source_in_use');
+      throw error;
+    }
+  }
+  async saveWebhookWatch({ id, sourceId, name, conditions, cooldownSeconds, agentId, sessionId, instruction, enabled = true }) {
+    id = id === undefined ? randomUUID() : uuidValue(id);
+    sourceId = uuidValue(sourceId);
+    name = bounded(name, 'name', 255);
+    conditions = normalizeWebhookConditions(conditions);
+    if (cooldownSeconds !== undefined && (!Number.isSafeInteger(cooldownSeconds) || cooldownSeconds < 0 || cooldownSeconds > 2147483647)) throw new Error('completion_event_invalid_cooldownSeconds');
+    agentId = bounded(agentId, 'agentId', 255);
+    sessionId = bounded(sessionId, 'sessionId', 255);
+    instruction = bounded(instruction, 'instruction', 20000);
+    if (typeof enabled !== 'boolean') throw new Error('completion_event_invalid_enabled');
+    try {
+      const { rows } = await this.pool.query(`INSERT INTO workflow_webhook_watches
+        (id,source_id,name,conditions,cooldown_seconds,agent_id,session_id,instruction,enabled)
+        VALUES($1,$2,$3,$4::jsonb,COALESCE($5,0),$6,$7,$8,$9)
+        ON CONFLICT (id) DO UPDATE SET source_id=EXCLUDED.source_id,name=EXCLUDED.name,conditions=EXCLUDED.conditions,
+          cooldown_seconds=COALESCE($5,workflow_webhook_watches.cooldown_seconds),agent_id=EXCLUDED.agent_id,
+          last_accepted_at=CASE WHEN EXCLUDED.source_id=workflow_webhook_watches.source_id THEN workflow_webhook_watches.last_accepted_at ELSE NULL END,
+          session_id=EXCLUDED.session_id,instruction=EXCLUDED.instruction,enabled=EXCLUDED.enabled,updated_at=CURRENT_TIMESTAMP
+        RETURNING *`, [id, sourceId, name, JSON.stringify(conditions), cooldownSeconds ?? null, agentId, sessionId, instruction, enabled]);
+      return webhookWatchRow(rows[0]);
+    } catch (error) {
+      if (error.constraint === 'workflow_webhook_watches_source_id_fkey') throw new Error('completion_event_source_not_found');
+      if (error.constraint === 'workflow_webhook_watches_agent_id_fkey') throw new Error('agent_not_found');
+      throw error;
+    }
+  }
+  async authenticateWebhook(secret) {
+    if (!validWebhookSecret(secret)) throw new Error('completion_event_unauthorized');
+    const { rows } = await this.pool.query('SELECT id FROM workflow_webhook_sources WHERE credential_digest=$1', [this.credentialDigest(secret)]);
+    if (!rows.length) throw new Error('completion_event_unauthorized');
+    return rows[0].id;
+  }
+  async acceptWebhook({ sourceId, secret, payload, deliveryId }) {
+    if (!validWebhookSecret(secret)) throw new Error('completion_event_unauthorized');
+    const digest = this.credentialDigest(secret);
+    const delivery = deliveryId === undefined ? null : createHash('sha256').update(deliveryId).digest();
+    return withPostgresTransaction(this.pool, async client => {
+      const source = (await client.query('SELECT id,name FROM workflow_webhook_sources WHERE credential_digest=$1 FOR SHARE', [digest])).rows[0];
+      // A rotation or reassignment during the upload must not redirect a delivery.
+      if (!source || source.id !== sourceId) throw new Error('completion_event_unauthorized');
+      // Lock configured watches to serialize cooldown and delivery decisions.
+      const { rows: watches } = await client.query('SELECT * FROM workflow_webhook_watches WHERE enabled AND source_id=$1 ORDER BY id FOR UPDATE', [source.id]);
+      const accepted = [];
+      let snapshot;
+      for (const watch of watches) {
+        if (delivery) {
+          const prior = (await client.query('SELECT event_id FROM workflow_webhook_deliveries WHERE source_id=$1 AND watch_id=$2 AND delivery_digest=$3', [source.id, watch.id, delivery])).rows[0];
+          if (prior) {
+            if (prior.event_id) accepted.push({ id: prior.event_id, accepted: false });
+            continue;
+          }
+        }
+        if (!webhookConditionsMatch(payload, watch.conditions)) continue;
+        const admitted = await client.query(`UPDATE workflow_webhook_watches SET last_accepted_at=clock_timestamp()
+          WHERE id=$1 AND (last_accepted_at IS NULL OR last_accepted_at + make_interval(secs => cooldown_seconds) <= clock_timestamp())`, [watch.id]);
+        const id = admitted.rowCount ? randomUUID() : null;
+        if (id) {
+          snapshot ??= JSON.stringify(boundedRedactedValue(payload, { protectedValues: [secret], redactKeys: true }));
+          await client.query(`INSERT INTO github_completion_events
+            (id,watch_id,source_id,source_name,name,payload,completed_at,agent_id,session_id,instruction,chat_run_id)
+            VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp(),$7,$8,$9,$10)`,
+          [id, watch.id, source.id, source.name, watch.name, snapshot, watch.agent_id, watch.session_id, watch.instruction, `event-${id}`]);
+          accepted.push({ id, accepted: true });
+        }
+        if (delivery) await client.query('INSERT INTO workflow_webhook_deliveries(source_id,watch_id,delivery_digest,event_id) VALUES($1,$2,$3,$4)', [source.id, watch.id, delivery, id]);
+      }
+      return accepted;
+    });
   }
   async accept({ repository, workflow, runId, runAttempt, headSha, conclusion, url, completedAt } = {}) {
     const normalized = normalizeWaitTarget({ repository, workflow, runId: String(runId ?? ''), runAttempt, headSha });
@@ -157,7 +279,7 @@ export class PostgresCompletionEventStore {
   async list({ limit = 50, agentId } = {}) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new Error('completion_event_invalid_limit');
     if (agentId !== undefined) agentId = bounded(agentId, 'agentId', 255);
-    const { rows } = await this.pool.query(`SELECT * FROM github_completion_events WHERE ($1::text IS NULL OR agent_id=$1) ORDER BY created_at DESC,id DESC LIMIT $2`, [agentId ?? null, limit]);
+    const { rows } = await this.pool.query(`SELECT * FROM github_completion_events WHERE repository IS NOT NULL AND ($1::text IS NULL OR agent_id=$1) ORDER BY created_at DESC,id DESC LIMIT $2`, [agentId ?? null, limit]);
     return rows.map(eventRow);
   }
   // Archive reads retained snapshots, not the bounded Settings latest-N list.
@@ -172,12 +294,12 @@ export class PostgresCompletionEventStore {
     if (boundary && (boundary.t.startsWith('0000-') || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,6}Z$/.test(boundary.t) || !Number.isFinite(Date.parse(boundary.t)) || new Date(boundary.t).toISOString().slice(0,19) !== boundary.t.slice(0,19) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(boundary.i))) throw new Error('archive_cursor_invalid');
     const read = signal || deadline !== undefined ? (sql, values) => archiveReadQuery(this.pool, sql, values, { signal, deadline }) : (sql, values) => this.pool.query(sql, values);
     const { rows } = await read(`SELECT id,watch_id,task_wait_id,task_id,repository,workflow,run_id,run_attempt,head_sha,conclusion,url,completed_at,
-      agent_id,session_id,instruction,status,chat_run_id,result,error,created_at,started_at,finished_at,
+      agent_id,session_id,instruction,status,chat_run_id,result,error,created_at,started_at,finished_at,source_id,source_name,name,
       to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archive_cursor_timestamp
       FROM github_completion_events
       WHERE ($1::text IS NULL OR agent_id=$1)
       AND ($2::text IS NULL OR to_char(created_at AT TIME ZONE $3,'YYYY-MM-DD')=$2)
-      AND ($4::text='' OR strpos(lower(concat_ws(' ',repository,workflow,run_id,head_sha,conclusion,agent_id,session_id,instruction,status,chat_run_id,error,result::text)), $4)>0)
+      AND ($4::text='' OR strpos(lower(concat_ws(' ',repository,workflow,run_id,head_sha,conclusion,source_name,name,agent_id,session_id,instruction,status,chat_run_id,error,result::text)), $4)>0)
       AND ($5::timestamptz IS NULL OR (created_at,id)<($5::timestamptz,$6::uuid))
       ORDER BY created_at DESC,id DESC LIMIT $7`,
     [agentId || null, date || null, timezone, query, boundary?.t ?? null, boundary?.i ?? null, size + 1]);
@@ -191,9 +313,9 @@ export class PostgresCompletionEventStore {
     if (typeof agentId !== 'string' || !agentId.trim() || agentId !== agentId.trim() || agentId.length > 255
       || typeof eventId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId)) throw new Error('archive_workflow_event_target_invalid');
     const { rows } = await archiveReadQuery(this.pool, `SELECT id,watch_id,task_wait_id,task_id,repository,workflow,run_id,run_attempt,head_sha,conclusion,url,completed_at,
-      agent_id,session_id,instruction,status,chat_run_id,result,error,created_at,started_at,finished_at
+      agent_id,session_id,instruction,status,chat_run_id,result,error,created_at,started_at,finished_at,source_id,source_name,name,payload
       FROM github_completion_events WHERE agent_id=$1 AND id=$2::uuid`, [agentId, eventId], { signal, deadline });
-    return rows[0] ? eventRow(rows[0]) : null;
+    return rows[0] ? eventRow(rows[0], { includePayload: true }) : null;
   }
   async listArchiveCalendarDates({ agentId = null, month, timezone = 'UTC', signal, deadline } = {}) {
     timezone = validateTimezone(timezone || 'UTC', 'archive_timezone_invalid');
@@ -223,7 +345,7 @@ export class PostgresCompletionEventStore {
       // this claim, so recovering this exact row is admission, not reexecution.
       const row = (await this.pool.query('SELECT * FROM github_completion_events WHERE id=$1', [uncertain.id])).rows[0];
       this.uncertainClaims.delete(ownerId);
-      if (row?.status === 'running' && row.owner_id === ownerId && row.owner_lock_id === uncertain.ownerLockId) return { ...eventRow(row), ownerLockId: row.owner_lock_id };
+      if (row?.status === 'running' && row.owner_id === ownerId && row.owner_lock_id === uncertain.ownerLockId) return { ...eventRow(row, { includePayload: true }), ownerLockId: row.owner_lock_id };
     }
     const owner = await this.owner(ownerId);
     let candidate = null;
@@ -238,7 +360,7 @@ export class PostgresCompletionEventStore {
       if (!rows.length) return null;
       candidate = { ...eventRow(rows[0]), ownerLockId: owner.id };
       const { rows: claimed } = await client.query(`UPDATE github_completion_events SET status='running',owner_id=$2,owner_lock_id=$3,started_at=CURRENT_TIMESTAMP WHERE id=$1 AND status='pending' RETURNING *`, [rows[0].id, ownerId, owner.id]);
-      candidate = { ...eventRow(claimed[0]), ownerLockId: claimed[0].owner_lock_id };
+      candidate = { ...eventRow(claimed[0], { includePayload: true }), ownerLockId: claimed[0].owner_lock_id };
       return candidate;
     }); } catch (error) {
       if (candidate) this.uncertainClaims.set(ownerId, candidate);

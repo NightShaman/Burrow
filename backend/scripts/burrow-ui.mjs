@@ -1947,7 +1947,7 @@ async function handleRequest(req, res) {
     if (await mcpAppRoute({ req, res, url, authority, internal })) return;
     // Reset inventory/activation are Boss UI actions, never Core-agent or scoped-token actions.
     if (url.pathname.startsWith('/api/models/anthropic/reset-') && (internal || req.burrowApiToken)) return sendJson(res, 403, {ok:false,error:'boss_authorization_required'});
-    if (await completionEventRoute({ req, res, url })) return;
+    if (await completionEventRoute({ req, res, url, internal })) return;
     if (req.method === 'GET' && url.pathname === '/api/auth/validate') {
       const runtime = await runtimeConfig();
       const mode = runtime?.ui?.authMode || 'none';

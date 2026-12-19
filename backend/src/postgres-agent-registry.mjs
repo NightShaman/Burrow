@@ -425,7 +425,7 @@ export class PostgresAgentRegistryStore {
         ['conversation_entries','agent_id'],['conversation_archives','agent_id'],['conversation_archive_runs','agent_id'],
         ['conversation_archive_entries','agent_id'],['continuity_state','agent_id'],['continuity_log','agent_id'],
         ['continuity_handoffs','agent_id'],['working_memory','agent_id'],['rolling_continuity_cards','agent_id'],
-        ['github_completion_events','agent_id'],['github_workflow_watches','agent_id'],['mod_external_turns','agent_id'],
+        ['github_completion_events','agent_id'],['github_workflow_watches','agent_id'],['workflow_webhook_watches','agent_id'],['mod_external_turns','agent_id'],
         ['dream_extraction_batches','agent_id'],['dream_diary_entries','agent_id'],
       ]) await c.query(`DELETE FROM ${table} WHERE ${column}=$1`,[agentId]);
       await c.query(`DELETE FROM tiddle_envelopes WHERE agent_id=$1

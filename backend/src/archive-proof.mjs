@@ -436,9 +436,14 @@ function contextEventSummary(event = {}) {
 function timelineFor({ execution, receipt, answer, request, workflowEvent, taskWorkflowWait, activities, executionEntries, trace, evidence, recorded, context, subagents, lastActivityAt = null }) {
   const timeline = [];
   if (taskWorkflowWait) timeline.push({kind:'observation',status:'observed',ts:taskWorkflowWait.resumedAt || request?.ts || null,evidence:'runtime_receipt',summary:`Task ${taskWorkflowWait.taskId} resumed workflow wait ${taskWorkflowWait.id} from its durable checkpoint: ${safeDetail(taskWorkflowWait.checkpoint)}. Triggering event: ${taskWorkflowWait.trigger.id}. Workflow conclusion is not publication verification.`});
-  if (workflowEvent) timeline.push({ kind: 'observation', status: 'observed', ts: request?.ts || null,
-    summary: `Workflow event ${workflowEvent.id}: ${workflowEvent.repository} · ${workflowEvent.workflow} · GitHub run ${workflowEvent.runId}, attempt ${workflowEvent.runAttempt}, conclusion ${workflowEvent.conclusion}. Handling request: ${safeDetail(request?.content)}`,
-    evidence: 'runtime_receipt' });
+  if (workflowEvent) {
+    const origin = workflowEvent.sourceType === 'webhook'
+      ? `Webhook ${workflowEvent.sourceName} · ${workflowEvent.name}`
+      : `${workflowEvent.repository} · ${workflowEvent.workflow} · GitHub run ${workflowEvent.runId}, attempt ${workflowEvent.runAttempt}, conclusion ${workflowEvent.conclusion}`;
+    timeline.push({ kind: 'observation', status: 'observed', ts: request?.ts || null,
+      summary: `Workflow event ${workflowEvent.id}: ${origin}. Handling request: ${safeDetail(request?.content)}`,
+      evidence: 'runtime_receipt' });
+  }
   timeline.push(...correlatedToolTimeline(executionEntries, trace, execution));
   // Activity cards are a legacy aggregate. Canonical calls/results or trace
   // activities are more precise and must not be rendered a second time.
@@ -471,6 +476,11 @@ function timelineFor({ execution, receipt, answer, request, workflowEvent, taskW
 export function workflowEventFor(entries) {
   const entry = entries.find(item => item.type === 'message' && item.role === 'user' && item.metadata?.source === 'workflow-event' && item.metadata?.completionEvent);
   const value = entry?.metadata?.completionEvent;
+  if (value?.sourceType === 'webhook') {
+    const fields = ['id', 'sourceId', 'sourceName', 'name'];
+    return fields.every(key => typeof value[key] === 'string' && value[key])
+      ? { sourceType: 'webhook', ...Object.fromEntries(fields.map(key => [key, value[key]])) } : null;
+  }
   if (!value || !['id', 'repository', 'workflow', 'runId', 'headSha', 'conclusion', 'url'].every(key => typeof value[key] === 'string' && value[key]) || !Number.isInteger(value.runAttempt)) return null;
   return { ...Object.fromEntries(['id', 'repository', 'workflow', 'runId', 'runAttempt', 'headSha', 'conclusion', 'url'].map(key => [key, value[key]])), ...(typeof value.taskWaitId === 'string' && typeof value.taskId === 'string' ? { taskWaitId: value.taskWaitId, taskId: value.taskId } : {}) };
 }

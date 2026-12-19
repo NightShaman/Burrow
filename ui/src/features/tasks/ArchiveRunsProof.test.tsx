@@ -769,3 +769,26 @@ it('advances past an unavailable-only page, prepends timeline, retries the exact
     undefined,
   ]);
 });
+it('attributes webhook proof and Markdown without inventing a GitHub conclusion', async () => {
+  const value = run();
+  value.workflowEvent = {
+    sourceType: 'webhook',
+    sourceId: 'graf',
+    sourceName: 'Grafana',
+    id: 'evt',
+    name: 'ABS cooled',
+  };
+  const copy = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
+  try {
+    await openProof(value);
+    const label = 'Webhook · Grafana · ABS cooled';
+    expect(screen.getByText(label)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy proof as Markdown' }));
+    expect(copy.mock.calls[0][0]).toContain(label);
+    expect(copy.mock.calls[0][0]).not.toContain('GitHub');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

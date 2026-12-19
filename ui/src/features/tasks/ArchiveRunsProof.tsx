@@ -8,7 +8,7 @@ import type {
   ArchiveRunDetail,
   ArchiveRunSummary,
   ArchiveVerification,
-  WorkflowCompletionEvent,
+  ArchiveWorkflowEvent,
 } from '../../app/api';
 import { archiveRepository, type ArchiveRepository } from './archiveRepository';
 import type { EventKey, ProofKey } from './archiveTypes';
@@ -209,7 +209,9 @@ async function copyText(text: string) {
   textarea.remove();
   return copied;
 }
-function workflowLabel(event: WorkflowCompletionEvent) {
+function workflowLabel(event: ArchiveWorkflowEvent) {
+  if (event.sourceType === 'webhook')
+    return ['Webhook', event.sourceName || event.sourceId, event.name].filter(Boolean).join(' · ');
   return [
     `GitHub conclusion: ${event.conclusion || 'Not recorded'}`,
     [

@@ -406,6 +406,7 @@ export type ActiveSubagent = MinionAncestry & {
 };
 /** GitHub workflow completion provenance, shared by saved turns and live runs. */
 export type WorkflowCompletionEvent = {
+  sourceType?: 'github';
   id?: string;
   repository?: string;
   workflow?: string;
@@ -415,6 +416,16 @@ export type WorkflowCompletionEvent = {
   conclusion?: string | null;
   url?: string;
 };
+
+export type ArchiveWorkflowEvent =
+  | WorkflowCompletionEvent
+  | {
+      sourceType: 'webhook';
+      id: string;
+      sourceId: string;
+      sourceName: string;
+      name: string;
+    };
 
 export type PersistentRun = {
   startedAt: string;
@@ -671,7 +682,7 @@ export type ArchiveRunDetail = {
   // Optional for compatibility with older Core; never infer canonical state from prose.
   execution?: ArchiveExecution;
   toolHistory?: ArchiveToolHistory;
-  workflowEvent?: WorkflowCompletionEvent | null;
+  workflowEvent?: ArchiveWorkflowEvent | null;
   startedAt?: string | null;
   lastActivityAt?: string | null;
   completedAt?: string | null;

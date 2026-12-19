@@ -93,3 +93,12 @@
     width: auto;
   }
 }
+.webhook-condition {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+}
+.webhook-condition > * {
+  min-width: 0;
+}

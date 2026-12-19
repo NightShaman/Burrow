@@ -1,3 +1,4 @@
+import { WORKFLOW_WEBHOOK_PATH } from '../../src/workflow-webhook.mjs';
 import { classifyModelFailure, withProviderErrorScope } from '../../src/model-failure.mjs';
 import { WORKFLOW_CONCLUSIONS } from '../../src/postgres-completion-event-store.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -65,6 +66,10 @@ async function readRaw(req) {
 function errorResponse(error) {
   if (error?.message === 'completion_event_secret_unavailable') return [503, 'completion_event_webhook_unavailable'];
   if (error?.statusCode === 413 || error?.message === 'completion_event_too_large') return [413, 'completion_event_too_large'];
+  if (error?.message === 'completion_event_unauthorized') return [401, error.message];
+  if (['completion_event_source_in_use', 'completion_event_source_secret_conflict'].includes(error?.message)) return [409, error.message];
+  if (error?.message === 'completion_event_source_not_found') return [404, error.message];
+  if (['22P05', '22021'].includes(error?.code)) return [400, 'completion_event_invalid_input'];
   if (error?.message === 'completion_event_conflict') return [409, 'completion_event_conflict'];
   if (error?.message === 'agent_disabled') return [409, 'agent_disabled'];
   if (error?.message === 'agent_not_found') return [404, 'agent_not_found'];
@@ -74,6 +79,11 @@ function errorResponse(error) {
 }
 function watchBody(value) {
   if (!object(value)) invalid();
+  if (value.sourceType === 'webhook') {
+    if (typeof value.agentId !== 'string' || !value.agentId.trim() || value.agentId.length > 255 || value.agentId !== value.agentId.trim()) invalid();
+    return value;
+  }
+  if (value.sourceType !== undefined && value.sourceType !== 'github') invalid();
   const { id, repository, workflow, agentId, sessionId = 'ci-releases', instruction, enabled = true, conclusions } = value;
   if (id !== undefined && (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) invalid();
   if (typeof repository !== 'string' || repository.length > 255 || !REPOSITORY.test(repository) ||
@@ -88,16 +98,41 @@ function watchBody(value) {
 // The parent must call handle({ webhookOnly: true }) before UI authorization, and
 // handle() without that flag only after UI authorization. No other route bypasses it.
 export function createCompletionEventRoutes({ store, readJsonBody, sendJson, resolveAgentRuntime, wake, getWebhookSecret, receiverSettings } = {}) {
-  return async function handle({ req, res, url, webhookOnly = false } = {}) {
+  return async function handle({ req, res, url, internal = null, webhookOnly = false } = {}) {
     const path = url.pathname;
-    const webhook = req.method === 'POST' && path === '/api/events/github';
+    const github = req.method === 'POST' && path === '/api/events/github';
+    const generic = req.method === 'POST' && path === WORKFLOW_WEBHOOK_PATH;
+    const webhook = github || generic;
+    const sources = path === '/api/events/sources' && ['GET', 'POST'].includes(req.method);
+    const deleteSource = req.method === 'DELETE' && /^\/api\/events\/sources\/[^/]+$/.test(path);
+    const mutateWatch = (req.method === 'POST' && path === '/api/events/watches') ||
+      (req.method === 'DELETE' && /^\/api\/events\/watches\/[^/]+$/.test(path));
     if (webhookOnly && !webhook) return false;
     if (!webhookOnly && webhook) return false;
-    if (!webhook && !(path === '/api/events/settings' && ['GET', 'POST'].includes(req.method)) && !(path === '/api/events/watches' && ['GET', 'POST'].includes(req.method)) &&
-      !(req.method === 'DELETE' && /^\/api\/events\/watches\/[^/]+$/.test(path)) &&
+    if (!webhook && !sources && !deleteSource && !(path === '/api/events/settings' && ['GET', 'POST'].includes(req.method)) && !mutateWatch &&
+      !(path === '/api/events/watches' && req.method === 'GET') &&
       !(req.method === 'GET' && path === '/api/events')) return false;
     try {
-      if (webhook) {
+      if (generic) {
+        // Grafana's Authorization Header scheme defaults to Bearer. Only the
+        // authenticated source may supply deliveries; no payload routing fields.
+        const authorization = req.headers?.authorization;
+        const secret = typeof authorization === 'string' ? /^Bearer +([^ ]+)$/i.exec(authorization)?.[1] : undefined;
+        const sourceId = await store.authenticateWebhook(secret);
+        const raw = await readRaw(req);
+        let payload;
+        try { payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { invalid(); }
+        const deliveryId = req.headers?.['x-delivery-id'] ?? req.headers?.['idempotency-key'] ?? req.headers?.['webhook-id'];
+        if (deliveryId !== undefined && (typeof deliveryId !== 'string' || !/^[!-~]{1,255}$/.test(deliveryId))) invalid();
+        const events = await store.acceptWebhook({ sourceId, secret, payload, deliveryId });
+        const accepted = events.filter(row => row.accepted).length;
+        if (accepted) {
+          try { Promise.resolve(wake()).catch(() => {}); } catch { /* polling can still claim durable events */ }
+        }
+        sendJson(res, 202, { ok: true, events, accepted, duplicates: events.length - accepted });
+        return true;
+      }
+      if (github) {
         const secret = await getWebhookSecret();
         if (typeof secret !== 'string' || !secret) { sendJson(res, 503, { ok: false, error: 'completion_event_webhook_unavailable' }); return true; }
         const raw = await readRaw(req);
@@ -114,6 +149,25 @@ export function createCompletionEventRoutes({ store, readJsonBody, sendJson, res
           try { Promise.resolve(wake()).catch(() => {}); } catch { /* polling can still claim durable events */ }
         }
         sendJson(res, 202, { ok: true, events: events.map(({ id, accepted }) => ({ id, accepted })), accepted, duplicates: events.length - accepted });
+        return true;
+      }
+      if ((sources || deleteSource || mutateWatch) && (internal || req.burrowApiToken)) {
+        sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });
+        return true;
+      }
+      if (sources || deleteSource) {
+        res.setHeader('cache-control', 'private, no-store');
+        if (deleteSource) {
+          if (!await store.deleteSource(path.slice('/api/events/sources/'.length))) throw new Error('completion_event_source_not_found');
+          sendJson(res, 200, { ok: true });
+        } else if (req.method === 'GET') {
+          sendJson(res, 200, { ok: true, sources: await store.listSources() });
+        } else {
+          const body = await readJsonBody(req);
+          if (!object(body)) invalid();
+          const source = await withProviderErrorScope([body.secret].filter(value => typeof value === 'string' && value.length), () => store.saveSource(body));
+          sendJson(res, 200, { ok: true, source });
+        }
         return true;
       }
       if (path === '/api/events/settings') {
@@ -151,7 +205,7 @@ export function createCompletionEventRoutes({ store, readJsonBody, sendJson, res
     } catch (error) {
       const [status, code] = errorResponse(error);
       // The webhook is public: actual operational reasons are restricted to UI-authenticated routes.
-      sendJson(res, status, { ok: false, error: code, ...(!webhook ? { message: classifyModelFailure(error).message } : {}) });
+      sendJson(res, status, { ok: false, error: code, ...(!webhook && !sources && !deleteSource ? { message: classifyModelFailure(error).message } : {}) });
       return true;
     }
   };

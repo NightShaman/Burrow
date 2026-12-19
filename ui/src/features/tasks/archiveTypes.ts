@@ -96,18 +96,23 @@ export type ContinuityCardGroup = {
 
 // Retained workflow deliveries are read-only Archive evidence, not watch configuration.
 export type ArchiveWorkflowEvent = {
+  sourceType?: 'github' | 'webhook';
+  sourceId?: string;
+  sourceName?: string;
+  name?: string;
+  payload?: unknown;
   id: string;
   watchId: string;
   taskWaitId?: string | null;
   taskId?: string | null;
-  repository: string;
-  workflow: string;
-  runId: string;
-  runAttempt: number;
-  headSha: string;
-  conclusion: string;
-  url: string;
-  completedAt: string;
+  repository?: string;
+  workflow?: string;
+  runId?: string;
+  runAttempt?: number;
+  headSha?: string;
+  conclusion?: string;
+  url?: string;
+  completedAt?: string;
   agentId: string;
   agentName?: string;
   sessionId: string;

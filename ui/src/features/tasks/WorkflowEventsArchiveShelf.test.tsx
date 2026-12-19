@@ -254,3 +254,25 @@ it('identifies a retained task wait by its typed source, not its instruction or 
   expect(reader.queryByText('Watch ID')).toBeNull();
   expect(reader.queryByText(item.watchId)).toBeNull();
 });
+it('shows webhook payload only in detail, without GitHub fields or links', async () => {
+  const item = {
+    ...event('alert'),
+    sourceType: 'webhook' as const,
+    sourceName: 'Grafana',
+    sourceId: 'graf',
+    name: 'ABS cooled',
+  };
+  vi.spyOn(archiveRepository, 'listWorkflowEvents').mockResolvedValue(page([item]));
+  vi.mocked(archiveRepository.loadWorkflowEvent).mockResolvedValue({
+    ok: true,
+    event: { ...item, payload: { temperature: 35 } },
+    handlingProof: { status: 'not_recorded', target: null, reasonCode: 'no_run', reason: 'No run' },
+  });
+  render(<WorkflowEventsArchiveShelf {...props} />);
+  const row = await screen.findByText('ABS cooled');
+  expect(screen.queryByText('Payload')).toBeNull();
+  fireEvent.click(row);
+  await screen.findByText(/"temperature": 35/);
+  expect(screen.queryByText(/GitHub/)).toBeNull();
+  expect(screen.queryByRole('link')).toBeNull();
+});

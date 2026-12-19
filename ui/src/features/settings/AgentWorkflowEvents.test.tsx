@@ -23,6 +23,14 @@ afterEach(() => {
 });
 beforeEach(() => {
   mock.mockImplementation(async (path, init) => {
+    if (path === '/api/events/sources') {
+      const source = {
+        id: 'graf',
+        name: init?.body ? JSON.parse(String(init.body)).name : 'Grafana',
+        secretConfigured: true,
+      };
+      return { ok: true, sources: [source], source } as never;
+    }
     if (path === '/api/events/settings')
       return {
         ok: true,
@@ -181,4 +189,48 @@ it('does not apply old agent responses after switching destinations', async () =
   resolve({ ok: true, watches: [] });
   await screen.findByText('No watches for this agent.');
   expect(screen.queryByRole('button', { name: /Assembly/ })).toBeNull();
+});
+it('keeps webhook condition types and omits unchanged source secrets', async () => {
+  show('peeping');
+  const field = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  field('Event type', 'webhook');
+  await screen.findAllByText('Grafana');
+  field('Webhook source', 'graf');
+  field('Watch name', 'ABS cooled');
+  field('Instruction', 'Report temperature');
+  field('Cooldown (seconds)', '60');
+  for (const [i, value] of ['35', '"false"', 'false', 'null'].entries()) {
+    fireEvent.click(screen.getByText('Add condition'));
+    fireEvent.change(screen.getAllByLabelText('Payload path')[i], {
+      target: { value: `alerts.${i}.value` },
+    });
+    fireEvent.change(screen.getAllByLabelText('Equals (JSON)')[i], { target: { value } });
+  }
+  fireEvent.click(screen.getByText('Add watch'));
+  await screen.findByText('Watch saved.');
+  const body = () => JSON.parse(String(mock.mock.calls.at(-1)?.[1]?.body));
+  expect(body()).toMatchObject({
+    agentId: 'peeping',
+    sourceType: 'webhook',
+    sourceId: 'graf',
+    cooldownSeconds: 60,
+    conditions: [35, 'false', false, null].map((equals, i) => ({
+      path: `alerts.${i}.value`,
+      equals,
+    })),
+  });
+  expect(body()).not.toHaveProperty('repository');
+  field('Edit source', 'graf');
+  field('Source name', 'Grafana 2');
+  await act(async () => {
+    fireEvent.click(screen.getByText('Save source'));
+  });
+  expect(body()).toEqual({ id: 'graf', name: 'Grafana 2' });
+  await screen.findByText('Grafana 2', { selector: 'small' });
+  field('Cooldown (seconds)', '');
+  await act(async () => {
+    fireEvent.click(screen.getByText('Save watch'));
+  });
+  expect(body().cooldownSeconds).toBe(0);
 });
