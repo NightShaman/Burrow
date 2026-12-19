@@ -252,8 +252,20 @@ export function createModelConnectionService({
   }
 
   async function agentModelSelection(agentId) {
+    return selectionForRuntime(await resolveAgentRuntime(agentId));
+  }
+
+  async function selectionForRuntime(runtime) {
+    const models = modelsStore();
+    const defaultSelection = await models.modelSelection(runtime.agentId);
+    const selection = defaultSelection ?? await effectiveAgentModelSelection({ models, agent: runtime.agent, agentId: runtime.agentId });
+    return { ok: true, selection, defaultSelection };
+  }
+
+  async function resetAgentModelSelection(agentId) {
     const runtime = await resolveAgentRuntime(agentId);
-    return { ok: true, selection: await effectiveAgentModelSelection({ models: modelsStore(), agent: runtime.agent, agentId: runtime.agentId }) };
+    const clearedOverrides = await metadataStore().resetAgentModelOverrides(runtime.agentId);
+    return { ...await selectionForRuntime(runtime), clearedOverrides };
   }
 
   async function saveAgentModelSelection(agentId, body = {}) {
@@ -458,6 +470,7 @@ export function createModelConnectionService({
     importClaudeCliCredential,
     agentModelSelection,
     saveAgentModelSelection,
+    resetAgentModelSelection,
     agentMinionModelSelection,
     saveAgentMinionModelSelection,
     globalMinionSettings,

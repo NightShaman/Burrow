@@ -3126,6 +3126,7 @@
           "Status"
         ],
         "summary": "Read agent model selection",
+        "description": "Returns selection including catalog fallback and defaultSelection (saved default or null).",
         "operationId": "getAgentModelSelection",
         "responses": {
           "200": {
@@ -3176,6 +3177,35 @@
             "$ref": "#/components/parameters/PathAgentId"
           }
         ]
+      }
+    },
+    "/api/agents/{agentId}/model-selection/reset": {
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Reset agent model overrides",
+        "operationId": "resetAgentModelOverrides",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathAgentId"
+          }
+        ],
+        "description": "Boss UI only. Clear private and group conversation model overrides and operator-owned scheduled job model pairs for this agent. Return ok, selection, defaultSelection and clearedOverrides. The agent default is preserved."
       }
     },
     "/api/agents/{agentId}/mcp-tools": {

@@ -1,19 +1,19 @@
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 
-export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
+export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, resetAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
   const resultResponse = (res, result, success = 200) => {
     sendJson(res, result.ok ? success : (result.status || 500), result);
     return true;
   };
-  const invoke = async (operation) => {
+  const invoke = async (operation, fallback = 'skill_settings_failed') => {
     try { return await operation(); }
     catch (error) {
       // Respect diagnostics captured while provider secrets were still in scope.
       const message = classifyModelFailure(error).message;
-      return { ok: false, status: error?.statusCode || 500, error: error?.statusCode ? message || 'skill_settings_failed' : 'skill_settings_failed', ...(message ? { message } : {}) };
+      return { ok: false, status: error?.statusCode || 500, error: error?.statusCode ? message || fallback : fallback, ...(message ? { message } : {}) };
     }
   };
-  return async function handleSettingsRoute({ req, res, url } = {}) {
+  return async function handleSettingsRoute({ req, res, url, internal } = {}) {
     if (req.method === 'GET' && url.pathname === '/api/settings/global-profile-documents') return resultResponse(res, await globalProfileDocuments());
     if (req.method === 'PUT' && url.pathname === '/api/settings/global-profile-documents') return resultResponse(res, await globalProfileDocuments(await readJsonBody(req)));
     if (req.method === 'GET' && url.pathname === '/api/settings/timezone') { sendJson(res, 200, await timezoneSettings()); return true; }
@@ -104,6 +104,14 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
       const agentId = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/minion-model-selection'.length));
       if (req.method === 'GET') { sendJson(res, 200, await agentMinionModelSelection(agentId)); return true; }
       if (req.method === 'PUT') return resultResponse(res, await saveAgentMinionModelSelection(agentId, await readJsonBody(req)));
+    }
+    const resetModelMatch = /^\/api\/agents\/([^/]+)\/model-selection\/reset$/.exec(url.pathname);
+    if (req.method === 'POST' && resetModelMatch) {
+      const auth = req.burrowVerifiedAuth;
+      if (internal || req.burrowApiToken || !auth || (auth.enabled && !auth.authenticated)) {
+        return resultResponse(res, { ok: false, status: 403, error: 'boss_authorization_required' });
+      }
+      return resultResponse(res, await invoke(() => resetAgentModelSelection(decodeURIComponent(resetModelMatch[1])), 'model_selection_reset_failed'));
     }
     if (url.pathname.startsWith('/api/agents/') && url.pathname.endsWith('/model-selection')) {
       const agentId = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/model-selection'.length));

@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { AgentDefaultModel } from './AgentDefaultModel';
 import { MinionSettings } from './MinionSettings';
 import type { Agent, SavedProvider } from '../../app/types';
 import { AgentDetails } from './AgentDetails';
@@ -47,7 +49,23 @@ export function AgentSettings({
     />
   );
   if (section === 'minions') return minion;
-  if (section === 'details') return details;
+  if (section === 'details') {
+    if (selected.modAgent) return details;
+    const model = (
+      <AgentDefaultModel
+        key={JSON.stringify(['model', selected.id, resourceId])}
+        selected={selected}
+        savedProviders={savedProviders}
+        onAgentsChanged={onAgentsChanged}
+      />
+    );
+    return (
+      <>
+        {details}
+        {overflowTarget ? createPortal(model, overflowTarget) : model}
+      </>
+    );
+  }
   if (section === 'profile-documents')
     return <AgentProfileDocuments agentId={selected.id} overflowTarget={overflowTarget} />;
   if (section === 'mcp-tools') return <AgentMcpTools agentId={selected.id} />;

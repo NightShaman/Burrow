@@ -864,7 +864,7 @@ function AppContent() {
               />
               {settings.data && (
                 <div className="chat-model-inheritance">
-                  <span>{modelOverride ? 'Conversation override' : 'Using agent defaults'}</span>
+                  <span>{modelOverride ? 'Conversation override' : 'Using default model'}</span>
                   {modelOverride && settingsAgentId && (
                     <button
                       type="button"
@@ -873,7 +873,7 @@ function AppContent() {
                         void settings.write({ models: { [settingsAgentId]: null } }).catch(() => {})
                       }
                     >
-                      Use agent defaults
+                      Use default model
                     </button>
                   )}
                 </div>
@@ -1071,7 +1071,10 @@ function AppContent() {
                 await refreshModelConnections();
                 await refreshAgents();
               }}
-              onAgentsChanged={refreshAgents}
+              onAgentsChanged={async () => {
+                settings.refresh();
+                await refreshAgents();
+              }}
               availablePanels={ownerPanels}
               activeModOwners={activeOwners}
               leftTopPanel={leftTopPanel}

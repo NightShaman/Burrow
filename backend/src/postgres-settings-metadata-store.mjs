@@ -43,6 +43,21 @@ export class PostgresSettingsMetadataStore {
       return value;
     });
   }
+  /** Remove only this participant's saved selections, preserving room peers and projects. */
+  async resetAgentModelOverrides(agentId) {
+    if (typeof agentId !== 'string' || !agentId) throw new Error('agent_id_required');
+    const result = await this.pool.query(`WITH conversations AS (UPDATE settings_meta
+      SET value_json = jsonb_set(value_json::jsonb, '{models}', (value_json::jsonb->'models') - $1::text)::json,
+          updated_at = $2::timestamptz
+      WHERE CASE WHEN key LIKE 'conversation-settings:%'
+        THEN jsonb_typeof(value_json::jsonb->'models') = 'object' AND (value_json::jsonb->'models') ? $1::text
+        ELSE false END RETURNING 1),
+      jobs AS (UPDATE scheduled_jobs SET model_connection_id = NULL, model = NULL, updated_at = $2::timestamptz
+        WHERE agent_id = $1 AND owner_mod_id IS NULL AND (model_connection_id IS NOT NULL OR model IS NOT NULL)
+        RETURNING 1)
+      SELECT (SELECT count(*) FROM conversations)::int + (SELECT count(*) FROM jobs)::int AS cleared`, [agentId, this.clock()]);
+    return result.rows[0].cleared;
+  }
   async set(key, value) {
     if (isTiddleIdentity(key)) { await writeTiddle(this.pool,key,value,this.clock()); return value; }
     const valueJson = JSON.stringify(value);
