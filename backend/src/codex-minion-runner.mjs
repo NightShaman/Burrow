@@ -13,12 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { CodexMinionClient } from './codex-minion-client.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { resolveProcessExecutionTarget } from './process-execution-router.mjs';
-import { refreshOpenAiOAuth, openaiOAuthIdentity } from './openai-oauth-login.mjs';
+import { openaiOAuthIdentity } from './openai-oauth-login.mjs';
 import { isProviderPool } from './provider-pool-settings.mjs';
 import { CODEX_SELECTION_ACTIONS } from './codex-model-selection.mjs';
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
 
-const refreshes = new WeakMap();
 const fail = (code) => { throw Object.assign(new Error(code), { runnerCode: code }); };
 
 /** Explicit override is authoritative: a broken override never falls back to PATH. */
@@ -133,29 +132,13 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     authority = conversationAuthority({ store: conversationStore, agentId: owner.agentId });
     if (!conversationStore.updateMetadata) fail('codex_session_metadata_required');
     if (continuation && (!continuation.threadId || continuation.state === 'running')) fail('codex_session_unavailable');
-    const tokens = async (force = false) => {
+    const tokens = async (rejectedAccessToken = null) => {
       signal?.throwIfAborted();
       const prior = await models.auth(connectionId);
       if (prior?.type !== 'oauth' || String(prior.provider || '').toLowerCase() !== 'openai') fail('codex_openai_oauth_required');
       for (const value of [prior.accessToken, prior.refreshToken, prior.idToken]) if (value) secrets.add(value);
-      if (force) {
-        if (!models.persistAuth) fail('codex_oauth_refresh_unavailable');
-        let pending = refreshes.get(models);
-        if (!pending) { pending = new Map(); refreshes.set(models, pending); }
-        if (!pending.has(connectionId)) {
-          const refresh = (async () => {
-            const current = await models.auth(connectionId);
-            if (current?.type !== 'oauth' || String(current.provider || '').toLowerCase() !== 'openai') fail('codex_openai_oauth_required');
-            const fresh = await refreshOpenAiOAuth(current, { signal: AbortSignal.timeout(8_000) });
-            await models.persistAuth(connectionId, fresh, undefined, current.refreshToken, current);
-          })();
-          pending.set(connectionId, refresh);
-          refresh.finally(() => pending.delete(connectionId)).catch(() => {});
-        }
-        await pending.get(connectionId);
-      }
-      // Normal expiry refresh remains owned by the store's advisory-lock lifecycle.
-      const resolved = await models.resolveAuth(connectionId, { signal });
+      // The store owns all rotations, even when Codex rejects an unexpired token.
+      const resolved = await models.resolveAuth(connectionId, { signal, rejectedAccessToken });
       if (resolved.type !== 'oauth' || !resolved.token) fail('codex_openai_oauth_required');
       secrets.add(resolved.token);
       const identity = openaiOAuthIdentity(resolved.token);
@@ -177,6 +160,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     }
     const executable = remote ? null : await discoverCodexExecutable();
     const login = await tokens();
+    let currentAccessToken = login.accessToken;
     const handoff = continuation && (poolRecovery?.replay || continuation.accountId !== login.chatgptAccountId
       || (continuation.resolvedConnectionId && continuation.resolvedConnectionId !== connectionId));
     if (handoff && (!poolEngine || !['ready', 'failed'].includes(continuation.state) || !continuation.portableHistory
@@ -192,8 +176,9 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
       ...(remoteProcess ? { spawnProcess: () => { queueMicrotask(() => remoteProcess.start()); return remoteProcess; } } : {}),
       refreshAuthTokens: async () => {
         try {
-          const fresh = await tokens(true);
+          const fresh = await tokens(currentAccessToken);
           if (fresh.chatgptAccountId !== login.chatgptAccountId) fail('codex_session_account_changed');
+          currentAccessToken = fresh.accessToken;
           return fresh;
         }
         catch (error) { refreshFailed = true; throw error; }

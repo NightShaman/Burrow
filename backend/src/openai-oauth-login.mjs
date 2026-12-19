@@ -21,13 +21,17 @@ const REFRESH_FAILURE_CODES = new Map([
   ['refresh_token_invalidated', 'model_auth_refresh_token_invalidated'],
   ['refresh_token_revoked', 'model_auth_refresh_token_revoked'],
 ]);
-function refreshFailure(data, status) {
-  const reasons = [data?.error?.code, data?.error?.type, data?.code, data?.error];
+function refreshFailure(data, status, retryAfter, nowMs) {
+  const reasons = [data?.error?.code, data?.error?.type, data?.code, data?.error, data?.error_code, data?.error?.error_code, data?.detail?.code];
   const reason = reasons.find(value => REFRESH_FAILURE_CODES.has(value));
   const reauthRequired = status >= 400 && status < 500 && Boolean(reason);
+  const retryAt = /^\d+$/.test(retryAfter) ? nowMs + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+  const responseKind = reason ? 'recognized' : data == null ? 'empty_or_non_json'
+    : reasons.some(value => typeof value === 'string') ? 'unknown_code' : 'no_code';
   return Object.assign(new Error(`model_auth_refresh_failed:${status}`), {
     code: reauthRequired ? REFRESH_FAILURE_CODES.get(reason) : 'model_auth_refresh_failed',
-    upstreamStatus: status, reauthRequired,
+    upstreamStatus: status, reauthRequired, responseKind,
+    ...(Number.isSafeInteger(retryAt) && retryAt > nowMs ? { retryAt } : {}),
   });
 }
 
@@ -140,13 +144,18 @@ export async function exchangeOpenAiOAuthCode({ code, verifier, redirectUri: cal
   return authPayloadFromTokenJson(data, nowMs);
 }
 
-export async function refreshOpenAiOAuth(auth = {}, { tokenUrl = OPENAI_OAUTH_TOKEN_URL, fetchImpl = fetch, nowMs = Date.now(), signal = null } = {}) {
+export async function refreshOpenAiOAuth(auth = {}, { tokenUrl = OPENAI_OAUTH_TOKEN_URL, fetchImpl = fetch, nowMs = Date.now(), signal = null, responseNow = () => Date.now() } = {}) {
   signal?.throwIfAborted();
   const refreshToken = normalize(auth.refreshToken || auth.refresh);
   if (!refreshToken) throw new Error('model_auth_refresh_token_required');
-  const response = await fetchImpl(tokenUrl, { method: 'POST', ...(signal ? { signal } : {}), headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams({ grant_type: 'refresh_token', client_id: OPENAI_OAUTH_CLIENT_ID, refresh_token: refreshToken }) });
-  const data = await response.json().catch(() => { signal?.throwIfAborted(); return {}; });
-  if (!response.ok) throw refreshFailure(data, response.status);
+  const response = await fetchImpl(tokenUrl, {
+    method: 'POST', ...(signal ? { signal } : {}),
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ grant_type: 'refresh_token', client_id: OPENAI_OAUTH_CLIENT_ID,
+      refresh_token: refreshToken, scope: 'openid profile email' }),
+  });
+  const data = await response.json().catch(() => { signal?.throwIfAborted(); return null; });
+  if (!response.ok) throw refreshFailure(data, response.status, response.headers?.get?.('retry-after'), responseNow());
   // Some providers omit an unchanged refresh token. Preserve it only when the
   // field is absent; an explicitly empty replacement is still an invalid reply.
   const tokens = { ...data };

@@ -80,6 +80,46 @@ const LEGACY_ANTIGRAVITY_CONNECTION = `${LEGACY_ANTIGRAVITY}:connection`;
 const ANTIGRAVITY_PROVIDER = 'google-antigravity';
 const OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
+const OPENAI_REFRESH_INTERVAL = 8 * 86_400_000;
+const retryKey = id => `openai-refresh-retry:${id}`;
+
+function refreshReason({ auth, writtenAt }, nowMs, rejectedAccessToken) {
+  if (auth?.type !== 'oauth') return null;
+  const openai = /openai/i.test(auth.provider || '');
+  if (openai && rejectedAccessToken && auth.accessToken === rejectedAccessToken) return 'rejected';
+  if (Number(auth.expiresAt) <= nowMs + 60_000) return 'expiry';
+  return openai && nowMs >= writtenAt + OPENAI_REFRESH_INTERVAL ? 'proactive' : null;
+}
+
+// Read and write on the pinned session, under the same lock as rotation. A new
+// encrypted row version (including operator login) bypasses any old cooldown.
+async function openAiExchange(client, id, record, options, reason) {
+  const key = retryKey(id);
+  const { auth, version } = record;
+  const { nowMs } = options;
+  const result = await client.query('SELECT value_json::text AS state FROM model_settings_cache WHERE cache_key=$1', [key]);
+  const state = json(result.rows[0]?.state);
+  const prior = state.version === version ? state : {};
+  if (prior.retryAt > nowMs) {
+    throw Object.assign(new Error('model_auth_refresh_failed'), { code: prior.code, upstreamStatus: prior.status,
+      retryAt: prior.retryAt, reauthRequired: prior.reauthRequired, coolingDown: true });
+  }
+  try {
+    return await refreshOpenAiOAuth(auth, options);
+  } catch (error) {
+    const diagnostic = modelSettingsFailureDiagnostic(error, 'model_auth_refresh_failed');
+    const status = diagnostic.upstreamStatus;
+    const base = error.reauthRequired ? 900_000 : status === 401 ? 60_000 : 15_000;
+    const delay = Math.min(900_000, Math.max(base, 2 * (prior.delay || 0)));
+    const retryAt = Math.max(options.responseNow() + delay, error.retryAt || 0);
+    const next = { version, delay, retryAt, code: diagnostic.errorCode, status, reauthRequired: Boolean(error.reauthRequired) };
+    await client.query(`INSERT INTO model_settings_cache(cache_key,value_json,updated_at) VALUES($1,$2,$3)
+      ON CONFLICT(cache_key) DO UPDATE SET value_json=EXCLUDED.value_json, updated_at=EXCLUDED.updated_at`,
+      [key, JSON.stringify(next), new Date().toISOString()]);
+    throw Object.assign(error, { retryAt, refreshReason: reason });
+  }
+}
+
 // Cancel the caller's wait, never a refresh which may already have consumed a
 // single-use token upstream. Both promise outcomes remain observed after abort.
 function waitForAuth(pending, signal) {
@@ -278,7 +318,13 @@ export class PostgresModelSettingsStore {
     const members = await Promise.all(connection.pool.memberConnectionIds.map(memberId => this.get(memberId)));
     try { assertProviderPoolMembers(connection, members.filter(Boolean)); return true; } catch { return false; }
   }
-  async authWithClient(client, id, provider = null) { const structured = await client.query('SELECT * FROM model_connection_secrets WHERE connection_id=$1 AND name=$2', [id, AUTH]); if (structured.rows[0]) return json(decrypt(this.key, structured.rows[0]), null); const legacy = await client.query('SELECT * FROM model_connection_secrets WHERE connection_id=$1 AND name=$2', [id, API_KEY]); if (!legacy.rows[0]) return null; return { type: 'api_key', provider, source: 'legacy-api-key', apiKey: decrypt(this.key, legacy.rows[0]) }; }
+  async authRecord(client, id, provider) {
+    const { rows: [row] } = await client.query('SELECT * FROM model_connection_secrets WHERE connection_id=$1 AND name=$2', [id, AUTH]);
+    if (row) return { auth: json(decrypt(this.key, row), null), writtenAt: new Date(row.updated_at).getTime(), version: row.nonce.toString('hex') };
+    const legacy = await client.query('SELECT * FROM model_connection_secrets WHERE connection_id=$1 AND name=$2', [id, API_KEY]);
+    return { auth: legacy.rows[0] ? { type: 'api_key', provider, source: 'legacy-api-key', apiKey: decrypt(this.key, legacy.rows[0]) } : null };
+  }
+  async authWithClient(client, id, provider = null) { return (await this.authRecord(client, id, provider)).auth; }
   async saveSecret(client, connectionId, name, value, timestamp) {
     const old = await client.query('SELECT id FROM model_connection_secrets WHERE connection_id=$1 AND name=$2 FOR UPDATE', [connectionId, name]);
     const id = old.rows[0]?.id || randomUUID(); const sealed = encrypt(this.key, id, connectionId, name, value);
@@ -473,37 +519,51 @@ export class PostgresModelSettingsStore {
     });
   }
 
-  async resolveAuth(id, { fetchImpl = fetch, nowMs = Date.now(), signal = null } = {}) {
+  async resolveAuth(id, { fetchImpl = fetch, nowMs = Date.now(), signal = null, rejectedAccessToken = null } = {}) {
     signal?.throwIfAborted();
-    let pending = this.oauthRefreshes.get(id);
+    // A forced request cannot join a fast-path read of the rejected token.
+    // Track it for shutdown; the database lock and token comparison coalesce rotations.
+    const flight = rejectedAccessToken ? Symbol() : id;
+    let pending = this.oauthRefreshes.get(flight);
     if (!pending) {
       // Register before the first lookup can yield. Concurrent calls share the
       // entire lifecycle, including failure and work queued on a max=1 pool.
-      pending = this.resolveAuthUncancelled(id, { fetchImpl, nowMs });
-      this.oauthRefreshes.set(id, pending);
-      pending.then(() => this.oauthRefreshes.delete(id), error => {
-        this.oauthRefreshes.delete(id);
+      pending = this.resolveAuthUncancelled(id, { fetchImpl, nowMs, rejectedAccessToken });
+      this.oauthRefreshes.set(flight, pending);
+      pending.then(() => this.oauthRefreshes.delete(flight), error => {
+        this.oauthRefreshes.delete(flight);
         // The last caller may already have stopped. Retain a safe diagnostic,
         // not an unhandled rejection or raw upstream response/credentials.
-        if (this.logger) operationalEvent(this.logger, 'model_auth_refresh_failed', {
-          connectionId: id, ...modelSettingsFailureDiagnostic(error),
-        }, { component: 'models' });
+        this.logRefreshFailure(id, error);
       });
     }
     return waitForAuth(pending, signal);
   }
 
-  async resolveAuthUncancelled(id, { fetchImpl, nowMs }) {
+  logRefreshFailure(id, error) {
+    if (!this.logger || error.coolingDown) return;
+    operationalEvent(this.logger, 'model_auth_refresh_failed', {
+      connectionId: id, ...modelSettingsFailureDiagnostic(error),
+      ...(['rejected', 'proactive', 'expiry'].includes(error.refreshReason) ? { stage: error.refreshReason } : {}),
+      ...(['recognized', 'empty_or_non_json', 'unknown_code', 'no_code'].includes(error.responseKind) ? { responseKind: error.responseKind } : {}),
+      ...(Number.isSafeInteger(error.retryAt) ? { retryAt: error.retryAt } : {}),
+    }, { component: 'models' });
+  }
+  async resolveAuthUncancelled(id, { fetchImpl, nowMs, rejectedAccessToken }) {
+    // Include lookup and lock waits when anchoring relative delays to the response.
+    const started = performance.now();
+    const responseNow = () => nowMs + Math.ceil(performance.now() - started);
     const connection = await this.get(id);
     if (!connection) throw new Error('model_connection_not_found');
-    let auth = await this.auth(id);
+    let record = await this.authRecord(this.pool, id, connection.provider);
+    let { auth } = record;
     if (!auth) throw new Error('model_connection_auth_required');
     if (connection.apiType === 'antigravity') {
       if (auth.provider !== ANTIGRAVITY_PROVIDER || !auth.credential) throw new Error('antigravity_authentication_required');
       auth = await this.refreshAntigravityCredential(id, auth, nowMs);
       return { type: 'oauth', provider: ANTIGRAVITY_PROVIDER, source: auth.source, token: auth.credential };
     }
-    if (auth.type === 'oauth' && Number(auth.expiresAt) <= nowMs + 60_000) {
+    if (refreshReason(record, nowMs, rejectedAccessToken)) {
       // The lock is session-scoped and held on the same pinned client used for
       // the re-read/write. This avoids a max=1 pool deadlock and lets ordinary
       // operator writes proceed until the short persistence transaction.
@@ -515,9 +575,11 @@ export class PostgresModelSettingsStore {
         const current = await client.query(`${this.selectSql('WHERE c.id=$1')}`, [id]);
         if (!current.rows[0]) throw new Error('model_connection_not_found');
         const currentConnection = publicConnection(current.rows[0]);
-        auth = await this.authWithClient(client, id, currentConnection.provider);
+        record = await this.authRecord(client, id, currentConnection.provider);
+        auth = record.auth;
         if (!auth) throw new Error('model_connection_auth_required');
-        if (auth.type === 'oauth' && Number(auth.expiresAt) <= nowMs + 60_000) {
+        const reason = refreshReason(record, nowMs, rejectedAccessToken);
+        if (reason) {
           const provider = auth.provider || currentConnection.provider;
           let refreshed;
           try {
@@ -525,7 +587,7 @@ export class PostgresModelSettingsStore {
             // run nor background catalog deadline may cancel its token body.
             const signal = AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS);
             refreshed = /openai/i.test(provider)
-              ? await refreshOpenAiOAuth(auth, { fetchImpl, nowMs, signal })
+              ? await openAiExchange(client, id, record, { fetchImpl, nowMs, signal, responseNow }, reason)
               : /anthropic|claude/i.test(provider)
                 ? await refreshAnthropicOauth(auth, { fetchImpl, nowMs, signal })
                 : (() => { throw new Error('model_auth_refresh_provider_unsupported'); })();
@@ -536,7 +598,9 @@ export class PostgresModelSettingsStore {
             const usable = saved?.type === 'oauth'
               ? saved.accessToken && Number(saved.expiresAt) > nowMs + 60_000
               : saved?.type === 'api_key' ? saved.apiKey : saved?.token;
-            if (!usable || JSON.stringify(saved) === JSON.stringify(auth)) throw error;
+            if (!usable || (reason !== 'proactive' && JSON.stringify(saved) === JSON.stringify(auth)) ||
+                (rejectedAccessToken && saved.accessToken === rejectedAccessToken)) throw error;
+            this.logRefreshFailure(id, error);
             auth = saved;
           }
           if (refreshed) {
@@ -704,6 +768,7 @@ export class PostgresModelSettingsStore {
     if (refs.rows.length) throw new Error('provider_pool_member_in_use');
     const locked = await client.query('SELECT id FROM model_connections WHERE id=$1 FOR UPDATE', [connectionId]);
     if (!locked.rows[0]) return false;
+    await client.query('DELETE FROM model_settings_cache WHERE cache_key=$1', [retryKey(connectionId)]);
     await client.query('DELETE FROM agent_model_selections WHERE connection_id=$1', [connectionId]);
     await client.query('DELETE FROM agent_minion_model_selections WHERE connection_id=$1', [connectionId]);
     await client.query('DELETE FROM provider_pool_affinity WHERE pool_id=$1', [connectionId]);
