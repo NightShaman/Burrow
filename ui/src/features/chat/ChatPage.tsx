@@ -1,3 +1,4 @@
+import { displayModMetadata } from '../../app/modSpeaker';
 import { ChatView } from './ChatView';
 import type { BackgroundMinion, BackgroundRuntimeActivity } from './chatActivityProjection';
 import { sessionDisplayLabel, type SessionLabels } from './modSessionLabels';
@@ -34,6 +35,7 @@ type OperatorProfile = { name: string; avatar: string };
 export function Chat({
   selected,
   parent,
+  sessionSummary,
   sessionLabels,
   agents,
   operator,
@@ -80,6 +82,7 @@ export function Chat({
 }: {
   selected: Agent | Subagent;
   parent: Agent;
+  sessionSummary?: SessionSummary;
   sessionLabels?: SessionLabels;
   agents?: Agent[];
   operator: OperatorProfile;
@@ -271,10 +274,24 @@ export function Chat({
       return turns;
     return [...turns, pending.pendingTurn];
   }, [turns, pending, activeRunId]);
-  const transcriptTurns = useMemo(
-    () => reconcileChatInputs(reconcileSteeringTurns(visibleTurns, steering.inputs), inputs.inputs),
-    [visibleTurns, steering.inputs, inputs.inputs],
-  );
+  const sessionOwner =
+    sessionSummary &&
+    sessionSummary.id === sessionId &&
+    sessionSummary.agentId === parentAgentId &&
+    !('stream' in selected)
+      ? sessionSummary.externalModOwnerId
+      : undefined;
+  const transcriptTurns = useMemo(() => {
+    const rows = reconcileChatInputs(
+      reconcileSteeringTurns(visibleTurns, steering.inputs),
+      inputs.inputs,
+    );
+    if (!sessionOwner) return rows;
+    return rows.map((turn) => {
+      const metadata = displayModMetadata(turn.metadata, sessionOwner);
+      return metadata === turn.metadata ? turn : { ...turn, metadata };
+    });
+  }, [visibleTurns, steering.inputs, inputs.inputs, sessionOwner]);
   const [steeringError, setSteeringError] = useState('');
   const [intent, setIntent] = useState<BusyIntent>('queue_next');
   const [intentRunId, setIntentRunId] = useState('');
@@ -464,7 +481,7 @@ export function Chat({
         persistentActivity,
         a2aActivities,
         runtimeUserMessage,
-        runtimeUserMessageMetadata,
+        runtimeUserMessageMetadata: displayModMetadata(runtimeUserMessageMetadata, sessionOwner),
         runtimeChildActivities,
         backgroundActivities,
         onOpenBackgroundMinion,

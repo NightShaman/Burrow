@@ -1,3 +1,4 @@
+import { modSpeaker, useModDirectory } from '../../app/modSpeaker';
 import { TranscriptSurface, type TranscriptRow } from './TranscriptSurface';
 import { mcpAppDescriptor } from './mcpApps';
 import {
@@ -196,7 +197,10 @@ export const ChatTranscript = memo(function ChatTranscript({
     );
   // Provider role=user is not speaker identity. Workflow and delegation
   // provenance (including legacy saved markers) identify non-operator input.
+  const mods = useModDirectory();
   const userIdentity = (metadata?: SessionTurn['metadata']) => {
+    const mod = modSpeaker(metadata, mods);
+    if (mod) return mod;
     if (metadata?.source === 'workflow-event')
       return {
         name: `GitHub · ${metadata.completionEvent?.workflow?.trim() || 'workflow event'}`,

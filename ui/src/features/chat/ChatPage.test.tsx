@@ -1389,3 +1389,38 @@ it('hides the submitted draft while pending and restores it on rejection', () =>
   rerender(<Chat {...props} isSending={false} activeRunId="" submittedMessage={undefined} />);
   expect(screen.getByDisplayValue('Try again')).toBeTruthy();
 });
+
+it('resolves source-only Mod prompts only in the matching owned session', () => {
+  const sessionSummary = { id: 'mod:example', agentId: agent.id, externalModOwnerId: 'example' };
+  const { props, rerender } = renderChat({
+    sessionId: sessionSummary.id,
+    sessionSummary,
+    turns: [
+      {
+        type: 'message',
+        role: 'user',
+        content: 'Saved request',
+        metadata: { source: 'mod/external' },
+      },
+      { type: 'message', role: 'user', content: 'Operator response' },
+      {
+        type: 'message',
+        role: 'user',
+        content: 'Explicit owner',
+        metadata: { source: 'mod/external', externalTurn: { ownerModId: 'other' } },
+      },
+    ],
+    isSending: true,
+    activeRunId: 'external',
+    runtimeUserMessage: 'Live request',
+    runtimeUserMessageMetadata: { source: 'mod/external' },
+  });
+  expect(screen.getAllByLabelText('example avatar')).toHaveLength(2);
+  expect(screen.getByLabelText('Rob avatar')).toBeTruthy();
+  expect(screen.getByLabelText('other avatar')).toBeTruthy();
+  for (const mismatch of [{ agentId: 'other' }, { id: 'other' }]) {
+    rerender(<Chat {...props} sessionSummary={{ ...sessionSummary, ...mismatch }} />);
+    expect(screen.getAllByLabelText('Mod avatar')).toHaveLength(2);
+    expect(screen.queryByLabelText('example avatar')).toBeNull();
+  }
+});

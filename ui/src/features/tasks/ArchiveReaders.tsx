@@ -1,3 +1,4 @@
+import { modSpeaker, useModDirectory } from '../../app/modSpeaker';
 import { memo, useMemo, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { markdownPlugins, MarkdownImage, MarkdownTable } from '../../app/markdownTables';
@@ -106,6 +107,7 @@ function archiveTurnSpeaker(
   agentNames: ReadonlyMap<string, string>,
   operatorName: string,
   isGroup = false,
+  mods: ReturnType<typeof useModDirectory> = [],
 ) {
   const role = (turn.role || '').toLowerCase();
   if (turn.metadata?.sender === 'scheduler') return 'Scheduler';
@@ -117,6 +119,8 @@ function archiveTurnSpeaker(
     );
   }
   if (['user', 'operator', 'human'].includes(role)) {
+    const mod = modSpeaker(turn.metadata, mods);
+    if (mod) return mod.name;
     if (turn.metadata?.source === 'workflow-event')
       return `GitHub · ${turn.metadata.completionEvent?.workflow?.trim() || 'workflow event'}`;
     const delegatedParentId = turn.metadata?.parentAgentId;
@@ -158,8 +162,16 @@ export function archiveTurnText(
   operatorName = 'Operator',
   attachmentAgentId?: string | null,
   isGroup = false,
+  mods: ReturnType<typeof useModDirectory> = [],
 ) {
-  const speaker = archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup);
+  const speaker = archiveTurnSpeaker(
+    turn,
+    sessionAgentName,
+    agentNames,
+    operatorName,
+    isGroup,
+    mods,
+  );
   const text = textFromChatValue(turn.content);
   const date = [
     formatTurnDate(turn.ts),
@@ -322,6 +334,7 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
   isGroup: boolean;
   bodyReady: boolean;
 }) {
+  const mods = useModDirectory();
   const role =
     ['user', 'operator', 'human'].includes((turn.role || '').toLowerCase()) &&
     !(isGroup && (turn.metadata?.fromAgentName || turn.metadata?.fromAgentId))
@@ -340,7 +353,7 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
     >
       <div className="archive-turn-meta">
         <strong>
-          {archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup)}
+          {archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup, mods)}
         </strong>
         <span>
           {formatTurnDate(turn.ts)}
@@ -365,7 +378,7 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
       {bodyReady && (attachments.length || artifacts.length) ? (
         <ChatMessage
           side={role}
-          name={archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup)}
+          name={archiveTurnSpeaker(turn, sessionAgentName, agentNames, operatorName, isGroup, mods)}
           avatar=""
           time={formatTurnDate(turn.ts)}
           text=""
@@ -410,6 +423,7 @@ export function ChatArchiveReader({
   attachmentAgentId?: string;
 }) {
   const readerRef = useRef<HTMLDivElement>(null);
+  const mods = useModDirectory();
   const activeSession = `${session?.agentId}:${session?.sessionId}`;
   const isGroup = session?.kind === GROUP_CHANNEL_KIND;
   const turns = useMemo(() => {
@@ -433,6 +447,7 @@ export function ChatArchiveReader({
           operatorName,
           attachmentAgentId ?? session?.agentId,
           isGroup,
+          mods,
         ),
       )
       .filter(Boolean)

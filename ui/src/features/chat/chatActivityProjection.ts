@@ -147,7 +147,9 @@ function runtimeRunForSelection(
               completionEvent: run.completionEvent,
             },
           }
-        : {}),
+        : run.source === 'mod/external' || run.source === 'mod/follow-through'
+          ? { userMessageMetadata: { source: run.source } }
+          : {}),
     runId: run.runId,
     agentId: run.agentId,
     sessionId: run.sessionId,

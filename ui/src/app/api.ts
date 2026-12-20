@@ -545,7 +545,8 @@ export type SessionTurn = {
   metadata?: {
     thoughtPartial?: boolean;
     replyTo?: ChatReplyReference;
-    source?: 'workflow-event' | 'a2a';
+    source?: 'workflow-event' | 'a2a' | 'mod/external' | 'mod/follow-through';
+    externalTurn?: { ownerModId?: string; externalTurnId?: string };
     inboundEntryId?: string;
     completionEvent?: WorkflowCompletionEvent | null;
     lane?: 'main' | 'side_question';

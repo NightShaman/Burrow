@@ -1,3 +1,6 @@
+import { ModDirectoryContext } from '../../app/modSpeaker';
+import { formatConversationCopy } from './ChatComposer';
+import { archiveTurnText } from '../tasks/ArchiveReaders';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Agent, Subagent } from '../../app/types';
@@ -2316,4 +2319,64 @@ it('hydrates the live peer by entry ID without impersonating or hiding an operat
   rerender(view([saved, { type: 'message', role: 'user', content, runId: 'nested' }]));
   check(2);
   expect(container.textContent).toContain('ROB');
+});
+
+it('attributes external turns by exact owner, not session, message text or operator profile', () => {
+  const mods = [{ modId: 'example', name: 'Project Manager' }];
+  const turns = [
+    message('Review this', { source: 'mod/external', externalTurn: { ownerModId: 'example' } }),
+    message('Archived request', { externalTurn: { ownerModId: 'removed-mod' } }),
+    message('mod/external: example'),
+  ];
+  const run = {
+    agentId: parent.id,
+    sessionId: 'default',
+    runId: 'live',
+    source: 'mod/external',
+    status: 'running',
+    latestUserMessage: 'Next item',
+  };
+  const { runtimeRun } = projectChatActivity(
+    { ok: true, runs: [run] },
+    {
+      agentId: parent.id,
+      sessionId: 'default',
+      isChildSession: false,
+      hadRuns: false,
+      now: Date.now(),
+    },
+  );
+  render(
+    <ModDirectoryContext.Provider value={mods}>
+      <ChatTranscript
+        selected={parent}
+        parent={parent}
+        operator={{ name: 'Rob', avatar: '/rob.png' }}
+        isNewSession={false}
+        turns={turns}
+        isLoading={false}
+        error=""
+        isSending
+        activeRunId="live"
+        liveProgress={[]}
+        liveAnswer=""
+        runtimeUserMessage={run.latestUserMessage}
+        runtimeUserMessageMetadata={runtimeRun?.userMessageMetadata}
+      />
+    </ModDirectoryContext.Provider>,
+  );
+  expect(screen.getByLabelText('Project Manager avatar').textContent).toBe('PM');
+  expect(screen.getByLabelText('removed-mod avatar').textContent).toBe('RM');
+  expect(screen.getByLabelText('Mod avatar').querySelector('img')).toBeNull();
+  expect(screen.getByLabelText('Rob avatar').querySelector('img')?.getAttribute('src')).toBe(
+    '/rob.png',
+  );
+  expect(formatConversationCopy(turns, { mods, operatorName: 'Rob' }).match(/^(.*?) —/gm)).toEqual([
+    'Project Manager —',
+    'removed-mod —',
+    'Rob —',
+  ]);
+  expect(archiveTurnText(turns[0], 'Agent', new Map(), 'Rob', undefined, false, mods)).toContain(
+    'Project Manager',
+  );
 });

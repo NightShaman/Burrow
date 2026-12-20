@@ -1,3 +1,4 @@
+import { ModDirectoryContext } from './app/modSpeaker';
 import { useConfirm } from './app/ConfirmDialog';
 import { taskIdFromLocation } from './features/tasks/taskLinks';
 import {
@@ -66,7 +67,7 @@ import { GroupChatPanel } from './features/groups/GroupChatPanel';
 import { GroupChannelsPage } from './features/groups/GroupChannelsPage';
 import { Forge } from './features/forge/ForgePage';
 
-function AppContent() {
+function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscovery> }) {
   useBrowserTabTitle();
   const navigate = useUnsavedNavigation();
   const [ownerContributions, setOwnerContributions] = useState<ModContribution[]>([]);
@@ -140,7 +141,7 @@ function AppContent() {
     setPage('chat');
   };
   const { modPanels, taskViews, modArchives, activeMods, sessionLabelEndpoints, modsLoaded } =
-    useModDiscovery();
+    discovery;
   const activeOwners = new Set((activeMods ?? []).map(({ modId }) => modId));
   const sessionLabels = useModSessionLabels(sessionLabelEndpoints);
   const [activeModId, setActiveModId] = useState<string | null>(null);
@@ -1149,6 +1150,7 @@ function AppContent() {
                   }
                   parent={selected}
                   sessionLabels={sessionLabels.get(selected.resourceId ?? selected.id)}
+                  sessionSummary={sessions.find((row) => row.id === sessionId)}
                   agents={agents}
                   operator={operatorProfile}
                   draft={draft}
@@ -1234,9 +1236,12 @@ function AppContent() {
 }
 
 export function App() {
+  const discovery = useModDiscovery();
   return (
     <UnsavedChangesProvider>
-      <AppContent />
+      <ModDirectoryContext.Provider value={discovery.activeMods ?? []}>
+        <AppContent discovery={discovery} />
+      </ModDirectoryContext.Provider>
     </UnsavedChangesProvider>
   );
 }

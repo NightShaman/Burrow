@@ -1,3 +1,4 @@
+import { modSpeaker, useModDirectory } from '../../app/modSpeaker';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, RefObject } from 'react';
 import {
@@ -277,11 +278,13 @@ export function ChatComposer({
     event.preventDefault();
     if (!attachmentDisabledReason) onAttach(Array.from(event.dataTransfer.files));
   };
+  const mods = useModDirectory();
   const copyConversation = async () => {
     const transcript = formatConversationCopy(conversationTurns, {
       assistantName,
       operatorName,
       agentNames,
+      mods,
     });
     if (!transcript) return;
     const didCopy = await copyMarkdown(transcript);
@@ -611,9 +614,12 @@ function conversationSpeaker(
   assistantName: string,
   operatorName: string,
   agentNames: ReadonlyMap<string, string>,
+  mods: ReturnType<typeof useModDirectory>,
 ) {
   const role = (turn.role ?? '').toLowerCase();
   if (['user', 'operator', 'human'].includes(role)) {
+    const mod = modSpeaker(turn.metadata, mods);
+    if (mod) return mod.name;
     if (turn.metadata?.source === 'workflow-event')
       return `GitHub · ${turn.metadata.completionEvent?.workflow?.trim() || 'workflow event'}`;
     const parentId = turn.metadata?.parentAgentId;
@@ -638,7 +644,9 @@ export function formatConversationCopy(
     assistantName = 'Assistant',
     operatorName = 'You',
     agentNames = new Map(),
+    mods = [],
   }: {
+    mods?: ReturnType<typeof useModDirectory>;
     assistantName?: string;
     operatorName?: string;
     agentNames?: ReadonlyMap<string, string>;
@@ -648,7 +656,7 @@ export function formatConversationCopy(
     .filter((turn) => textFromChatValue(turn.content).trim())
     .map(
       (turn) =>
-        `${conversationSpeaker(turn, assistantName, operatorName, agentNames)} — ${formatTimestamp(turn.ts)}\n${textFromChatValue(turn.content)}`,
+        `${conversationSpeaker(turn, assistantName, operatorName, agentNames, mods)} — ${formatTimestamp(turn.ts)}\n${textFromChatValue(turn.content)}`,
     )
     .join('\n\n');
 }
