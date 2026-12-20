@@ -26,6 +26,7 @@ export const isOpenAiOAuthConnection = (
 export const asSavedProvider = (connection: ModelConnection): SavedProvider => ({
   id: connection.id,
   provider: connection.provider,
+  accountEmail: connection.accountEmail?.trim() || undefined,
   apiType: connection.apiType,
   enabled: connection.enabled,
   disabled: connection.disabled,

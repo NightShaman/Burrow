@@ -128,6 +128,7 @@ export type PanelId =
   | `owner-agents:${string}`;
 export type PanelSlot = 'top' | 'bottom';
 export type SavedProvider = {
+  accountEmail?: string;
   enabled?: boolean;
   disabled?: boolean;
   autoUseExpiringResets?: boolean;

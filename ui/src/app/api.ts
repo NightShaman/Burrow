@@ -227,6 +227,7 @@ export type ProviderPool = {
 };
 
 export type ModelConnection = {
+  accountEmail?: string;
   disabled?: boolean;
   codexEligible?: boolean;
   claudeEligible?: boolean;

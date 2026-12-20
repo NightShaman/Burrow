@@ -457,3 +457,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.models-workspace .provider-card-select strong:has(.connection-email) {
+  width: 100%;
+  white-space: normal;
+}
+.connection-email {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: normal;
+}
+/* Reserve Delete's space on the first line only; wrapped emails get the full card. */
+.models-workspace .provider-card-select strong:has(.connection-email)::before {
+  content: '';
+  float: right;
+  width: 54px;
+  height: 1em;
+}

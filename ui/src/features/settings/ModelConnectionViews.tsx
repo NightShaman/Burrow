@@ -400,6 +400,15 @@ function capabilityProvenanceLabel(provenance: RuntimeModel['capabilityProvenanc
   return details.length ? details.join(' · ') : null;
 }
 
+export function AccountEmail({ email }: { email?: string }) {
+  return email ? (
+    <>
+      {' '}
+      <bdi className="connection-email">{email}</bdi>
+    </>
+  ) : null;
+}
+
 type SavedProvidersProps = {
   providers: SavedProvider[];
   open: boolean;
@@ -433,7 +442,10 @@ export function SavedProviders({
               onClick={() => onEdit(item)}
               aria-pressed={selectedId === item.id}
             >
-              <strong>{item.provider}</strong>
+              <strong>
+                {item.provider}
+                <AccountEmail email={pools ? undefined : item.accountEmail} />
+              </strong>
               <small>
                 {pools
                   ? item.apiType === 'openai-lb'

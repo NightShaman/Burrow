@@ -5,6 +5,7 @@ import type { SavedProvider } from '../../app/types';
 import { AntigravitySignIn } from './AntigravitySignIn';
 import { ModelProviderOAuthDialog } from './ModelConnectionOAuthDialog';
 import {
+  AccountEmail,
   ModelCapabilityEditor,
   ModelResults,
   SavedProviders,
@@ -34,6 +35,7 @@ export function ModelConnections({
     onModelConnectionsChanged,
     loadBalancing,
   });
+  const accountEmail = savedProviders.find((item) => item.id === editor.editingId)?.accountEmail;
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [antigravityTarget, setAntigravityTarget] = useState<
     { connectionId: string } | { provider: string } | null
@@ -104,7 +106,10 @@ export function ModelConnections({
       <div className="models-editor-column">
         <section className="models-connection-editor" aria-label="Provider connection">
           <div className="models-connection-heading">
-            <h3>{editor.editingId ? editor.provider : 'New provider'}</h3>
+            <h3>
+              {editor.editingId ? editor.provider : 'New provider'}
+              <AccountEmail email={accountEmail} />
+            </h3>
             {editor.editingId && (
               <button
                 type="button"
@@ -429,7 +434,10 @@ function LoadBalancingPools({
                     checked={editor.memberConnectionIds.includes(member.id)}
                     onChange={() => editor.togglePoolMember(member.id)}
                   />
-                  <span>{member.provider}</span>
+                  <span>
+                    {member.provider}
+                    <AccountEmail email={member.accountEmail} />
+                  </span>
                 </label>
               ))}
             </div>

@@ -1,3 +1,4 @@
+import { asSavedProvider } from '../../app/useRuntimeDashboard';
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RuntimeModel } from '../../app/api';
@@ -13,6 +14,34 @@ import { claudeLoginStatusLabel, openAiLoginStatusLabel } from './ModelConnectio
 afterEach(cleanup);
 
 describe('Model connection views', () => {
+  it('shows the account beside its alias without changing the selected connection', () => {
+    const connection = {
+      id: 'one',
+      provider: 'Work',
+      apiType: 'openai-responses',
+      baseUrl: '',
+      models: [],
+      apiKeyConfigured: false,
+      auth: { type: 'oauth', provider: 'openai' },
+    };
+    const work = asSavedProvider({ ...connection, accountEmail: 'work+alias@example.org' });
+    const backup = asSavedProvider({ ...connection, id: 'two', provider: 'Backup' });
+    const onEdit = vi.fn();
+    render(
+      <SavedProviders
+        providers={[work, backup]}
+        open
+        expanded
+        onOpenChange={vi.fn()}
+        onEdit={onEdit}
+        onDelete={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Work work\+alias@example.org/ }));
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'one', provider: 'Work' }));
+    expect(screen.getByRole('button', { name: /^Backup/ }).textContent).not.toContain('@');
+  });
+
   it('keeps model cards compact and delegates selection actions', () => {
     const onToggleModel = vi.fn();
     const onSelectModel = vi.fn();
