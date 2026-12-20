@@ -22,6 +22,7 @@ import { createChatSessionService, publicChatProgress } from './ui/chat-session-
 import { createModLifecycleService } from './ui/mod-lifecycle-service.mjs';
 import { createPostgresAnthropicCoordinationStore } from '../src/anthropic-coordination-store.mjs';
 import { createPostgresOpenAiResetStore } from '../src/postgres-openai-reset-store.mjs';
+import { startOpenAiAuthGuardian } from '../src/openai-auth-guardian.mjs';
 import { startOpenAiResetScheduler } from '../src/openai-reset-scheduler.mjs';
 import { activeSessionDetail } from './ui/active-session-detail.mjs';
 import { assertModAgentAvailable, hasActiveAgentOwner } from '../src/mod-agent-runtime.mjs';
@@ -2138,6 +2139,7 @@ function closeOnlyProducer(resource) {
   let closing = null;
   return { stop() { closing ||= Promise.resolve().then(() => resource.close()); closing.catch(() => {}); }, close() { this.stop(); return closing; } };
 }
+const openaiAuthGuardian = startOpenAiAuthGuardian(modelsStore(), { logger: serverLogger });
 const openaiResetScheduler = startOpenAiResetScheduler(pollExpiringResets, { logger: serverLogger });
 const archiveReadProducer = closeOnlyProducer(archiveReadProcess);
 const skillSyncProducer = closeOnlyProducer(skillGitSync);
@@ -2164,7 +2166,7 @@ const closeRuntimeResources = createCoordinatedShutdown({
     httpClosePromise = Promise.all([new Promise(resolve => server.close(() => resolve())), mcpAppListener?.close()]);
     server.closeIdleConnections?.();
   },
-  producers: () => [groupChatService, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, requestLifecycle, startupLifecycle, modStartupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
+  producers: () => [groupChatService, openaiAuthGuardian, openaiResetScheduler, archiveReadProducer, skillSyncProducer, forgeProducer, managedSkillSynchronizer, modDistributionProducer, completionEventRunner, followThroughRunner, workflowFollowThroughRunner, chatInputRunner, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, requestLifecycle, startupLifecycle, modStartupLifecycle, scheduledJobScheduler, dreamCycleScheduler, tiddleScheduler, modContinuity, retentionScheduler, installStagingCleanupScheduler, recoveryContinuationScheduler, versionRefreshProducer],
   beforeDrain: async () => {
     try {
       await recordActiveRunInterruptions({ stores: postgresApplication.stores, activeRuns: activeChatRuns, resolveAgentRuntime, reason: shutdownReason });

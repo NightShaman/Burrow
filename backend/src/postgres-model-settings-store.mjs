@@ -84,7 +84,10 @@ const OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 const OPENAI_REFRESH_INTERVAL = 8 * 86_400_000;
 const retryKey = id => `openai-refresh-retry:${id}`;
 
-function refreshReason({ auth, writtenAt }, nowMs, rejectedAccessToken) {
+const GUARDIAN_AGE = 12 * 3_600_000;
+function refreshReason({ auth, writtenAt }, nowMs, rejectedAccessToken, guardian) {
+  if (guardian) return auth?.type === 'oauth' && /^openai$/i.test(auth.provider)
+    && nowMs >= writtenAt + GUARDIAN_AGE ? 'proactive' : null;
   if (auth?.type !== 'oauth') return null;
   const openai = /openai/i.test(auth.provider || '');
   if (openai && rejectedAccessToken && auth.accessToken === rejectedAccessToken) return 'rejected';
@@ -520,16 +523,22 @@ export class PostgresModelSettingsStore {
     });
   }
 
-  async resolveAuth(id, { fetchImpl = fetch, nowMs = Date.now(), signal = null, rejectedAccessToken = null } = {}) {
+  // Use the same credential timestamp, pinned lock, recheck and durable cooldown
+  // as foreground requests. No dependency on usage polling or model selection.
+  async maintainOpenAiAuth(id, { fetchImpl = fetch, nowMs = Date.now() } = {}) {
+    await this.resolveAuth(id, { fetchImpl, nowMs, guardian: true });
+  }
+
+  async resolveAuth(id, { fetchImpl = fetch, nowMs = Date.now(), signal = null, rejectedAccessToken = null, guardian = false } = {}) {
     signal?.throwIfAborted();
     // A forced request cannot join a fast-path read of the rejected token.
     // Track it for shutdown; the database lock and token comparison coalesce rotations.
-    const flight = rejectedAccessToken ? Symbol() : id;
+    const flight = guardian || rejectedAccessToken ? Symbol() : id;
     let pending = this.oauthRefreshes.get(flight);
     if (!pending) {
       // Register before the first lookup can yield. Concurrent calls share the
       // entire lifecycle, including failure and work queued on a max=1 pool.
-      pending = this.resolveAuthUncancelled(id, { fetchImpl, nowMs, rejectedAccessToken });
+      pending = this.resolveAuthUncancelled(id, { fetchImpl, nowMs, rejectedAccessToken, guardian });
       this.oauthRefreshes.set(flight, pending);
       pending.then(() => this.oauthRefreshes.delete(flight), error => {
         this.oauthRefreshes.delete(flight);
@@ -550,7 +559,7 @@ export class PostgresModelSettingsStore {
       ...(Number.isSafeInteger(error.retryAt) ? { retryAt: error.retryAt } : {}),
     }, { component: 'models' });
   }
-  async resolveAuthUncancelled(id, { fetchImpl, nowMs, rejectedAccessToken }) {
+  async resolveAuthUncancelled(id, { fetchImpl, nowMs, rejectedAccessToken, guardian }) {
     // Include lookup and lock waits when anchoring relative delays to the response.
     const started = performance.now();
     const responseNow = () => nowMs + Math.ceil(performance.now() - started);
@@ -559,12 +568,13 @@ export class PostgresModelSettingsStore {
     let record = await this.authRecord(this.pool, id, connection.provider);
     let { auth } = record;
     if (!auth) throw new Error('model_connection_auth_required');
+    if (guardian && (isProviderPool(connection) || !refreshReason(record, nowMs, null, true))) return;
     if (connection.apiType === 'antigravity') {
       if (auth.provider !== ANTIGRAVITY_PROVIDER || !auth.credential) throw new Error('antigravity_authentication_required');
       auth = await this.refreshAntigravityCredential(id, auth, nowMs);
       return { type: 'oauth', provider: ANTIGRAVITY_PROVIDER, source: auth.source, token: auth.credential };
     }
-    if (refreshReason(record, nowMs, rejectedAccessToken)) {
+    if (refreshReason(record, nowMs, rejectedAccessToken, guardian)) {
       // The lock is session-scoped and held on the same pinned client used for
       // the re-read/write. This avoids a max=1 pool deadlock and lets ordinary
       // operator writes proceed until the short persistence transaction.
@@ -579,7 +589,8 @@ export class PostgresModelSettingsStore {
         record = await this.authRecord(client, id, currentConnection.provider);
         auth = record.auth;
         if (!auth) throw new Error('model_connection_auth_required');
-        const reason = refreshReason(record, nowMs, rejectedAccessToken);
+        if (guardian && isProviderPool(currentConnection)) return;
+        const reason = refreshReason(record, nowMs, rejectedAccessToken, guardian);
         if (reason) {
           const provider = auth.provider || currentConnection.provider;
           let refreshed;
@@ -599,7 +610,7 @@ export class PostgresModelSettingsStore {
             const usable = saved?.type === 'oauth'
               ? saved.accessToken && Number(saved.expiresAt) > nowMs + 60_000
               : saved?.type === 'api_key' ? saved.apiKey : saved?.token;
-            if (!usable || (reason !== 'proactive' && JSON.stringify(saved) === JSON.stringify(auth)) ||
+            if (guardian || !usable || (reason !== 'proactive' && JSON.stringify(saved) === JSON.stringify(auth)) ||
                 (rejectedAccessToken && saved.accessToken === rejectedAccessToken)) throw error;
             this.logRefreshFailure(id, error);
             auth = saved;
