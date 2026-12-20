@@ -2,7 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { ModsSettings } from './ModsSettings';
+import { followModOperation } from './modOperation';
 import * as management from './modManagementApi';
+
+vi.mock('./modOperation', () => ({ pendingOperation: () => null, followModOperation: vi.fn() }));
+const operation = vi.mocked(followModOperation);
 
 vi.mock('./modManagementApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./modManagementApi')>();
@@ -22,6 +26,7 @@ const loadRefreshMock = vi.mocked(management.loadSourceRefreshConfig);
 const saveRefreshMock = vi.mocked(management.saveSourceRefreshConfig);
 
 beforeEach(() => {
+  operation.mockResolvedValue({ restartRequired: false, error: null });
   loadSecretReferencePageMock.mockResolvedValue({ references: [], nextCursor: null });
   loadRefreshMock.mockResolvedValue({ enabled: true, intervalMs: 21_600_000, staleMs: 900_000 });
 });
@@ -138,11 +143,11 @@ describe('Mods catalog refresh', () => {
   const catalog = { restartRequired: false, mods: [alpha, beta], sources: [] };
 
   it.each(['installed', 'sources'] as const)(
-    'refreshes %s with the existing source action and preserves selection',
+    'refreshes %s asynchronously and preserves selection',
     async (section) => {
       loadMock.mockResolvedValue(catalog);
-      let finish!: (result: management.ModManagementState) => void;
-      vi.mocked(management.modManagementAction).mockImplementationOnce(
+      let finish!: (result: Awaited<ReturnType<typeof followModOperation>>) => void;
+      operation.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             finish = resolve;
@@ -161,15 +166,17 @@ describe('Mods catalog refresh', () => {
         (screen.getByRole('button', { name: 'Refreshing…' }) as HTMLButtonElement).disabled,
       ).toBe(true);
       fireEvent.click(refresh);
-      expect(management.modManagementAction).toHaveBeenCalledTimes(1);
-      expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/refresh', {
-        method: 'POST',
-      });
+      expect(operation).toHaveBeenCalledTimes(1);
+      expect(operation).toHaveBeenCalledWith(
+        { kind: 'refresh' },
+        expect.anything(),
+        expect.any(Function),
+      );
       loadMock.mockResolvedValue({
         ...catalog,
         mods: [alpha, { ...beta, latestVersion: '3.0.0' }],
       });
-      await act(async () => finish({ ok: true }));
+      await act(async () => finish({ restartRequired: false, error: null }));
       await screen.findByRole('button', { name: label });
       if (section === 'installed') {
         expect(
@@ -184,9 +191,7 @@ describe('Mods catalog refresh', () => {
 
   it('retains the catalog on refresh failure and permits retry, including when empty', async () => {
     loadMock.mockResolvedValue(catalog);
-    vi.mocked(management.modManagementAction).mockRejectedValueOnce(
-      new Error('Source check failed'),
-    );
+    operation.mockRejectedValueOnce(new Error('Source check failed'));
     render(<ModsSettings />);
     await screen.findByRole('button', { name: 'Manage Beta' });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh catalog' }));
@@ -195,7 +200,7 @@ describe('Mods catalog refresh', () => {
     expect(
       (screen.getByRole('button', { name: 'Refresh catalog' }) as HTMLButtonElement).disabled,
     ).toBe(false);
-    vi.mocked(management.modManagementAction).mockResolvedValueOnce({ ok: true });
+
     loadMock.mockResolvedValue({ ...catalog, mods: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh catalog' }));
     await screen.findByText('No mods found. Add a source in Mod sources.');
@@ -250,7 +255,6 @@ describe('ModsSettings version and lifecycle truth', () => {
           },
         ],
       });
-      vi.mocked(management.modManagementAction).mockResolvedValue({ ok: true });
       render(<ModsSettings />);
       await screen.findByRole('button', { name: label });
       const current = screen.getByLabelText('Installed version') as HTMLOutputElement;
@@ -263,9 +267,10 @@ describe('ModsSettings version and lifecycle truth', () => {
       expect(screen.queryByLabelText('Install version')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: label }));
       await waitFor(() =>
-        expect(management.modManagementAction).toHaveBeenCalledWith(
-          '/api/mod-management/node-goblin/install',
-          { method: 'POST', body: '{}' },
+        expect(operation).toHaveBeenCalledWith(
+          { kind: 'install', modId: 'node-goblin' },
+          expect.anything(),
+          expect.any(Function),
         ),
       );
       await screen.findByRole('button', { name: label });
@@ -291,7 +296,7 @@ describe('ModsSettings version and lifecycle truth', () => {
         status === 'installed' ? 'Unknown' : 'Not installed',
       );
       fireEvent.click(button);
-      expect(management.modManagementAction).not.toHaveBeenCalled();
+      expect(operation).not.toHaveBeenCalled();
     },
   );
 });
@@ -332,9 +337,12 @@ describe('explicit mod activation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
     const enable = await screen.findByRole('button', { name: 'Enable' });
     await waitFor(() => expect((enable as HTMLButtonElement).disabled).toBe(false));
-    expect(actionMock.mock.calls).toEqual([
-      ['/api/mod-management/' + identity.id + '/install', { method: 'POST', body: '{}' }],
-    ]);
+    expect(operation).toHaveBeenCalledWith(
+      { kind: 'install', modId: identity.id },
+      expect.anything(),
+      expect.any(Function),
+    );
+    expect(actionMock).not.toHaveBeenCalled();
     expect(overflow.textContent).toContain('Installed · Disabled');
     expect(container.textContent).toContain('Choose Enable to activate it');
     expect((screen.getByLabelText('Running version') as HTMLOutputElement).value).toBe(
@@ -345,7 +353,7 @@ describe('explicit mod activation', () => {
     const disable = await screen.findByRole('button', { name: 'Disable' });
     await waitFor(() => expect((disable as HTMLButtonElement).disabled).toBe(false));
     expect(actionMock).toHaveBeenNthCalledWith(
-      2,
+      1,
       '/api/mod-management/' + identity.id + '/enable',
       { method: 'POST' },
     );
@@ -355,7 +363,7 @@ describe('explicit mod activation', () => {
     fireEvent.click(disable);
     await screen.findByRole('button', { name: 'Enable' });
     expect(actionMock).toHaveBeenNthCalledWith(
-      3,
+      2,
       '/api/mod-management/' + identity.id + '/disable',
       { method: 'POST' },
     );
@@ -381,9 +389,12 @@ describe('explicit mod activation', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Reinstall' }));
       await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(2));
       await screen.findByRole('button', { name: enabled ? 'Disable' : 'Enable' });
-      expect(actionMock.mock.calls).toEqual([
-        ['/api/mod-management/node-goblin/install', { method: 'POST', body: '{}' }],
-      ]);
+      expect(operation).toHaveBeenCalledWith(
+        { kind: 'install', modId: 'node-goblin' },
+        expect.anything(),
+        expect.any(Function),
+      );
+      expect(actionMock).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: 'Manage Node Goblin' }).textContent).toContain(
         enabled ? 'Installed · Enabled' : 'Installed · Disabled',
       );
@@ -1098,6 +1109,7 @@ function LeaveChecks({ leave }: { leave: () => void }) {
 
 describe('automatic-check autosave guard', () => {
   beforeEach(() => {
+    operation.mockResolvedValue({ restartRequired: false, error: null });
     loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
     saveRefreshMock.mockImplementation(async (config) => config);
   });

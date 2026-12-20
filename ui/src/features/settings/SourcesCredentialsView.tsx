@@ -61,6 +61,7 @@ export function SourcesCredentialsView({
     | 'chooseSecretReference'
     | 'openCredentialPicker'
     | 'credentialPickerKeyDown'
+    | 'refreshSources'
     | 'run'
     | 'removeStoredCredential'
     | 'addSource'
@@ -109,7 +110,7 @@ export function SourcesCredentialsView({
       className="secondary"
       type="button"
       disabled={busy !== null}
-      onClick={() => void run('refresh', '/api/mod-management/refresh', { method: 'POST' })}
+      onClick={model.refreshSources}
     >
       {busy === 'refresh' ? 'Refreshing…' : label}
     </button>

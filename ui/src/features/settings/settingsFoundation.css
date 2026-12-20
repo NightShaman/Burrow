@@ -1034,7 +1034,18 @@ button:disabled {
   gap: 12px;
   min-width: 0;
 }
-.mod-restart-notice {
+.mod-operation-progress {
+  margin: 0;
+  padding: 9px 10px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-raised));
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.mod-management-settings .mod-restart-notice {
   margin: 0;
 }
 .memory-connection strong:has(.mod-system-badge) {

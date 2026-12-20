@@ -24,7 +24,7 @@ export function InstalledModsView({
     | 'setSelectedModId'
     | 'busy'
     | 'selectedMod'
-    | 'run'
+    | 'refreshSources'
     | 'autoUpdateError'
     | 'changeAutoUpdate'
     | 'install'
@@ -32,8 +32,7 @@ export function InstalledModsView({
   >;
   overflowTarget?: HTMLElement | null;
 }) {
-  const { state, selectedModId, setSelectedModId, busy, selectedMod, run, install, lifecycle } =
-    model;
+  const { state, selectedModId, setSelectedModId, busy, selectedMod, install, lifecycle } = model;
   const autoUpdateReasonId = useId();
   const autoUpdateOn = selectedMod?.autoUpdateEnabled === true;
   const autoUpdateAvailable = selectedMod?.autoUpdateAvailable === true;
@@ -54,7 +53,7 @@ export function InstalledModsView({
       className="secondary"
       type="button"
       disabled={busy !== null}
-      onClick={() => void run('refresh', '/api/mod-management/refresh', { method: 'POST' })}
+      onClick={model.refreshSources}
     >
       {busy === 'refresh' ? 'Refreshing…' : label}
     </button>

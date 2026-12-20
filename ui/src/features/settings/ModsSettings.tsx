@@ -13,6 +13,11 @@ export function ModsSettings({ section = 'installed', overflowTarget }: Props) {
   const { state, error } = model;
   return (
     <div className="mod-management-settings">
+      {model.progress && (
+        <p className="mod-operation-progress" role="status">
+          {model.progress}
+        </p>
+      )}
       {error && (
         <p className="settings-request-error" role="alert">
           {error}
