@@ -34,7 +34,7 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
       if (req.method === 'GET') return resultResponse(res, await invoke(() => agentSkills(agentId)));
       if (req.method === 'PUT') return resultResponse(res, await invoke(async () => saveAgentSkills(agentId, await readJsonBody(req))));
     }
-    if (req.method === 'GET' && url.pathname === '/api/settings/model-connections') { sendJson(res, 200, await modelConnections()); return true; }
+    if (req.method === 'GET' && url.pathname === '/api/settings/model-connections') { sendJson(res, 200, await modelConnections({ includeAccountEmail: !internal && !req.burrowApiToken })); return true; }
     const antigravityOAuthPath = '/api/settings/model-connections/antigravity-oauth';
     if (antigravityOAuth && (url.pathname === antigravityOAuthPath || url.pathname.startsWith(`${antigravityOAuthPath}/`))) {
       res.setHeader('Cache-Control', 'no-store');

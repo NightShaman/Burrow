@@ -26705,6 +26705,11 @@
           "claudeEligible"
         ],
         "properties": {
+          "accountEmail": {
+            "type": "string",
+            "readOnly": true,
+            "description": "OpenAI OAuth email for display beside the connection alias in operator Settings. Omitted when unavailable and for internal or API token callers."
+          },
           "codexEligible": {
             "type": "boolean",
             "readOnly": true,

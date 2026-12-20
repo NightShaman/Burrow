@@ -27,6 +27,7 @@ import {
 import {
   cancelOpenAiOAuthLogin,
   getOpenAiOAuthLogin,
+  openaiOAuthIdentity,
   startOpenAiOAuthLogin,
   submitOpenAiOAuthCode,
 } from '../../src/openai-oauth-login.mjs';
@@ -92,8 +93,28 @@ export function createModelConnectionService({
   if (typeof resolveAgentRuntime !== 'function') throw new TypeError('resolve_agent_runtime_required');
   const claudeCodeLoginConnectionIds = new Map();
 
-  async function modelConnections() {
-    return { ok: true, connections: await modelsStore().list() };
+  async function modelConnections({ includeAccountEmail = false } = {}) {
+    const store = modelsStore();
+    const connections = await store.list();
+    if (!includeAccountEmail) return { ok: true, connections };
+    // Read existing credentials only. Opening Settings must never rotate tokens
+    // or copy email addresses into the shared catalog or plaintext previews.
+    const isOpenAI = auth => auth?.type === 'oauth' && auth.provider?.toLowerCase() === 'openai';
+    const rows = await Promise.all(connections.map(async connection => {
+      if (!isOpenAI(connection.auth) || isProviderPool(connection)) return connection;
+      try {
+        const auth = await store.auth(connection.id);
+        if (!isOpenAI(auth)) return connection;
+        const email = openaiOAuthIdentity(auth.accessToken).email || auth.email;
+        if (typeof email === 'string' && /^[^\s@]+@[^\s@]+$/u.test(email.trim())) {
+          return { ...connection, accountEmail: email.trim() };
+        }
+      } catch {
+        // An unreadable credential must not prevent managing other connections.
+      }
+      return connection;
+    }));
+    return { ok: true, connections: rows };
   }
 
   async function ensureClaudeCodeConnection(body = {}) {
