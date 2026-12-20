@@ -13450,6 +13450,98 @@
           }
         }
       }
+    },
+    "/api/mod-management/operations": {
+      "get": {
+        "tags": [
+          "Mods"
+        ],
+        "summary": "List active refresh/install operations for the current operator",
+        "operationId": "listOperatorModOperations",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Mods"
+        ],
+        "summary": "Start or reconnect to a refresh or install (operator UI)",
+        "operationId": "startOperatorModOperation",
+        "description": "Supply a client UUID operationId and kind refresh or install. For install include modId and optionally version. A different action with the same UUID conflicts. Response contains operation; poll by ID. Terminal receipts expire after 24 hours or runtime restart. Never automatically resubmit an unknown outcome.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/JsonBody"
+        },
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/JsonResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/mod-management/operations/{operationId}": {
+      "get": {
+        "tags": [
+          "Mods"
+        ],
+        "summary": "Read operator refresh/install progress or outcome",
+        "operationId": "getOperatorModOperation",
+        "description": "operation.status is queued, running, succeeded or failed. phase, currentModId, completedSources and totalSources report actual work. Check error, result and restartRequired at completion; reload inventory for individual source and automatic update outcomes. A 404 is unknown, not failure.",
+        "parameters": [
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {

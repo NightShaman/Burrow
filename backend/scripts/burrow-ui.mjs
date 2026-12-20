@@ -849,8 +849,9 @@ async function authorizeRequest(req, res, url) {
   const runtime = await runtimeConfig();
   const auth = runtime.ui || {};
   const mode = auth.authMode || 'none';
-  const picker = url.pathname === '/api/mod-management/secret-reference-pages';
-  if (picker && mode === 'none') req.referenceScope = [mode];
+  const scopedRequest = url.pathname === '/api/mod-management/secret-reference-pages'
+    || url.pathname === '/api/mod-management/operations' || url.pathname.startsWith('/api/mod-management/operations/');
+  if (scopedRequest && mode === 'none') req.referenceScope = [mode];
   if (mode === 'none') { req.burrowVerifiedAuth = Object.freeze({ enabled: false, authenticated: false }); return true; }
   if (mode === 'trusted-proxy') {
     const address = remoteAddress(req);
@@ -867,7 +868,7 @@ async function authorizeRequest(req, res, url) {
       return false;
     }
     req.burrowOperatorId = user;
-    if (picker) req.referenceScope = [mode, user];
+    if (scopedRequest) req.referenceScope = [mode, user];
     req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
     return true;
   }
@@ -881,7 +882,7 @@ async function authorizeRequest(req, res, url) {
     if (session) {
       setBasicSessionCookie(res, auth);
       req.burrowOperatorId = auth.basic.username;
-      if (picker) req.referenceScope = [mode, auth.basic.username];
+      if (scopedRequest) req.referenceScope = [mode, auth.basic.username];
       req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
       return true;
     }
@@ -901,7 +902,7 @@ async function authorizeRequest(req, res, url) {
     }
     setBasicSessionCookie(res, auth);
     req.burrowOperatorId = auth.basic.username;
-    if (picker) req.referenceScope = [mode, auth.basic.username];
+    if (scopedRequest) req.referenceScope = [mode, auth.basic.username];
     loginObservation?.('success');
     req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true });
     return true;
@@ -926,7 +927,7 @@ async function authorizeRequest(req, res, url) {
       req.operationalFailureLogged = true;
       await logAuthFailure(serverLogger, { req, diagnostics });
     }
-    if (picker && session) req.referenceScope = [mode, auth.oidc.issuer, session.subject, session.authorizationRevision];
+    if (scopedRequest && session) req.referenceScope = [mode, auth.oidc.issuer, session.subject, session.authorizationRevision];
     if (session) { req.burrowOperatorId = session.subject; req.burrowVerifiedAuth = Object.freeze({ enabled: true, authenticated: true }); return true; }
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       res.writeHead(302, { location: `/auth/oidc/login?returnTo=${encodeURIComponent(url.pathname + url.search)}` });
@@ -2145,6 +2146,7 @@ const modDistributionProducer = closeOnlyProducer({ async close() {
   // Drain durable work while hosts and PostgreSQL remain alive. Host teardown
   // must not cancel a submitted operation, including manager self-updates.
   try {
+    await modManagementRoute.close();
     if (coreModManagement) {
       const ready = coreModManagement.ready.then(() => true, () => false);
       // Fence admissions immediately, but do not report the same already

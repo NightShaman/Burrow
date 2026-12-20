@@ -1,3 +1,4 @@
+import { createOperatorOperations } from './mod-operator-operations.mjs';
 import { boundaryFailure, boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { operationalEvent, infrastructureErrorCode, operationalId } from './operational-log.mjs';
 import { knownExecutionProvider } from './execution-provider-policy.mjs';
@@ -573,21 +574,28 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       return { ok: true, source: refreshed, ...(sourceConflict ? { sourceConflict } : {}) };
     } finally { await db.close(); }
   }
-  async function refresh() {
+  let refreshProgress;
+  async function refresh({ observe } = {}) {
     await ready;
-    if (refreshPromise) return refreshPromise;
+    if (refreshPromise) { observe?.(refreshProgress); return refreshPromise; }
+    // Joiners (including a manual refresh during automatic polling) see the
+    // same flight. Late workers from a failed flight cannot touch the next.
+    const progress = refreshProgress = { phase: 'checking', completedSources: 0, totalSources: null, currentModId: null };
+    observe?.(progress);
     refreshPromise = (async () => {
       const db = await repositoryFactory();
       let rows; let settings;
       try { rows = await db.sourceRows(); settings = await refreshSettings(db); } finally { await db.close(); }
+      progress.totalSources = rows.length;
       let failed = false; let cursor = 0;
       await Promise.all(Array.from({ length: Math.min(settings.concurrency, rows.length) }, async () => {
         while (cursor < rows.length) {
           const row = rows[cursor++]; const workerDb = await repositoryFactory();
-          try { const result = await refreshSource(workerDb, row); failed ||= result.status === 'failed'; } finally { await workerDb.close(); }
+          try { const result = await refreshSource(workerDb, row); failed ||= result.status === 'failed'; progress.completedSources++; } finally { await workerDb.close(); }
         }
       }));
-      if (isLifecycleReady()) await runAutoUpdates();
+      if (isLifecycleReady()) await runAutoUpdates(progress);
+      Object.assign(progress, { phase: 'inventory', currentModId: null });
       failureCount = failed ? failureCount + 1 : 0;
       const result = await list();
       if (refreshUnavailable) report('mod_source_refresh_restored', {}, 'info');
@@ -621,7 +629,8 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       return { ok: true, autoUpdateEnabled: enabled };
     } finally { try { await db?.close(); } finally { locks.delete(id); } }
   }
-  async function runAutoUpdates() {
+  async function runAutoUpdates(progress) {
+    progress.phase = 'updates';
     const db = await repositoryFactory();
     let candidates;
     try {
@@ -630,6 +639,7 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       candidates = installations.filter(row => [true, 1].includes(row.auto_update_enabled)).map(row => ({ row, source: byId.get(row.source_id) }));
     } finally { await db.close(); }
     for (const { row, source } of candidates) {
+      Object.assign(progress, { phase: 'updates', currentModId: row.mod_id });
       const reason = !source || source.mod_id !== row.mod_id || source.status !== 'ready'
         ? source?.error || 'mod_auto_update_source_unavailable'
         : !VERSION.test(source.latest_version || '') || !VERSION.test(row.version || '') ? 'mod_auto_update_version_unavailable'
@@ -639,14 +649,15 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
         try { await reasonDb.setAutoUpdateReason(row.mod_id, row.source_id, reason); } finally { await reasonDb.close(); }
         continue;
       }
-      try { await install(row.mod_id, source.latest_version, { autoSourceId: source.id }); }
+      try { await install(row.mod_id, source.latest_version, { autoSourceId: source.id, progress }); }
       catch (error) {
         const reasonDb = await repositoryFactory();
         try { await reasonDb.setAutoUpdateReason(row.mod_id, row.source_id, autoUpdateError(error)); } finally { await reasonDb.close(); }
       }
     }
   }
-  async function install(modId, requestedVersion = null, { operatorInitiated = false, autoSourceId = null } = {}) {
+  async function install(modId, requestedVersion = null, { operatorInitiated = false, autoSourceId = null, progress = {} } = {}) {
+    progress.phase = 'preparing';
     await ready;
     const id = String(modId || '').trim(); if ((id === MOD_DATA_DIRECTORY || !MOD_ID.test(id))) throw new Error('mod_id_invalid');
     if (locks.has(id)) throw Object.assign(new Error('mod_install_in_progress'), { statusCode: 409 });
@@ -666,7 +677,9 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
       }
       scratch = await fs.mkdtemp(path.join(runtimeRoot, `.mod-staging-${process.pid}-`));
       const archive = path.join(scratch, 'mod.tar.gz'); const extract = path.join(scratch, 'extract');
+      progress.phase = 'downloading';
       const inspected = await repositoryPreparation(source.url, await sourceCredential(db, source.id), { archivePath: archive, archiveReserve: { root: scratch, reserveBytes: archivePolicy.reserveBytes, checkIntervalMs: archivePolicy.checkIntervalMs } });
+      progress.phase = 'validating';
       if (inspected.modId !== id) throw new Error('mod_manifest_id_mismatch');
       const version = inspected.latestVersion;
       if (requestedVersion && compareVersions(requestedVersion, version) !== 0) throw new Error('mod_version_unavailable');
@@ -694,6 +707,7 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
           if (newCapabilities.some(capability => !authority?.grants?.includes(capability))) throw new Error('mod_auto_update_approval_required');
         }
       }
+      progress.phase = 'installing';
       const digest = await archiveSha256(archive);
       const wasInstalled = Boolean(record);
       const enabled = [true, 1].includes((await db.lifecycle(prepared.id))?.enabled);
@@ -734,7 +748,10 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
           validate();
           persisted = true;
         };
-        if (wasInstalled && enabled) await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update', updateStrategy: prepared.manifest.updateStrategy, persistInstallation });
+        if (wasInstalled && enabled) {
+          progress.phase = 'lifecycle';
+          await onLifecycleChange?.({ modId: prepared.id, enabled: true, installed: true, action: 'update', updateStrategy: prepared.manifest.updateStrategy, persistInstallation });
+        }
         if (!persisted) await persistInstallation();
         metadataCommitted = true;
         await cleanupPath(backup, { recursive: true, force: true });
@@ -890,10 +907,26 @@ export function createModDistribution({ runtimeRoot, restart = null, onLifecycle
 }
 
 export function createModManagementRoute({ getDistribution = () => null, distribution: fixedDistribution, startupStatus = () => null, readJsonBody, sendJson } = {}) {
-  return async ({ req, res, url, internal } = {}) => {
+  const operations = createOperatorOperations({
+    validModId: id => typeof id === 'string' && id !== MOD_DATA_DIRECTORY && MOD_ID.test(id),
+    validVersion: version => typeof version === 'string' && VERSION.test(version),
+  });
+  const route = async ({ req, res, url, internal } = {}) => {
     if (url.pathname !== '/api/mod-management' && !url.pathname.startsWith('/api/mod-management/')) return false;
     const distribution = fixedDistribution || getDistribution();
     if (!distribution) { sendJson(res, 503, { ok: false, error: 'mod_runtime_unavailable', startup: startupStatus() }); return true; }
+    const receipt = url.pathname.match(/^\/api\/mod-management\/operations(?:\/([^/]+))?$/);
+    if (receipt && (req.method === 'GET' || (!receipt[1] && req.method === 'POST'))) {
+      res.setHeader('cache-control', 'private, no-store');
+      if (internal || !isOperatorModAction(req) || coreApiCaller(req) || req.burrowApiToken || !req.referenceScope) {
+        sendJson(res, 403, { ok: false, error: 'operator_authentication_required' }); return true;
+      }
+      const scope = JSON.stringify(req.referenceScope);
+      const send = (status, body) => sendJson(res, status, body);
+      if (req.method === 'GET') operations.read(scope, receipt[1], send);
+      else operations.submit(scope, await readJsonBody(req), distribution, send);
+      return true;
+    }
     if (url.pathname === '/api/mod-management/secret-reference-pages' && req.method === 'GET') {
       res.setHeader('cache-control', 'private, no-store');
       const scope = internal ? ['internal', internal.ownerModId, internal.caller.agentId] : req.referenceScope;
@@ -952,5 +985,5 @@ export function createModManagementRoute({ getDistribution = () => null, distrib
     }
     return false;
   };
+  return Object.assign(route, { close: operations.close });
 }
-
