@@ -19,14 +19,17 @@ const date = value => {
 export const AUTO_RESET_EXPIRY_MS = 600_000;
 
 export function createOpenAiResetCreditsService({ resolveSource, fetchImpl = globalThis.fetch, clock = Date.now,
-  resetStore,
+  resetStore, readWham,
   resetCreditsUrl = 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits', refreshUsage, invalidateUsage = () => {}, timeoutMs = 10_000 } = {}) {
   const headers = source => ({ accept: 'application/json', authorization: `Bearer ${source.token}`, originator: 'burrow',
     ...(source.accountId ? { 'ChatGPT-Account-Id': source.accountId } : {}) });
 
-  async function snapshot(source, evidence = false) {
+  async function snapshot(source, evidence = false, onSource = null) {
     try {
-      const response = await fetchImpl(resetCreditsUrl, { headers: headers(source), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      const get = current => fetchImpl(resetCreditsUrl, { headers: headers(current), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      const read = readWham ? await readWham(source, get, true) : { response: await get(source), source };
+      const { response } = read;
+      onSource?.(read.source);
       if (!response.ok) return failure(response.status, `openai_reset_credits_failed:${response.status}`, { connectionId: source.connectionId,
         diagnostic: { errorCode: 'openai_reset_credits_http_failed', errorType: 'Error', stage: 'reset_inventory', httpStatus: response.status } });
       let data;
@@ -60,7 +63,7 @@ export function createOpenAiResetCreditsService({ resolveSource, fetchImpl = glo
 
   async function consume({ connectionId, creditId, requestId }, automatic = false) {
     if (!identifier(connectionId) || (!automatic && ![creditId, requestId].every(identifier))) return failure(400, 'reset_credit_request_invalid');
-    const source = await resolveSource(connectionId);
+    let source = await resolveSource(connectionId);
     if (!source) return failure(503, 'openai_oauth_usage_config_missing');
     const account = stableResetAccount(source) || (!resetStore ? createHash('sha256').update(source.token).digest('hex') : null);
     if (!account || (automatic && !resetStore)) return failure(409, 'reset_credit_stable_identity_required');
@@ -71,7 +74,7 @@ export function createOpenAiResetCreditsService({ resolveSource, fetchImpl = glo
     if (attempts.size >= 10000) return failure(503, 'reset_credit_replay_capacity_reached');
     activeAccounts.add(account);
     try {
-      const fresh = await snapshot(source, true);
+      const fresh = await snapshot(source, true, current => { source = current; });
       if (!fresh.ok) return fresh;
       let pinnedRetry = null;
       if (resetStore) {

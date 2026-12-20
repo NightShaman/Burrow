@@ -79,14 +79,14 @@ function anthropicConnectionCandidate(connection = {}) {
     return null;
   }
 
-  async function resolveOpenAiOauthUsageSource(connectionId = '') {
+  async function resolveOpenAiOauthUsageSource(connectionId = '', rejectedAccessToken = null) {
     const store = modelLookup();
     const requestedId = String(connectionId || '').trim();
     const connections = await store.list();
     const candidates = requestedId ? connections.filter((connection) => connection.id === requestedId) : connections.filter(openaiOauthConnectionCandidate);
     for (const connection of candidates) {
       if (isProviderPool(connection) || connection.pool || !openaiOauthConnectionCandidate(connection)) continue;
-      const auth = await store.resolveAuth(connection.id);
+      const auth = await store.resolveAuth(connection.id, { fetchImpl, nowMs: clock(), rejectedAccessToken });
       if (String(auth?.type || '').toLowerCase() !== 'oauth') continue;
       const authProvider = String(auth.provider || '').toLowerCase();
       if (authProvider && authProvider !== 'openai') continue;
@@ -347,6 +347,49 @@ function anthropicConnectionCandidate(connection = {}) {
   }
 
 
+  const fingerprint = source => createHash('sha256').update(JSON.stringify([
+    source.token, source.accountId, source.baseUrl, source.provider,
+  ])).digest('hex');
+  // A failed recovery skips the next minute tick (or longer if the store directs).
+  const rejectedReads = new Map();
+  function coolingDown(source, inventoryOnly = false) {
+    const prior = rejectedReads.get(source.connectionId);
+    if (!prior) return false;
+    if (prior.until <= clock()) { rejectedReads.delete(source.connectionId); return false; }
+    return (!inventoryOnly || prior.inventory) && prior.fingerprint === fingerprint(source);
+  }
+
+  // Only WHAM GETs are replayable. The store serializes rotation and reuses a
+  // concurrent replacement. Never move an in-flight credit claim across identities.
+  async function readWham(source, get, inventory = false) {
+    const response = await get(source);
+    if (response.status !== 401) return { response, source };
+    if (coolingDown(source)) {
+      if (inventory) rejectedReads.get(source.connectionId).inventory = true;
+      return { response, source };
+    }
+    const id = source.connectionId;
+    const defer = (target, until = 0) => {
+      rejectedReads.set(id, { inventory, fingerprint: fingerprint(target), until: Math.max(clock() + 120_000, until) });
+    };
+    let next;
+    try { next = await resolveOpenAiOauthUsageSource(id, source.token); }
+    catch (error) {
+      // resolveAuth owns durable exchange backoff and sanitized diagnostics.
+      defer(source, error?.retryAt);
+      return { response, source };
+    }
+    if (!next || next.token === source.token || (inventory && !stableResetAccount(source))
+      || stableResetAccount(next) !== stableResetAccount(source)) {
+      defer(source);
+      return { response, source };
+    }
+    await response.body?.cancel?.().catch(() => {});
+    const retry = await get(next);
+    if (retry.status === 401) defer(next);
+    return { response: retry, source: next };
+  }
+
   async function openaiOauthUsage({ connectionId = '', force = false } = {}) {
     const source = await resolveOpenAiOauthUsageSource(connectionId);
     if (!source?.token) return { ok: false, status: 503, error: 'openai_oauth_usage_config_missing', usage: null };
@@ -355,14 +398,16 @@ function anthropicConnectionCandidate(connection = {}) {
     const fetchGeneration = openaiUsageGeneration;
     // Resolve current auth/config before reuse; never carry a quota sample to
     // a replacement credential/account under the same connection ID.
-    const sourceFingerprint = createHash('sha256').update(JSON.stringify([source.token, source.accountId, source.baseUrl, source.provider])).digest('hex');
+    const sourceFingerprint = fingerprint(source);
     const cached = openaiOauthUsageCache.get(cacheKey);
     const nowMs = clock();
     if (!force && cached?.sourceFingerprint === sourceFingerprint && nowMs - cached.fetchedAtMs < OPENAI_OAUTH_USAGE_CACHE_MS) return { ...cached.result, cached: true, cacheTtlMs: Math.max(0, OPENAI_OAUTH_USAGE_CACHE_MS - (nowMs - cached.fetchedAtMs)) };
     try {
-      const headers = { accept: 'application/json', authorization: `Bearer ${source.token}`, originator: 'burrow', 'user-agent': 'burrow/dev' };
-      if (source.accountId) headers['ChatGPT-Account-Id'] = source.accountId;
-      const response = await fetchImpl(OPENAI_OAUTH_USAGE_URL, { headers, signal: AbortSignal.timeout(10_000) });
+      const { response, source: used } = await readWham(source, current => {
+        const headers = { accept: 'application/json', authorization: `Bearer ${current.token}`, originator: 'burrow', 'user-agent': 'burrow/dev' };
+        if (current.accountId) headers['ChatGPT-Account-Id'] = current.accountId;
+        return fetchImpl(OPENAI_OAUTH_USAGE_URL, { headers, signal: AbortSignal.timeout(10_000), redirect: 'error' });
+      });
       if (!response.ok) return { ok: false, status: response.status, error: `openai_oauth_usage_failed:${response.status}`, usage: null };
       const data = await response.json();
       if (!data || typeof data !== 'object' || Array.isArray(data) || data.error) return { ok:false, status:502, error:'openai_oauth_usage_invalid', usage:null };
@@ -388,14 +433,14 @@ function anthropicConnectionCandidate(connection = {}) {
         fetchedAt: new Date(nowMs).toISOString(),
         usage,
       };
-      if (fetchGeneration === openaiUsageGeneration) openaiOauthUsageCache.set(cacheKey, { fetchedAtMs: nowMs, sourceFingerprint, result });
+      if (fetchGeneration === openaiUsageGeneration) openaiOauthUsageCache.set(cacheKey, { fetchedAtMs: nowMs, sourceFingerprint: fingerprint(used), result });
       return result;
     } catch (error) {
       return { ok: false, status: 502, error: error instanceof SyntaxError ? 'openai_oauth_usage_invalid' : 'openai_oauth_usage_unavailable', usage: null, diagnostic: boundaryDiagnostic(error, 'usage_fetch') };
     }
   }
 
-  const resets = createOpenAiResetCreditsService({ resolveSource: resolveOpenAiOauthUsageSource, fetchImpl, clock,
+  const resets = createOpenAiResetCreditsService({ readWham, resolveSource: resolveOpenAiOauthUsageSource, fetchImpl, clock,
     resetStore, resetCreditsUrl, timeoutMs, refreshUsage: openaiOauthUsage, invalidateUsage: () => { openaiOauthUsageCache.clear(); openaiUsageGeneration++; } });
   async function pollExpiringResets() {
     const results = [];
@@ -405,7 +450,7 @@ function anthropicConnectionCandidate(connection = {}) {
       try {
         const source = await resolveOpenAiOauthUsageSource(connection.id);
         const account = source && stableResetAccount(source);
-        if (!account || !resetStore || accounts.has(account)) continue;
+        if (!account || !resetStore || accounts.has(account) || coolingDown(source, true)) continue;
         accounts.add(account);
         // The redemption service owns fresh selection and exact-credit outcome
         // reconciliation. Never select a replacement after an uncertain POST.
