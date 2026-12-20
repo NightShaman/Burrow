@@ -261,6 +261,7 @@ export type SessionSummary = {
   id: string;
   agentId?: string;
   externalModOwnerId?: string;
+  displayName?: string;
   label?: string;
   a2aPeerAgentId?: string;
   summary?: string;

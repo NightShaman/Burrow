@@ -70,6 +70,7 @@ export type ScheduleDraft = {
   prompt: string;
   taskId: string;
   groupChannelId: string | null;
+  modSessionId?: string;
   extraInstructions: string;
   scheduleKind: ScheduleKind;
   cron: string;
@@ -89,6 +90,13 @@ export function scheduleDraft(job?: ScheduledJob): ScheduleDraft {
     prompt: job?.prompt ?? '',
     taskId: job?.taskId ?? '',
     groupChannelId: job?.jobKind === 'task' ? null : (job?.groupChannelId ?? null),
+    modSessionId:
+      job?.jobKind !== 'task' &&
+      job?.jobKind !== 'global_prompt' &&
+      !job?.groupChannelId &&
+      job?.sessionId?.startsWith('mod:')
+        ? job.sessionId
+        : undefined,
     extraInstructions: job?.extraInstructions ?? '',
     scheduleKind: job?.scheduleKind ?? 'cron',
     cron: job?.cron ?? '0 9 * * *',
@@ -100,7 +108,7 @@ export function scheduleDraft(job?: ScheduledJob): ScheduleDraft {
 }
 
 /** Never snapshot task prose, inherit a browser timezone, or dispatch from a save. */
-export function schedulePayload(draft: ScheduleDraft) {
+export function schedulePayload(draft: ScheduleDraft, original?: ScheduledJob) {
   return {
     name: draft.name.trim(),
     jobKind: draft.jobKind,
@@ -112,7 +120,11 @@ export function schedulePayload(draft: ScheduleDraft) {
       ? { sessionId: 'default', contextMode: 'continue' }
       : draft.groupChannelId
         ? { sessionId: `group-${draft.groupChannelId}`, contextMode: 'continue' }
-        : {}),
+        : draft.modSessionId
+          ? { sessionId: draft.modSessionId, contextMode: 'continue' }
+          : original?.sessionId?.startsWith('mod:') && original.jobKind !== 'global_prompt'
+            ? { sessionId: 'default', contextMode: 'continue' }
+            : {}),
     scheduleKind: draft.scheduleKind,
     cron: draft.scheduleKind === 'cron' ? draft.cron.trim() : null,
     // An untouched saved ISO instant stays intact, including its DST offset.

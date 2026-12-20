@@ -118,6 +118,7 @@ export function sessionDisplayLabel(
   const { id, label, externalModOwnerId } = session;
   // Core’s reserved inbox predates provider labels and is not an external route.
   if (id === 'a2a') return label ?? 'A2A';
+  if (session.displayName?.trim()) return session.displayName;
   const claim = labels?.get(id);
   // The catalog binds the contribution to its provider; only Core's summary
   // can bind that provider to this exact conversation.
@@ -129,5 +130,5 @@ export function sessionDisplayLabel(
   ) {
     return claim.label;
   }
-  return label ?? id;
+  return label ?? (id.startsWith('mod:') ? 'Mod chat' : id);
 }

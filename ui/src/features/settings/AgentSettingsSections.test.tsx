@@ -217,25 +217,27 @@ describe('agent settings sections', () => {
   it('shows a persisted unavailable cron override and blocks silent fallback', async () => {
     apiMock.mockImplementation((path) =>
       Promise.resolve(
-        path === '/api/group-channels'
-          ? { channels: [] }
-          : path === '/api/settings/timezone'
-            ? { timezone: 'UTC' }
-            : {
-                jobs: [
-                  {
-                    id: 'job-1',
-                    agentId: 'smatchet',
-                    name: 'Briefing',
-                    prompt: 'Prepare it.',
-                    cron: '0 9 * * *',
-                    timezone: 'UTC',
-                    enabled: true,
-                    modelConnectionId: 'removed',
-                    model: 'gone',
-                  },
-                ],
-              },
+        path.startsWith('/api/sessions?')
+          ? { sessions: [] }
+          : path === '/api/group-channels'
+            ? { channels: [] }
+            : path === '/api/settings/timezone'
+              ? { timezone: 'UTC' }
+              : {
+                  jobs: [
+                    {
+                      id: 'job-1',
+                      agentId: 'smatchet',
+                      name: 'Briefing',
+                      prompt: 'Prepare it.',
+                      cron: '0 9 * * *',
+                      timezone: 'UTC',
+                      enabled: true,
+                      modelConnectionId: 'removed',
+                      model: 'gone',
+                    },
+                  ],
+                },
       ),
     );
     render(

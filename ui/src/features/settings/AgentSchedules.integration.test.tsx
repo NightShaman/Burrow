@@ -669,6 +669,7 @@ describe('AgentSchedules integration', () => {
   it('disables one-time scheduling while the operator timezone is unavailable and enables it after retry', async () => {
     let timezoneAttempts = 0;
     apiMock.mockImplementation(async (path, init) => {
+      if (path.startsWith('/api/sessions?')) return { sessions: [] };
       if (path === '/api/group-channels') return Promise.resolve({ channels: [] });
       if (path === '/api/settings/timezone') {
         timezoneAttempts += 1;

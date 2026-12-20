@@ -413,7 +413,11 @@ export function ChatModelSelector({
               disabled={!visibleSessions.length}
             >
               {visibleSessions.map((session) => (
-                <option key={session.id} value={session.id} title={session.id}>
+                <option
+                  key={session.id}
+                  value={session.id}
+                  title={session.id.startsWith('mod:') ? undefined : session.id}
+                >
                   {sessionDisplayLabel(session, selected.resourceId ?? selected.id, sessionLabels)}
                 </option>
               ))}

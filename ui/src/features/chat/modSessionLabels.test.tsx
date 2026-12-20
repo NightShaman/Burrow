@@ -114,3 +114,14 @@ it('keeps the reserved Core inbox presentation outside provider label resolution
   expect(sessionDisplayLabel(inbox, 'a', labels)).toBe('A2A');
   expect(sessionDisplayLabel({ ...inbox, label: 'Saved inbox' }, 'a', labels)).toBe('Saved inbox');
 });
+
+it('uses the session display name instead of a Mod address, including while metadata loads', () => {
+  const id = 'mod:' + 'a'.repeat(64);
+  expect(sessionDisplayLabel({ id }, 'a')).toBe('Mod chat');
+  expect(
+    sessionDisplayLabel(
+      { id, agentId: 'a', displayName: 'Planning', externalModOwnerId: provider },
+      'a',
+    ),
+  ).toBe('Planning');
+});

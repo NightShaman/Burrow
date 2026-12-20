@@ -2,7 +2,8 @@ import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChange
 import { ProviderModelFields } from './ProviderModelFields';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, jsonMutation } from '../../app/api';
+import { sessionDisplayLabel } from '../chat/modSessionLabels';
+import { api, jsonMutation, type SessionSummary } from '../../app/api';
 import type { SavedProvider } from '../../app/types';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { Field, SettingSection } from './SettingsPrimitives';
@@ -87,6 +88,32 @@ export function AgentSchedules({
   const [roomsState, setRoomsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [roomsError, setRoomsError] = useState('');
   const roomsVersion = useRef(0);
+  const [modSessions, setModSessions] = useState<SessionSummary[] | 'loading' | 'error'>('loading');
+  const sessionRequest = useRef(0);
+  const loadModSessions = async (version: number, signal?: AbortSignal) => {
+    const request = ++sessionRequest.current;
+    setModSessions('loading');
+    const current = () =>
+      !signal?.aborted && version === requestVersion.current && request === sessionRequest.current;
+    try {
+      const { sessions } = await api<{ sessions: SessionSummary[] }>(
+        `/api/sessions?agentId=${encodeURIComponent(resourceId)}`,
+        { signal },
+      );
+      if (current())
+        setModSessions(
+          sessions.filter(
+            (session) =>
+              /^mod:[0-9a-f]{64}$/.test(session.id) &&
+              session.externalModOwnerId &&
+              !session.archived &&
+              (session.agentId == null || session.agentId === resourceId),
+          ),
+        );
+    } catch {
+      if (current()) setModSessions('error');
+    }
+  };
   const nameInput = useRef<HTMLInputElement>(null);
   const change = (patch: Partial<ScheduleDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -232,6 +259,7 @@ export function AgentSchedules({
     setRooms([]);
     setRoomsState('loading');
     setRoomsError('');
+    if (!global) void loadModSessions(version, controller.signal);
     if (!global) void loadRooms(controller.signal, version);
     void loadTimezone(controller.signal, version);
     void load(controller.signal, version).finally(() => {
@@ -282,11 +310,18 @@ export function AgentSchedules({
   const groupBlocked = Boolean(
     draft.jobKind === 'prompt' && draft.groupChannelId && (roomsState !== 'ready' || roomProblem),
   );
+  const sessions = Array.isArray(modSessions) ? modSessions : [];
+  const modBlocked = Boolean(
+    draft.modSessionId && !sessions.some((session) => session.id === draft.modSessionId),
+  );
+  const missingLabel = modSessions === 'loading' ? 'Loading Mod chat…' : 'Unavailable Mod chat';
   const conversationLabel = (job: ScheduledJob) =>
     job.groupChannelId
       ? (rooms.find((room) => room.id === job.groupChannelId)?.name ??
         `Unavailable group chat · ${job.groupChannelId}`)
-      : 'Individual chat';
+      : job.sessionId?.startsWith('mod:')
+        ? (sessions.find((session) => session.id === job.sessionId)?.displayName ?? missingLabel)
+        : 'Individual chat';
   const selectedTask = tasks.find((task) => task.id === draft.taskId);
   const retainingTask = Boolean(
     selectedJob?.jobKind === 'task' && selectedJob.taskId === draft.taskId,
@@ -318,6 +353,7 @@ export function AgentSchedules({
       !jobsLoaded ||
       committed.current ||
       triggeringId ||
+      modBlocked ||
       persistedOverrideUnavailable
     )
       return false;
@@ -363,7 +399,7 @@ export function AgentSchedules({
         editingId ? `/api/scheduled-jobs/${encodeURIComponent(editingId)}` : '/api/scheduled-jobs',
         jsonMutation(editingId ? 'PATCH' : 'POST', {
           ...(editingId ? {} : { agentId: resourceId }),
-          ...schedulePayload(draft),
+          ...schedulePayload(draft, selectedJob),
           ...(global
             ? {
                 agentId: null,
@@ -423,6 +459,7 @@ export function AgentSchedules({
       reset();
     if (version === requestVersion.current) {
       if (needsBoard) void loadBoard(undefined, version);
+      if (!global) void loadModSessions(version);
       if (!global) void loadRooms(undefined, version);
     }
   };
@@ -544,6 +581,7 @@ export function AgentSchedules({
                           : `Selected Agents · ${(job.targetAgentIds ?? []).map((id) => directory.get(id) ?? `${id} (unavailable)`).join(', ')}`}
                       </small>
                     )}
+                    {job.sessionId?.startsWith('mod:') && <small>{conversationLabel(job)}</small>}
                     {job.ownerModId && <small>Managed by {job.ownerModId}</small>}
                     <small>
                       {job.jobKind === 'task' ? 'Board task' : 'Prompt'} ·{' '}
@@ -665,6 +703,7 @@ export function AgentSchedules({
                   change({
                     jobKind: event.target.value as ScheduleDraft['jobKind'],
                     groupChannelId: null,
+                    modSessionId: undefined,
                   })
                 }
               >
@@ -723,10 +762,30 @@ export function AgentSchedules({
           <div>
             <Field label="Conversation">
               <select
-                value={draft.groupChannelId ?? ''}
-                onChange={(event) => change({ groupChannelId: event.target.value || null })}
+                value={draft.modSessionId ?? draft.groupChannelId ?? ''}
+                onChange={({ target: { value } }) =>
+                  change(
+                    value.startsWith('mod:')
+                      ? { modSessionId: value, groupChannelId: null }
+                      : { modSessionId: undefined, groupChannelId: value || null },
+                  )
+                }
               >
                 <option value="">Individual chat</option>
+                {modBlocked && (
+                  <option value={draft.modSessionId} disabled>
+                    {missingLabel}
+                  </option>
+                )}
+                {sessions.length > 0 && (
+                  <optgroup label="Mod chats">
+                    {sessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {sessionDisplayLabel(session, resourceId)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
                 {draft.groupChannelId && (roomsState !== 'ready' || !selectedRoom) && (
                   <option value={draft.groupChannelId} disabled>
                     {selectedRoom?.name ??
@@ -752,13 +811,37 @@ export function AgentSchedules({
                 )}
               </select>
             </Field>
-            {draft.groupChannelId ? (
+            {modSessions === 'error' ? (
+              <p className="settings-request-error" role="alert">
+                Could not load Mod chats.{' '}
+                <button
+                  className="secondary"
+                  type="button"
+                  onClick={() => void loadModSessions(requestVersion.current)}
+                >
+                  Retry Mod chats
+                </button>
+              </p>
+            ) : (
+              modBlocked &&
+              modSessions !== 'loading' && (
+                <p className="settings-request-error" role="alert">
+                  The saved Mod chat is unavailable. Choose another conversation before saving.
+                </p>
+              )
+            )}
+            {draft.modSessionId ? (
+              <small className="field-hint">Continuing context</small>
+            ) : draft.groupChannelId ? (
               <small className="field-hint">Continues the room’s existing conversation.</small>
             ) : (
               selectedJob && (
                 <small className="field-hint">
                   Session ·{' '}
-                  {selectedJob.groupChannelId ? 'default' : selectedJob.sessionId || 'default'} ·{' '}
+                  {selectedJob.groupChannelId || selectedJob.sessionId?.startsWith('mod:')
+                    ? 'default'
+                    : selectedJob.sessionId || 'default'}{' '}
+                  ·{' '}
                   {!selectedJob.groupChannelId && selectedJob.contextMode === 'fresh'
                     ? 'Fresh context'
                     : 'Continuing context'}
@@ -949,6 +1032,7 @@ export function AgentSchedules({
               onClick={() => void save()}
               disabled={
                 persistedOverrideUnavailable ||
+                modBlocked ||
                 groupBlocked ||
                 triggeringId !== null ||
                 (draft.scheduleKind === 'once' && !operatorTimezone) ||
@@ -996,9 +1080,11 @@ export function AgentSchedules({
         <input value={conversationLabel(managedJob)} readOnly />
       </Field>
       <small className="field-hint">
-        {managedJob.groupChannelId
-          ? 'Continues the room’s existing conversation.'
-          : `Session · ${managedJob.sessionId || 'default'} · ${managedJob.contextMode === 'fresh' ? 'Fresh context' : 'Continuing context'}`}
+        {managedJob.sessionId?.startsWith('mod:')
+          ? 'Continuing context'
+          : managedJob.groupChannelId
+            ? 'Continues the room’s existing conversation.'
+            : `Session · ${managedJob.sessionId || 'default'} · ${managedJob.contextMode === 'fresh' ? 'Fresh context' : 'Continuing context'}`}
       </small>
       <Field label="Schedule">
         <input

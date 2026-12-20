@@ -46,6 +46,7 @@ function deferred<T>() {
 }
 function setup(jobs: ScheduledJob[] = [], loadRooms = async () => ({ channels: rooms })) {
   apiMock.mockImplementation(async (path, init) => {
+    if (path.startsWith('/api/sessions?')) return { sessions: [] };
     if (path === '/api/group-channels') return loadRooms();
     if (path === '/api/settings/timezone') return { timezone: 'America/Chicago' };
     if (path.startsWith('/api/scheduled-jobs?agentId=')) return { jobs };
@@ -294,5 +295,76 @@ describe('scheduled group conversations', () => {
     expect(screen.queryByRole('combobox', { name: 'Conversation' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Open chat.*Coffee invitation/ }));
     expect(open).toHaveBeenCalledWith('group-coffee', 'smatchet', 'Morning coffee');
+  });
+});
+
+describe('private Mod prompt destinations', () => {
+  const id = 'mod:' + 'a'.repeat(64);
+  const session = {
+    id,
+    agentId: 'smatchet',
+    externalModOwnerId: 'fixture',
+    displayName: 'Planning',
+  };
+  const picker = () => screen.getByLabelText('Conversation') as HTMLSelectElement;
+  function withMod(jobs: ScheduledJob[] = []) {
+    setup(jobs);
+    const prior = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (path, init) =>
+      path === '/api/sessions?agentId=smatchet'
+        ? {
+            sessions: [
+              session,
+              { ...session, id: 'mod:' + 'b'.repeat(64), agentId: 'other', displayName: 'Foreign' },
+            ],
+          }
+        : prior(path, init),
+    );
+    render(view('local::smatchet'));
+  }
+  it('creates a continuing private prompt from an exact listed ID, not its display name', async () => {
+    withMod();
+    await screen.findByRole('option', { name: 'Planning' });
+    expect(screen.queryByText('Foreign')).toBeNull();
+    fillPrompt();
+    fireEvent.change(picker(), { target: { value: id } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    await waitFor(() =>
+      expect(payload('POST')).toMatchObject({
+        sessionId: id,
+        contextMode: 'continue',
+        groupChannelId: null,
+        jobKind: 'prompt',
+      }),
+    );
+  });
+  it('reopens a saved Mod session and preserves its exact address on edit', async () => {
+    withMod([job({ sessionId: id, groupChannelId: null })]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Coffee invitation/ }));
+    expect(picker().value).toBe(id);
+    expect(picker().selectedOptions[0].text).toBe('Planning');
+    expect(document.body.textContent).not.toContain(id);
+    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    await waitFor(() =>
+      expect(payload('PATCH')).toMatchObject({
+        sessionId: id,
+        contextMode: 'continue',
+        groupChannelId: null,
+      }),
+    );
+  });
+  it('blocks missing targets even when another session has the same name until explicitly changed', async () => {
+    const missing = 'mod:' + 'c'.repeat(64);
+    withMod([job({ sessionId: missing, groupChannelId: null, name: 'Planning' })]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Planning/ }));
+    expect(picker().value).toBe(missing);
+    const save = screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(mutations('PATCH')).toHaveLength(0);
+    fireEvent.change(picker(), { target: { value: '' } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(payload('PATCH')).toMatchObject({ sessionId: 'default', groupChannelId: null }),
+    );
   });
 });
