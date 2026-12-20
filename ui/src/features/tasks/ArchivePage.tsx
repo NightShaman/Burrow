@@ -1,3 +1,4 @@
+import { AgentChangeHistory } from './AgentChangeHistory';
 import { DecisionHistory } from '../decisions/OperatorDecisions';
 import { enabledAgents } from '../../app/agentCatalog';
 import { ForgeArchiveShelf } from '../forge/ForgeArchiveShelf';
@@ -38,18 +39,21 @@ const archiveKinds: { id: ArchiveKind; label: string; detail: string }[] = [
     label: 'Workflow Events',
     detail: 'Retained workflow and webhook deliveries and agent handling.',
   },
+  { id: 'change-history', label: 'Change History', detail: 'Agent configuration revisions.' },
   { id: 'proof', label: 'Proof', detail: 'Operator-readable run outcomes and evidence.' },
 ];
 
 export function Archive({
   agents,
   operatorName = 'Operator',
+  onAgentsChanged,
   repository,
   decisionsEnabled = true,
   modArchives = [],
 }: {
   agents: Agent[];
   operatorName?: string;
+  onAgentsChanged?: () => Promise<void>;
   repository?: ArchiveRepository;
   decisionsEnabled?: boolean;
   modArchives?: ModArchive[];
@@ -104,6 +108,10 @@ export function Archive({
     if (selectedAgent && !enabledAgents(agents).some((agent) => agent.id === selectedAgent))
       setSelectedAgent('');
   }, [agents, selectedAgent]);
+  const historyOpen = !activeMod && kind === 'change-history';
+  // History, like agent settings, also covers disabled agents. Keep those out of operational filters.
+  const [historySelection, setHistorySelection] = useState('');
+  const historyAgent = agents.find((agent) => agent.id === historySelection);
   const [groupOnly, setGroupOnly] = useState(false);
   const chatAgent = groupOnly ? GROUP_CHANNEL_AGENT_ID : selectedAgent;
   const [selectedDate, setSelectedDate] = useState('');
@@ -303,41 +311,47 @@ export function Archive({
           <p>Conversations and small remembered things, organized for later.</p>
         </div>
         <div className="archive-heading-tools" hidden={Boolean(activeMod) || decisionsOpen}>
-          <label className="archive-search">
-            <span className="sr-only">Search archive</span>
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={
-                kind === 'chat'
-                  ? 'Search conversations'
-                  : kind === 'tasks'
-                    ? 'Search tasks'
-                    : kind === 'forge'
-                      ? 'Search Forge runs'
-                      : kind === 'proof'
-                        ? 'Search proof runs'
-                        : kind === 'workflow-events'
-                          ? 'Search workflow events'
-                          : 'Search dreams'
-              }
-            />
-          </label>
+          {!historyOpen && (
+            <label className="archive-search">
+              <span className="sr-only">Search archive</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={
+                  kind === 'chat'
+                    ? 'Search conversations'
+                    : kind === 'tasks'
+                      ? 'Search tasks'
+                      : kind === 'forge'
+                        ? 'Search Forge runs'
+                        : kind === 'proof'
+                          ? 'Search proof runs'
+                          : kind === 'workflow-events'
+                            ? 'Search workflow events'
+                            : 'Search dreams'
+                }
+              />
+            </label>
+          )}
           <label className="archive-agent-filter">
             <span className="sr-only">Filter by agent</span>
             <select
-              value={kind === 'chat' ? chatAgent : selectedAgent}
+              value={
+                historyOpen ? (historyAgent?.id ?? '') : kind === 'chat' ? chatAgent : selectedAgent
+              }
               onChange={(event) => {
                 const filter = event.target.value;
+                if (historyOpen) return setHistorySelection(filter);
+                setHistorySelection(filter === GROUP_CHANNEL_AGENT_ID ? selectedAgent : filter);
                 setGroupOnly(filter === GROUP_CHANNEL_AGENT_ID);
                 if (filter !== GROUP_CHANNEL_AGENT_ID) setSelectedAgent(filter);
                 setSelectedDate('');
               }}
             >
-              <option value="">All agents</option>
+              <option value="">{historyOpen ? 'Select agent' : 'All agents'}</option>
               {kind === 'chat' && <option value={GROUP_CHANNEL_AGENT_ID}>Group chats</option>}
-              {enabledAgents(agents).map((agent) => (
+              {(historyOpen ? agents : enabledAgents(agents)).map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name}
                 </option>
@@ -369,19 +383,21 @@ export function Archive({
                 >
                   <span>{item.label}</span>
                   <span className="archive-count">
-                    {item.id === 'decisions'
-                      ? 'Answered'
-                      : item.id === 'tasks'
-                        ? (taskCount ?? '—')
-                        : item.id === 'dreams'
-                          ? (dreamCount ?? '—')
-                          : item.id === 'tiddle'
-                            ? (tiddleCount ?? '—')
-                            : item.id === 'proof' || item.id === 'forge'
-                              ? 'Runs'
-                              : item.id === 'workflow-events'
-                                ? 'Events'
-                                : (chatCount ?? '—')}
+                    {item.id === 'change-history'
+                      ? 'Agents'
+                      : item.id === 'decisions'
+                        ? 'Answered'
+                        : item.id === 'tasks'
+                          ? (taskCount ?? '—')
+                          : item.id === 'dreams'
+                            ? (dreamCount ?? '—')
+                            : item.id === 'tiddle'
+                              ? (tiddleCount ?? '—')
+                              : item.id === 'proof' || item.id === 'forge'
+                                ? 'Runs'
+                                : item.id === 'workflow-events'
+                                  ? 'Events'
+                                  : (chatCount ?? '—')}
                   </span>
                 </button>
               ))}
@@ -399,7 +415,7 @@ export function Archive({
               </button>
             ))}
           </section>
-          {!decisionsOpen && (
+          {!decisionsOpen && !historyOpen && (
             <section className="archive-calendar" aria-label="Archive calendar">
               <div className="archive-calendar-heading">
                 <span className="archive-sidebar-label">
@@ -484,6 +500,18 @@ export function Archive({
               date={selectedDate}
               headerRoot={modHeaderRoot}
             />
+          ) : kind === 'change-history' ? (
+            historyAgent ? (
+              <AgentChangeHistory
+                key={historyAgent.id}
+                agentId={historyAgent.id}
+                agentNames={agentNames}
+                operatorName={operatorName}
+                onAgentsChanged={onAgentsChanged}
+              />
+            ) : (
+              <div className="archive-reader-empty">Select an agent to view change history.</div>
+            )
           ) : kind === 'decisions' ? (
             decisionsEnabled && <DecisionHistory agents={agents} />
           ) : kind === 'chat' ? (

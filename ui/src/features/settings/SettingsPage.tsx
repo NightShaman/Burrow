@@ -155,7 +155,6 @@ export function Settings({
     | 'mcp-tools'
     | 'cron-jobs'
     | 'workflow-events'
-    | 'change-history'
     | 'dreams'
     | 'skills'
   >('details');
@@ -312,7 +311,7 @@ export function Settings({
         (!agentGlobal && ['profile-documents', 'mcp-tools'].includes(agentSection))
       )
         return 'document';
-      if (!agentGlobal && ['cron-jobs', 'workflow-events', 'change-history'].includes(agentSection))
+      if (!agentGlobal && ['cron-jobs', 'workflow-events'].includes(agentSection))
         return 'inventory';
     }
     return 'split';
@@ -595,7 +594,6 @@ export function Settings({
                   ['workflow-events', 'Workflow events'],
                   ['dreams', 'Dreams'],
                   ['skills', 'Skills'],
-                  ['change-history', 'Change history'],
                 ] as const
               ).map(([id, label]) => (
                 <button

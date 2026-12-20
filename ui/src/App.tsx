@@ -1037,6 +1037,10 @@ function AppContent() {
             <Brains agents={agents} />
           ) : page === 'archive' ? (
             <Archive
+              onAgentsChanged={async () => {
+                settings.refresh();
+                await refreshAgents();
+              }}
               decisionsEnabled={!firstRun}
               agents={agents}
               operatorName={operatorProfile.name}

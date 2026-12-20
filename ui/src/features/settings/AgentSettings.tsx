@@ -1,4 +1,3 @@
-import { AgentChangeHistory } from './AgentChangeHistory';
 import { createPortal } from 'react-dom';
 import { AgentDefaultModel } from './AgentDefaultModel';
 import { MinionSettings } from './MinionSettings';
@@ -21,7 +20,6 @@ export type AgentSettingsProps = {
     | 'mcp-tools'
     | 'cron-jobs'
     | 'workflow-events'
-    | 'change-history'
     | 'dreams';
   overflowTarget?: HTMLElement | null;
   onOpenChat?: (sessionId: string, agentId: string) => void;
@@ -71,15 +69,6 @@ export function AgentSettings({
   if (section === 'profile-documents')
     return <AgentProfileDocuments agentId={selected.id} overflowTarget={overflowTarget} />;
   if (section === 'mcp-tools') return <AgentMcpTools agentId={selected.id} />;
-  if (section === 'change-history')
-    return (
-      <AgentChangeHistory
-        overflowTarget={overflowTarget}
-        key={selected.id}
-        agentId={selected.id}
-        onAgentsChanged={onAgentsChanged}
-      />
-    );
   if (section === 'workflow-events')
     return <AgentWorkflowEvents agentId={selected.id} overflowTarget={overflowTarget} />;
   if (section === 'cron-jobs')

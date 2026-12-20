@@ -1168,3 +1168,23 @@
 .forge-input-reference summary {
   cursor: pointer;
 }
+
+.archive-heading-tools:has(> .archive-agent-filter:only-child) {
+  justify-content: flex-end;
+}
+.history-shelf .archive-session-card {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.history-shelf .archive-content-body {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.history-shelf .archive-session-card p {
+  display: block;
+}
+@media (min-width: 761px) {
+  .history-shelf {
+    grid-template-columns: minmax(min(310px, 60%), 38%) minmax(0, 1fr);
+  }
+}

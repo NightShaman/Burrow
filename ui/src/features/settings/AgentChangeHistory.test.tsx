@@ -3,7 +3,7 @@ import { expect, it, vi, afterEach } from 'vitest';
 import { api, type ArchiveRunSummary } from '../../app/api';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { RunRevisions } from '../tasks/RunRevisions';
-import { AgentChangeHistory } from './AgentChangeHistory';
+import { AgentChangeHistory } from '../tasks/AgentChangeHistory';
 vi.mock('../../app/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../app/api')>()),
   api: vi.fn(),
@@ -162,7 +162,7 @@ it.each([
   const change = { ...row, kind, key, before: null, after: null, agentId: 'a/b' };
   request.mockResolvedValueOnce({ changes: [change] }).mockResolvedValueOnce({ change });
   mount();
-  fireEvent.click(await screen.findByRole('button', { name: /Rev 12/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /Changed By:/ }));
   await screen.findByText('After');
   expect(screen.queryAllByRole('button', { name: /Restore/ })).toHaveLength(
     kind === 'profile' || key === 'chat' ? 2 : 0,
@@ -209,4 +209,38 @@ it.each([
   fireEvent.click(summary);
   await screen.findByText('Pinned run');
   if (status === 'Unchanged') expect(document.querySelector('.revision-pair mark')).toBeNull();
+});
+it('lists changes for the affected agent with independent actor names', async () => {
+  request.mockResolvedValueOnce({
+    changes: [
+      {
+        ...row,
+        agentId: 'smatchet',
+        kind: 'profile',
+        key: 'AGENT_RULES',
+        actor: { type: 'agent', id: 'hatchet' },
+      },
+      { ...row, id: '10', agentId: 'smatchet', kind: 'skill', key: 'example' },
+    ],
+  });
+  render(
+    <ConfirmProvider>
+      <AgentChangeHistory
+        agentId="smatchet"
+        agentNames={
+          new Map([
+            ['hatchet', 'Hatchet'],
+            ['smatchet', 'Smatchet'],
+          ])
+        }
+        operatorName="Goblin King"
+        onAgentsChanged={changed}
+      />
+    </ConfirmProvider>,
+  );
+  await screen.findByRole('button', { name: / - Agent Rules Changed By: Hatchet/ });
+  expect(
+    screen.getByRole('button', { name: / - Agent Skills Changed By: Goblin King/ }),
+  ).toBeTruthy();
+  expect(request.mock.calls[0][0]).toBe('/api/agents/smatchet/change-history?limit=25');
 });

@@ -58,21 +58,3 @@
   align-items: center;
   margin-block: 0.75rem;
 }
-.revision-row > button[aria-pressed] {
-  width: 100%;
-  display: block;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  padding: 0.7rem;
-  background: transparent;
-  border: 0;
-  height: auto;
-}
-.revision-row > button[aria-pressed]:is(:hover, [aria-pressed='true']) {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 3px 0 var(--accent);
-}
-.revision-row > button small {
-  margin-left: 0;
-}

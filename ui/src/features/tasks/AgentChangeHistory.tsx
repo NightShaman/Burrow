@@ -1,8 +1,6 @@
-import { createPortal } from 'react-dom';
 import { useEffect, useState, useRef } from 'react';
 import { api, jsonMutation } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { SettingSection } from './SettingsPrimitives';
 import {
   type Change,
   type ChangeSummary,
@@ -10,7 +8,7 @@ import {
   subject,
   metadata,
   RevisionDiff,
-} from './RevisionDiff';
+} from '../settings/RevisionDiff';
 
 type Page = { changes: ChangeSummary[]; nextCursor: string | null };
 function baseline(row: Change) {
@@ -24,14 +22,30 @@ function canRestore(row: Change, side: 'before' | 'after') {
     !(row.kind === 'global_profile' || (row.kind === 'identity' && row.key === 'agent'))
   );
 }
+function objectName({ kind, key, agentId }: ChangeSummary) {
+  const global = agentId === null;
+  if (kind === 'skill') return global ? 'Global Skills' : 'Agent Skills';
+  if (kind === 'mcp_tool') return 'MCP Tools';
+  if (kind === 'identity') return key === 'chat' ? 'Chat Identity' : 'Agent Details';
+  if (kind === 'global_profile') return `Use Global ${key}`;
+  return (global ? 'Global · ' : '') + (key === 'AGENT_RULES' ? 'Agent Rules' : key);
+}
+function timestamp(at: string) {
+  const date = new Date(at || NaN);
+  return Number.isFinite(date.getTime())
+    ? `${date.toLocaleDateString()} ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+    : 'Time unavailable';
+}
 export function AgentChangeHistory({
-  overflowTarget,
+  operatorName = 'Operator',
+  agentNames,
   agentId,
   onAgentsChanged,
 }: {
-  overflowTarget?: HTMLElement | null;
+  operatorName?: string;
+  agentNames?: ReadonlyMap<string, string>;
   agentId: string;
-  onAgentsChanged: () => Promise<void>;
+  onAgentsChanged?: () => Promise<void>;
 }) {
   const base = historyPath(agentId);
   const confirm = useConfirm();
@@ -126,7 +140,7 @@ export function AgentChangeHistory({
         setNotice(result.changed ? 'Revision restored.' : 'The current value already matches.');
       }
       try {
-        if (result.changed) await onAgentsChanged();
+        if (result.changed) await onAgentsChanged?.();
       } catch {
         if (live.current) setNotice('Restored. Reload to refresh agent details.');
       }
@@ -146,92 +160,114 @@ export function AgentChangeHistory({
       if (live.current) setRestoring(false);
     }
   }
-  const list = (
-    <SettingSection title="Change history">
-      <div className="revision-actions">
-        <button
-          className="secondary"
-          disabled={busy || restoring}
-          onClick={() => {
-            setNotice('');
-            refresh();
-          }}
-        >
-          Refresh history
-        </button>
-        {notice && <span role="status">{notice}</span>}
-      </div>
-      {listError && <p role="alert">{listError}</p>}
-      {page?.changes.length === 0 && <p>No changes recorded.</p>}
-      {page?.changes.map((row) => (
-        <div className="revision-row" key={row.id}>
-          <button
-            type="button"
-            disabled={restoring}
-            aria-pressed={selected === row.id}
-            onClick={() => {
-              setError('');
-              setNotice('');
-              setDetail(undefined);
-              setSelected(selected === row.id ? '' : row.id);
-            }}
-          >
-            {subject(row)}
-            <small>{metadata(row)}</small>
-          </button>
-        </div>
-      ))}
-      {busy ? (
-        <p role="status">Loading changes…</p>
-      ) : (
-        page?.nextCursor && (
+  function actorName({ type, id }: ChangeSummary['actor']) {
+    if (type === 'operator') return operatorName || 'Operator';
+    if (type === 'agent') return id ? agentNames?.get(id) || id : 'Agent';
+    return [type === 'api' ? 'API' : 'System', id].filter(Boolean).join(' · ');
+  }
+  return (
+    <div className="archive-split-view history-shelf">
+      <section className="archive-results-pane" aria-label="Change history">
+        <div className="archive-pane-heading">
+          <span className="eyebrow">Change History</span>
           <button
             className="secondary"
-            disabled={restoring}
-            onClick={() => setRequest({ cursor: page.nextCursor! })}
+            disabled={busy || restoring}
+            onClick={() => {
+              setNotice('');
+              refresh();
+            }}
           >
-            Older changes
+            Refresh
           </button>
-        )
-      )}
-    </SettingSection>
-  );
-  return (
-    <>
-      {overflowTarget ? createPortal(list, overflowTarget) : list}
-      <SettingSection title={detail ? subject(detail) : 'Revision'}>
-        {error && <p role="alert">{error}</p>}
-        {detail ? (
-          <>
-            <p>{metadata(detail)}</p>
-            <RevisionDiff
-              before={baseline(detail) ? undefined : detail.before}
-              after={detail.after}
-            />
-            <div className="revision-actions">
-              {(['before', 'after'] as const)
-                .filter((side) => canRestore(detail, side))
-                .map((side) => (
-                  <button
-                    className="secondary"
-                    key={side}
-                    disabled={restoring || busy}
-                    onClick={() => restore(detail, side)}
-                  >
-                    Restore {side}
-                  </button>
-                ))}
-              {detail.agentId === null && (
-                <strong>Global · affects all agents using this setting</strong>
-              )}
-            </div>
-          </>
-        ) : selected ? (
-          !error && <p role="status">Loading revision…</p>
-        ) : (
-          <p>Select a change to compare values.</p>
-        )}
-      </SettingSection>
-    </>
+        </div>
+        <div className="archive-session-list">
+          {listError && <p role="alert">{listError}</p>}
+          {page?.changes.length === 0 && <p>No changes recorded.</p>}
+          {page?.changes.map((row) => (
+            <button
+              key={row.id}
+              className={`archive-session-card${selected === row.id ? ' selected' : ''}`}
+              title={subject(row)}
+              type="button"
+              disabled={restoring}
+              aria-pressed={selected === row.id}
+              onClick={() => {
+                setError('');
+                setNotice('');
+                setDetail(undefined);
+                setSelected(selected === row.id ? '' : row.id);
+              }}
+            >
+              <div className="archive-session-main">
+                <h3>
+                  {timestamp(row.at)} - {objectName(row)}
+                </h3>
+                <p>Changed By: {actorName(row.actor)}</p>
+              </div>
+            </button>
+          ))}
+          {busy ? (
+            <p role="status">Loading changes…</p>
+          ) : (
+            page?.nextCursor && (
+              <button
+                className="secondary"
+                disabled={restoring}
+                onClick={() => setRequest({ cursor: page.nextCursor! })}
+              >
+                Older changes
+              </button>
+            )
+          )}
+        </div>
+      </section>
+      <section className="archive-reader-pane" aria-label="Revision">
+        <div key={selected} className="archive-content-body">
+          {notice && <span role="status">{notice}</span>}
+          {error && <p role="alert">{error}</p>}
+          {detail ? (
+            <>
+              <header className="archive-reader-toolbar">
+                <div>
+                  <h2>{objectName(detail)}</h2>
+                  <p>{subject(detail)}</p>
+                  <p>
+                    Changed By: {actorName(detail.actor)} · {metadata(detail)}
+                  </p>
+                </div>
+              </header>
+              <RevisionDiff
+                before={baseline(detail) ? undefined : detail.before}
+                after={detail.after}
+              />
+              <div className="revision-actions">
+                {(['before', 'after'] as const)
+                  .filter((side) => canRestore(detail, side))
+                  .map((side) => (
+                    <button
+                      className="secondary"
+                      key={side}
+                      disabled={restoring || busy}
+                      onClick={() => restore(detail, side)}
+                    >
+                      Restore {side}
+                    </button>
+                  ))}
+                {detail.agentId === null && (
+                  <strong>Global · affects all agents using this setting</strong>
+                )}
+              </div>
+            </>
+          ) : selected ? (
+            !error && <p role="status">Loading revision…</p>
+          ) : (
+            !notice && (
+              <div className="archive-reader-empty">Select a change to compare values.</div>
+            )
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
