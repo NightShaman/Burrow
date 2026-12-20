@@ -349,7 +349,7 @@ export function Archive({
                 setSelectedDate('');
               }}
             >
-              <option value="">{historyOpen ? 'Select agent' : 'All agents'}</option>
+              <option value="">All agents</option>
               {kind === 'chat' && <option value={GROUP_CHANNEL_AGENT_ID}>Group chats</option>}
               {(historyOpen ? agents : enabledAgents(agents)).map((agent) => (
                 <option key={agent.id} value={agent.id}>
@@ -501,17 +501,13 @@ export function Archive({
               headerRoot={modHeaderRoot}
             />
           ) : kind === 'change-history' ? (
-            historyAgent ? (
-              <AgentChangeHistory
-                key={historyAgent.id}
-                agentId={historyAgent.id}
-                agentNames={agentNames}
-                operatorName={operatorName}
-                onAgentsChanged={onAgentsChanged}
-              />
-            ) : (
-              <div className="archive-reader-empty">Select an agent to view change history.</div>
-            )
+            <AgentChangeHistory
+              key={historyAgent?.id ?? ''}
+              agentId={historyAgent?.id ?? ''}
+              agentNames={agentNames}
+              operatorName={operatorName}
+              onAgentsChanged={onAgentsChanged}
+            />
           ) : kind === 'decisions' ? (
             decisionsEnabled && <DecisionHistory agents={agents} />
           ) : kind === 'chat' ? (

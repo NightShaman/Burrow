@@ -47,11 +47,12 @@ export function AgentChangeHistory({
   agentId: string;
   onAgentsChanged?: () => Promise<void>;
 }) {
-  const base = historyPath(agentId);
+  const base = agentId ? historyPath(agentId) : '/api/agent-change-history';
   const confirm = useConfirm();
   const [page, setPage] = useState<Page>();
   const [request, setRequest] = useState<{ cursor?: string }>({});
-  const [selected, setSelected] = useState('');
+  const [selection, setSelection] = useState<ChangeSummary>();
+  const selected = selection?.id;
   const [detail, setDetail] = useState<Change>();
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -88,15 +89,16 @@ export function AgentChangeHistory({
     return () => controller.abort();
   }, [base, request]);
   useEffect(() => {
-    if (!selected) return;
+    if (!selection) return;
     const controller = new AbortController();
     const { signal } = controller;
-    api<{ change: Change }>(`${base}/${encodeURIComponent(selected)}`, { signal })
+    api<{ change: Change }>(`${base}/${encodeURIComponent(selection.id)}`, { signal })
       .then(({ change }) => {
         if (
           !change.currentRevision ||
-          change.id !== selected ||
-          (change.agentId !== null && change.agentId !== agentId)
+          change.id !== selection.id ||
+          change.agentId !== selection.agentId ||
+          (agentId && change.agentId !== null && change.agentId !== agentId)
         )
           throw Error();
         if (!signal.aborted) setDetail(change);
@@ -106,10 +108,10 @@ export function AgentChangeHistory({
           setError('Could not load this revision. Close and reopen it to retry.');
       });
     return () => controller.abort();
-  }, [base, selected, agentId]);
+  }, [base, selection, agentId]);
   function refresh() {
     setError('');
-    setSelected('');
+    setSelection(undefined);
     setDetail(undefined);
     setPage(undefined);
     setRequest({});
@@ -123,7 +125,7 @@ export function AgentChangeHistory({
       if (
         !(await confirm({
           title: `Restore ${row.key}?`,
-          message: `Replace the current value with the ${side} value of revision ${row.id}. ${row.agentId === null ? 'This changes global settings for all affected agents.' : `Agent: ${agentId}.`}`,
+          message: `Replace the current value with the ${side} value of revision ${row.id}. ${row.agentId === null ? 'This changes global settings for all affected agents.' : `Agent: ${row.agentId}.`}`,
           tone: 'danger',
           confirmLabel: 'Restore',
         })) ||
@@ -159,6 +161,9 @@ export function AgentChangeHistory({
     } finally {
       if (live.current) setRestoring(false);
     }
+  }
+  function target(id: string) {
+    return `Agent: ${agentNames?.get(id) || id}`;
   }
   function actorName({ type, id }: ChangeSummary['actor']) {
     if (type === 'operator') return operatorName || 'Operator';
@@ -196,13 +201,14 @@ export function AgentChangeHistory({
                 setError('');
                 setNotice('');
                 setDetail(undefined);
-                setSelected(selected === row.id ? '' : row.id);
+                setSelection(selected === row.id ? undefined : row);
               }}
             >
               <div className="archive-session-main">
                 <h3>
                   {timestamp(row.at)} - {objectName(row)}
                 </h3>
+                {!agentId && row.agentId !== null && <p>{target(row.agentId)}</p>}
                 <p>Changed By: {actorName(row.actor)}</p>
               </div>
             </button>
@@ -231,7 +237,10 @@ export function AgentChangeHistory({
               <header className="archive-reader-toolbar">
                 <div>
                   <h2>{objectName(detail)}</h2>
-                  <p>{subject(detail)}</p>
+                  <p>
+                    {!agentId && detail.agentId !== null && `${target(detail.agentId)} · `}
+                    {subject(detail)}
+                  </p>
                   <p>
                     Changed By: {actorName(detail.actor)} · {metadata(detail)}
                   </p>

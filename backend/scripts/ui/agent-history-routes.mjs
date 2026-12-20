@@ -1,10 +1,13 @@
 import { readHistory, restoreHistory } from '../../src/agent-change-history.mjs';
 
 export async function agentHistoryRoute({ req, res, url, internal, pool, sendJson, readJsonBody }) {
+  const all = /^\/api\/agent-change-history(?:\/([0-9]+)(\/restore)?)?$/.exec(url.pathname);
   const match = /^\/api\/agents\/([^/]+)\/change-history(?:\/runs\/([^/]+)|\/([0-9]+)(\/restore)?)?$/.exec(
     url.pathname,
   );
-  if (!match) return false;
+  if (!match && !all) return false;
+  const id = all ? all[1] : match[3];
+  const restore = all ? all[2] : match[4];
   const respond = (status, result) => {
     sendJson(res, status, { ok: status === 200, ...result });
     return true;
@@ -12,18 +15,18 @@ export async function agentHistoryRoute({ req, res, url, internal, pool, sendJso
   const auth = req.burrowVerifiedAuth;
   if (internal || req.burrowApiToken || !auth || (auth.enabled && !auth.authenticated))
     return respond(403, { error: 'boss_authorization_required' });
-  if (req.method !== (match[4] ? 'POST' : 'GET')) return respond(405, { error: 'method_not_allowed' });
+  if (req.method !== (restore ? 'POST' : 'GET')) return respond(405, { error: 'method_not_allowed' });
   res.setHeader('Cache-Control', 'private, no-store');
   try {
-    const agentId = decodeURIComponent(match[1]);
-    if (!(await pool.query('SELECT id FROM agents WHERE id=$1', [agentId])).rowCount)
+    const agentId = all ? null : decodeURIComponent(match[1]);
+    if (!all && !(await pool.query('SELECT id FROM agents WHERE id=$1', [agentId])).rowCount)
       return respond(404, { error: 'agent_not_found' });
-    if (match[4]) return respond(200, await restoreHistory(pool, agentId, match[3], await readJsonBody(req)));
+    if (restore) return respond(200, await restoreHistory(pool, agentId, id, await readJsonBody(req)));
     return respond(
       200,
       await readHistory(pool, agentId, {
-        id: match[3],
-        runId: match[2] && decodeURIComponent(match[2]),
+        id,
+        runId: match?.[2] && decodeURIComponent(match[2]),
         sessionId: url.searchParams.get('sessionId'),
         before: url.searchParams.get('before'),
         limit: url.searchParams.get('limit') ?? undefined,

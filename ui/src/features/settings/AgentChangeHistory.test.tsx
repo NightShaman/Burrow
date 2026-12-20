@@ -244,3 +244,44 @@ it('lists changes for the affected agent with independent actor names', async ()
   ).toBeTruthy();
   expect(request.mock.calls[0][0]).toBe('/api/agents/smatchet/change-history?limit=25');
 });
+it('pages the combined timeline in server order and restores the affected agent, not the actor', async () => {
+  const change = {
+    ...row,
+    id: '13',
+    agentId: 'alpha',
+    actor: { type: 'agent', id: 'beta' },
+    at: '2026-12-20T01:00:00Z',
+  };
+  request
+    .mockResolvedValueOnce({ changes: [change, row], nextCursor: 'a/b' })
+    .mockResolvedValueOnce({
+      changes: [{ ...change, id: '10', agentId: 'beta', at: '2026-12-18T10:00:00Z' }],
+    })
+    .mockResolvedValueOnce({ change })
+    .mockResolvedValueOnce({ ok: true, changed: true })
+    .mockResolvedValueOnce(page);
+  render(
+    <ConfirmProvider>
+      <AgentChangeHistory agentId="" />
+    </ConfirmProvider>,
+  );
+  fireEvent.click(await screen.findByText('Older changes'));
+  await screen.findByText('Agent: beta');
+  expect(
+    [...document.querySelectorAll('.archive-session-card')].map((el) => el.textContent),
+  ).toEqual([
+    expect.stringContaining('Agent: alpha'),
+    expect.stringContaining('Global · Rules'),
+    expect.stringContaining('Agent: beta'),
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: /Agent: alpha Changed By: beta/ }));
+  fireEvent.click(await screen.findByText('Restore after'));
+  expect(screen.getByRole('alertdialog').textContent).toContain('Agent: alpha.');
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  await screen.findByText('Revision restored.');
+  expect(request.mock.calls.map(([url]) => url)).toEqual(
+    ['?limit=25', '?limit=25&before=a%2Fb', '/13', '/13/restore', '?limit=25'].map(
+      (s) => `/api/agent-change-history${s}`,
+    ),
+  );
+});

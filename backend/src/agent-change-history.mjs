@@ -13,7 +13,8 @@ function revision(id) {
 }
 const columns = `h.id::text, h.agent_id AS "agentId", h.kind, h.key, h.actor, h.at,
   h.before_value AS before, h.after_value AS after`;
-const scope = `(h.agent_id=$1 OR h.agent_id IS NULL)`;
+// Only the operator-wide route supplies null. Scoped reads also include global revisions.
+const scope = `($1::text IS NULL OR h.agent_id=$1 OR h.agent_id IS NULL)`;
 function present(row) {
   if (row.kind !== 'profile') return row;
   return { ...row, before: row.before?.markdown ?? null, after: row.after?.markdown ?? null };
@@ -59,10 +60,15 @@ export async function restoreHistory(pool, agentId, id, body) {
   if (!['before', 'after'].includes(body?.side)) fail(400, 'invalid_side');
   const expected = revision(body.expectedRevision);
   return withPostgresChangeTransaction(pool, async (db) => {
-    const agent = (await db.query('SELECT mod_agent_json FROM agents WHERE id=$1 FOR UPDATE', [agentId])).rows[0];
-    if (!agent) missing();
+    // The unfiltered shelf supplies no agent. Resolve ownership from the immutable
+    // revision, never from the actor, the current selection or the request body.
     const target = await detail(db, agentId, id);
     const global = target.agentId === null;
+    agentId = target.agentId;
+    const agent = global
+      ? null
+      : (await db.query('SELECT mod_agent_json FROM agents WHERE id=$1 FOR UPDATE', [agentId])).rows[0];
+    if (!global && !agent) missing();
     if (!global && agent.mod_agent_json && ['identity', 'profile', 'global_profile'].includes(target.kind))
       fail(409, 'agent_profile_managed_by_mod');
     if (global && target.kind === 'skill')
