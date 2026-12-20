@@ -46,7 +46,7 @@ function input(action, { sessionId, create = false } = {}) {
   // Preserve explicit nulls for nullable fields; omitting an update leaves that field unchanged.
   for (const [from, to = from] of [['jobKind'], ['scheduledTaskId', 'taskId'], ['extraInstructions'], ['scheduleKind'], ['cron'], ['runAt'], ['groupChannelId']]) if (action[from] !== undefined) value[to] = action[from];
   if (action.scheduledSessionId) value.sessionId = action.scheduledSessionId;
-  else if (create && action.groupChannelId == null) value.sessionId = sessionId || 'default';
+  else if (create && action.groupChannelId == null) value.sessionId = action.jobKind === 'task' ? 'default' : sessionId || 'default';
   if (action.enabled !== null) value.enabled = action.enabled;
   if (action.modelConnectionId !== undefined) {
     value.modelConnectionId = action.modelConnectionId ?? null;

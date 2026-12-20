@@ -150,6 +150,8 @@ export async function runAskChat(options = {}) {
     else {
       const latencyTiming = { ...(options.latencyTiming || {}), runtimeQueuedMs: performance.now() };
       result = await serializeSessionExecution(options, async () => {
+        // The destination can retire while a scheduled prompt waits behind a live turn.
+        if (options.validateSessionAdmission) await options.validateSessionAdmission();
         admitted = true;
         startedAt = new Date().toISOString();
         try {

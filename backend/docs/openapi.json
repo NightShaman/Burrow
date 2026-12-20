@@ -19949,6 +19949,10 @@
             "type": "string",
             "description": "Optional stored display label, e.g. A2A - Cipher. Routing always uses sessionId."
           },
+          "displayName": {
+            "type": "string",
+            "description": "Display-only name for a session, including a readable fallback for unnamed Mod-created chats. Route by sessionId."
+          },
           "externalModOwnerId": {
             "type": "string",
             "description": "Core-recorded owner of a Mod-created external session, not the owner of its agent."
@@ -25104,7 +25108,7 @@
           },
           "sessionId": {
             "type": "string",
-            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session."
+            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session. An existing Mod-created session (mod: followed by 64 lowercase hex digits) is valid only for a continuing private prompt on the same agent."
           },
           "contextMode": {
             "type": "string",
@@ -25337,7 +25341,7 @@
           },
           "sessionId": {
             "type": "string",
-            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session."
+            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session. An existing Mod-created session (mod: followed by 64 lowercase hex digits) is valid only for a continuing private prompt on the same agent."
           },
           "enabled": {
             "type": "boolean"
@@ -25646,7 +25650,7 @@
           },
           "sessionId": {
             "type": "string",
-            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session."
+            "description": "Group jobs always use group-<channelId>. Task jobs always use the default session. An existing Mod-created session (mod: followed by 64 lowercase hex digits) is valid only for a continuing private prompt on the same agent."
           },
           "enabled": {
             "type": "boolean"

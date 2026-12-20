@@ -657,4 +657,7 @@ ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
   { version: 153, name: 'session-instance-uuid', sql: POSTGRES_SESSION_UUID_SQL },
   { version: 154, name: 'generic-workflow-webhooks', sql: POSTGRES_WORKFLOW_WEBHOOK_SQL },
   { version: 155, name: 'agent-change-history', sql: POSTGRES_AGENT_HISTORY_SQL + AGENT_HISTORY_RUNS_SQL },
+  { version: 156, name: 'scheduled-mod-session-destination', sql: `
+ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destination_session_uuid UUID;
+` },
 ]);

@@ -105,9 +105,10 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
     });
   }
 
-  function sendPrivate(job, agentRuntime, runId, boundaryId, signal) {
+  function sendPrivate(job, agentRuntime, runId, boundaryId, signal, validateSessionAdmission = null) {
     return executeTurn({
       body: { message: job.prompt, sessionId: job.sessionId, runId, abortSignal: signal, ...(job.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
+      validateSessionAdmission,
       contextBoundary: job.contextMode === 'fresh' ? { key: `scheduled:${boundaryId}`, resetHistory: true } : null,
       rootDir,
       stores,
@@ -156,6 +157,14 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
         return;
       }
       const grouped = job.groupChannelId != null;
+      const validateSessionAdmission = job.sessionId?.startsWith('mod:') ? async () => {
+        const store = await openStore();
+        try {
+          const owner = await store.validateModSessionTarget(job);
+          if (!availableOwners().includes(owner)) throw new Error('scheduled_job_mod_session_invalid');
+        } finally { await closeStore(store); }
+      } : null;
+      if (validateSessionAdmission) await validateSessionAdmission();
       const validate = async () => {
         const validationStore = await openStore();
         try {
@@ -219,7 +228,8 @@ export function createScheduledJobScheduler({ storeFactory, closeStore: closeSto
         if (lifecycle.stopped) controller.abort(lifecycle.signal.reason);
         controller.signal.throwIfAborted();
         if (!ownerAvailable(job)) throw new Error('scheduled_job_owner_inactive');
-        result = await sendPrivate(job, agentRuntime, runId, run.id, controller.signal);
+        if (validateSessionAdmission && agentRuntime.agentId !== job.agentId) throw new Error('scheduled_job_mod_session_invalid');
+        result = await sendPrivate(job, agentRuntime, runId, run.id, controller.signal, validateSessionAdmission);
       }
       // A scheduled claim owns only its dispatched chat run; a different run's
       // success must never be staged as this claim's completed receipt.

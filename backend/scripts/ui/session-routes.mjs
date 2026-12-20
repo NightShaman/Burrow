@@ -4,7 +4,7 @@ import { requestReadOwner } from './request-read-owner.mjs';
 // Session discovery is a summary boundary, not a transport for execution evidence.
 // Keep the shared reader and detail/export routes lossless for their other callers.
 const sessionListFields = [
-  'id', 'sessionId', 'agentId', 'label', 'externalModOwnerId', 'a2aPeerAgentId', 'summary',
+  'id', 'sessionId', 'agentId', 'label', 'displayName', 'externalModOwnerId', 'a2aPeerAgentId', 'summary',
   'createdAt', 'updatedAt', 'archived', 'turnCount', 'chatTurnCount',
   'parentSessionId', 'ownerTaskId', 'completedAt', 'kind', 'retentionDays', 'archivedAt',
 ];

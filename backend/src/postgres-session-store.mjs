@@ -455,7 +455,15 @@ export class PostgresSessionStore {
       FROM conversation_sessions s WHERE s.agent_id=$1 ${since}
       ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"}
       ORDER BY updated_at DESC`, values, { signal, deadline });
-    return result.rows.map((row) => ({ ...row.metadata, ...(row.continuity_head ? {continuityHead:row.continuity_head} : {}), sessionId: row.session_id, createdAt: row.created_at, updatedAt: row.updated_at }));
+    return result.rows.map(row => {
+      const record = { ...row.metadata, ...(row.continuity_head ? { continuityHead: row.continuity_head } : {}),
+        sessionId: row.session_id, createdAt: row.created_at, updatedAt: row.updated_at };
+      if (typeof record.externalModOwnerId === 'string' && record.externalModOwnerId && !record.displayName) {
+        const owner = record.externalModOwnerId.replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());
+        record.displayName = record.label || `${owner} chat · ${new Date(row.created_at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+      }
+      return record;
+    });
   }
 
   // A single statement gives metadata, retained generations and active entries one

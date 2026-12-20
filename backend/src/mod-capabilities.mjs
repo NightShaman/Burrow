@@ -437,7 +437,9 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       return result;
     },
     async createExternalSession(input) {
-      const value = exactKeys(plain(input), ['agentId', 'idempotencyKey']);
+      const value = exactKeys(plain(input), ['agentId', 'idempotencyKey', 'displayName']);
+      const displayName = value.displayName === undefined ? null : bounded(value.displayName, 160).trim();
+      if (displayName !== null && (!displayName || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.displayName))) invalid();
       await enabledAgent(value.agentId);
       const key = bounded(value.idempotencyKey, 256);
       if (!key.trim()) invalid();
@@ -446,7 +448,7 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       await conversationStore.createEmpty({ agentId: value.agentId, sessionId, operationId });
       await conversationStore.updateMetadata({ agentId: value.agentId, sessionId, update: metadata => {
         if (metadata.creationOperationId !== operationId || (metadata.externalModOwnerId && metadata.externalModOwnerId !== schedulerOwner())) throw new Error('mod_session_not_found');
-        return { ...metadata, externalModOwnerId: schedulerOwner() };
+        return { ...metadata, externalModOwnerId: schedulerOwner(), ...(displayName ? { displayName } : {}) };
       } });
       return { agentId: value.agentId, sessionId };
     },
