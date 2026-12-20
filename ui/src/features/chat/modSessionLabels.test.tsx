@@ -125,3 +125,22 @@ it('uses the session display name instead of a Mod address, including while meta
     ),
   ).toBe('Planning');
 });
+
+it('prefers a verified Mod label over the Core display name only for the exact session', () => {
+  const session = {
+    id: 'mod:' + 'a'.repeat(64),
+    agentId: 'a',
+    externalModOwnerId: provider,
+    displayName: 'Project manager',
+  };
+  const labels = new Map([[session.id, { modId: provider, label: 'Workshop' }]]);
+  expect(sessionDisplayLabel(session, 'a', labels)).toBe('Workshop');
+  expect(sessionDisplayLabel(session, 'a')).toBe(session.displayName);
+  expect(sessionDisplayLabel(session, 'b', labels)).toBe(session.displayName);
+  expect(sessionDisplayLabel({ ...session, externalModOwnerId: 'other' }, 'a', labels)).toBe(
+    session.displayName,
+  );
+  expect(sessionDisplayLabel({ ...session, id: 'mod:' + 'b'.repeat(64) }, 'a', labels)).toBe(
+    session.displayName,
+  );
+});
