@@ -102,7 +102,7 @@ it.each(['Stay', 'Discard', 'Save'])(
     mount();
     const { editor } = await openRules();
     fireEvent.change(editor, { target: { value: 'Draft rules' } });
-    fireEvent.click(screen.getByRole('button', { name: 'TOOLS.md' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     expect((await screen.findByRole('alertdialog')).textContent).toContain('Unsaved changes');
     fireEvent.click(screen.getByRole('button', { name: choice }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -140,7 +140,7 @@ it('failed guarded Save preserves text and selection; retry clears unload protec
   const before = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(before);
   expect(before.defaultPrevented).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'TOOLS.md' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(screen.getAllByRole('alert')[0].textContent).toContain('rules unavailable');

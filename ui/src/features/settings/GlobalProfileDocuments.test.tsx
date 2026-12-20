@@ -86,8 +86,8 @@ it('immediately persists each include-global control with the complete profile p
     const orientation = screen.getByRole('checkbox', { name: /Include Global Orientation/ });
     expect(rules).toHaveProperty('checked', true);
     expect(orientation).toHaveProperty('checked', false);
-    expect(screen.getByText('Global Rules first, then this agent’s RULES.md.')).toBeTruthy();
-    expect(screen.getByText('Use only this agent’s ORIENTATION.md.')).toBeTruthy();
+    expect(screen.getByText('Global Rules first, then this agent’s Rules.')).toBeTruthy();
+    expect(screen.getByText('Use only this agent’s Orientation.')).toBeTruthy();
 
     fireEvent.click(rules);
     await waitFor(() =>
@@ -136,7 +136,7 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
       ),
     ).toBe(true);
     await waitFor(() => expect(rules).toHaveProperty('checked', false));
-    expect(screen.getByText('Use only this agent’s RULES.md.')).toBeTruthy();
+    expect(screen.getByText('Use only this agent’s Rules.')).toBeTruthy();
   } finally {
     overflow.remove();
   }
@@ -173,7 +173,7 @@ it.each([false, true])(
           [...document.querySelectorAll('.profile-document-selector button')].map(
             (button) => button.textContent,
           ),
-        ).toEqual(['SOUL.md', 'RULES.md', 'ORIENTATION.md', 'Agent Rules', 'TOOLS.md']);
+        ).toEqual(['Soul', 'Rules', 'Orientation', 'Agent Rules', 'Tools']);
         fireEvent.click(screen.getByRole('button', { name: 'Agent Rules' }));
       } else {
         fireEvent.click(screen.getByText('Show local profile documents'));
@@ -217,8 +217,9 @@ it.each([true, false])(
       );
       await screen.findByRole('checkbox', { name: /Include Global Rules/ });
       if (split) {
-        for (const label of ['SOUL.md', 'RULES.md', 'ORIENTATION.md', 'Agent Rules', 'TOOLS.md']) {
+        for (const label of ['Soul', 'Rules', 'Orientation', 'Agent Rules', 'Tools']) {
           fireEvent.click(screen.getByRole('button', { name: label }));
+          expect(overflow.querySelector('h2')?.textContent).toBe(label);
           expect(screen.getByLabelText('Markdown').getAttribute('spellcheck')).toBe('true');
         }
       } else {

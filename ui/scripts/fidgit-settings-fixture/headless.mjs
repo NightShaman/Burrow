@@ -882,8 +882,8 @@ try {
   await screenshot('profile-documents');
   await dimensions('profile-documents', 1600);
   await familyGeometry('profile-documents', 1600);
-  await click('RULES.md', '.profile-document-selector button');
-  await wait("document.querySelector('.profile-document-overflow h2').textContent==='RULES.md'");
+  await click('Rules', '.profile-document-selector button');
+  await wait("document.querySelector('.profile-document-overflow h2').textContent==='Rules'");
   for (const width of [1000, 768, 390]) {
     await c('Emulation.setDeviceMetricsOverride', {
       width,
@@ -1074,7 +1074,7 @@ try {
         await evaluate(
           "document.querySelector('.profile-document-selector button:last-child').scrollIntoView({block:'nearest',inline:'end'})",
         );
-        await click('TOOLS.md', '.profile-document-selector button');
+        await click('Tools', '.profile-document-selector button');
         await evaluate(
           "document.querySelector('.profile-document-overflow textarea').scrollTop=100000",
         );

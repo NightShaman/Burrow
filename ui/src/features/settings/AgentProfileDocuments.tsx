@@ -18,11 +18,11 @@ const profileDocumentKinds: ProfileDocument['kind'][] = [
   'TOOLS',
 ];
 const profileDocumentLabels: Record<ProfileDocument['kind'], string> = {
-  SOUL: 'SOUL.md',
-  RULES: 'RULES.md',
-  ORIENTATION: 'ORIENTATION.md',
+  SOUL: 'Soul',
+  RULES: 'Rules',
+  ORIENTATION: 'Orientation',
   AGENT_RULES: 'Agent Rules',
-  TOOLS: 'TOOLS.md',
+  TOOLS: 'Tools',
 };
 const emptyDocuments = () => profileDocumentKinds.map((kind) => ({ kind, markdown: '' }));
 const emptyGlobalProfile = (): GlobalProfile => ({
@@ -163,8 +163,8 @@ export function AgentProfileDocuments({
           <strong>Include Global Rules</strong>
           <small>
             {globalProfile.useGlobalRules
-              ? 'Global Rules first, then this agent’s RULES.md.'
-              : 'Use only this agent’s RULES.md.'}
+              ? 'Global Rules first, then this agent’s Rules.'
+              : 'Use only this agent’s Rules.'}
           </small>
         </span>
       </label>
@@ -180,8 +180,8 @@ export function AgentProfileDocuments({
           <strong>Include Global Orientation</strong>
           <small>
             {globalProfile.useGlobalOrientation
-              ? 'Global Orientation first, then this agent’s ORIENTATION.md.'
-              : 'Use only this agent’s ORIENTATION.md.'}
+              ? 'Global Orientation first, then this agent’s Orientation.'
+              : 'Use only this agent’s Orientation.'}
           </small>
         </span>
       </label>
