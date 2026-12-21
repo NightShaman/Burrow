@@ -6,6 +6,7 @@ import { boundaryFailure, boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { createAgentDeletionDispatch } from './agent-deletion-dispatch.mjs';
 import { publishModAgentProvider, unpublishModAgentProvider, revokeModAgentProvider } from './mod-agent-runtime.mjs';
 import { publishModTools, unpublishModTools } from './mod-agent-tools.mjs';
+import { declaredReports } from './mod-reporting.mjs';
 import { createModCapabilities } from './mod-capabilities.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -185,6 +186,7 @@ export async function parseModManifest(root, expectedId) {
   if (manifest.minCoreVersion !== undefined && !parseCoreRelease(manifest.minCoreVersion)) throw new Error(`mod_min_core_version_invalid:${id}`);
   if (manifest.restartRequired !== undefined && typeof manifest.restartRequired !== 'boolean') throw new Error(`mod_restart_required_invalid:${id}`);
   if (manifest.updateStrategy !== undefined && !['staged', 'stop-before-start'].includes(manifest.updateStrategy)) throw new Error(`mod_update_strategy_invalid:${id}`);
+  declaredReports(manifest.reportingViews);
   const systemCapabilities = manifestSystemCapabilities(id, manifest);
   const server = manifest.server ? safeRelative(manifest.server, `mod_server_invalid:${id}`) : null;
   if (systemCapabilities.length && !server) throw new Error(`system_mod_server_required:${id}`);
@@ -328,7 +330,7 @@ export async function loadMods({ runtimeRoot, logger = console, executionProvide
         store = await modStoreFactory(mod.id);
         signal?.throwIfAborted();
         host = startModHost({
-          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, operationHolds, capabilities: resolveAgentRuntime ? createModCapabilities({ callingThreadEnabled: effectiveCapabilities.includes('calling-thread-v1'), resolveAgentRuntime, resolveAgentWorkspaceRoot, groupChannelRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, groupChannelRuns, pendingHttpRuns, modAuthority, modContinuity,
+          mod: { ...mod, systemCapabilities: effectiveCapabilities }, store, logger, deferRuntimeLogging: true, systemCapability, modAuthority, operationHolds, capabilities: resolveAgentRuntime ? createModCapabilities({ reportingViews: mod.manifest?.reportingViews, callingThreadEnabled: effectiveCapabilities.includes('calling-thread-v1'), resolveAgentRuntime, resolveAgentWorkspaceRoot, groupChannelRoot, fetchImpl: capabilityFetch, ownerModId: mod.id, scheduledJobScheduler, externalTurnDispatcher, generationDispatcher, conversationService, minionDispatcher, stores, modStore: store, runtimeDiagnostics, activeAgentRuns, groupChannelRuns, pendingHttpRuns, modAuthority, modContinuity,
             isContinuityAvailable: () => continuityPublished && mod.status === 'loaded' && host?.isAvailable(),
             modManagement: effectiveCapabilities.includes('mod-management-v1') ? modManagement : null, coreApi: effectiveCapabilities.includes('core-api-v1') ? coreApi : null,
             // Shared-context pin reads use the same Task Board store lifecycle.

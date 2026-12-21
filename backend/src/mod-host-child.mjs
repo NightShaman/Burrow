@@ -52,7 +52,7 @@ async function readActivity(input = {}) {
   return { runs };
 }
 
-function capabilityRequest(method, input, { signal } = {}) {
+function capabilityRequest(method, input, { signal } = {}, onPage) {
   if (stopping || !process.connected) return Promise.reject(new Error("mod_capability_unavailable"));
   const inheritedInvocation = invocationScope.getStore();
   const activeInvocation = inheritedInvocation && activeInvocations.get(inheritedInvocation.invocationId)?.signal === inheritedInvocation.signal
@@ -69,7 +69,7 @@ function capabilityRequest(method, input, { signal } = {}) {
       reject(new Error("mod_capability_cancelled"));
     };
     signal?.addEventListener("abort", cancel, { once: true });
-    pendingCapabilities.set(requestId, { resolve, reject, signal, cancel });
+    pendingCapabilities.set(requestId, { resolve, reject, signal, cancel, onPage });
     send({ type: "capability-request", requestId, method, input, parentInvocationId: activeInvocation?.invocationId || null }, (error) => {
       if (error && pendingCapabilities.delete(requestId)) { signal?.removeEventListener("abort", cancel); reject(error.message === "request_body_too_large" ? error : new Error("mod_capability_unavailable")); }
     });
@@ -257,6 +257,12 @@ async function activate(message) {
     diagnostics: registration.diagnostics,
     secretReferences: registration.secretReferences,
     runtimeDiagnostics: Object.freeze({ read: (input, options) => capabilityRequest("readRuntimeDiagnostics", input, options) }),
+    reporting: Object.freeze({
+      read(query, onPage, options) {
+        if (typeof onPage !== 'function') throw new TypeError('mod_reporting_consumer_required');
+        return capabilityRequest('readReport', query, options, AsyncLocalStorage.bind(onPage));
+      },
+    }),
     settings: settingsApi(),
     secrets: secretsApi(),
     conversations: Object.freeze({ v1: Object.freeze({ request: input => capabilityRequest("requestModConversationV1", input) }), list: (input) => capabilityRequest("listConversations", input), read: (input, options) => capabilityRequest("readConversation", input, options) }),
@@ -559,6 +565,21 @@ process.on('message', async (message) => {
       send({ type: 'system-controller-process-result', protocol: SYSTEM_PROTOCOL, controllerInstanceId, requestId: message.requestId,
         operationId: operation.operationId, targetId: operation.targetId, ok: false, error: opaqueCode(error), operationState: operationErrorState(error) }, () => {});
     } finally { activeSystemProcesses.delete(message.requestId); }
+    return;
+  }
+  if (message?.type === 'report-page') {
+    const { requestId, pageId } = message;
+    const entry = pendingCapabilities.get(requestId);
+    if (!entry?.onPage) return;
+    try {
+      await entry.onPage(message.rows);
+      send({ type: 'report-ack', requestId, pageId, ok: true }, error => { if (error) entry.cancel(); });
+    } catch (error) {
+      pendingCapabilities.delete(requestId);
+      entry.signal?.removeEventListener('abort', entry.cancel);
+      send({ type: 'report-ack', requestId, pageId, ok: false }, () => {});
+      entry.reject(error);
+    }
     return;
   }
   if (message?.type === 'capability-result') {

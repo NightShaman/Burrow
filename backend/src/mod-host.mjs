@@ -320,6 +320,30 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   }
   const activeCapabilities = new Map();
   const cancelCapabilities = () => { for (const { controller } of activeCapabilities.values()) controller.abort(hostError("mod_capability_shutdown")); activeCapabilities.clear(); capabilities?.dispose?.(); };
+  // Only one unacknowledged page per request. A blocked or disconnected
+  // consumer must not pin a PostgreSQL transaction indefinitely.
+  async function deliverReportPage(requestId, rows) {
+    const entry = activeCapabilities.get(requestId);
+    if (!entry || entry.method !== 'readReport') throw hostError('mod_capability_cancelled');
+    const { signal } = entry.controller;
+    signal.throwIfAborted();
+    const pageId = randomUUID();
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const stop = () => reject(hostError('mod_capability_cancelled'));
+    const timer = setTimeout(stop, operationalTimeout('BURROW_MOD_REPORT_PAGE_TIMEOUT_MS', 10_000));
+    signal.addEventListener('abort', stop, { once: true });
+    entry.ack = message => {
+      if (message.pageId === pageId) message.ok === true ? resolve() : stop();
+    };
+    try {
+      child.send({ type: 'report-page', requestId, pageId, rows }, error => { if (error) stop(); });
+      await promise;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      delete entry.ack;
+    }
+  }
   async function serviceCapabilityRequest(message) {
     const requestId = String(message?.requestId || "");
     if (!requestId || requestId.length > 128 || closing || stopped || !child.connected) return;
@@ -341,7 +365,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       child.send({ type: "capability-result", requestId, error: regularWrite ? 'mod_tool_caller_required' : message.method === 'requestCoreApi' ? 'core_api_caller_required' : message.method.startsWith('management') ? 'mod_management_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_diagnostic_caller_required' }, () => {}); return;
     }
     if (!parentRequired && parentInvocationId && !invocation) { child.send({ type: "capability-result", requestId, error: "mod_capability_cancelled" }, () => {}); return; }
-    if (!capabilities || !["listBoardProjects", "listBoardTasks", "readBoardTask", "updateBoardTask", "listGroupRooms", "readGroupRoom", "sendGroupMessage", "requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "requestOperatorDecision", "readOperatorDecision", "listOperatorDecisions", "listOperatorDecisionEvents", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
+    if (!capabilities || !["readReport", "listBoardProjects", "listBoardTasks", "readBoardTask", "updateBoardTask", "listGroupRooms", "readGroupRoom", "sendGroupMessage", "requestModConversationV1", "registerContinuity", "recallContinuity", "requestCoreApi", "readPinTask", "managementInventory", "managementSubmit", "managementOperation", "readRuntimeDiagnostics", "listOwnedAgents", "createOwnedAgent", "readOwnedAgent", "updateOwnedAgent", "removeOwnedAgent", "getOwnedAgentReferenceImage", "putOwnedAgentReferenceImage", "removeOwnedAgentReferenceImage", "listAgents", "listAgentRunCompletions", "readAgentRunActivity", "getOperatorIdentity", "getOperatorTimezone", "requestOperatorDecision", "readOperatorDecision", "listOperatorDecisions", "listOperatorDecisionEvents", "listConversations", "readConversation", "listModels", "generateText", "submitGeneration", "readGeneration", "minionCatalog", "submitMinion", "readMinion", "cancelMinion", "registerFollowThrough", "completeFollowThrough", "submitExternalTurn", "readExternalTurn", "readExternalTurnAttachment", "cancelExternalTurn", "createExternalSession", "readExternalSessionModel", "setExternalSessionModel", "getForgeImageStatus", "createForgeImage", "readForgeImageJob", "publishForgeImageJob", "getForgeReferenceImage", "putForgeReferenceImage", "removeForgeReferenceImage", "listScheduledJobs", "readScheduledJob", "createScheduledJob", "updateScheduledJob", "deleteScheduledJob", "listScheduledJobRuns", "triggerScheduledJob"].includes(message.method)) {
       child.send({ type: "capability-result", requestId, error: "mod_capability_unavailable" }, () => {}); return;
     }
     // Recheck the serialized request independently of the child.
@@ -393,7 +417,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         const assertCallerActive = () => {
           if (controller.signal.aborted || !parent || pending.get(String(message.parentInvocationId || '')) !== parent) throw hostError(regularWrite ? 'mod_tool_caller_required' : coreApi ? 'core_api_caller_required' : followThroughRegister ? 'mod_follow_through_caller_required' : pinTaskRead ? 'pin_task_context_required' : 'mod_management_caller_required');
         };
-        return observeMod(modId, `capability.${message.method}`, () => capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed, onContinuityRecall: invocation?.onContinuityRecall }), undefined, invocation?.observation);
+        return observeMod(modId, `capability.${message.method}`, () => capabilities[message.method](message.input, { signal: controller.signal, caller, assertCallerActive, waitForCaller: parent?.completed, onContinuityRecall: invocation?.onContinuityRecall, ...(message.method === 'readReport' ? { onPage: rows => deliverReportPage(requestId, rows) } : {}) }), undefined, invocation?.observation);
       })]);
       if (result === undefined) throw hostError("mod_capability_output_invalid");
       if (!controller.signal.aborted && !closing && child.connected) child.send({ type: "capability-result", requestId, result }, () => {});
@@ -614,6 +638,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
   }, finiteTimeout(activationTimeoutMs, 10_000));
 
   child.on('message', (message) => {
+    if (message?.type === 'report-ack') { activeCapabilities.get(message.requestId)?.ack?.(message); return; }
     if (message?.type === 'capability-request') { serviceCapabilityRequest(message); return; }
     if (message?.type === 'capability-cancel') {
       const entry = activeCapabilities.get(message.requestId);

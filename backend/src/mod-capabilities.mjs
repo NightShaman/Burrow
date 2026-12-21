@@ -7,6 +7,7 @@ import { createModBoardAndGroups } from './mod-board-groups.mjs';
 import { createModOperatorDecisions } from './mod-operator-decisions.mjs';
 import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
 import { authorizeThreadJob, threadAssignmentReader } from './calling-thread-grants.mjs';
+import { declaredReports } from './mod-reporting.mjs';
 import { continuityStateStore } from './postgres-continuity-state-store.mjs';
 import { isInternalContextSession } from './model-context-boundary.mjs';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
@@ -95,8 +96,9 @@ function summarizedRun(run) {
 }
 
 // Only this core-side service has access to PostgreSQL secrets and provider credentials.
-export function createModCapabilities({ callingThreadEnabled = false, resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, groupChat = null, taskBoardReader = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
+export function createModCapabilities({ reportingViews, callingThreadEnabled = false, resolveAgentRuntime, resolveAgentWorkspaceRoot, fetchImpl = fetch, ownerModId, scheduledJobScheduler = null, externalTurnDispatcher = null, generationDispatcher = null, conversationService = null, minionDispatcher = null, stores = null, modStore = null, runtimeDiagnostics = null, activeAgentRuns = null, groupChannelRuns = null, pendingHttpRuns = null, modManagement = null, coreApi = null, groupChat = null, taskBoardReader = null, modAuthority = null, modContinuity = null, isContinuityAvailable = null, groupChannelRoot = null } = {}) {
   if (typeof resolveAgentRuntime !== 'function') throw new Error('mod_agent_resolver_required');
+  const reports = declaredReports(reportingViews);
   const injected = stores || {};
   for (const key of ['agents','models','scheduledJobs','conversations']) if (!injected[key]) throw new Error(`mod_${key}_store_required`);
   const generateTextImpl = createModTextGenerator({ models: injected.models, fetchImpl });
@@ -360,6 +362,10 @@ export function createModCapabilities({ callingThreadEnabled = false, resolveAge
       const result = await modContinuity.recall(handle, input, { signal });
       if (result.cards.length) onContinuityRecall?.(handle, guard);
       return result;
+    },
+    readReport(input, options) {
+      if (!reports.size || !injected.reporting) throw new Error('mod_reporting_unavailable');
+      return injected.reporting(input, reports, options);
     },
     readRuntimeDiagnostics,
     requestCoreApi,

@@ -10,6 +10,7 @@ import { BrainEmbeddingProvider } from './brain-embedding-provider.mjs';
 import { PostgresTaskWorkflowWaitStore } from './postgres-task-workflow-wait-store.mjs';
 import { PostgresWorkflowFollowThroughStore } from './postgres-workflow-follow-through-store.mjs';
 import path from 'node:path';
+import { createModReporting } from './mod-reporting.mjs';
 import { PostgresAgentRunFeed } from './postgres-agent-run-feed.mjs';
 import { createSessionRecallBackfillWorker } from './postgres-session-recall-backfill.mjs';
 import { PostgresConversationEmbeddings } from './postgres-conversation-embeddings.mjs';
@@ -101,6 +102,7 @@ export async function createPostgresApplication({
     const modStoreFactory = postgresModStoreFactory({ pool: sharedPool, key: encryptionKey });
     const stores = {
     referenceImages,
+    reporting: createModReporting(sharedPool),
     agentRuns: new PostgresAgentRunFeed(common),
     steering: new PostgresLiveRunSteering({ ...common, ...(clock ? { clock } : {}) }),
     brains: new PostgresBrainStore(common),
