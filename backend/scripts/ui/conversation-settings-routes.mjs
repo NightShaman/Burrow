@@ -1,11 +1,11 @@
+import { canAdministerCore } from '../../src/core-api-dispatch.mjs';
 import { readConversationSettings, patchConversationSettings, withConversationSettingsScope } from '../../src/conversation-settings.mjs';
 
 export function createConversationSettingsRoutes({ stores, runtimeDataRoot, readJsonBody, sendJson }) {
   return async ({ req, res, url, internal }) => {
     if (url.pathname !== '/api/conversation-settings') return false;
     if (!['GET', 'PATCH'].includes(req.method)) { sendJson(res, 405, { ok: false, error: 'method_not_allowed' }); return true; }
-    const auth = req.burrowVerifiedAuth;
-    if (internal || req.burrowApiToken || !auth || (auth.enabled && !auth.authenticated)) {
+    if (!canAdministerCore(req, internal)) {
       sendJson(res, 403, { ok: false, error: 'boss_authorization_required' }); return true;
     }
     try {

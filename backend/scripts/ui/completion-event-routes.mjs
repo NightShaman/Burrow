@@ -1,3 +1,4 @@
+import { canAdministerCore } from '../../src/core-api-dispatch.mjs';
 import { WORKFLOW_WEBHOOK_PATH } from '../../src/workflow-webhook.mjs';
 import { classifyModelFailure, withProviderErrorScope } from '../../src/model-failure.mjs';
 import { WORKFLOW_CONCLUSIONS } from '../../src/postgres-completion-event-store.mjs';
@@ -151,7 +152,7 @@ export function createCompletionEventRoutes({ store, readJsonBody, sendJson, res
         sendJson(res, 202, { ok: true, events: events.map(({ id, accepted }) => ({ id, accepted })), accepted, duplicates: events.length - accepted });
         return true;
       }
-      if ((sources || deleteSource || mutateWatch) && (internal || req.burrowApiToken)) {
+      if ((sources || deleteSource || mutateWatch || path === '/api/events/settings') && !canAdministerCore(req, internal)) {
         sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });
         return true;
       }

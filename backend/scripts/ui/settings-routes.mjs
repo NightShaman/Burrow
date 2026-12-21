@@ -1,3 +1,4 @@
+import { canAdministerCore } from '../../src/core-api-dispatch.mjs';
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 
 export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, resetAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
@@ -34,7 +35,7 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
       if (req.method === 'GET') return resultResponse(res, await invoke(() => agentSkills(agentId)));
       if (req.method === 'PUT') return resultResponse(res, await invoke(async () => saveAgentSkills(agentId, await readJsonBody(req))));
     }
-    if (req.method === 'GET' && url.pathname === '/api/settings/model-connections') { sendJson(res, 200, await modelConnections({ includeAccountEmail: !internal && !req.burrowApiToken })); return true; }
+    if (req.method === 'GET' && url.pathname === '/api/settings/model-connections') { sendJson(res, 200, await modelConnections({ includeAccountEmail: canAdministerCore(req, internal) })); return true; }
     const antigravityOAuthPath = '/api/settings/model-connections/antigravity-oauth';
     if (antigravityOAuth && (url.pathname === antigravityOAuthPath || url.pathname.startsWith(`${antigravityOAuthPath}/`))) {
       res.setHeader('Cache-Control', 'no-store');
@@ -107,8 +108,7 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
     }
     const resetModelMatch = /^\/api\/agents\/([^/]+)\/model-selection\/reset$/.exec(url.pathname);
     if (req.method === 'POST' && resetModelMatch) {
-      const auth = req.burrowVerifiedAuth;
-      if (internal || req.burrowApiToken || !auth || (auth.enabled && !auth.authenticated)) {
+      if (!canAdministerCore(req, internal)) {
         return resultResponse(res, { ok: false, status: 403, error: 'boss_authorization_required' });
       }
       return resultResponse(res, await invoke(() => resetAgentModelSelection(decodeURIComponent(resetModelMatch[1])), 'model_selection_reset_failed'));

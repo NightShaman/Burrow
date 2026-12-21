@@ -15,6 +15,16 @@ export function coreApiCaller(req) {
   return req && (typeof req === 'object' || typeof req === 'function') ? callers.get(req) || null : null;
 }
 
+// Administrative authorization is not proof of a human login. Never use this
+// gate as a substitute for operator decisions, browser login or grant admission.
+export function canAdministerCore(req, internal = coreApiCaller(req)) {
+  if (req?.burrowApiToken) return false;
+  if (internal) return internal === coreApiCaller(req);
+  const auth = req?.burrowVerifiedAuth;
+  return (auth?.enabled === true && auth.authenticated === true) ||
+    (auth?.enabled === false && auth.authenticated === false);
+}
+
 const responseOverflows = new WeakSet();
 export const isCoreResponseOverflow = value => responseOverflows.has(value);
 function error(code, details = {}) {

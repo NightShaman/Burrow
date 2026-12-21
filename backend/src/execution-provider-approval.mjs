@@ -1,14 +1,7 @@
-import { coreApiCaller } from './core-api-dispatch.mjs';
+export { canAdministerCore as isOperatorModAction } from './core-api-dispatch.mjs';
 // Core-owned compatibility policy. A manifest name or system flag is not trust.
 const CAPABILITY = 'execution-provider-v1';
 import { knownExecutionProvider, acceptsExecutionSource, legacyExecutionProviders } from './execution-provider-policy.mjs';
-
-export function isOperatorModAction(req) {
-  if (coreApiCaller(req)) return true; // Trusted Core API authority, not a fabricated human login.
-  if (req?.burrowApiToken || !req?.burrowVerifiedAuth) return false;
-  const auth = req.burrowVerifiedAuth;
-  return (auth.enabled === true && auth.authenticated === true) || (auth.enabled === false && auth.authenticated === false);
-}
 
 export function trustedExecutionProviderSource(id, value) {
   if (typeof value !== 'string') return false;

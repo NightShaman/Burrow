@@ -1,3 +1,4 @@
+import { canAdministerCore } from '../../src/core-api-dispatch.mjs';
 import { readHistory, restoreHistory } from '../../src/agent-change-history.mjs';
 
 export async function agentHistoryRoute({ req, res, url, internal, pool, sendJson, readJsonBody }) {
@@ -12,8 +13,7 @@ export async function agentHistoryRoute({ req, res, url, internal, pool, sendJso
     sendJson(res, status, { ok: status === 200, ...result });
     return true;
   };
-  const auth = req.burrowVerifiedAuth;
-  if (internal || req.burrowApiToken || !auth || (auth.enabled && !auth.authenticated))
+  if (!canAdministerCore(req, internal))
     return respond(403, { error: 'boss_authorization_required' });
   if (req.method !== (restore ? 'POST' : 'GET')) return respond(405, { error: 'method_not_allowed' });
   res.setHeader('Cache-Control', 'private, no-store');

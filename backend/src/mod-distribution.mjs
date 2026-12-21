@@ -918,10 +918,12 @@ export function createModManagementRoute({ getDistribution = () => null, distrib
     const receipt = url.pathname.match(/^\/api\/mod-management\/operations(?:\/([^/]+))?$/);
     if (receipt && (req.method === 'GET' || (!receipt[1] && req.method === 'POST'))) {
       res.setHeader('cache-control', 'private, no-store');
-      if (internal || !isOperatorModAction(req) || coreApiCaller(req) || req.burrowApiToken || !req.referenceScope) {
+      const actor = coreApiCaller(req);
+      const identity = actor ? ['internal', actor.ownerModId, actor.caller.agentId] : req.referenceScope;
+      if (!isOperatorModAction(req, internal) || !identity) {
         sendJson(res, 403, { ok: false, error: 'operator_authentication_required' }); return true;
       }
-      const scope = JSON.stringify(req.referenceScope);
+      const scope = JSON.stringify(identity);
       const send = (status, body) => sendJson(res, status, body);
       if (req.method === 'GET') operations.read(scope, receipt[1], send);
       else operations.submit(scope, await readJsonBody(req), distribution, send);
@@ -929,8 +931,9 @@ export function createModManagementRoute({ getDistribution = () => null, distrib
     }
     if (url.pathname === '/api/mod-management/secret-reference-pages' && req.method === 'GET') {
       res.setHeader('cache-control', 'private, no-store');
-      const scope = internal ? ['internal', internal.ownerModId, internal.caller.agentId] : req.referenceScope;
-      if (!scope || req.burrowApiToken) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return true; }
+      const actor = coreApiCaller(req);
+      const scope = actor ? ['internal', actor.ownerModId, actor.caller.agentId] : req.referenceScope;
+      if (!scope || !isOperatorModAction(req, internal)) { sendJson(res, 403, { ok: false, error: 'forbidden' }); return true; }
       let body;
       try { body = await distribution.referencePage(url.searchParams, scope); }
       catch (error) {
@@ -958,7 +961,7 @@ export function createModManagementRoute({ getDistribution = () => null, distrib
     if (match && req.method === 'DELETE') { const result = await distribution.removeSource(decodeURIComponent(match[1])); sendJson(res, result.ok ? 200 : 404, result); return true; }
     match = url.pathname.match(/^\/api\/mod-management\/([^/]+)\/auto-update$/);
     if (match && req.method === 'PUT') {
-      if (!isOperatorModAction(req) || coreApiCaller(req) || req?.burrowApiToken) { sendJson(res, 403, { ok: false, error: 'operator_authentication_required' }); return true; }
+      if (!isOperatorModAction(req)) { sendJson(res, 403, { ok: false, error: 'operator_authentication_required' }); return true; }
       const body = await readJsonBody(req);
       sendJson(res, 200, await distribution.setAutoUpdate(decodeURIComponent(match[1]), body?.enabled));
       return true;

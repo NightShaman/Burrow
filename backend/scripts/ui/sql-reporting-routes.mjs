@@ -1,3 +1,4 @@
+import { canAdministerCore } from '../../src/core-api-dispatch.mjs';
 import { randomUUID } from 'node:crypto';
 import { open, rename, unlink, stat, readFile } from 'node:fs/promises';
 import { createSecureContext } from 'node:tls';
@@ -71,7 +72,7 @@ export function createSqlReportingRoutes({ pool, runtimeRoot, readJsonBody, send
       sendJson(res, status, { ok: status === 200, ...result });
       return true;
     };
-    if (internal || req.burrowApiToken || !req.burrowVerifiedAuth)
+    if (!canAdministerCore(req, internal))
       return reply(403, { error: 'boss_authorization_required' });
     try {
       if (settings && req.method === 'GET') {

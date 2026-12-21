@@ -124,7 +124,7 @@ const collection = {
       req('Update identities', 'PUT', '/api/settings/identities', { body: { operator: { name: 'Operator', avatar: '' }, agents: [] } }),
       req('Get UI preferences', 'GET', '/api/settings/ui-preferences'),
       req('Merge UI preferences', 'PATCH', '/api/settings/ui-preferences', { body: { values: { 'hc.theme': 'dark' }, seedOnly: false } }),
-      req('Get SQL reporting settings', 'GET', '/api/settings/sql-reporting', { description: 'Core operator UI authorization only; API tokens and internal access are not accepted. External databases are managed by the DBA.' }),
+      req('Get SQL reporting settings', 'GET', '/api/settings/sql-reporting', { description: 'Operator UI or authorized Full Core API access required. Scoped API tokens are not accepted. External databases are managed by the DBA.' }),
       req('Replace SQL reporting listener', 'PUT', '/api/settings/sql-reporting', { body: { enabled: false, listenAddress: '127.0.0.1', port: 5432, allowedNetworks: [], certFile: null, keyFile: null }, description: 'Managed mode only. Supply the full listener. Use an empty allowedNetworks array to allow reporting login attempts from any reachable source, or supply CIDRs to restrict sources. Set both TLS paths to null for unencrypted SQL or supply both absolute paths to require TLS. Restart to apply changes.' }),
       req('Create SQL reporting account', 'POST', '/api/settings/sql-reporting/accounts', { body: { action: 'create', name: 'analyst' }, description: 'Managed mode only. Use create, rotate, or revoke; omit the burrow_report_ prefix. A password may be returned.' }),
       req('Get curator settings', 'GET', '/api/settings/curator'),
