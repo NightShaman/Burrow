@@ -55,7 +55,7 @@ export async function runtimeHostContext(executionContext = {}) {
   return context;
 }
 
-export async function prepareRuntimePromptContext({ externalOwner, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
+export async function prepareRuntimePromptContext({ shouldCallModel = true, externalOwner, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
   signal?.throwIfAborted();
   const groupSupport = groupChannelContext?.channelId && Array.isArray(groupChannelContext.turns) ? { groupChannel: groupChannelContext } : {};
   const hostContext = modAgentContext ? null : runtimeHostReference(executionContext);
@@ -82,6 +82,7 @@ export async function prepareRuntimePromptContext({ externalOwner, rootDir, sess
     sessionId: resolvedSessionId,
     preparedContext,
     contextOptions: { stores, agentId: runtimeState.agentId },
+    shouldCallModel,
     modAgentContext,
     sharedModContext,
     incomingAgentMessage: incomingAgentMessage || groupChannelContext?.peerMessage || null,

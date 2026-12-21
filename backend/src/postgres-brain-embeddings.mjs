@@ -1,3 +1,4 @@
+import { archiveReadQuery, withArchiveRead } from './postgres-archive-read.mjs';
 import { operationalEvent, infrastructureErrorCode, operationalId } from './operational-log.mjs';
 import pg from 'pg';
 import { createHash } from 'node:crypto';
@@ -41,6 +42,65 @@ export function cosine(a,b) {
  let dot=0,aa=0,bb=0; for(let i=0;i<a.length;i++){dot+=a[i]*b[i];aa+=a[i]*a[i];bb+=b[i]*b[i];}
  return aa&&bb ? dot/Math.sqrt(aa)/Math.sqrt(bb) : null;
 }
+// Manual search and the prompt-only projection share exact cosine, lexical
+// bonus and deterministic ordering. Only manual search needs a corpus digest.
+const byScore = (a, b) => b.score - a.score || (a.r.id < b.r.id ? -1 : 1);
+function rankBrainRows(rows, vector, lexical) {
+  return rows.map(r => ({ r, semantic: vector && r.vector ? cosine(vector, r.vector) : null }))
+    .map(x => ({ ...x, lexical: lexical(x.r, x.semantic) }))
+    .filter(x => x.lexical || x.semantic !== null)
+    .map(x => ({ ...x, score: (x.lexical ? 1 : 0) + (x.semantic === null ? 0 : (x.semantic + 1) / 2) }))
+    .sort(byScore);
+}
+
+// Adjacent topic words avoid requiring an entire question as a substring.
+const filler = new Set('the and for that this you your was are have has can should could would what when where who how why did does with not from there them they those these about just like let also maybe'.split(' '));
+function phrases(text) {
+  const terms = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const result = new Set();
+  for (let i = 1; i < terms.length; i++) {
+    const a = terms[i-1], b = terms[i];
+    if (a.length >= 3 && b.length >= 3 && !filler.has(a) && !filler.has(b)) result.add(`${a} ${b}`);
+  }
+  return result;
+}
+
+function promptRanking(vector, query, recent) {
+  const direct = [...phrases(query)];
+  // Deictic terms are weak retrieval signals, not intent classification. A
+  // single "it" cannot carry a prior topic into an unrelated question.
+  const references = query.match(/\b(it|them|they|those|these|there|that|its|their|him|her)\b/giu) || [];
+  const context = references.length ? recent.flatMap(line => [...phrases(line)]) : [];
+  const contextual = [], candidates = [];
+  return {
+    add(rows) {
+      const ranked = rankBrainRows(rows, vector, (row, semantic) => {
+        const pairs = phrases(row.title + '\n' + row.content);
+        if (direct.some(term => pairs.has(term)) || (query.length >= 5 && row.title.toLowerCase() === query.toLowerCase())) return true;
+        if (context.some(term => pairs.has(term)) &&
+            (semantic !== null ? semantic >= 0.10 : references.length > 1)) {
+          contextual.push({ r: { id: row.id, title: row.title }, score: semantic ?? 0 });
+        }
+        return false;
+      });
+      // Drop bodies and vectors with the page. Retain the two leaders for
+      // global margin comparison, plus every strong or lexical match.
+      for (const [i, { r, score, semantic, lexical }] of ranked.entries()) {
+        if (i >= 2 && !lexical && semantic < 0.44) break;
+        candidates.push({ r: { id: r.id, title: r.title }, score, semantic, lexical });
+      }
+    },
+    select() {
+      // Nearest alone isn't enough. Weaker associations must also stand
+      // clear of the runner-up. Never pad with weak neighbours.
+      const ranked = candidates.sort(byScore);
+      const hits = ranked.filter(({ lexical, semantic }, i) => lexical || semantic >= 0.44 ||
+        (i === 0 && semantic >= 0.26 && semantic - (ranked[1]?.semantic ?? 0) >= 0.12));
+      return (hits.length ? hits : contextual.sort(byScore)).map(x => x.r);
+    },
+  };
+}
+
 export class PostgresBrainEmbeddings {
  constructor({pool,models,provider=new BrainEmbeddingProvider({models,workload:'brain-embedding'}),retryBaseMs=30000,retryMaxMs=3600000,logger=console}) { this.pool=pool;this.models=models;this.provider=provider;this.running=null;this.timer=null;this.stopped=false;this.active=new Set();this.logger=logger;this.operationalFailures=new Set();
   if(!Number.isSafeInteger(retryBaseMs)||retryBaseMs<1||!Number.isSafeInteger(retryMaxMs)||retryMaxMs<retryBaseMs) throw new Error('brain_embedding_retry_invalid');
@@ -167,6 +227,52 @@ export class PostgresBrainEmbeddings {
    }
   }
  }
+ // No provider call for empty scopes. Automatic embedding of message text
+ // needs both consents; previous messages never leave the local matcher.
+ async suggest({agentId,sessionId,query,recent,signal,deadline}) {
+  const read=(sql,args)=>archiveReadQuery(this.pool,sql,args,{signal,deadline});
+  const s=(await read(`SELECT s.*, EXISTS(SELECT 1 FROM brain_embedding_vectors v
+   WHERE v.agent_id=$1 AND v.generation=s.generation) AS indexed,
+   EXISTS(SELECT 1 FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2
+     AND NULLIF(metadata->'contextIsolation'->>'historySessionId','') IS NOT NULL) AS isolated
+   FROM brain_embedding_settings s WHERE singleton AND EXISTS(
+   SELECT 1 FROM brain_memories WHERE agent_id=$1 AND deleted_at IS NULL)`,[agentId,sessionId])).rows[0];
+  if(!s) return [];
+  let vector=null;
+  if(s.enabled && s.conversation_enabled && s.indexed && !s.isolated) {
+   // Avoid triggering index maintenance during prompt construction. A changed
+   // connection is reconciled by the ordinary worker/search before reuse.
+   const valid=async()=>fingerprint(await this.models.get(s.connection_id))===s.connection_fingerprint;
+   if(!await valid()) return [];
+   signal.throwIfAborted();
+   vector=embeddingVector(await this.provider.embed({connectionId:s.connection_id,model:s.model,text:query,query:true,signal}));
+   signal.throwIfAborted();
+   if(!await valid()) return [];
+  }
+  // Final live snapshot after inference: tombstones, revisions, settings and
+  // tenant are checked together. JSON avoids pg's per-element array parser.
+  return withArchiveRead(this.pool,async client=>{
+   // Page the complete scan so cancellation can interrupt decoding, not just
+   // the SQL. A single repeatable-read snapshot keeps rankings coherent.
+   await client.query(`DECLARE suggestions NO SCROLL CURSOR FOR
+    SELECT m.id,m.title,m.content,array_to_json(v.vector) AS vector
+    FROM brain_memories m CROSS JOIN brain_embedding_settings s
+    LEFT JOIN brain_embedding_vectors v ON $3 AND v.agent_id=m.agent_id AND v.id=m.id
+      AND v.revision=m.revision AND v.generation=s.generation
+    WHERE m.agent_id=$1 AND m.deleted_at IS NULL AND s.singleton AND s.generation=$2
+      AND (NOT $3 OR (s.enabled AND s.conversation_enabled)) ORDER BY m.id COLLATE "C"`,
+    [agentId,s.generation,Boolean(vector)]);
+   const ranking=promptRanking(vector,query,recent);
+   for (;;) {
+    const page=await client.query('FETCH FORWARD 64 FROM suggestions');
+    signal.throwIfAborted();
+    ranking.add(page.rows);
+    if(page.rowCount<64) break;
+   }
+   signal.throwIfAborted();
+   return ranking.select();
+  },{signal,deadline});
+ }
  async search(input,store) {
   if(input.query!==undefined && input.query!==null && typeof input.query!=='string') throw new Error('brain_invalid_query');
   const s=await this.reconcile();if(!s.enabled || !input.query) return store.list(input);
@@ -188,9 +294,7 @@ export class PostgresBrainEmbeddings {
   }
   const n=input.limit ?? 50;if(!Number.isSafeInteger(n)||n<1) throw new Error('brain_invalid_limit');
   const q=input.query.toLowerCase();
-  const ranked=rows.map(r=>({r,lexical:(r.title+'\n'+r.content).toLowerCase().includes(q),semantic:r.vector?cosine(vector,r.vector):null}))
-   .filter(x=>x.lexical || x.semantic!==null).map(x=>({...x,score:(x.lexical?1:0)+(x.semantic===null?0:(x.semantic+1)/2)}))
-   .sort((a,b)=>b.score-a.score || (a.r.id<b.r.id?-1:1));
+  const ranked=rankBrainRows(rows,vector,r=>(r.title+'\n'+r.content).toLowerCase().includes(q));
   const items=ranked.slice(offset,offset+n).map(x=>({...store.record(x.r),score:x.score,semanticScore:x.semantic}));
   return {items,nextCursor:offset+n<ranked.length?Buffer.from(JSON.stringify({v:2,agentId:input.agentId,query:input.query,digest,offset:offset+n})).toString('base64url'):null,retrieval:{mode:'hybrid',indexed:rows.filter(r=>r.vector).length,total:rows.length}};
  }

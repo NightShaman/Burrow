@@ -1,3 +1,4 @@
+import { brainSuggestions } from './brain-suggestions.mjs';
 import { replaceTaskObjective } from './provider-messages.mjs';
 import { buildTurnContext, conversationContextFromEngine } from './context-engine.mjs';
 import { assemblePrompt, normalizeModAgentContext, normalizeSharedModContext } from './prompt-assembler.mjs';
@@ -135,6 +136,7 @@ export async function buildContextForTurn({
   kernel = '',
   incomingAgentMessage = null,
   operatorTurn = false,
+  shouldCallModel = true,
   currentSpeaker = null,
   chatReply = null,
   recoveryManifest = null,
@@ -262,13 +264,33 @@ export async function buildContextForTurn({
     }
   }
 
-  const budget = inspectAssembledPromptBudget({ prompt, modelConfig, tools });
+  // Optional recall must not evict history, trigger compression or participate
+  // in budget probes. Resolve once, after the final rebuild and task checkout.
+  let budget = inspectAssembledPromptBudget({ prompt, modelConfig, tools });
+  let indexBytes = 0;
+  const capacity = budget.contextTokens == null ? Infinity : budget.contextTokens * contextConfig.contextThreshold;
+  if (shouldCallModel && (operatorTurn || incomingAgentMessage?.senderAgentId) && !recoveryManifest &&
+      budget.estimatedTokens < capacity && prompt.modelMessages.at(-1)?.metadata?.providerMessageSource === 'current-task') {
+    const suggestion = await brainSuggestions({ store: contextOptions.stores?.brains, agentId: contextOptions.agentId,
+      sessionId, task, recentMessages: conversationContextFromEngine(turnContext).recentMessages,
+      inboundId: incomingAgentMessage?.inboundEntryId, tools, signal: promptPressure?.signal });
+    if (suggestion) {
+      const candidate = { ...prompt, modelMessages: prompt.modelMessages.toSpliced(-1, 0, suggestion) };
+      const cost = inspectAssembledPromptBudget({ prompt: candidate, modelConfig, tools });
+      if (cost.estimatedTokens <= capacity) {
+        prompt = candidate;
+        budget = cost;
+        indexBytes = Buffer.byteLength(suggestion.content);
+      }
+    }
+  }
   contextEvents.push(contextBuildEvent({
     phase: 'final_model_request', budget, contextThreshold: contextConfig.contextThreshold,
     compression: { ...promptPressureCompression, attempted: Boolean(promptPressure) },
   }));
   assertPromptFitsProviderBudget({ budget, promptPressureCompression });
   const providers = {
+    ...(indexBytes ? { brainSuggestions: { bytes: indexBytes } } : {}),
     ...(taskObjective?.length ? { taskCheckout: { included: true, chars: taskObjective[0].content.length } } : {}),
     compression: {
       initial: compactCompressionOutcome(normalizedPreparedContext?.compressionResult, {
