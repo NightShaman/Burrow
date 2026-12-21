@@ -16,10 +16,10 @@ test('checks public files without imposing hero dimensions or README display wid
   for(const id of PUBLIC_SKILL_IDS){ await fs.mkdir(path.join(root,'Burrow-Skills',id),{recursive:true}); await fs.writeFile(path.join(root,'Burrow-Skills',id,'SKILL.md'),`---\nname: ${id}\nversion: 2026.10.30\n---\nBody\n`); }
   const missing = await validatePublicReadiness(root);
   assert.ok(missing.length > 0);
-  assert.ok(missing.every(failure => /^(Auditor|Plug-ins):/.test(failure)));
+  assert.ok(missing.every(failure => /^(Auditor|Plug-ins|Projeckt MisManagement):/.test(failure)));
   assert.ok(missing.some(failure => /^Auditor: missing or invalid docs\/assets\/hero\.png/.test(failure)));
   assert.ok(missing.some(failure => /^Plug-ins: LICENSE unavailable/.test(failure)));
-  for (const [name, width, height] of [['Burrow-Auditor',1672,941],['Burrow-Plug',1448,1086]]) {
+  for (const [name, width, height] of [['Burrow-Auditor',1672,941],['Burrow-Plug',1448,1086],['Burrow-PM',1448,1086]]) {
    await fs.mkdir(path.join(root,name,'docs/assets'),{recursive:true});
    await fs.writeFile(path.join(root,name,'docs/assets/hero.png'),png(width,height));
    await fs.writeFile(path.join(root,name,'README.md'),'<img src="docs/assets/hero.png" alt="Useful art" />');
@@ -34,14 +34,14 @@ test('checks public files without imposing hero dimensions or README display wid
    assert.match((await validatePublicReadiness(root)).join('\n'),/burrow-backdoor version must match Public 2026\.10\.30/);
   }
   await fs.writeFile(skillFile,correctSkill);
-  for (const name of [...names, 'Burrow-Auditor', 'Burrow-Plug']) {
+  for (const name of [...names, 'Burrow-Auditor', 'Burrow-Plug', 'Burrow-PM']) {
    await fs.writeFile(path.join(root,name,'LICENSE'),'license text\n');
    for (const [width,height] of [[100,100],[2048,512],[512,2048]]) {
     await fs.writeFile(path.join(root,name,'docs/assets/hero.png'),png(width,height));
     for (const displayWidth of ['', ' width="480"', ' width="100%"']) {
      await fs.writeFile(path.join(root,name,'README.md'),`<img src="docs/assets/hero.png"${displayWidth} alt="Useful art" />`);
      const failures = await validatePublicReadiness(root);
-     assert.deepEqual(failures.filter(failure => !/^(Auditor|Plug-ins):/.test(failure)), []);
+     assert.deepEqual(failures.filter(failure => !/^(Auditor|Plug-ins|Projeckt MisManagement):/.test(failure)), []);
      assert.ok(!failures.some(failure => /hero|README/.test(failure)), failures.join('\n'));
     }
    }

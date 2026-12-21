@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { AUDITOR_SKILL, publicPlugCatalog } from './companion-snapshots.mjs';
-import { COMPANION_TARGETS } from './companion-targets.mjs';
+import { SNAPSHOT_TARGETS } from './companion-targets.mjs';
 import { PUBLIC_SKILL_IDS, TARGETS, stageSnapshots } from './stage-snapshots.mjs';
 import { meetsCoreMinimum, validateCompanionReadiness, validatePublicReadiness } from './validate-public-readiness.mjs';
 
@@ -51,7 +51,7 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
   for (const [key, spec] of Object.entries(TARGETS)) {
     const base = path.join(root, key);
     roots[key] = base;
-    const companion = COMPANION_TARGETS[key];
+    const companion = SNAPSHOT_TARGETS[key];
     const directories = ['backend', 'docs', 'gateway', 'server', 'src', 'scripts', 'scripts/docs', 'scripts/install', 'test', 'ui', ...PUBLIC_SKILL_IDS];
     const files = Object.fromEntries(spec.paths.map(file => [
       !companion && directories.includes(file) ? `${file}/.fixture` : file, 'fixture\n'
@@ -104,6 +104,12 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
         files['burrow-auditor/audit.md'] = 'private audit';
       }
     }
+    if (key === 'burrowPm') {
+      delete files.LICENSE;
+      delete files['burrow.mod.json'].minCoreVersion;
+      files['.github/workflows/release.yml'] = 'private release';
+      files['server/credentials.json'] = 'private configuration';
+    }
     sources[key] = seedRepo(base, files);
   }
   write(roots.burrowPlug, { 'server/index.mjs': 'uncommitted edit', 'untracked.env': 'local secret' });
@@ -134,7 +140,7 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
     }
   }
   assert.equal(fs.readFileSync(path.join(staged.burrowSkills, 'burrow-runtime/SKILL.md'), 'utf8'), `---\nname: burrow-runtime\nversion: ${version}\n---\n`);
-  for (const [key, { name }] of Object.entries(COMPANION_TARGETS)) {
+  for (const [key, { name }] of Object.entries(SNAPSHOT_TARGETS)) {
     const dir = staged[key];
     await validateCompanionReadiness(dir, key, release);
     assert.equal(readJson(dir, 'burrow.mod.json').name, name);
@@ -149,6 +155,11 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
   }
   assert.equal(readJson(staged.burrowMenagerie, 'package-lock.json').packages[''].version, version);
   assert.deepEqual(readJson(staged.burrowMenagerie, 'PUBLIC_RELEASE.json'), release);
+  assert.deepEqual(readJson(staged.burrowPm, 'PUBLIC_RELEASE.json'), release);
+  assert.deepEqual(fs.readFileSync(path.join(staged.burrowPm, 'LICENSE')), fs.readFileSync(path.join(staged.burrow, 'LICENSE')));
+  assert.ok(!fs.existsSync(path.join(staged.burrowPm, '.github')));
+  assert.ok(!fs.existsSync(path.join(staged.burrowPm, 'server/credentials.json')));
+  assert.ok(fs.readFileSync(path.join(staged.burrowPm, 'README.md'), 'utf8').includes('https://github.com/GoblinKing-Burrow/Burrow-PM.git'));
   const plug = staged.burrowPlug;
   assert.match(fs.readFileSync(path.join(plug, 'server/legacy.mjs'), 'utf8'), new RegExp(RegExp.escape(publicPlugCatalog(version))));
   assert.equal(readJson(plug, 'catalog/index.json').entries[0].url, `https://raw.githubusercontent.com/GoblinKing-Burrow/Burrow-Plug/v${version}/connectors/outlook-calendar.json`);

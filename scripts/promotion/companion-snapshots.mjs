@@ -2,10 +2,17 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { COMPANION_TARGETS } from './companion-targets.mjs';
+import { SNAPSHOT_TARGETS } from './companion-targets.mjs';
 
 const publicFiles = ['LICENSE', 'burrow.mod.json', 'package.json', 'docs/assets/hero.png'];
 export const COMPANION_SNAPSHOTS = {
+  burrowPm: {
+    paths: [...publicFiles, 'docs/SERVER-CONTRACT.md', 'server/burrow-pm/SKILL.md',
+      'server/activity.mjs', 'server/core.mjs', 'server/decisions.mjs', 'server/domain.mjs', 'server/index.mjs',
+      'server/management.mjs', 'server/orders.mjs', 'server/report.mjs', 'server/reporting.mjs', 'server/scope.mjs', 'server/service.mjs',
+      'ui/common.js', 'ui/control.js', 'ui/reporting.js', 'ui/settings.js', 'ui/taskEditor.js'],
+    excludes: []
+  },
   burrowAuditor: {
     paths: [...publicFiles, 'docs/api.md',
       'server/index.mjs', 'server/policy.mjs', 'server/prompt.mjs', 'server/report.mjs', 'server/telemetry.mjs', 'server/verdict.mjs',
@@ -96,14 +103,14 @@ function stampPlug(root, version) {
 }
 
 export function stampCompanionSnapshot(root, key, version, sources) {
-  const { repository, id, name } = COMPANION_TARGETS[key];
+  const { repository, id, name } = SNAPSHOT_TARGETS[key];
   const manifestFile = path.join(root, 'burrow.mod.json');
   const manifest = readJson(manifestFile);
   const packageFile = path.join(root, 'package.json');
   const pkg = readJson(packageFile);
   checkRuntimePackage(pkg, id);
   if (manifest.id !== id || manifest.name !== name || manifest.system || Object.hasOwn(manifest, 'systemCapabilities')
-    || manifest.version !== pkg.version || !manifest.minCoreVersion) {
+    || manifest.version !== pkg.version || (key !== 'burrowPm' && !manifest.minCoreVersion)) {
     throw new Error(`promotion_mod_manifest_invalid:${id}`);
   }
   if (key === 'burrowPlug') stampPlug(root, version);

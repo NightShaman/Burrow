@@ -5,8 +5,8 @@ import { packageSnapshots, SKILL_REPOSITORY } from '../assembly/package-managed-
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { COMPANION_TARGETS } from './companion-targets.mjs';
 import { COMPANION_SNAPSHOTS, exportCompanionFiles, stampCompanionSnapshot } from './companion-snapshots.mjs';
+import { SNAPSHOT_TARGETS } from './companion-targets.mjs';
 
 // Development additions must not automatically expand the Public allowlist.
 export const PUBLIC_SKILL_IDS = ['burrow-runtime', 'burrow-backdoor', 'goblin-secret-store', 'node-goblin-operations', 'burrow-menagerie', 'burrow-auditor'];
@@ -220,11 +220,18 @@ export async function stageSnapshots({ roots, outputRoot, releaseDate, sources }
     const root = path.resolve(roots[id]);
     const actual = run('git', ['rev-parse', 'HEAD'], { cwd: root });
     if (actual !== sources[id]) throw new Error(`promotion_checkout_mismatch:${id}`);
-    const directory = COMPANION_TARGETS[id]?.repository || { burrow: 'Burrow', nodeGoblin: 'Node-Goblin', goblinSecretStore: 'Goblin-Secret-Store', burrowSkills: 'Burrow-Skills', burrowBackdoor: 'Burrow-Backdoor', burrowTutor: 'Burrow-Tutor', burrowTheater: 'Burrow-Theater', burrowSwitchboard: 'Burrow-Switchboard', burrowMenagerie: 'Burrow-Menagerie' }[id];
+    const directory = SNAPSHOT_TARGETS[id]?.repository || { burrow: 'Burrow', nodeGoblin: 'Node-Goblin', goblinSecretStore: 'Goblin-Secret-Store', burrowSkills: 'Burrow-Skills', burrowBackdoor: 'Burrow-Backdoor', burrowTutor: 'Burrow-Tutor', burrowTheater: 'Burrow-Theater', burrowSwitchboard: 'Burrow-Switchboard', burrowMenagerie: 'Burrow-Menagerie' }[id];
     const output = path.resolve(outputRoot, directory);
-    if (Object.hasOwn(COMPANION_TARGETS, id)) {
+    if (Object.hasOwn(SNAPSHOT_TARGETS, id)) {
       fs.rmSync(output, { recursive: true, force: true });
-      exportCompanionFiles(root, output, actual, spec.paths);
+      if (id === 'burrowPm') {
+        // PM's private source has no LICENSE. Use the unmodified standard
+        // Mod license from the same frozen Burrow tree, not the workspace.
+        exportCompanionFiles(roots.burrow, output, sources.burrow, ['LICENSE']);
+        exportCompanionFiles(root, output, actual, spec.paths.filter(file => file !== 'LICENSE'));
+      } else {
+        exportCompanionFiles(root, output, actual, spec.paths);
+      }
       stampCompanionSnapshot(output, id, releaseDate, sources);
     } else {
       archiveTracked(root, output, spec, actual);

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { checkPublicRuntimeSkill, removeDevelopmentSkillPayload, setBurrowReleaseAuthority, setNodeGoblinReleaseAuthority, stampBurrow, stampSkills, PUBLIC_SKILL_IDS, TARGETS, validateInputs } from './stage-snapshots.mjs';
 
 const sha = 'a'.repeat(40);
-const sources = { burrowMenagerie: sha, burrow: sha, burrowBackend: sha, burrowUi: sha, nodeGoblin: sha, goblinSecretStore: sha, burrowSkills: sha, burrowBackdoor: sha, burrowTutor: sha, burrowTheater: sha, burrowSwitchboard: sha, burrowAuditor: sha, burrowPlug: sha };
+const sources = { burrowPm: sha, burrowMenagerie: sha, burrow: sha, burrowBackend: sha, burrowUi: sha, nodeGoblin: sha, goblinSecretStore: sha, burrowSkills: sha, burrowBackdoor: sha, burrowTutor: sha, burrowTheater: sha, burrowSwitchboard: sha, burrowAuditor: sha, burrowPlug: sha };
 
 test('accepts the complete frozen source set', () => {
   assert.doesNotThrow(() => validateInputs({ releaseDate: '2026.10.17', sources }));

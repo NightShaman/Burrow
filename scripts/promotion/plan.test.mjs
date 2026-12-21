@@ -6,14 +6,14 @@ import { createPromotionPlan, utcReleaseDate } from './plan.mjs';
 
 const config = JSON.parse(await readFile(new URL('./targets.json', import.meta.url), 'utf8'));
 const sha = character => character.repeat(40);
-const sources = { burrowMenagerie: sha('7'), burrow:sha('f'), burrowBackend:sha('a'), burrowUi:sha('b'), nodeGoblin:sha('c'), goblinSecretStore:sha('d'), burrowSkills:sha('e'), burrowBackdoor:sha('1'), burrowTutor:sha('2'), burrowTheater:sha('3'), burrowSwitchboard:sha('4'), burrowAuditor:sha('5'), burrowPlug:sha('6') };
+const sources = { burrowPm: sha('8'), burrowMenagerie: sha('7'), burrow:sha('f'), burrowBackend:sha('a'), burrowUi:sha('b'), nodeGoblin:sha('c'), goblinSecretStore:sha('d'), burrowSkills:sha('e'), burrowBackdoor:sha('1'), burrowTutor:sha('2'), burrowTheater:sha('3'), burrowSwitchboard:sha('4'), burrowAuditor:sha('5'), burrowPlug:sha('6') };
 
 test('assigns one atomic UTC calendar release to every target', () => {
   const plan = createPromotionPlan({ config, sources, now:new Date('2026-10-18T01:02:03Z') });
   assert.equal(plan.releaseDate, '2026.10.18');
   assert.equal(plan.targets.find(target => target.id === 'burrow').sources.burrowSkills, sources.burrowSkills);
   assert.equal(plan.publishable, true);
-  assert.deepEqual(plan.targets.map(target => target.version), Array(11).fill('2026.10.18'));
+  assert.deepEqual(plan.targets.map(target => target.version), Array(12).fill('2026.10.18'));
   assert(plan.targets.every(target => target.action === 'stage'));
 });
 
@@ -62,7 +62,7 @@ test('incomplete legacy promotion fails closed without an artifact origin', () =
 });
 
 test('rollout defers on an already-published day and stages both mods the next day', () => {
-  const { burrowAuditor, burrowPlug, ...previousSources } = sources;
+  const { burrowAuditor, burrowPlug, burrowPm, ...previousSources } = sources;
   const previous = { releaseDate: '2026.10.17', sources: previousSources, promotionRunId: '42' };
   const sameDay = createPromotionPlan({ config, sources, previous, now: new Date('2026-10-17T22:00:00Z') });
   assert.equal(sameDay.publishable, false);
@@ -76,7 +76,7 @@ test('rollout defers on an already-published day and stages both mods the next d
 });
 
 test('resume keeps the original target scope across the rollout', () => {
-  const { burrowAuditor, burrowPlug, ...previousSources } = sources;
+  const { burrowAuditor, burrowPlug, burrowPm, ...previousSources } = sources;
   const previous = { releaseDate: '2026.10.17', sources: previousSources, promotionRunId: '42' };
   const plan = createPromotionPlan({ config, sources, previous, terminalComplete: false, now: new Date('2026-10-19T05:30:00Z') });
   assert.equal(plan.resumeRunId, '42');
@@ -94,7 +94,7 @@ test('restored promotion rejects incomplete or inconsistent companion targets', 
 });
 
 test('adds Menagerie on the next release while preserving pre-Menagerie artifact resumes', () => {
-  const { burrowMenagerie, ...legacySources } = sources;
+  const { burrowMenagerie, burrowPm, ...legacySources } = sources;
   const previous = { releaseDate: '2026.10.17', sources: legacySources, promotionRunId: '12345' };
   const now = new Date('2026-10-18T12:00:00Z');
   const resumed = createPromotionPlan({ config, sources, previous, terminalComplete: false, now });
@@ -109,4 +109,18 @@ test('adds Menagerie on the next release while preserving pre-Menagerie artifact
   assert.equal(target.action, 'stage');
   assert.deepEqual(target.sources, { burrowMenagerie, burrowBackend: sources.burrowBackend });
   assert.deepEqual(target.releaseAssets, ['source-snapshot']);
+});
+
+test('first PM release defers today, stages tomorrow and never extends a pre-PM resume', () => {
+  const { burrowPm, ...legacy } = sources;
+  const previous = { releaseDate: '2026.12.21', sources: legacy, promotionRunId: '12345' };
+  const options = { config, sources, previous, now: new Date('2026-12-22T05:30:00Z') };
+  assert.equal(createPromotionPlan({ ...options, now: new Date('2026-12-21T12:00:00Z') }).publishable, false);
+  const resume = createPromotionPlan({ ...options, terminalComplete: false });
+  assert.equal(resume.targets.length, 11);
+  assert.ok(!resume.targets.some(t => t.id === 'burrowPm'));
+  const pm = createPromotionPlan(options).targets.find(t => t.id === 'burrowPm');
+  assert.equal(pm.repository, 'GoblinKing-Burrow/Burrow-PM');
+  assert.equal(pm.action, 'stage');
+  assert.deepEqual(pm.sources, { burrowPm, burrowBackend: sources.burrowBackend, burrowUi: sources.burrowUi });
 });

@@ -145,3 +145,10 @@ test('Menagerie notes contain only Menagerie changes', () => {
     fs.rmSync(backend.root, { recursive: true, force: true });
   }
 });
+
+test('PM first release uses public guidance, never private history', () => {
+  const notes = generateReleaseNotes({ target: 'burrowPm', releaseDate: '2026.12.22', sources: { burrowPm: 'a'.repeat(40) }, roots: {} });
+  assert.match(notes, /^# Burrow PM 2026\.12\.22/);
+  assert.match(notes, /Mod sources/);
+  assert.doesNotMatch(notes, /NightShaman/);
+});

@@ -418,7 +418,7 @@ test('CLI prepare freezes intent without loading Backend; inert fixture Backend 
   const invoke = (command, extraEnv = {}) => spawnSync(process.execPath, [script, command], { cwd: f.root, env: { ...env, ...extraEnv }, encoding: 'utf8' });
   const prepare = invoke('prepare');
   assert.equal(prepare.status, 0, prepare.stderr);
-  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'publish_auditor_and_plug=false\npublish_menagerie=false\n');
+  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'publish_auditor_and_plug=false\npublish_menagerie=false\npublish_pm=false\n');
   const intent = read(path.join(f.root, 'public-outcome-intent.json'));
   fs.mkdirSync(path.dirname(backend), { recursive: true });
   fs.writeFileSync(backend, 'export async function verifyPublicReleaseOutcome() { return JSON.parse(process.env.INERT_OUTCOME_RESULT); }\n');
@@ -450,7 +450,7 @@ test('workflow runs each exact check after publication and uploads receipts even
   assert.match(workflow.slice(restore, prepare), /id: restore/);
   assert.match(workflow.slice(restore, prepare), /EXPECTED_DATE: \$\{\{ needs.stage.outputs.release_date \}\}/);
   assert.match(workflow.slice(restore, prepare), /EXPECTED_RUN: \$\{\{ needs.stage.outputs.artifact_run_id \}\}/);
-  assert.equal(workflow.match(/verify-public-outcome\.mjs verify /g)?.length, 4);
+  assert.equal(workflow.match(/verify-public-outcome\.mjs verify /g)?.length, 5);
   assert.match(workflow.slice(check, upload), /if: \$\{\{ always\(\) && needs.stage.outputs.publishable == 'true' && steps.restore.outcome == 'success' \}\}/);
   assert.match(workflow.slice(check, upload), /PROMOTION_VALIDATE_ONLY: \$\{\{ inputs.validate_only == true \}\}/);
   assert.doesNotMatch(workflow.slice(check), /continue-on-error|retry|sleep |curl|gh api|docker push|webhook|notify/);
@@ -458,14 +458,14 @@ test('workflow runs each exact check after publication and uploads receipts even
   assert.match(workflow.slice(upload), /uses: actions\/upload-artifact@v4/);
   assert.match(workflow.slice(upload), /path: public-outcome\.json\s+if-no-files-found: error\s+retention-days: 7/);
   assert.match(workflow.slice(upload), /name: public-outcome-.*github.run_id.*github.run_attempt/);
-  for (const [key, label] of [['burrowAuditor', 'Auditor'], ['burrowPlug', 'Plug-ins'], ['burrowMenagerie', 'Menagerie']]) {
+  for (const [key, label] of [['burrowAuditor', 'Auditor'], ['burrowPlug', 'Plug-ins'], ['burrowMenagerie', 'Menagerie'], ['burrowPm', 'PM']]) {
     const step = workflow.slice(check, upload).split(/\n      - name: /).find(step => step.startsWith(`Check exact public ${label} outcome once`));
     assert.ok(step);
-    assert.ok(step.includes(`always() && needs.stage.outputs.publishable == 'true' && steps.restore.outcome == 'success' && steps.restore.outputs.${key === 'burrowMenagerie' ? 'publish_menagerie' : 'publish_auditor_and_plug'} == 'true'`));
+    assert.ok(step.includes(`always() && needs.stage.outputs.publishable == 'true' && steps.restore.outcome == 'success' && steps.restore.outputs.${key === 'burrowMenagerie' ? 'publish_menagerie' : key === 'burrowPm' ? 'publish_pm' : 'publish_auditor_and_plug'} == 'true'`));
     assert.ok(step.includes(`verify public-outcome-intent-${key}.json public-outcome-${key}.json ${key}`));
     assert.ok(workflow.slice(upload).includes(`\n            public-outcome-${key}.json`));
   }
-  assert.match(workflow.slice(upload), /always\(\) && hashFiles\('public-outcome-burrowAuditor.json', 'public-outcome-burrowPlug.json', 'public-outcome-burrowMenagerie.json'\) != ''/);
+  assert.match(workflow.slice(upload), /always\(\) && hashFiles\('public-outcome-burrowAuditor.json', 'public-outcome-burrowPlug.json', 'public-outcome-burrowMenagerie.json', 'public-outcome-burrowPm.json'\) != ''/);
   assert.match(workflow, /if: needs.stage.outputs.publishable == 'true'/);
   assert.match(workflow, /validate_only.*then validation_required=true; publishable=false; fi/);
   assert.equal(workflow.match(/cron:/g)?.length, 1);
@@ -473,7 +473,7 @@ test('workflow runs each exact check after publication and uploads receipts even
   assert.match(workflow, /run-id: \$\{\{ needs.stage.outputs.artifact_run_id \}\}/);
 });
 
-const OUTCOME_MODS = { ...COMPANION_TARGETS, burrowMenagerie: { repository: 'Burrow-Menagerie' } };
+const OUTCOME_MODS = { ...COMPANION_TARGETS, burrowPm: { repository: 'Burrow-PM' }, burrowMenagerie: { repository: 'Burrow-Menagerie' } };
 
 function addCompanions(f, targets = COMPANION_TARGETS) {
   const manifestPath = path.join(f.payload, 'PUBLIC_RELEASE.json');
@@ -521,7 +521,7 @@ test('all mod CLI receipts use the canonical verifier and each failed exact chec
   };
   const prepare = spawnSync(process.execPath, [SCRIPT, 'prepare'], { cwd: f.root, env, encoding: 'utf8' });
   assert.equal(prepare.status, 0, prepare.stderr);
-  assert.equal(fs.readFileSync(githubOutput, 'utf8'), 'publish_auditor_and_plug=true\npublish_menagerie=true\n');
+  assert.equal(fs.readFileSync(githubOutput, 'utf8'), 'publish_auditor_and_plug=true\npublish_menagerie=true\npublish_pm=true\n');
   for (const [key, { repository }] of Object.entries(OUTCOME_MODS)) {
     const intentFile = `public-outcome-intent-${key}.json`;
     const receiptFile = `public-outcome-${key}.json`;
@@ -618,4 +618,24 @@ test('Menagerie restored plan, manifest and notes must agree before any publicat
   json(manifestFile, manifest);
   fs.writeFileSync(path.join(f.root, 'release-notes/burrowMenagerie.md'), '');
   assert.throws(() => preparePublicOutcomeIntents(f.options), /promotion_outcome_menagerie_notes_missing/);
+});
+
+test('restored PM needs the exact pinned backend, UI, manifest and notes before publishing', t => {
+  const f = fixture(t);
+  addCompanions(f, OUTCOME_MODS);
+  const file = path.join(f.root, 'plan.json');
+  const plan = read(file);
+  const target = plan.targets.find(t => t.id === 'burrowPm');
+  for (const change of [{ repository: 'other/Burrow-PM' }, { sources: { ...target.sources, burrowUi: 'e'.repeat(40) } }]) {
+    json(file, { ...plan, targets: plan.targets.map(t => t === target ? { ...t, ...change } : t) });
+    assert.throws(() => preparePublicOutcomeIntents(f.options), /promotion_outcome_pm_plan_mismatch/);
+  }
+  json(file, plan);
+  const manifest = path.join(f.root, 'staged/Burrow-PM/PUBLIC_RELEASE.json');
+  const original = read(manifest);
+  json(manifest, { ...original, promotionRunId: '99999' });
+  assert.throws(() => preparePublicOutcomeIntents(f.options), /promotion_outcome_pm_artifact_mismatch/);
+  json(manifest, original);
+  fs.writeFileSync(path.join(f.root, 'release-notes/burrowPm.md'), '');
+  assert.throws(() => preparePublicOutcomeIntents(f.options), /promotion_outcome_pm_notes_missing/);
 });

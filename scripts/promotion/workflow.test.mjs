@@ -150,3 +150,11 @@ test('checks the staged Core skill offline, then reads public HEAD before image 
   const compare = workflow.indexOf('cmp staged/Burrow-Skills/burrow-runtime/SKILL.md');
   assert.ok(smoke > 0 && smoke < publish && publish < fetch && fetch < compare && compare < workflow.indexOf('publish-tested-image.mjs'));
 });
+
+test('PM uses the frozen source, ordinary gates and guarded snapshot/release pair', () => {
+  assert.match(workflow, /repos\/NightShaman\/Burrow-PM\/commits\/main/);
+  assert.match(workflow, /repository: NightShaman\/Burrow-PM\n +ref: .*steps\.frozen\.outputs\.burrowPm.*\n +token: .*\n +persist-credentials: false/);
+  assert.match(workflow, /cd sources\/Burrow-PM\s+npm ci --ignore-scripts .*\s+npm run check\s+npm test\s+BURROW_CORE_ROOT=.*sources\/Burrow-Backend" npm run test:core/);
+  const guarded = workflow.match(/if .*steps\.restore\.outputs\.publish_pm.*; then\n\s+orchestrator\/scripts\/promotion\/publish-(?:snapshot|release)\.sh .*Burrow-PM/g);
+  assert.equal(guarded?.length, 2);
+});

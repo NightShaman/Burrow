@@ -61,6 +61,7 @@ jobs:
           auditor=$(gh api repos/NightShaman/Burrow-Auditor/commits/main --jq .sha)
           plug=$(gh api repos/NightShaman/Burrow-Plug/commits/main --jq .sha)
           menagerie=$(gh api repos/NightShaman/Burrow-Menagerie/commits/main --jq .sha)
+          pm=$(gh api repos/NightShaman/Burrow-PM/commits/main --jq .sha)
           for item in \
             "burrow $burrow NightShaman/Burrow" \
             "burrowBackend $backend NightShaman/Burrow-Backend" \
@@ -74,13 +75,14 @@ jobs:
             "burrowSwitchboard $switchboard NightShaman/Burrow-Switchboard" \
             "burrowAuditor $auditor NightShaman/Burrow-Auditor" \
             "burrowPlug $plug NightShaman/Burrow-Plug" \
-            "burrowMenagerie $menagerie NightShaman/Burrow-Menagerie"; do
+            "burrowMenagerie $menagerie NightShaman/Burrow-Menagerie" \
+            "burrowPm $pm NightShaman/Burrow-PM"; do
             set -- $item
             resolved=$(gh api "repos/$3/commits/$2" --jq .sha)
             [ "$resolved" = "$2" ] || { echo "source resolution changed for $1" >&2; exit 1; }
           done
-          printf '{"burrow":"%s","burrowBackend":"%s","burrowUi":"%s","nodeGoblin":"%s","goblinSecretStore":"%s","burrowSkills":"%s","burrowBackdoor":"%s","burrowTutor":"%s","burrowTheater":"%s","burrowSwitchboard":"%s","burrowAuditor":"%s","burrowPlug":"%s","burrowMenagerie":"%s"}\n' \
-            "$burrow" "$backend" "$ui" "$node_goblin" "$gss" "$skills" "$backdoor" "$tutor" "$theater" "$switchboard" "$auditor" "$plug" "$menagerie" > sources.json
+          printf '{"burrow":"%s","burrowBackend":"%s","burrowUi":"%s","nodeGoblin":"%s","goblinSecretStore":"%s","burrowSkills":"%s","burrowBackdoor":"%s","burrowTutor":"%s","burrowTheater":"%s","burrowSwitchboard":"%s","burrowAuditor":"%s","burrowPlug":"%s","burrowMenagerie":"%s","burrowPm":"%s"}\n' \
+            "$burrow" "$backend" "$ui" "$node_goblin" "$gss" "$skills" "$backdoor" "$tutor" "$theater" "$switchboard" "$auditor" "$plug" "$menagerie" "$pm" > sources.json
       - name: Build immutable promotion plan
         id: plan
         run: |
@@ -107,7 +109,7 @@ jobs:
         if: steps.plan.outputs.validation_required == 'true' && steps.plan.outputs.resume != 'true'
         id: frozen
         run: |
-          for key in burrow burrowBackend burrowUi nodeGoblin goblinSecretStore burrowSkills burrowBackdoor burrowTutor burrowTheater burrowSwitchboard burrowAuditor burrowPlug burrowMenagerie; do
+          for key in burrow burrowBackend burrowUi nodeGoblin goblinSecretStore burrowSkills burrowBackdoor burrowTutor burrowTheater burrowSwitchboard burrowAuditor burrowPlug burrowMenagerie burrowPm; do
             printf '%s=%s\n' "$key" "$(node -p "require('./plan.json').sources.$key")" >> "$GITHUB_OUTPUT"
           done
       - uses: actions/checkout@v4
@@ -217,6 +219,15 @@ jobs:
           persist-credentials: false
           path: sources/Burrow-Menagerie
           fetch-depth: 0
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.validation_required == 'true' && steps.plan.outputs.resume != 'true'
+        with:
+          repository: NightShaman/Burrow-PM
+          ref: ${{ steps.frozen.outputs.burrowPm }}
+          token: ${{ secrets.PUBLIC_PROMOTION_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: sources/Burrow-PM
+          fetch-depth: 0
       - name: Install PostgreSQL 17 and pgvector for critical release validation
         if: steps.plan.outputs.validation_required == 'true' && steps.plan.outputs.resume != 'true'
         run: |
@@ -248,6 +259,13 @@ jobs:
           (cd sources/Burrow-Switchboard && npm run build && node --test test/server.test.mjs test/discord.test.mjs test/room-history.test.mjs test/ui.test.mjs && BURROW_CORE_ROOT="$GITHUB_WORKSPACE/sources/Burrow-Backend" npm run test:core)
           (cd sources/Burrow-Menagerie && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm test)
           (cd sources/Burrow-Backend && npm run test:files -- ../Burrow-Menagerie/test/{avatar,companion-context,core,gift-authority,native-selection,visit-log,visits}.integration.test.mjs)
+          (
+            cd sources/Burrow-PM
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm run check
+            npm test
+            BURROW_CORE_ROOT="$GITHUB_WORKSPACE/sources/Burrow-Backend" npm run test:core
+          )
       - name: Validate frozen Auditor and Plug-ins against pinned Core
         if: steps.plan.outputs.validation_required == 'true' && steps.plan.outputs.resume != 'true'
         timeout-minutes: 25
@@ -284,14 +302,14 @@ jobs:
           RELEASE_DATE: ${{ steps.plan.outputs.release_date }}
         run: |
           cat > roots.json <<JSON
-          {"burrow":"$GITHUB_WORKSPACE/sources/Burrow","nodeGoblin":"$GITHUB_WORKSPACE/sources/Node-Goblin","goblinSecretStore":"$GITHUB_WORKSPACE/sources/Goblin-Secret-Store","burrowSkills":"$GITHUB_WORKSPACE/sources/Burrow-Skills","burrowBackdoor":"$GITHUB_WORKSPACE/sources/Burrow-Backdoor","burrowTutor":"$GITHUB_WORKSPACE/sources/Burrow-Tutor","burrowTheater":"$GITHUB_WORKSPACE/sources/Burrow-Theater","burrowSwitchboard":"$GITHUB_WORKSPACE/sources/Burrow-Switchboard","burrowAuditor":"$GITHUB_WORKSPACE/sources/Burrow-Auditor","burrowPlug":"$GITHUB_WORKSPACE/sources/Burrow-Plug","burrowMenagerie":"$GITHUB_WORKSPACE/sources/Burrow-Menagerie"}
+          {"burrow":"$GITHUB_WORKSPACE/sources/Burrow","nodeGoblin":"$GITHUB_WORKSPACE/sources/Node-Goblin","goblinSecretStore":"$GITHUB_WORKSPACE/sources/Goblin-Secret-Store","burrowSkills":"$GITHUB_WORKSPACE/sources/Burrow-Skills","burrowBackdoor":"$GITHUB_WORKSPACE/sources/Burrow-Backdoor","burrowTutor":"$GITHUB_WORKSPACE/sources/Burrow-Tutor","burrowTheater":"$GITHUB_WORKSPACE/sources/Burrow-Theater","burrowSwitchboard":"$GITHUB_WORKSPACE/sources/Burrow-Switchboard","burrowAuditor":"$GITHUB_WORKSPACE/sources/Burrow-Auditor","burrowPlug":"$GITHUB_WORKSPACE/sources/Burrow-Plug","burrowMenagerie":"$GITHUB_WORKSPACE/sources/Burrow-Menagerie","burrowPm":"$GITHUB_WORKSPACE/sources/Burrow-PM"}
           JSON
           cat > note-roots.json <<JSON
-          {"burrow":"$GITHUB_WORKSPACE/sources/Burrow","burrowBackend":"$GITHUB_WORKSPACE/sources/Burrow-Backend","burrowUi":"$GITHUB_WORKSPACE/sources/Burrow-UI","nodeGoblin":"$GITHUB_WORKSPACE/sources/Node-Goblin","goblinSecretStore":"$GITHUB_WORKSPACE/sources/Goblin-Secret-Store","burrowSkills":"$GITHUB_WORKSPACE/sources/Burrow-Skills","burrowBackdoor":"$GITHUB_WORKSPACE/sources/Burrow-Backdoor","burrowTutor":"$GITHUB_WORKSPACE/sources/Burrow-Tutor","burrowTheater":"$GITHUB_WORKSPACE/sources/Burrow-Theater","burrowSwitchboard":"$GITHUB_WORKSPACE/sources/Burrow-Switchboard","burrowAuditor":"$GITHUB_WORKSPACE/sources/Burrow-Auditor","burrowPlug":"$GITHUB_WORKSPACE/sources/Burrow-Plug","burrowMenagerie":"$GITHUB_WORKSPACE/sources/Burrow-Menagerie"}
+          {"burrow":"$GITHUB_WORKSPACE/sources/Burrow","burrowBackend":"$GITHUB_WORKSPACE/sources/Burrow-Backend","burrowUi":"$GITHUB_WORKSPACE/sources/Burrow-UI","nodeGoblin":"$GITHUB_WORKSPACE/sources/Node-Goblin","goblinSecretStore":"$GITHUB_WORKSPACE/sources/Goblin-Secret-Store","burrowSkills":"$GITHUB_WORKSPACE/sources/Burrow-Skills","burrowBackdoor":"$GITHUB_WORKSPACE/sources/Burrow-Backdoor","burrowTutor":"$GITHUB_WORKSPACE/sources/Burrow-Tutor","burrowTheater":"$GITHUB_WORKSPACE/sources/Burrow-Theater","burrowSwitchboard":"$GITHUB_WORKSPACE/sources/Burrow-Switchboard","burrowAuditor":"$GITHUB_WORKSPACE/sources/Burrow-Auditor","burrowPlug":"$GITHUB_WORKSPACE/sources/Burrow-Plug","burrowMenagerie":"$GITHUB_WORKSPACE/sources/Burrow-Menagerie","burrowPm":"$GITHUB_WORKSPACE/sources/Burrow-PM"}
           JSON
           BURROW_BACKEND_SOURCE=sources/Burrow-Backend node orchestrator/scripts/promotion/stage-snapshots.mjs roots.json staged "$RELEASE_DATE" sources.json
           mkdir -p release-notes
-          for target in burrow nodeGoblin goblinSecretStore burrowSkills burrowBackdoor burrowTutor burrowTheater burrowSwitchboard burrowAuditor burrowPlug burrowMenagerie; do
+          for target in burrow nodeGoblin goblinSecretStore burrowSkills burrowBackdoor burrowTutor burrowTheater burrowSwitchboard burrowAuditor burrowPlug burrowMenagerie burrowPm; do
             node orchestrator/scripts/promotion/release-notes.mjs "$target" "$RELEASE_DATE" sources.json previous.json note-roots.json "release-notes/$target.md"
             cat "release-notes/$target.md"
           done
@@ -328,7 +346,7 @@ jobs:
           docker save burrow-public-candidate | gzip -1 > tested-image.tar.gz
           sha256sum tested-image.tar.gz > tested-image.tar.gz.sha256
           test -s tested-image.tar.gz
-          for target in Burrow Node-Goblin Goblin-Secret-Store Burrow-Skills Burrow-Backdoor Burrow-Tutor Burrow-Theater Burrow-Switchboard Burrow-Auditor Burrow-Plug Burrow-Menagerie; do
+          for target in Burrow Node-Goblin Goblin-Secret-Store Burrow-Skills Burrow-Backdoor Burrow-Tutor Burrow-Theater Burrow-Switchboard Burrow-Auditor Burrow-Plug Burrow-Menagerie Burrow-PM; do
             test ! -d "staged/$target/.git"
             ! find "staged/$target" -type f \( -name '*.env' -o -name '*.pem' -o -name '*.key' \) -print -quit | grep -q .
           done
@@ -413,6 +431,9 @@ jobs:
           if [ "${{ steps.restore.outputs.publish_menagerie }}" = true ]; then
             orchestrator/scripts/promotion/publish-snapshot.sh Burrow-Menagerie staged/Burrow-Menagerie "$VERSION" "Release Burrow Menagerie $VERSION"
           fi
+          if [ "${{ steps.restore.outputs.publish_pm }}" = true ]; then
+            orchestrator/scripts/promotion/publish-snapshot.sh Burrow-PM staged/Burrow-PM "$VERSION" "Release Burrow PM $VERSION"
+          fi
           if [ "${{ steps.restore.outputs.publish_auditor_and_plug }}" = true ]; then
             orchestrator/scripts/promotion/publish-snapshot.sh Burrow-Auditor staged/Burrow-Auditor "$VERSION" "Release Burrow Auditor $VERSION"
             orchestrator/scripts/promotion/publish-snapshot.sh Burrow-Plug staged/Burrow-Plug "$VERSION" "Release Burrow Plug-ins $VERSION"
@@ -443,6 +464,9 @@ jobs:
           orchestrator/scripts/promotion/publish-release.sh "$PUBLIC_OWNER/Burrow-Switchboard" "$VERSION" release-notes/burrowSwitchboard.md
           if [ "${{ steps.restore.outputs.publish_menagerie }}" = true ]; then
             orchestrator/scripts/promotion/publish-release.sh "$PUBLIC_OWNER/Burrow-Menagerie" "$VERSION" release-notes/burrowMenagerie.md
+          fi
+          if [ "${{ steps.restore.outputs.publish_pm }}" = true ]; then
+            orchestrator/scripts/promotion/publish-release.sh "$PUBLIC_OWNER/Burrow-PM" "$VERSION" release-notes/burrowPm.md
           fi
           if [ "${{ steps.restore.outputs.publish_auditor_and_plug }}" = true ]; then
             PUBLIC_RELEASE_TITLE="Burrow Auditor" orchestrator/scripts/promotion/publish-release.sh "$PUBLIC_OWNER/Burrow-Auditor" "$VERSION" release-notes/burrowAuditor.md
@@ -513,6 +537,12 @@ jobs:
           PROMOTION_PUBLISHABLE: ${{ needs.stage.outputs.publishable }}
           PROMOTION_VALIDATE_ONLY: ${{ inputs.validate_only == true }}
         run: node orchestrator/scripts/promotion/verify-public-outcome.mjs verify public-outcome-intent-burrowMenagerie.json public-outcome-burrowMenagerie.json burrowMenagerie
+      - name: Check exact public PM outcome once
+        if: ${{ always() && needs.stage.outputs.publishable == 'true' && steps.restore.outcome == 'success' && steps.restore.outputs.publish_pm == 'true' }}
+        env:
+          PROMOTION_PUBLISHABLE: ${{ needs.stage.outputs.publishable }}
+          PROMOTION_VALIDATE_ONLY: ${{ inputs.validate_only == true }}
+        run: node orchestrator/scripts/promotion/verify-public-outcome.mjs verify public-outcome-intent-burrowPm.json public-outcome-burrowPm.json burrowPm
       - name: Upload public outcome receipt even on publication or check failure
         if: ${{ always() && hashFiles('public-outcome.json') != '' }}
         uses: actions/upload-artifact@v4
@@ -522,7 +552,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload companion outcome receipts even on publication or check failure
-        if: ${{ always() && hashFiles('public-outcome-burrowAuditor.json', 'public-outcome-burrowPlug.json', 'public-outcome-burrowMenagerie.json') != '' }}
+        if: ${{ always() && hashFiles('public-outcome-burrowAuditor.json', 'public-outcome-burrowPlug.json', 'public-outcome-burrowMenagerie.json', 'public-outcome-burrowPm.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: public-companion-outcomes-${{ needs.stage.outputs.release_date }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -530,5 +560,6 @@ jobs:
             public-outcome-burrowAuditor.json
             public-outcome-burrowPlug.json
             public-outcome-burrowMenagerie.json
+            public-outcome-burrowPm.json
           if-no-files-found: error
           retention-days: 7

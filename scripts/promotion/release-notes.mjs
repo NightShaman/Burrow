@@ -23,6 +23,7 @@ export const releaseTargets = Object.freeze({
   burrowTheater: { title: 'Burrow Theater', projects: [['burrowTheater', 'Burrow Theater']] },
   burrowSwitchboard: { title: 'Burrow Switchboard', projects: [['burrowSwitchboard', 'Burrow Switchboard']] },
   burrowMenagerie: { title: 'Burrow Menagerie', projects: [['burrowMenagerie', 'Burrow Menagerie']] },
+  burrowPm: { title: 'Burrow PM', publicSummary: 'Coordinate Task Board queues, dispatch approved work and schedule project reports with Projeckt MisManagement.' },
   burrowAuditor: { title: 'Burrow Auditor', publicSummary: 'Run independent investigations and review the original reports in Burrow Archive.' },
   burrowPlug: { title: 'Burrow Plug-ins', publicSummary: 'Connect apps through a broker and grant individual actions to eligible goblins.' }
 });

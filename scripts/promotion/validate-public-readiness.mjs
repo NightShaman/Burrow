@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AUDITOR_SKILL, checkRuntimePackage, COMPANION_SNAPSHOTS, publicPlugCatalog, publicPlugConnector, readPlugCatalog } from './companion-snapshots.mjs';
-import { COMPANION_TARGETS } from './companion-targets.mjs';
+import { SNAPSHOT_TARGETS } from './companion-targets.mjs';
 import { PUBLIC_SKILL_IDS } from './stage-snapshots.mjs';
 
 const projects = [
@@ -16,7 +16,7 @@ const projects = [
   ['Burrow-Theater', 'Burrow Theater'],
   ['Burrow-Switchboard', 'Burrow Switchboard'],
   ['Burrow-Menagerie', 'Burrow Menagerie'],
-  ...Object.values(COMPANION_TARGETS).map(({ repository, name }) => [repository, name])
+  ...Object.values(SNAPSHOT_TARGETS).map(({ repository, name }) => [repository, name])
 ];
 
 async function validatePng(file) {
@@ -47,7 +47,7 @@ export function meetsCoreMinimum(version, minimum) {
 }
 
 export async function validateCompanionReadiness(root, key, burrowRelease, parseModManifest) {
-  const { repository, id, name } = COMPANION_TARGETS[key];
+  const { repository, id, name } = SNAPSHOT_TARGETS[key];
   const { releaseDate } = burrowRelease;
   const expectedUrl = `https://github.com/GoblinKing-Burrow/${repository}`;
   const [manifest, pkg, release] = await Promise.all(
@@ -59,7 +59,7 @@ export async function validateCompanionReadiness(root, key, burrowRelease, parse
     || pkg.repository?.url !== `git+${expectedUrl}.git` || pkg.homepage !== expectedUrl || pkg.scripts) {
     throw new Error('public mod identity or package metadata mismatch');
   }
-  if (!meetsCoreMinimum(releaseDate, manifest.minCoreVersion)) {
+  if ((key !== 'burrowPm' || Object.hasOwn(manifest, 'minCoreVersion')) && !meetsCoreMinimum(releaseDate, manifest.minCoreVersion)) {
     throw new Error(`public Burrow ${releaseDate} does not meet the mod minimum ${manifest.minCoreVersion}`);
   }
   checkRuntimePackage(pkg, id);
@@ -139,7 +139,7 @@ export async function validatePublicReadiness(root, parseModManifest) {
       }
     }
   } catch (error) { failures.push(`Burrow Skills: release identity unavailable (${error.code || error.message})`); }
-  for (const [key, { repository, name }] of Object.entries(COMPANION_TARGETS)) {
+  for (const [key, { repository, name }] of Object.entries(SNAPSHOT_TARGETS)) {
     try {
       const burrowRelease = await readJson(path.join(root, 'Burrow/PUBLIC_RELEASE.json'));
       await validateCompanionReadiness(path.join(root, repository), key, burrowRelease, parseModManifest);

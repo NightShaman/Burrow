@@ -5,6 +5,13 @@ export const COMPANION_TARGETS = {
   burrowPlug: { repository: 'Burrow-Plug', id: 'burrow-plug', name: 'Plug-ins' }
 };
 
+// PM uses the same loader-only packaging, but was not part of the original
+// Auditor/Plug-ins rollout. Never require its pin in an older restored plan.
+export const SNAPSHOT_TARGETS = {
+  ...COMPANION_TARGETS,
+  burrowPm: { repository: 'Burrow-PM', id: 'burrow-pm', name: 'Projeckt MisManagement' }
+};
+
 export function hasCompanionSources(sources) {
   const keys = Object.keys(COMPANION_TARGETS);
   const included = keys.filter(key => Object.hasOwn(sources, key));
