@@ -1,7 +1,7 @@
 import { chatAgents } from '../../app/agentCatalog';
 import type { Agent } from '../../app/types';
 import type { useChatComposers } from '../chat/useChatComposers';
-import { useRef, type ReactNode } from 'react';
+import { useState, useRef, type ReactNode } from 'react';
 
 export function GroupChatPanel({
   agents,
@@ -16,6 +16,17 @@ export function GroupChatPanel({
   activeMemberCount?: number;
   participantControls?: ReactNode;
 }) {
+  const [editing, setEditing] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const renameTrigger = useRef<HTMLButtonElement | null>(null);
+  const finishRename = () => {
+    setEditing(undefined);
+    if (
+      document.activeElement === document.body ||
+      document.activeElement?.closest('.group-room-rename')
+    )
+      renameTrigger.current?.focus();
+  };
   const toggleCreate = useRef<HTMLButtonElement>(null);
   const closeCreate = () => {
     group.close();
@@ -70,13 +81,40 @@ export function GroupChatPanel({
                     <button
                       type="button"
                       className="secondary"
+                      aria-label={`Rename ${room.name}`}
+                      aria-expanded={editing === room.id}
+                      disabled={group.isDeleting || (saving && editing !== room.id)}
+                      onClick={(event) => {
+                        if (saving) return;
+                        group.cancelDelete();
+                        renameTrigger.current = event.currentTarget;
+                        setEditing(editing === room.id ? undefined : room.id);
+                      }}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
                       aria-label={`Delete ${room.name}`}
-                      disabled={group.isDeleting}
-                      onClick={() => group.requestDelete(room)}
+                      disabled={group.isDeleting || saving}
+                      onClick={() => {
+                        setEditing(undefined);
+                        group.requestDelete(room);
+                      }}
                     >
                       Delete
                     </button>
                   </div>
+                  {editing === room.id && (
+                    <RenameRoom
+                      room={room}
+                      saving={saving}
+                      setSaving={setSaving}
+                      onClose={finishRename}
+                      rename={group.renameRoom}
+                    />
+                  )}
                   {group.deleteTarget?.id === room.id && (
                     <div
                       className="group-room-confirm"
@@ -185,5 +223,79 @@ export function GroupChatPanel({
         )}
       </form>
     </div>
+  );
+}
+
+function RenameRoom({
+  room,
+  saving,
+  setSaving,
+  onClose,
+  rename,
+}: {
+  room: { id: string; name: string };
+  saving: boolean;
+  setSaving: (value: boolean) => void;
+  onClose: () => void;
+  rename: (id: string, name: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(room.name);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const valid = name.trim() && name.trim() !== room.name;
+  async function save() {
+    if (!valid || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await rename(room.id, name);
+      onClose();
+    } catch (reason) {
+      setError(`Could not rename room: ${(reason as Error).message}`);
+      input.current?.focus();
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <form
+      className="group-room-confirm group-room-rename"
+      aria-label={`Rename ${room.name}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          if (!saving) onClose();
+        }
+      }}
+    >
+      <input
+        ref={input}
+        className="chat-compact-select"
+        aria-label="New room name"
+        value={name}
+        autoFocus
+        onFocus={(event) => event.currentTarget.select()}
+        readOnly={saving}
+        onChange={(event) => {
+          setName(event.target.value);
+          setError('');
+        }}
+      />
+      {error && (
+        <p role="alert" className="session-dialog-error">
+          {error}
+        </p>
+      )}
+      <button type="button" className="secondary" disabled={saving} onClick={onClose}>
+        Cancel
+      </button>
+      <button type="submit" className="primary" disabled={!valid || saving}>
+        {saving ? 'Saving…' : 'Save'}
+      </button>
+    </form>
   );
 }

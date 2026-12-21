@@ -361,3 +361,37 @@ it('records a created room without switching conversations after the operator na
   expect(options.setTabs).toHaveBeenCalledOnce();
   expect(options.setActiveTabId).not.toHaveBeenCalled();
 });
+
+it('renames a background group tab without changing its ID, selecting it, or altering other tabs', async () => {
+  apiMock.mockReset();
+  const room = { id: 'room-a', name: 'Studio', participantAgentIds: ['a', 'b'] };
+  const updated = { ...room, name: 'Council 🐉' };
+  const tabs = [
+    { id: 'restored', label: 'Studio', kind: 'group' as const, channelId: room.id },
+    { id: 'other', label: 'Studio', kind: 'group' as const, channelId: 'room-b' },
+  ];
+  apiMock
+    .mockResolvedValueOnce({ ok: true, channels: [room] })
+    .mockResolvedValueOnce({ ok: true, channel: { ...updated, id: 'other' } })
+    .mockResolvedValueOnce({ ok: true, channel: updated })
+    .mockResolvedValue({ ok: true, channels: [updated] });
+  const { result, options } = renderComposers({ groupVisible: true, tabs });
+  await waitFor(() => expect(result.current.group.rooms).toHaveLength(1));
+  await expect(result.current.group.renameRoom(room.id, updated.name)).rejects.toThrow(
+    'Invalid rename',
+  );
+  expect(options.setTabs).not.toHaveBeenCalled();
+  await act(() => result.current.group.renameRoom(room.id, `  ${updated.name}  `));
+  expect(apiMock).toHaveBeenNthCalledWith(
+    3,
+    '/api/group-channels/room-a',
+    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ name: updated.name }) }),
+  );
+  expect(result.current.group.rooms).toEqual([updated]);
+  const updater = vi.mocked(options.setTabs).mock.calls[0][0];
+  expect(typeof updater === 'function' && updater(tabs)).toEqual([
+    { ...tabs[0], label: updated.name },
+    tabs[1],
+  ]);
+  expect(options.setActiveTabId).not.toHaveBeenCalled();
+});

@@ -312,6 +312,8 @@ export function GroupChannelsPage({
   selectionBlocked,
   onParticipantSettings,
   onParticipantsChange,
+  onRoomName,
+  roomLabel,
   participantControlsHost,
   sessionControlsHost,
 }: {
@@ -324,6 +326,8 @@ export function GroupChannelsPage({
   chatSettingsOpen?: boolean;
   selectionBlocked?: boolean;
   onParticipantSettings?: (id: string) => void;
+  onRoomName?: (id: string, name: string) => void;
+  roomLabel?: string;
   onParticipantsChange?: (ids: string[]) => void;
   participantControlsHost?: HTMLElement | null;
   sessionControlsHost?: HTMLElement | null;
@@ -982,6 +986,10 @@ export function GroupChannelsPage({
       if (current()) setAdding(false);
     }
   }
+  const verifiedName = visit.detail?.name;
+  useEffect(() => {
+    if (verifiedName) onRoomName?.(channelId, verifiedName);
+  }, [channelId, verifiedName, onRoomName]);
   const verifiedParticipants = visit.detail?.participantAgentIds;
   useEffect(() => {
     onParticipantsChange?.(verifiedParticipants ?? []);
@@ -1079,7 +1087,7 @@ export function GroupChannelsPage({
         createPortal(
           <RoomReset
             key={channel.generation}
-            name={channel.name}
+            name={roomLabel || channel.name}
             pending={resetting}
             disabled={sending || resetting}
             onReset={() => void resetRoom(channel.generation!)}
@@ -1093,7 +1101,7 @@ export function GroupChannelsPage({
         beforeTranscript={
           <>
             <h1 id={roomHeadingId} className="sr-only">
-              {channel.name}
+              {roomLabel || channel.name}
             </h1>
             {[olderError, cancelError].filter(Boolean).map((message) => (
               <p className="group-error" role="alert" key={message}>

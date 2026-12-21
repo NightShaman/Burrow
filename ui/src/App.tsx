@@ -1127,6 +1127,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
                   selectionBlocked={Boolean(settings.pending)}
                   onParticipantSettings={openChatSettings}
                   onParticipantsChange={reportRoomMembers}
+                  onRoomName={composers.group.syncRoomName}
+                  roomLabel={activeTab.label}
                   participantControlsHost={participantControlsHost}
                   sessionControlsHost={groupSessionControlsHost}
                 />

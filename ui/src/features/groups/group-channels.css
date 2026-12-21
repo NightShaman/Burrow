@@ -225,7 +225,7 @@
   gap: 12px;
 }
 .group-chat-panel .group-room-picker,
-.group-chat-panel form:not([hidden]) {
+.group-chat-panel > form:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -296,7 +296,7 @@
   overflow: var(--group-list-overflow, auto);
   padding: 3px;
 }
-.group-chat-panel form:not([hidden]) {
+.group-chat-panel > form:not([hidden]) {
   min-height: var(--group-form-min, 16rem);
   gap: 6px;
   padding-top: 12px;
@@ -343,4 +343,18 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
+}
+.group-chat-panel .group-room-actions > button.secondary {
+  font-size: 12px;
+  padding-inline: 7px;
+}
+.group-room-picker .group-room-rename {
+  justify-content: flex-end;
+}
+.group-room-rename input {
+  width: 100%;
+  min-width: 0;
+}
+.group-room-picker .group-room-rename button.primary:not(:disabled) {
+  border-color: var(--accent);
 }
