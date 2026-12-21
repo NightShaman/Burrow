@@ -451,6 +451,21 @@ input:focus-visible {
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
+.page-tabs .mod-panel-badge {
+  max-width: min(18ch, 32vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-inline-start: 7px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--panel-3);
+  color: var(--accent-text);
+  letter-spacing: normal;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
 .page-tabs button::after {
   content: '';
   position: absolute;

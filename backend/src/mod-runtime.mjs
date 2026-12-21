@@ -70,6 +70,7 @@ function boundedManifestText(value, { required = false, max = 240, errorCode } =
   if ((required && !text) || text.length > max) throw new Error(errorCode);
   return text || undefined;
 }
+const DISPLAY_ENDPOINT = /^\/api\/mods\/[a-z0-9-]+\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/;
 function modEndpoint(id, value, errorCode) {
   const endpoint = String(value || '').trim();
   if (!endpoint.startsWith(`/api/mods/${id}/`) || endpoint.includes('?') || endpoint.includes('#') || endpoint.split('/').includes('..')) throw new Error(`${errorCode}:${id}`);
@@ -130,8 +131,16 @@ function manifestContributions(id, value = {}, ui = {}) {
   }
   if (value.sessionLabels !== undefined) {
     const endpoint = modEndpoint(id, value.sessionLabels, 'mod_session_labels_invalid');
-    if (!/^\/api\/mods\/[a-z0-9-]+\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(endpoint)) throw new Error(`mod_session_labels_invalid:${id}`);
+    if (!DISPLAY_ENDPOINT.test(endpoint)) throw new Error(`mod_session_labels_invalid:${id}`);
     contributions.sessionLabels = endpoint;
+  }
+  if (value.panelBadge !== undefined) {
+    const endpoint = value.panelBadge;
+    if (!ui.control || typeof endpoint !== 'string' || !DISPLAY_ENDPOINT.test(endpoint) ||
+        !endpoint.startsWith(`/api/mods/${id}/`) || endpoint.startsWith(`/api/mods/${id}/_core/`)) {
+      throw new Error(`mod_panel_badge_invalid:${id}`);
+    }
+    contributions.panelBadge = endpoint;
   }
   if (value.apiTargets !== undefined) {
     const endpoint = modEndpoint(id, value.apiTargets, 'mod_api_targets_invalid');
@@ -442,6 +451,14 @@ export function modCatalog(mods = []) {
         if (url) ui[`${slot}Url`] = url;
       }
     }
+    const contributions = active ? { ...mod.contributions } : {};
+    if (contributions.panelBadge) {
+      const relative = contributions.panelBadge.slice(`/api/mods/${mod.id}/`.length);
+      if (!ui.controlUrl || isLegacyModUiPath(modUiRoots(mod.ui), relative) ||
+          !mod.routes?.some(route => route.method === 'GET' && matchRoute(route, `/${relative}`))) {
+        delete contributions.panelBadge;
+      }
+    }
     return {
       id: mod.id,
       name: mod.name,
@@ -450,7 +467,7 @@ export function modCatalog(mods = []) {
       ...(mod.status === 'failed' ? { error: mod.error || 'mod_failed', ...(mod.diagnostic ? { diagnostic: mod.diagnostic } : {}) } : {}),
       ...(mod.status !== 'failed' && mod.manifest?.version ? { version: String(mod.manifest.version) } : {}),
       ...(mod.status !== 'failed' && mod.manifest?.system === true ? { system: true, systemCapabilities: [...(mod.systemCapabilities || [])] } : {}),
-      ...(active && Object.keys(mod.contributions || {}).length ? { contributions: { ...mod.contributions } } : {}),
+      ...(Object.keys(contributions).length ? { contributions } : {}),
       ...(Object.keys(ui).length ? { ui } : {}),
     };
   });

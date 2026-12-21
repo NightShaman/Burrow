@@ -18,6 +18,7 @@ import { api, type RuntimeHealth, type SetupStatus } from './app/api';
 
 import { useModDiscovery } from './app/useModDiscovery';
 import { useModSessionLabels } from './features/chat/modSessionLabels';
+import { ModPanelBadge } from './features/mods/ModPanelBadge';
 import { ModPanelHost } from './features/mods/ModPanelHost';
 import {
   clampRailSplit,
@@ -965,6 +966,12 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
                 onClick={() => navigate(() => setActiveModId(mod.modId))}
               >
                 {mod.name}
+                {mod.panelBadge && (
+                  <ModPanelBadge
+                    key={JSON.stringify([mod.panelBadge, mod.controlUrl, mod.version])}
+                    panel={mod}
+                  />
+                )}
               </button>
             ))}
             <button

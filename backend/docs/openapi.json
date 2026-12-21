@@ -19972,6 +19972,11 @@
         "type": "object",
         "description": "Validated declarative host contribution contracts declared by a loaded mod. Core owns Settings rendering/layout; mods declare data capabilities and metadata.",
         "properties": {
+          "panelBadge": {
+            "type": "string",
+            "pattern": "^/api/mods/[a-z0-9-]+/(?!_core/)[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$",
+            "description": "Registered same-owner GET endpoint for a control tab. Returns plain text fields text and optional title. No redirects or additional permissions."
+          },
           "sessionLabels": {
             "type": "string",
             "description": "Same-owner GET endpoint contributing plain session display labels, scoped by agentId and sessionId."

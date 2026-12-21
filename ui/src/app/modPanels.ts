@@ -5,6 +5,7 @@ export type ModPanel = {
   name: string;
   controlUrl: string;
   version?: string;
+  panelBadge?: string;
   taskEditor?: true;
   taskSelection?: true;
 };
@@ -22,6 +23,7 @@ type CatalogMod = {
   version?: unknown;
   contributions?: {
     taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown };
+    panelBadge?: unknown;
     sessionLabels?: unknown;
   };
   ui?: { controlUrl?: unknown; archiveUrl?: unknown };
@@ -93,6 +95,13 @@ function controlDestinations(mods: ActiveMod[]): Array<{ panel: ModPanel; inTask
     const url = mod.ui?.controlUrl;
     if (!isModOwnedPath(mod.id, url)) return [];
     const contribution = mod.contributions?.taskBoard;
+    const badge = mod.contributions?.panelBadge;
+    const panelBadge =
+      !contribution &&
+      isModOwnedPath(mod.id, badge) &&
+      /^\/api\/mods\/[a-z0-9-]+\/(?!_core(?:\/|$))[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(badge)
+        ? badge
+        : undefined;
     const title = typeof contribution?.title === 'string' ? contribution.title.trim() : '';
     if (contribution != null && !title) return [];
     return [
@@ -102,6 +111,7 @@ function controlDestinations(mods: ActiveMod[]): Array<{ panel: ModPanel; inTask
           modId: mod.id,
           name: title || modName(mod),
           controlUrl: url,
+          ...(panelBadge && { panelBadge }),
           ...(contribution?.selection === true ? { taskSelection: true as const } : {}),
           ...(contribution?.editor === true ? { taskEditor: true as const } : {}),
           ...(typeof mod.version === 'string' ? { version: mod.version } : {}),
