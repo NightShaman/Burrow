@@ -111,14 +111,16 @@ afterEach(() => {
 });
 
 describe('Operator Decisions', () => {
-  it('keeps a global count, pages the inbox, sends only the chosen index, and shows recorded history', async () => {
+  it('loads counts only inside the inbox, pages the inbox, sends only the chosen index, and shows recorded history', async () => {
     setBasicCredentials('king', 'fixture password');
     const { requests } = fixture([
       row('first/slash', 'Where should the release go first?', ['Canary', 'Production']),
       row('second', 'What should the announcement say?'),
     ]);
     renderDecisions();
-    const trigger = await screen.findByRole('button', { name: 'Operator Decisions, 2 pending' });
+    const trigger = await screen.findByRole('button', { name: 'Operator Decisions' });
+    expect(requests.some(({ path }) => path.includes('status=pending'))).toBe(false);
+    expect(trigger.textContent).toBe('Decisions');
     trigger.focus();
     open();
     const dialog = screen.getByRole('dialog');
@@ -126,7 +128,7 @@ describe('Operator Decisions', () => {
       within(dialog).getByRole('button', { name: 'Close Operator Decisions' }),
     );
     expect(
-      within(dialog).getByRole('heading', { name: 'Where should the release go first?' }),
+      await within(dialog).findByRole('heading', { name: 'Where should the release go first?' }),
     ).toBeTruthy();
     expect(within(dialog).getByText('PM-27')).toBeTruthy();
     expect(within(dialog).getByText('Use the canary first.')).toBeTruthy();
@@ -156,7 +158,7 @@ describe('Operator Decisions', () => {
     expect(screen.getByText(/operator ·/)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
-    expect(trigger.getAttribute('aria-label')).toBe('Operator Decisions, 1 pending');
+    expect(trigger.getAttribute('aria-label')).toBe('Operator Decisions');
     expect(requests.every(({ credentials }) => credentials?.startsWith('Basic '))).toBe(true);
     expect(requests.some(({ path }) => path === `${base}/events`)).toBe(true);
   });
@@ -167,17 +169,11 @@ describe('Operator Decisions', () => {
     ]);
     state.pageSize = 2;
     renderDecisions();
-    await screen.findByRole('button', { name: 'Operator Decisions, 1 pending' });
     open();
     fireEvent.click(await screen.findByRole('radio', { name: 'Write a custom answer' }));
     const text = '  Hold for QA.\nPreserve exact spacing.  ';
     const input = screen.getByRole('textbox', { name: 'Custom answer' }) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: text } });
-    await waitFor(() =>
-      expect(requests.filter(({ path }) => path.includes('status=pending')).length).toBeGreaterThan(
-        1,
-      ),
-    );
     const before = requests.length;
     await act(async () => event(': heartbeat\r\n\r\n'));
     expect(requests).toHaveLength(before);
@@ -186,7 +182,7 @@ describe('Operator Decisions', () => {
       event('data: {}\r\n\r');
       event('\n');
     });
-    await screen.findByRole('button', { name: 'Operator Decisions, 2 pending' });
+    await waitFor(() => expect(document.querySelector('.decisions-count')?.textContent).toBe('2'));
     expect(input.value).toBe(text);
     fireEvent.click(screen.getByRole('button', { name: /New decision from another/ }));
     fireEvent.click(screen.getByRole('button', { name: /What should the notice say/ }));
@@ -211,9 +207,8 @@ describe('Operator Decisions', () => {
     const { state, requests } = fixture([row('stale', 'Is it ready to ship?')]);
     state.conflict = true;
     renderDecisions();
-    await screen.findByRole('button', { name: 'Operator Decisions, 1 pending' });
     open();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Custom answer' }), {
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Custom answer' }), {
       target: { value: 'No' },
     });
     send();

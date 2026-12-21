@@ -180,7 +180,7 @@ export function OperatorDecisions({ agents }: { agents: Agents }) {
     window.dispatchEvent(new Event('burrow:decisions-changed'));
   }, [refresh]);
   useDecisionEvents(invalidate);
-  const pending = useDecisionPages('pending', true, revision);
+  const pending = useDecisionPages('pending', open, revision);
   const close = () => setOpen(false);
   useEffect(() => {
     if (!open) return;
@@ -250,7 +250,7 @@ export function OperatorDecisions({ agents }: { agents: Agents }) {
         className="decisions-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={count === null ? 'Operator Decisions' : `Operator Decisions, ${count} pending`}
+        aria-label="Operator Decisions"
         onClick={() => {
           setSelectedId(null);
           setNotice('');
@@ -272,11 +272,6 @@ export function OperatorDecisions({ agents }: { agents: Agents }) {
           <path d="M4 5h16v11H9l-5 4V5Z M9 9l2 2 4-4" />
         </svg>
         <span className="decisions-trigger-label">Decisions</span>
-        {count !== null && (
-          <span className="decisions-count" data-pending={count > 0}>
-            {count > 99 ? '99+' : count}
-          </span>
-        )}
       </button>
       {open && (
         <AccessibleModal
