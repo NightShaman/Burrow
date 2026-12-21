@@ -61,16 +61,46 @@ export class PostgresModelUsage {
   async complete(id, attempt, r) {
     const u = r.normalizedUsage;
     await this.pool.query(`UPDATE model_usage_attempts SET finished_at=CURRENT_TIMESTAMP,outcome=$3,status=$4,duration_ms=$5,
-      input_tokens=$6,output_tokens=$7,cached_tokens=$8,cache_write_tokens=$9,reasoning_tokens=$10,total_tokens=$11
+      input_tokens=$6,output_tokens=$7,cached_tokens=$8,cache_write_tokens=$9,reasoning_tokens=$10,total_tokens=$11,
+      image_input_tokens=$12,image_output_tokens=$13,image_cached_tokens=$14
       WHERE request_id=$1 AND attempt=$2 AND finished_at IS NULL`,
-      [id,attempt,r.outcome,r.status ?? null,r.durationMs,u.input,u.output,u.cached,u.cacheWrite,u.reasoning,u.total]);
+      [id,attempt,r.outcome,r.status ?? null,r.durationMs,u.input,u.output,u.cached,u.cacheWrite,u.reasoning,u.total,u.imageInput,u.imageOutput,u.imageCached]);
   }
   async captureUsage(id, attempt, u) {
     await this.pool.query(`UPDATE model_usage_attempts SET input_tokens=$3,output_tokens=$4,total_tokens=$5,
-      cached_tokens=$6,cache_write_tokens=$7,reasoning_tokens=$8 WHERE request_id=$1 AND attempt=$2 AND finished_at IS NULL`,
-      [id,attempt,u.input,u.output,u.total,u.cached,u.cacheWrite,u.reasoning]);
+      cached_tokens=$6,cache_write_tokens=$7,reasoning_tokens=$8,
+      image_input_tokens=$9,image_output_tokens=$10,image_cached_tokens=$11 WHERE request_id=$1 AND attempt=$2 AND finished_at IS NULL`,
+      [id,attempt,u.input,u.output,u.total,u.cached,u.cacheWrite,u.reasoning,u.imageInput,u.imageOutput,u.imageCached]);
   }
   async finish(id, r) {
     await this.pool.query(`UPDATE model_usage_requests SET finished_at=CURRENT_TIMESTAMP,outcome=$2,duration_ms=$3 WHERE id=$1 AND finished_at IS NULL`, [id,r.outcome,r.durationMs]);
   }
 }
+
+// Append rather than rebuilding either view: retain existing reader grants,
+// column order, and legacy cutover membership. No historical estimates.
+export const POSTGRES_IMAGE_USAGE_SQL = `
+ALTER TABLE model_usage_attempts
+ ADD COLUMN image_input_tokens BIGINT CHECK(image_input_tokens >= 0),
+ ADD COLUMN image_output_tokens BIGINT CHECK(image_output_tokens >= 0),
+ ADD COLUMN image_cached_tokens BIGINT CHECK(image_cached_tokens >= 0);
+CREATE OR REPLACE VIEW model_usage_reporting_attempts AS
+ SELECT a.* FROM model_usage_attempts a JOIN model_usage_requests r ON r.id=a.request_id WHERE r.source <> 'legacy-openai-pool'
+ UNION ALL
+ SELECT 'legacy-pool:'||a.request_id,a.attempt,'openai-compatible','legacy-openai-pool',a.member_id,
+ r.started_at,r.finished_at,
+ CASE WHEN a.outcome='failed' THEN 'failure' ELSE a.outcome END,a.status,a.duration_ms,NULL::bigint,a.input_tokens,a.output_tokens,a.cached_tokens,NULL::bigint,NULL::bigint,
+ NULL::bigint,NULL::bigint,NULL::bigint
+ FROM provider_pool_attempts a JOIN provider_pool_requests r ON r.id=a.request_id JOIN model_usage_legacy_cutover c ON c.id=r.id;
+DO $reporting$
+DECLARE app_schema text := current_schema();
+BEGIN
+ EXECUTE format($view$CREATE OR REPLACE VIEW %1$I.%2$I AS
+  SELECT a.request_id, a.attempt, r.model, r.agent_id, a.provider, a.api, a.connection_id, a.started_at, a.finished_at,
+   a.outcome, a.status, a.duration_ms, a.total_tokens, a.input_tokens, a.output_tokens, a.cached_tokens, a.cache_write_tokens,
+   a.reasoning_tokens, a.image_input_tokens, a.image_output_tokens, a.image_cached_tokens
+  FROM %3$I.model_usage_reporting_attempts a JOIN %3$I.model_usage_reporting_requests r ON r.id=a.request_id$view$,
+  CASE WHEN app_schema='public' THEN 'reporting' ELSE app_schema END,
+  CASE WHEN app_schema='public' THEN 'model_attempts' ELSE 'reporting_model_attempts' END, app_schema);
+END $reporting$;
+`;

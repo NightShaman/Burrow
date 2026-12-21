@@ -14,6 +14,16 @@ const codexUsage = ({ inputTokens, outputTokens, totalTokens, cachedInputTokens,
   counts({ input: inputTokens, output: outputTokens, total: totalTokens, cached: cachedInputTokens, cacheWrite: cacheWriteInputTokens, reasoning: reasoningOutputTokens });
 const geminiUsage = ({ input_tokens, output_tokens, total_tokens, cached } = {}) => counts({ input: input_tokens, output: output_tokens, total: total_tokens, cached });
 const claudeUsage = usage => counts(ledgerUsageValues(usage, { provider: 'anthropic' }));
+// agy 1.5.25 PromptResult.usage has six integer counters. It adds cache
+// reads and writes to uncached input, but output already includes thoughts.
+// This is not a generic ACP guarantee: ignore a different or incomplete shape.
+function antigravityUsage({ inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens }) {
+  if (![inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens]
+    .every(value => Number.isSafeInteger(value) && value >= 0)) return;
+  const input = inputTokens + cachedReadTokens + cachedWriteTokens;
+  if (input + outputTokens !== totalTokens || thoughtTokens > outputTokens) return;
+  return { input, output: outputTokens, total: totalTokens, cached: cachedReadTokens, cacheWrite: cachedWriteTokens, reasoning: thoughtTokens };
+}
 const idKey = id => typeof id === 'string' && id.length > 0 && id.length <= 300 ? id : null;
 
 const issueDetail = {
@@ -194,6 +204,10 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
         } else if (harness === 'claude') claude(event);
         else if (harness === 'gemini') gemini(event);
         else if (harness === 'antigravity') {
+          if (event.type === 'prompt_usage' && event.usage && !usage) {
+            usage = antigravityUsage(event.usage);
+            if (usage) publishUsage(usage);
+          }
           const u = event.update;
           if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
             const terminal = u.status === 'completed' || u.status === 'failed';

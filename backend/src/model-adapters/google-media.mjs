@@ -1,3 +1,4 @@
+import { imageUsage } from './image-usage.mjs';
 import { captureObservedUsage } from '../model-usage-recording.mjs';
 import { ledgerUsageValues, googleUsageMetadata } from './provider-responsiveness.mjs';
 import { providerErrorSecrets, withProviderErrorScope } from '../model-failure.mjs';
@@ -30,7 +31,7 @@ export function createGoogleMediaAdapter({ config = {}, fetchImpl = fetch, idFac
       const response=await fetchProviderMedia(fetchImpl, `${base}/models/${encodeURIComponent(model)}:generateContent`, { method:'POST', headers, body:JSON.stringify({ contents:[{ role:'user', parts }], generationConfig:{ responseModalities:['TEXT','IMAGE'] } }), ...(signal ? {signal} : {}) });
       if (!response.ok) { const details=await readProviderError(response,providerErrorSecrets(config, headers)); return {ok:false,status:response.status,error:details.message,errorDetails:details,modelFailure:details.modelFailure,outputArtifacts:[]}; }
       const data=JSON.parse((await mediaBytes(response,budgets.metadata)).toString('utf8'));
-      await captureObservedUsage(googleUsageMetadata(data?.usageMetadata),{provider:'google',api:'google-generative-language'});
+      await captureObservedUsage(googleUsageMetadata(data?.usageMetadata),{provider:'google',api:'google-generative-language'}, imageUsage(data?.usageMetadata,true));
       const failure = providerMediaEnvelopeResult(data, { requestId, provider: 'google', api: 'google-generative-language', model, status: response.status });
       if (failure) return failure;
       const outputArtifacts=[]; let total=0;

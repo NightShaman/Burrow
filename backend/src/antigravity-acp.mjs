@@ -239,6 +239,9 @@ export async function runAntigravityAcp({
     text = ''; // session/load can replay previous assistant messages.
     const promptResponse = await rpc('session/prompt', { sessionId: receivedSessionId, prompt: [{ type: 'text', text: prompt }] });
     if (typeof promptResponse?.stopReason !== 'string') throw Object.assign(new Error('stop_reason_missing'), { code: 'antigravity_acp_result_invalid' });
+    // agy 1.5.25 returns this turn's optional aggregate on the matched prompt
+    // RPC, including after session/load. usage_update is context occupancy.
+    if (promptResponse.usage) emit({ type: 'prompt_usage', usage: promptResponse.usage });
     // EOF is the normal ACP stdio shutdown. Escalate if the server ignores it.
     if (!closed) child.stdin.end();
     shutdownTimer = setTimeout(stop, 1000);

@@ -8,7 +8,7 @@ import { POSTGRES_CONVERSATION_STATISTICS_SQL } from './postgres-conversation-st
 import { POSTGRES_MOD_CONVERSATION_SCHEMA_SQL, POSTGRES_MOD_CONVERSATION_COMMAND_SCHEMA_SQL } from './postgres-mod-conversation-store.mjs';
 import { POSTGRES_GROUP_CHANNEL_SCHEMA_SQL } from './postgres-group-channel-store.mjs';
 import { POSTGRES_MCP_APPS_SQL, POSTGRES_MCP_APP_DOCUMENTS_SQL, POSTGRES_MCP_APP_SANDBOX_SQL } from './postgres-mcp-app-store.mjs';
-import { POSTGRES_MODEL_USAGE_SQL } from './postgres-model-usage.mjs';
+import { POSTGRES_MODEL_USAGE_SQL, POSTGRES_IMAGE_USAGE_SQL } from './postgres-model-usage.mjs';
 import { POSTGRES_FORGE_GALLERY_SCHEMA_SQL } from './postgres-forge-gallery.mjs';
 import { POSTGRES_AGENT_RUN_FEED_SQL } from './postgres-agent-run-feed.mjs';
 import { POSTGRES_SESSION_RECALL_NONBLOCKING_SQL } from './postgres-session-recall-nonblocking.mjs';
@@ -660,4 +660,5 @@ ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
   { version: 156, name: 'scheduled-mod-session-destination', sql: `
 ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destination_session_uuid UUID;
 ` },
+  { version: 157, name: 'image-usage-subsets', sql: POSTGRES_IMAGE_USAGE_SQL },
 ]);

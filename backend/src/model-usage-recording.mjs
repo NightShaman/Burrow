@@ -78,9 +78,14 @@ export async function recordObservedWork(store, metadata, operation) {
 
 // Persist supplied media usage before decoding/downloading/storing artifacts can
 // fail. This records no content and never creates a second workload unit.
-export async function captureObservedUsage(usage, context) {
+export async function captureObservedUsage(usage, context, subsets) {
   const observed = observations.getStore();
   if (!observed || !usage) return;
   observed.usage = ledgerUsageValues(usage,context);
+  if (subsets) {
+    for (const key of ['imageInput','imageOutput','imageCached']) {
+      if (Number.isSafeInteger(subsets[key]) && subsets[key] >= 0) observed.usage[key] = subsets[key];
+    }
+  }
   await persistModelUsage(() => observed.store.captureUsage(observed.id,1,observed.usage),'capture');
 }
