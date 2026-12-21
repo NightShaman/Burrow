@@ -124,7 +124,9 @@ export function createModExternalTurnDispatcher({ store, stores, resolveAgentRun
       const selection = metadata?.externalModOwnerId === turn.ownerModId ? metadata.externalModModel : null;
       signal.throwIfAborted();
       const result = await executeTurn({
-        body: { message: turn.message, attachments: turn.attachments || [], sessionId: turn.sessionId, runId, abortSignal: signal, ...(selection ? { modelConnectionId: selection.connectionId, model: selection.model } : {}) },
+        body: { message: turn.message, attachments: turn.attachments || [], sessionId: turn.sessionId, runId, abortSignal: signal,
+          ...(selection?.connectionId ? { modelConnectionId: selection.connectionId, model: selection.model } : {}),
+          ...(selection?.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}) },
         rootDir,
         stores,
         agentRuntime,

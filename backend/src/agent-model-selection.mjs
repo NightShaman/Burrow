@@ -4,6 +4,14 @@ import { googleNativeApi, googleSupportsChat } from './model-adapters/google-nat
 
 const text = value => String(value ?? '').trim();
 
+export function conversationalModel(connection, item) {
+  if (antigravityApi(connection) || connection.enabled === false || connection.disabled === true || connection.pool?.enabled === false) return false;
+  return item?.selected !== false && Boolean(text(item?.id))
+    && (!googleNativeApi(connection) || googleSupportsChat(item))
+    && (item.acceptedInput ?? item.discoveredInput ?? ['text']).includes('text')
+    && (item.acceptedOutput ?? item.discoveredOutput ?? ['text']).includes('text');
+}
+
 /**
  * One read-only effective selection for native UI and headless turns. Saved
  * intent is authoritative, even if it is no longer usable. Only registered
@@ -21,11 +29,7 @@ export async function effectiveAgentModelSelection({ models, agents = null, agen
   // invent a provider/model name, select disabled entries, or use runner-only
   // connections or an explicitly non-text model for conversational execution.
   for (const connection of await models.list({ migrateLegacy: false })) {
-    if (antigravityApi(connection) || connection.enabled === false || connection.disabled === true || connection.pool?.enabled === false) continue;
-    const model = (connection.models || []).find(item => item?.selected !== false && text(item?.id)
-      && (!googleNativeApi(connection) || googleSupportsChat(item))
-      && (item.acceptedInput ?? item.discoveredInput ?? ['text']).includes('text')
-      && (item.acceptedOutput ?? item.discoveredOutput ?? ['text']).includes('text'));
+    const model = (connection.models || []).find(item => conversationalModel(connection, item));
     if (!model) continue;
     const nativeThinking = isAnthropicMessagesConnection(connection);
     // No saved record means no legacy effort intent. Let the native provider

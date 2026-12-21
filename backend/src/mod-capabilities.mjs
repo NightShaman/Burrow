@@ -1,3 +1,6 @@
+import { conversationRuntimeArgs } from './conversation-settings.mjs';
+import { conversationalModel } from './agent-model-selection.mjs';
+import { isProviderPool } from './provider-pool-settings.mjs';
 import { hasActiveAgentOwner } from './mod-agent-runtime.mjs';
 import { remoteHostId } from './execution-host-identity.mjs';
 import { admitPrompt, admissionAdapter } from './prompt-admission.mjs';
@@ -463,16 +466,35 @@ export function createModCapabilities({ reportingViews, callingThreadEnabled = f
       return sessionModel(value, await ownedSession(value));
     },
     async setExternalSessionModel(input) {
-      const value = sessionTarget(input, ['connectionId', 'model']);
+      const value = sessionTarget(input, ['connectionId', 'model', 'reasoningEffort']);
       await ownedSession(value);
       await enabledAgent(value.agentId);
+      const pair = value.connectionId !== null || value.model !== null;
+      const effort = value.reasoningEffort ?? null;
+      if (effort !== null && !MODEL_REASONING_EFFORT_VALUES.includes(effort)) invalid();
       let selection = null;
-      if (value.connectionId !== null || value.model !== null) {
-        bounded(value.connectionId, 128); bounded(value.model, 256);
-        if (!(await injected.models.hasAuth(value.connectionId))) throw new Error('model_connection_auth_required');
-        // Same selected/authenticated model resolver as ordinary chat; credentials stay in Core.
-        await resolveModelConfig({ modelConnectionId: value.connectionId, model: value.model, modelSettings: injected.models, fetchImpl });
-        selection = { connectionId: value.connectionId, model: value.model };
+      if (pair || effort !== null) {
+        if (pair) {
+          bounded(value.connectionId, 128); bounded(value.model, 256);
+          if (!(await injected.models.hasAuth(value.connectionId))) throw new Error('model_connection_auth_required');
+        }
+        // An effort-only selection follows the same private conversation
+        // override (if any) as dispatch. Do not pin the inherited pair.
+        const args = {
+          ...(pair ? { modelConnectionId: value.connectionId, model: value.model } : {}),
+          ...(effort !== null ? { agentId: value.agentId, model_reasoning_effort: effort } : {}),
+        };
+        const scoped = !pair && injected.metadata
+          ? await conversationRuntimeArgs({ stores: injected, args, agentId: value.agentId, sessionId: value.sessionId })
+          : args;
+        const config = await resolveModelConfig({ stores: injected, fetchImpl, ...scoped }, { resolveCredentials: pair });
+        if (!config) throw new Error('model_selection_required');
+        if (!pair && !(await injected.models.hasAuth(config.connectionId))) throw new Error('model_connection_auth_required');
+        if (effort !== null && effort !== 'off' && Array.isArray(config.reasoningEfforts) && !config.reasoningEfforts.includes(effort)) {
+          throw new Error('model_reasoning_effort_not_supported');
+        }
+        selection = { ...(pair ? { connectionId: value.connectionId, model: value.model } : {}),
+          ...(effort !== null ? { reasoningEffort: effort } : {}) };
       }
       const metadata = await conversationStore.updateMetadata({ agentId: value.agentId, sessionId: value.sessionId, update: prior => {
         if (prior.externalModOwnerId !== schedulerOwner()) throw new Error('mod_session_not_found');
@@ -681,13 +703,15 @@ export function createModCapabilities({ reportingViews, callingThreadEnabled = f
       // still expose their retained turns without claiming the missing history.
       return page;
     },
-    async listModels() {
+    async listModels(input = {}) {
+      const { conversational = false } = exactKeys(plain(input), ['conversational']);
+      if (typeof conversational !== 'boolean') invalid();
       return withStore('models', async (store) => {
         const out = [];
         for (const connection of await store.list()) {
           if (!(await store.hasAuth(connection.id))) continue;
           for (const model of connection.models || []) {
-            if (model.selected === false) continue;
+            if (model.selected === false || (conversational && !conversationalModel(connection, model))) continue;
             const reasoningEfforts = publicReasoningEfforts(model.reasoningEfforts);
             const declaredDefaultReasoningEffort = typeof model.defaultReasoningEffort === 'string' ? model.defaultReasoningEffort.trim().toLowerCase() : '';
             const defaultReasoningEffort = MODEL_REASONING_EFFORT_VALUES.includes(declaredDefaultReasoningEffort)
@@ -696,6 +720,7 @@ export function createModCapabilities({ reportingViews, callingThreadEnabled = f
               : reasoningEfforts[0] ?? 'off';
             const supportsTemperature = modelSupportsTemperature({ provider: connection.provider, api: connection.apiType, model: model.id, declared: model.supportsTemperature });
             out.push({ connectionId: connection.id, model: model.id, provider: connection.provider,
+              ...(conversational ? { pool: isProviderPool(connection) } : {}),
               ...(typeof model.displayName === 'string' && model.displayName.trim() ? { label: model.displayName.trim() } : {}),
               ...(Number(model.contextWindow) > 0 ? { contextWindow: Number(model.contextWindow) } : {}),
               reasoningEfforts,
