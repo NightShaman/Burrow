@@ -1,6 +1,6 @@
 import { globalSummary } from '../../src/global-scheduled-prompt.mjs';
 import { readPersistent } from '../../src/persistent-turn.mjs';
-import { resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
+import { renameGroupChannel, resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
 export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore, groupChatService } = {}) {
   return async function handleScheduledChannelRoute({ req, res, url } = {}) {
     if (req.method === 'GET' && url.pathname === '/api/scheduled-jobs') {
@@ -67,6 +67,21 @@ export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateB
     }
     if (url.pathname.startsWith('/api/group-channels/')) {
       const parts = url.pathname.slice('/api/group-channels/'.length).split('/').map(decodeURIComponent); const channelId = parts[0]; const action = parts[1] || null; const rootDir = await runtimeDataRoot();
+      if (req.method === 'PATCH' && parts.length === 1) {
+        const body = await readJsonBody(req);
+        const name = typeof body?.name === 'string' ? body.name.trim() : '';
+        if (!name || name.includes('\0') || !name.isWellFormed() || Object.keys(body).length !== 1) {
+          sendJson(res, 400, { ok: false, error: 'group_channel_name_invalid' }); return true;
+        }
+        try {
+          const channel = await renameGroupChannel({ rootDir, channelId, name });
+          sendJson(res, channel ? 200 : 404, channel ? { ok: true, channel } : { ok: false, error: 'group_channel_not_found' });
+        } catch (error) {
+          if (error.message !== 'group_channel_id_invalid') throw error;
+          sendJson(res, 400, { ok: false, error: error.message });
+        }
+        return true;
+      }
       if (req.method === 'POST' && action === 'participants') {
         const body = await readJsonBody(req);
         if (!Array.isArray(body.participantAgentIds) || !body.participantAgentIds.length || body.participantAgentIds.some(id => typeof id !== 'string' || !id.trim())) {

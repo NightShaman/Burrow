@@ -76,6 +76,11 @@ export class PostgresGroupChannelStore {
     const result = await this.pool.query('UPDATE group_channels SET updated_at=GREATEST(updated_at,$2::timestamptz) WHERE id=$1 AND deleted_at IS NULL', [id, ts]);
     if (!result.rowCount) throw new Error('group_channel_not_found');
   }
+  async rename(id, name) {
+    // Keep activity ordering intact; renaming is not a conversation turn.
+    const result = await this.pool.query('UPDATE group_channels SET name=$2 WHERE id=$1 AND deleted_at IS NULL', [id, name]);
+    return result.rowCount ? this.read(id) : null;
+  }
   async addParticipants(id, participants) {
     const result = await this.pool.query(`UPDATE group_channels SET
       participant_agent_ids = ARRAY(SELECT value FROM unnest(participant_agent_ids || $2::text[]) WITH ORDINALITY AS p(value, position) GROUP BY value ORDER BY min(position)),
