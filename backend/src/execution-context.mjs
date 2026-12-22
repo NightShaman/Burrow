@@ -58,6 +58,7 @@ export function createExecutionContext({
   agentId = null,
   includeBrainMemory = true,
   includeAgentChat = false,
+  includeGroupSteering = false,
   includeTaskBoard = false,
   agentRuntime = null,
   resolveAgentRuntime = null,
@@ -103,10 +104,10 @@ export function createExecutionContext({
     if (!agentRuntime.agent.id || agentRuntime.agentId !== agentRuntime.agent.id || agentId !== agentRuntime.agent.id) throw new Error('mod_agent_identity_mismatch');
     // Do not inherit the ordinary engineering toolset, even when the caller
     // supplies it explicitly. The live owner supplies only its bridge schema.
-    const optional = nativeToolSchemas({ includeSpawnSubagent: false, includeForge: true, includeBrainMemory: true, includeAgentChat: true, includeMcpMenu: true });
+    const optional = nativeToolSchemas({ includeSpawnSubagent: false, includeForge: true, includeBrainMemory: true, includeAgentChat: true, includeGroupSteering, includeMcpMenu: true });
     selectedTools = [...modAgentToolSchemas(agentRuntime), ...optional.filter(tool => modAgentToolAllowed(modAgent, tool.function?.name))];
   } else {
-    selectedTools = (Array.isArray(toolSchemas) ? toolSchemas : nativeToolSchemas({ includeWorkingMemory: Boolean(agentId), includeBrainMemory: Boolean(includeBrainMemory), includeAgentProfile: Boolean(agentId), includeAgentChat: Boolean(includeAgentChat), includeTaskBoard: Boolean(includeTaskBoard), includeMcpMenu: mcpConnections instanceof Map && mcpConnections.size > 0 })).filter(tool => canSpawnMinion(minionDepth) || tool.function?.name !== 'spawn_subagent');
+    selectedTools = (Array.isArray(toolSchemas) ? toolSchemas : nativeToolSchemas({ includeWorkingMemory: Boolean(agentId), includeBrainMemory: Boolean(includeBrainMemory), includeAgentProfile: Boolean(agentId), includeAgentChat: Boolean(includeAgentChat), includeGroupSteering, includeTaskBoard: Boolean(includeTaskBoard), includeMcpMenu: mcpConnections instanceof Map && mcpConnections.size > 0 })).filter(tool => canSpawnMinion(minionDepth) || tool.function?.name !== 'spawn_subagent');
   }
   // These are selected-context roots, not access-control boundaries. A
   // selected agent automatically loads only its configured profile and skills,

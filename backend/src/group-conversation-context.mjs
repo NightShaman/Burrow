@@ -72,7 +72,7 @@ export function groupConversationAuthority({ context, store, agentId, sessionId 
         const marker = '\n[group turn truncated; use group_chats_read for the original]';
         const available = budget - 128 - marker.length;
         if (!selected.size && available > projected.content.indexOf('\n')) {
-          selected.set(entry.id, { ...projected, content: projected.content.slice(0, available) + marker });
+          selected.set(entry.id, { ...projected, metadata: { ...projected.metadata, roomExcerpt: true }, content: projected.content.slice(0, available) + marker });
           chars = budget;
         }
         return false;

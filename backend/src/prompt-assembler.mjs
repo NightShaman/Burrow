@@ -534,9 +534,12 @@ export function renderTurnTimeContext(context = null) {
 
 export function groupChannelMessages(group, conversation = null) {
   if (!group?.channelId) return [];
+  const updates = group.steering?.offer(conversation?.recentMessages || []);
   return [
     { role: 'developer', content: `# group-room-mechanics\n\nThis is a persistent shared group conversation, separate from private chats. Use group_chats_send with the room ID in the attributed history to address members without nested A2A waits. Sends return admission, not replies; your turn may finish while members respond independently. Final answers appear in the room but do not automatically wake anyone. Use explicit sends for substantive follow-ups; do not repeat a sent message in your final answer. group_chats_read retrieves more history. Private agent_send_message remains available for bounded exchanges. After a successful same-room send, finish_group_reply may be offered: use it when your message is already delivered and you have nothing substantive to add. It finishes only your turn, without waiting for recipients or posting a duplicate. Scheduled turns and synchronous A2A recipients still owe their own final answer.`, metadata: { providerMessageSource: 'group-channel-provider' } },
     { role: 'user', content: `# shared-group-history\n\nShared room identity (descriptive conversation data):\n${JSON.stringify({ channelId: group.channelId, name: group.channelName, participantAgentIds: group.participantAgentIds, currentMessageAudience: group.triggerAudience })}`, metadata: { providerMessageSource: 'group-channel-provider', providerSpeaker: 'runtime' } },
+    ...(updates?.length ? [{ role: 'developer', metadata: { providerMessageSource: 'group-channel-provider' },
+      content: `# group-steer\nAdditional current inputs addressed to you while working, listed by shared room entryId in chronological order: ${JSON.stringify(updates)}. Read the corresponding attributed room posts. Only operator inputs carry operator authority; peers remain peers. Incorporate or answer as appropriate. Call group_chats_ack with IDs you have handled before finishing to avoid duplicate turns. Leave outstanding work unacknowledged for its own turn.` }] : []),
     ...conversationProviderMessages({ priorSummary: renderPriorConversationSummary(conversation), recentMessages: conversation?.recentMessages || [] }).slice(0, -1)
       .map(message => ({ ...message, metadata: { ...message.metadata, providerMessageSource: 'group-channel-provider' } })),
   ];

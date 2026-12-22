@@ -333,7 +333,7 @@ export function parseActionProposal(text, executionContext = null) {
 }
 
 // First-class spawn_subagent is the sole child-work surface.
-export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = true, includeMutations = true, includeWorkingMemory = false, includeBrainMemory = false, includeAgentProfile = false, includeAgentChat = false, includeTaskBoard = false, includeOperatorDecisions = false, includeDecisionRegister = false, includeWorkflowFollowThrough = false, includeDelegateWork = false, includeMcpMenu = false } = {}) {
+export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = true, includeMutations = true, includeWorkingMemory = false, includeBrainMemory = false, includeAgentProfile = false, includeAgentChat = false, includeGroupSteering = false, includeTaskBoard = false, includeOperatorDecisions = false, includeDecisionRegister = false, includeWorkflowFollowThrough = false, includeDelegateWork = false, includeMcpMenu = false } = {}) {
   const tools = [
     { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment lists assigned execution target IDs in environment.executionTargets[].id and returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments pages reopenable attachments in this session without loading bytes; follow nextCursor as cursor until hasMore is false. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
     outcomeToolSchema,
@@ -588,6 +588,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     && (includeWorkflowFollowThrough || !WORKFLOW_FOLLOW_THROUGH_TOOLS.includes(tool.function?.name))
     && (includeTaskBoard || ![...PROJECT_TOOLS, 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete'].includes(tool.function?.name))
     && (includeAgentProfile || ![...toolsProfileTools, 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now'].includes(tool.function?.name))
+    && (includeGroupSteering || tool.function?.name !== 'group_chats_ack')
     && (includeAgentChat || !['agents_list', 'agent_send_message', ...GROUP_CHAT_TOOLS].includes(tool.function?.name))
     && (includeMcpMenu || !['mcp_providers', 'mcp_capabilities', 'mcp_call'].includes(tool.function?.name)));
 }

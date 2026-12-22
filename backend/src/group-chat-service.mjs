@@ -1,3 +1,4 @@
+import { createGroupSteering } from './group-steering.mjs';
 import { validateRoomWakeOverride } from './conversation-settings.mjs';
 import { assertRoomGeneration } from './group-channel-store.mjs';
 import { groupSessionId } from './group-session-id.mjs';
@@ -29,6 +30,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
   const wakeStore = stores.groupChatWakes;
   const inflight = new Map();
   const launchedWakes = new Set();
+  const enqueue = createGroupSteering();
   let recovery, subscription, scanning;
   let dirty = false;
   async function participant(reference) {
@@ -98,87 +100,107 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
         lifecycle.reportFailure(error, 'wake_completion');
       }
     }
-    const completion = lifecycle.track(async () => {
+    const slot = enqueue({ agentId, sessionId, runId, entry, wake, signal: controller.signal });
+    async function execute() {
       let runtime, result, outcome;
       try {
-        try {
-          controller.signal.throwIfAborted();
-          runtime = await participant(agentId);
-          const senderRuntime = senderAgentId ? await participant(senderAgentId) : null;
-          const context = await inRoom(async ({ fresh }) => {
-            const room = await readGroupChannelTurns({ rootDir, conversationStore, channelId: channel.id, limit: 500 });
-            const peerMessage = senderRuntime ? { senderAgentId,
-              senderAgentName: senderRuntime.agent?.name || senderAgentId, sourceSessionId: sessionId,
-              messageMode: 'group', roomEntryId: entry.id } : null;
-            return createGroupChannelContext({ rootDir, channelId: channel.id, channelName: fresh.name,
-              generation: fresh.generation, channelCreatedAt: fresh.createdAt, participantAgentIds: fresh.participantAgentIds,
-              turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true), peerMessage,
-              triggerEntryId: entry.id, onAdmitted,
-              ...(wake && entry.metadata?.sender === 'mod' && entry.metadata.projectBinding &&
-                entry.metadata.projectBinding.senderId === senderAgentId && entry.metadata.projectBinding.owner === entry.metadata.ownerModId ? {projectBinding:entry.metadata.projectBinding} : {}),
-              triggerAudience: { recipientAgentIds: entry.metadata?.recipientAgentIds, delivery: entry.metadata?.delivery, audience: entry.metadata?.audience },
-              operatorUploads: entry.metadata?.sender === 'operator' ? entry.metadata.attachments : null, ...(job ? { scheduledJobId: job.id } : {}) });
-          });
-          controller.signal.throwIfAborted();
-          record.phase = 'thinking';
-          notify();
-          let selection = {};
-          if (wake && entry.metadata?.sender === 'mod' && entry.metadata.wakeOverride) {
-            const { ownerModId, recipientAgentIds, wakeOverride } = entry.metadata;
-            if (!ownerModId || recipientAgentIds?.length !== 1 || recipientAgentIds[0] !== agentId) throw new Error('invalid_wake_override');
-            selection = await validateRoomWakeOverride({ stores, channel, agentId, wakeOverride });
-          }
-          result = await executeTurn({
-            attachmentInput: attachments,
-            ...createGroupRunObservers(record, notify),
-            body: { ...selection, message: entry.content, attachments, sessionId, runId, abortSignal: controller.signal,
-              ...(job?.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
-            rootDir: projectRoot, stores, agentRuntime: runtime, resolveAgentRuntime, telemetry,
-            turnSource: job ? 'scheduled' : entry.metadata?.sender === 'operator' ? null : 'group-chat', runSource: job ? 'scheduled' : entry.metadata?.sender === 'operator' ? 'group-channel' : 'group-chat',
-            groupChannelContext: context,
-          });
-          if (result?.runId && result.runId !== runId) throw new Error('group_chat_run_mismatch');
-          controller.signal.throwIfAborted();
-          outcome = classifyRuntimeOutcome(result);
-          if (wake && (outcome.ok ? claimState !== 'running' : !ownsWake())) throw new Error('group_chat_wake_not_admitted');
-        } catch (error) {
-          if (!controller.signal.aborted && ownsWake()) {
-            // Error entries must pass the same room fence as final answers.
-            await inRoom(({ appendTurn }) => {
-              controller.signal.throwIfAborted();
-              return appendTurn({ conversationStore, role: 'agent', content: 'Request failed.', runId,
-                idempotencyKey: `group-chat-error:${agentId}:${runId}`,
-                metadata: { fromAgentId: agentId, recipient: 'group', participantSessionId: sessionId,
-                  replyToEntryId: entry.id, terminalStatus: 'failed', decision: null, activity: record.activity, progress: record.progress || [], failed: true, replyEntersPrompt: false } });
-            }).catch(() => {});
-          }
-          await completeWake(controller.signal.aborted ? 'cancelled' : 'failed');
-          throw error;
+        controller.signal.throwIfAborted();
+        runtime = await participant(agentId);
+        const senderRuntime = senderAgentId ? await participant(senderAgentId) : null;
+        const context = await inRoom(async ({ fresh }) => {
+          const room = await readGroupChannelTurns({ rootDir, conversationStore, channelId: channel.id, limit: 500 });
+          const peerMessage = senderRuntime ? { senderAgentId,
+            senderAgentName: senderRuntime.agent?.name || senderAgentId, sourceSessionId: sessionId,
+            messageMode: 'group', roomEntryId: entry.id } : null;
+          return createGroupChannelContext({ rootDir, channelId: channel.id, channelName: fresh.name,
+            generation: fresh.generation, channelCreatedAt: fresh.createdAt, participantAgentIds: fresh.participantAgentIds,
+            turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true), peerMessage,
+            triggerEntryId: entry.id, onAdmitted, steering: slot.steering,
+            ...(wake && entry.metadata?.sender === 'mod' && entry.metadata.projectBinding &&
+              entry.metadata.projectBinding.senderId === senderAgentId && entry.metadata.projectBinding.owner === entry.metadata.ownerModId ? {projectBinding:entry.metadata.projectBinding} : {}),
+            triggerAudience: { recipientAgentIds: entry.metadata?.recipientAgentIds, delivery: entry.metadata?.delivery, audience: entry.metadata?.audience },
+            operatorUploads: entry.metadata?.sender === 'operator' ? entry.metadata.attachments : null, ...(job ? { scheduledJobId: job.id } : {}) });
+        });
+        controller.signal.throwIfAborted();
+        record.phase = 'thinking';
+        notify();
+        let selection = {};
+        if (wake && entry.metadata?.sender === 'mod' && entry.metadata.wakeOverride) {
+          const { ownerModId, recipientAgentIds, wakeOverride } = entry.metadata;
+          if (!ownerModId || recipientAgentIds?.length !== 1 || recipientAgentIds[0] !== agentId) throw new Error('invalid_wake_override');
+          selection = await validateRoomWakeOverride({ stores, channel, agentId, wakeOverride });
         }
-        const failed = !outcome.ok;
-        const content = result?.answerText || (!outcome.ok ? 'Request failed.' : '');
-        // A room persistence error after model success leaves the claimed
-        // wake for startup to mark interrupted.
-        if (job || content || result?.assistantTurn?.metadata?.outputArtifacts?.length) {
-          await inRoom(async ({ appendTurn }) => {
+        result = await executeTurn({
+          attachmentInput: attachments,
+          ...createGroupRunObservers(record, notify),
+          body: { ...selection, message: entry.content, attachments, sessionId, runId, abortSignal: controller.signal,
+            ...(job?.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
+          rootDir: projectRoot, stores, agentRuntime: runtime, resolveAgentRuntime, telemetry,
+          turnSource: job ? 'scheduled' : entry.metadata?.sender === 'operator' ? null : 'group-chat', runSource: job ? 'scheduled' : entry.metadata?.sender === 'operator' ? 'group-channel' : 'group-chat',
+          groupChannelContext: context,
+        });
+        if (result?.runId && result.runId !== runId) throw new Error('group_chat_run_mismatch');
+        controller.signal.throwIfAborted();
+        outcome = classifyRuntimeOutcome(result);
+        if (wake && (outcome.ok ? claimState !== 'running' : !ownsWake())) throw new Error('group_chat_wake_not_admitted');
+      } catch (error) {
+        if (!controller.signal.aborted && ownsWake()) {
+          // Error entries must pass the same room fence as final answers.
+          await inRoom(({ appendTurn }) => {
             controller.signal.throwIfAborted();
-            await appendTurn({ conversationStore, role: 'agent', content, runId,
-              idempotencyKey: `group-chat-final:${agentId}:${runId}`,
-              metadata: { fromAgentId: agentId, fromAgentName: runtime.agent?.name || agentId,
-                recipient: 'group', participantSessionId: sessionId, replyToEntryId: entry.id,
-                replyToSpeaker: entry.metadata?.fromAgentId || entry.metadata?.sender || null,
-                activity: record.activity, progress: record.progress || [], replyEntersPrompt: !failed, terminalStatus: outcome.status, decision: result?.decision || null,
-                ...(failed ? { failed: true } : {}), attachmentAgentId: agentId,
-                outputArtifacts: result?.assistantTurn?.metadata?.outputArtifacts || [],
-                ...(job ? { scheduledJobId: job.id } : {}) } });
-          }).catch(async error => {
-            if (controller.signal.aborted) await completeWake('cancelled');
-            else if (!outcome.ok) await completeWake(outcome.status);
-            throw error;
-          });
+            return appendTurn({ conversationStore, role: 'agent', content: 'Request failed.', runId,
+              idempotencyKey: `group-chat-error:${agentId}:${runId}`,
+              metadata: { fromAgentId: agentId, recipient: 'group', participantSessionId: sessionId,
+                replyToEntryId: entry.id, terminalStatus: 'failed', decision: null, activity: record.activity, progress: record.progress || [], failed: true, replyEntersPrompt: false } });
+          }).catch(() => {});
         }
-        await completeWake(outcome.status);
-        return result;
+        await completeWake(controller.signal.aborted ? 'cancelled' : 'failed');
+        throw error;
+      }
+      const failed = !outcome.ok;
+      const content = result?.answerText || (!outcome.ok ? 'Request failed.' : '');
+      // A room persistence error after model success leaves the claimed
+      // wake for startup to mark interrupted.
+      const post = job || content || result?.assistantTurn?.metadata?.outputArtifacts?.length;
+      if (post || (outcome.ok && slot.acknowledged().length)) {
+        await inRoom(async ({ appendTurn, fresh }) => {
+          controller.signal.throwIfAborted();
+          const handled = outcome.ok ? slot.acknowledged().filter(({ entry }) =>
+            !entry.metadata.fromAgentId || fresh.participantAgentIds.includes(entry.metadata.fromAgentId)) : [];
+          const final = { role: 'agent', content, runId,
+            idempotencyKey: `group-chat-final:${agentId}:${runId}`,
+            metadata: { fromAgentId: agentId, fromAgentName: runtime.agent?.name || agentId,
+              recipient: 'group', participantSessionId: sessionId, replyToEntryId: entry.id,
+              replyToSpeaker: entry.metadata?.fromAgentId || entry.metadata?.sender || null,
+              activity: record.activity, progress: record.progress || [], replyEntersPrompt: !failed, terminalStatus: outcome.status, decision: result?.decision || null,
+              ...(failed ? { failed: true } : {}), attachmentAgentId: agentId,
+              outputArtifacts: result?.assistantTurn?.metadata?.outputArtifacts || [],
+              ...(job ? { scheduledJobId: job.id } : {}) } };
+          if (!handled.length) return post ? appendTurn({ ...final, conversationStore }) : null;
+          const ids = handled.filter(item => item.wake).map(item => item.wake.id);
+          const { completed, answer } = await conversationStore.withSessionLock({ agentId: 'group-channel',
+            sessionId: channel.id, signal: controller.signal }, async (transactionStore, transaction) => {
+            const completed = ids.length ? await wakeStore.completeSteered({ agentId, channelId: channel.id,
+              channelCreatedAt: channel.createdAt, ids }, transaction) : new Set();
+            const answer = post ? await appendTurn({ ...final, conversationStore: transactionStore, updateChannelMetadata: false }) : null;
+            controller.signal.throwIfAborted();
+            return { completed, answer };
+          });
+          for (const item of handled) item.handled = !item.wake || completed.has(item.wake.id);
+          if (answer) await updateGroupChannelTimestamp(rootDir, channel.id, answer.ts)
+            .catch(error => lifecycle.reportFailure(error, 'room_metadata'));
+        }).catch(async error => {
+          if (controller.signal.aborted) await completeWake('cancelled');
+          else if (!outcome.ok) await completeWake(outcome.status);
+          throw error;
+        });
+      }
+      await completeWake(outcome.status);
+      return result;
+    }
+    const completion = lifecycle.track(async () => {
+      try {
+        return await slot.run(execute, () => completeWake('cancelled'));
       } finally {
         for (const signal of signals) signal.removeEventListener('abort', cancel);
         if (wake) launchedWakes.delete(wake.id);
@@ -291,6 +313,8 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               await wakeStore.complete(wake.id, 'cancelled', { from: 'pending' });
               return;
             }
+            // A scan can span a committed acknowledgement and slot cleanup.
+            if ((await wakeStore.get(wake.id))?.status !== 'pending') return;
             launch({ rootDir, channel, agentId: wake.agentId, entry, senderAgentId, runId: wake.runId, wake });
           });
         }

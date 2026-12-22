@@ -46,6 +46,7 @@ export function createRuntimeExecutionContext({ taskCheckout = null, stores = nu
     continuityScope,
     agentId: runtimeState.agentId,
     includeAgentChat,
+    includeGroupSteering: Boolean(groupChannelContext?.steering),
     includeTaskBoard,
     agentRuntime,
     resolveAgentRuntime,
@@ -61,7 +62,7 @@ export function createRuntimeExecutionContext({ taskCheckout = null, stores = nu
     executionBoundaries,
     // The enabled profile catalog travels in the live spawn tool schema, so the
     // model can actually see which reusable minions it may select.
-    toolSchemas: nativeToolSchemas({ includeWorkingMemory: Boolean(runtimeState.agentId), includeBrainMemory: Boolean(runtimeState.agentId), includeAgentProfile: Boolean(runtimeState.agentId), includeAgentChat, includeTaskBoard, includeDecisionRegister: !workflowFollowThrough, includeOperatorDecisions: Boolean(stores?.operatorDecisions && decisionSource), includeWorkflowFollowThrough: Boolean(stores?.workflowFollowThrough && (followThroughOrigin || workflowFollowThrough)), includeMcpMenu: mcpConnections.size > 0, minionProfiles }),
+    toolSchemas: nativeToolSchemas({ includeWorkingMemory: Boolean(runtimeState.agentId), includeBrainMemory: Boolean(runtimeState.agentId), includeAgentProfile: Boolean(runtimeState.agentId), includeAgentChat, includeGroupSteering: Boolean(groupChannelContext?.steering), includeTaskBoard, includeDecisionRegister: !workflowFollowThrough, includeOperatorDecisions: Boolean(stores?.operatorDecisions && decisionSource), includeWorkflowFollowThrough: Boolean(stores?.workflowFollowThrough && (followThroughOrigin || workflowFollowThrough)), includeMcpMenu: mcpConnections.size > 0, minionProfiles }),
     mcpTools,
     mcpConnections,
     protectedValues: new Map(),

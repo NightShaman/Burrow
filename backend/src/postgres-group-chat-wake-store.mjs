@@ -81,6 +81,14 @@ export class PostgresGroupChatWakeStore {
     return wakeRow(rows[0]);
   }
 
+  // Commit the handled recipient's pending wakes with the covering room answer.
+  async completeSteered({ agentId, channelId, channelCreatedAt, ids }, transaction) {
+    const { rows } = await transaction.query(`UPDATE group_chat_wakes SET status='completed'
+      WHERE id=ANY($1::uuid[]) AND agent_id=$2 AND channel_id=$3 AND channel_created_at=$4
+        AND status='pending' RETURNING id`, [ids, agentId, channelId, channelCreatedAt]);
+    return new Set(rows.map(row => row.id));
+  }
+
   async markInterrupted() {
     const { rowCount } = await this.pool.query("UPDATE group_chat_wakes SET status='interrupted' WHERE status='running'");
     return rowCount;

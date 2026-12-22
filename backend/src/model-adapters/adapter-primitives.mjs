@@ -370,6 +370,7 @@ function nativeToolReceipt(result = {}) {
     group_chats_create: ['channel'],
     group_chats_add_participants: ['channel'],
     group_chats_read: ['channel', 'turns', 'olderCursor', 'resultCount'],
+    group_chats_ack: ['channelId', 'stagedEntryIds'],
     group_chats_send: ['channelId', 'deliveryId', 'entryId', 'deliveredAt', 'status', 'runs'],
     agents_list: ['agents', 'resultCount', 'query', 'includeDisabled', 'totalCount', 'nextCursor'],
     scheduled_jobs_list: ['jobs', 'resultCount', 'totalCount', 'hasMore', 'nextCursor'],

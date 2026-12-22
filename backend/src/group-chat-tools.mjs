@@ -1,3 +1,4 @@
+import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { createHash } from 'node:crypto';
 import { assertRoomGeneration, addGroupChannelParticipants, createGroupChannel, listGroupChannels, readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission } from './group-channel-store.mjs';
 import { groupChatServiceForStores } from './group-chat-service.mjs';
@@ -20,6 +21,15 @@ export async function executeGroupChatTool({ action, groupChannelContext, agentI
       if (groupChannelContext?.channelId === id) assertRoomGeneration(channel, groupChannelContext.generation ?? '0');
       return channel;
     };
+    if (tool === 'group_chats_ack') {
+      assertTrustedGroupChannelContext(groupChannelContext);
+      if (!groupChannelContext.steering) throw new Error('group_steer_not_available');
+      const channelId = groupChannelContext.channelId;
+      await memberRoom(channelId);
+      abortSignal?.throwIfAborted();
+      const stagedEntryIds = groupChannelContext.steering.acknowledge(actor.agentId, runId, args.entryIds);
+      return { tool, ok: true, channelId, stagedEntryIds };
+    }
     if (tool === 'group_chats_list') {
       let after = '';
       if (args.cursor) {
