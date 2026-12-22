@@ -384,7 +384,7 @@ function nativeToolReceipt(result = {}) {
     memory_working_search: ['project', 'agentId', 'results'],
     memory_rolling_search: ['project', 'agentId', 'owner', 'entersPrompt', 'results'],
     memory_working_write: ['record'],
-    agent_edit_rules: ['status'],
+    agent_edit_important_notes: ['status'],
     agent_read_tools_profile: ['status', 'document', 'content'],
     agent_update_tools_profile: ['status', 'document'],
     agent_replace_tools_profile: ['status', 'document'],

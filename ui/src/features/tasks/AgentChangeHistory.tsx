@@ -28,7 +28,7 @@ function objectName({ kind, key, agentId }: ChangeSummary) {
   if (kind === 'mcp_tool') return 'MCP Tools';
   if (kind === 'identity') return key === 'chat' ? 'Chat Identity' : 'Agent Details';
   if (kind === 'global_profile') return `Use Global ${key}`;
-  return (global ? 'Global · ' : '') + (key === 'AGENT_RULES' ? 'Agent Rules' : key);
+  return (global ? 'Global · ' : '') + (key === 'AGENT_RULES' ? 'Important Notes' : key);
 }
 function timestamp(at: string) {
   const date = new Date(at || NaN);

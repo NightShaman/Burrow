@@ -238,7 +238,7 @@ it('lists changes for the affected agent with independent actor names', async ()
       />
     </ConfirmProvider>,
   );
-  await screen.findByRole('button', { name: / - Agent Rules Changed By: Hatchet/ });
+  await screen.findByRole('button', { name: / - Important Notes Changed By: Hatchet/ });
   expect(
     screen.getByRole('button', { name: / - Agent Skills Changed By: Goblin King/ }),
   ).toBeTruthy();

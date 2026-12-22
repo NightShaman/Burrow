@@ -143,7 +143,7 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
 });
 
 it.each([false, true])(
-  'omits retired profile documents on load and save with overflow=%s while preserving Agent Rules',
+  'omits retired profile documents on load and save with overflow=%s while preserving Important Notes',
   async (withOverflow) => {
     apiMock.mockImplementation(async (_path, init) =>
       init?.method === 'PUT'
@@ -173,12 +173,12 @@ it.each([false, true])(
           [...document.querySelectorAll('.profile-document-selector button')].map(
             (button) => button.textContent,
           ),
-        ).toEqual(['Soul', 'Rules', 'Orientation', 'Agent Rules', 'Tools']);
-        fireEvent.click(screen.getByRole('button', { name: 'Agent Rules' }));
+        ).toEqual(['Soul', 'Rules', 'Orientation', 'Important Notes', 'Tools']);
+        fireEvent.click(screen.getByRole('button', { name: 'Important Notes' }));
       } else {
         fireEvent.click(screen.getByText('Show local profile documents'));
       }
-      const editor = screen.getByLabelText(withOverflow ? 'Markdown' : 'Agent Rules');
+      const editor = screen.getByLabelText(withOverflow ? 'Markdown' : 'Important Notes');
       expect(editor).toHaveProperty('value', 'Keep current preference learning');
       fireEvent.change(editor, { target: { value: 'Updated preferences' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save profile documents' }));
@@ -217,7 +217,7 @@ it.each([true, false])(
       );
       await screen.findByRole('checkbox', { name: /Include Global Rules/ });
       if (split) {
-        for (const label of ['Soul', 'Rules', 'Orientation', 'Agent Rules', 'Tools']) {
+        for (const label of ['Soul', 'Rules', 'Orientation', 'Important Notes', 'Tools']) {
           fireEvent.click(screen.getByRole('button', { name: label }));
           expect(overflow.querySelector('h2')?.textContent).toBe(label);
           expect(screen.getByLabelText('Markdown').getAttribute('spellcheck')).toBe('true');

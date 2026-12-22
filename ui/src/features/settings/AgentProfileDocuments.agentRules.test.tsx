@@ -13,7 +13,7 @@ const documents = [
   { kind: 'SOUL', markdown: 'Soul' },
   { kind: 'RULES', markdown: 'Local rules' },
   { kind: 'ORIENTATION', markdown: 'Local orientation' },
-  { kind: 'AGENT_RULES', markdown: 'Keep the current agent rules.' },
+  { kind: 'AGENT_RULES', markdown: 'Keep the current important notes.' },
   { kind: 'TOOLS', markdown: 'Tools' },
 ];
 const globalProfile = { useGlobalRules: true, useGlobalOrientation: false };
@@ -39,38 +39,41 @@ function mount(split = true) {
 }
 async function openRules(split = true) {
   await screen.findByRole('checkbox', { name: /Include Global Rules/ });
-  if (split) fireEvent.click(screen.getByRole('button', { name: 'Agent Rules' }));
+  if (split) fireEvent.click(screen.getByRole('button', { name: 'Important Notes' }));
   else fireEvent.click(screen.getByText('Show local profile documents'));
   return {
-    editor: screen.getByLabelText(split ? 'Markdown' : 'Agent Rules'),
+    editor: screen.getByLabelText(split ? 'Markdown' : 'Important Notes'),
     save: screen.getByRole('button', { name: 'Save profile documents' }),
   };
 }
 
-it.each([true, false])('edits Agent Rules without workflow controls (split=%s)', async (split) => {
-  apiMock.mockImplementation(async (_path, init) =>
-    init?.method === 'PUT' ? {} : { documents, globalProfile, preferencesMode: 'manual' },
-  );
-  mount(split);
-  const { editor, save } = await openRules(split);
-  expect(screen.queryByRole('combobox', { name: 'Preferences mode' })).toBeNull();
-  expect(screen.queryByText(/system can curate/)).toBeNull();
-  expect(editor).toHaveProperty('value', 'Keep the current agent rules.');
-  expect(save).toHaveProperty('disabled', true);
-  fireEvent.change(editor, { target: { value: 'Operator revised rules.' } });
-  expect(writes()).toHaveLength(0);
-  fireEvent.click(save);
-  await waitFor(() => expect(save).toHaveProperty('disabled', true));
-  expect(writes()[0][0]).toBe('/api/agents/agent%2Fname/profile-documents');
-  expect(savedBody()).toEqual({
-    documents: documents.map((item) =>
-      item.kind === 'AGENT_RULES' ? { ...item, markdown: 'Operator revised rules.' } : item,
-    ),
-    globalProfile,
-  });
-});
+it.each([true, false])(
+  'edits Important Notes without workflow controls (split=%s)',
+  async (split) => {
+    apiMock.mockImplementation(async (_path, init) =>
+      init?.method === 'PUT' ? {} : { documents, globalProfile, preferencesMode: 'manual' },
+    );
+    mount(split);
+    const { editor, save } = await openRules(split);
+    expect(screen.queryByRole('combobox', { name: 'Preferences mode' })).toBeNull();
+    expect(screen.queryByText(/system can curate/)).toBeNull();
+    expect(editor).toHaveProperty('value', 'Keep the current important notes.');
+    expect(save).toHaveProperty('disabled', true);
+    fireEvent.change(editor, { target: { value: 'Operator revised rules.' } });
+    expect(writes()).toHaveLength(0);
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveProperty('disabled', true));
+    expect(writes()[0][0]).toBe('/api/agents/agent%2Fname/profile-documents');
+    expect(savedBody()).toEqual({
+      documents: documents.map((item) =>
+        item.kind === 'AGENT_RULES' ? { ...item, markdown: 'Operator revised rules.' } : item,
+      ),
+      globalProfile,
+    });
+  },
+);
 
-it('global autosave does not commit competing Agent Rules drafts', async () => {
+it('global autosave does not commit competing Important Notes drafts', async () => {
   apiMock.mockImplementation(async (_path, init) =>
     init?.method === 'PUT' ? {} : { documents, globalProfile },
   );
@@ -94,7 +97,7 @@ it('global autosave does not commit competing Agent Rules drafts', async () => {
 });
 
 it.each(['Stay', 'Discard', 'Save'])(
-  'guards Agent Rules drafts on document navigation: %s',
+  'guards Important Notes drafts on document navigation: %s',
   async (choice) => {
     apiMock.mockImplementation(async (_path, init) =>
       init?.method === 'PUT' ? {} : { documents, globalProfile },
@@ -111,10 +114,10 @@ it.each(['Stay', 'Discard', 'Save'])(
       expect(writes()).toHaveLength(0);
     } else {
       expect(screen.getByLabelText('Markdown')).toHaveProperty('value', 'Tools');
-      fireEvent.click(screen.getByRole('button', { name: 'Agent Rules' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Important Notes' }));
       expect(screen.getByLabelText('Markdown')).toHaveProperty(
         'value',
-        choice === 'Save' ? 'Draft rules' : 'Keep the current agent rules.',
+        choice === 'Save' ? 'Draft rules' : 'Keep the current important notes.',
       );
       expect(writes()).toHaveLength(choice === 'Save' ? 1 : 0);
       expect(screen.getByRole('button', { name: 'Save profile documents' })).toHaveProperty(
@@ -192,7 +195,7 @@ it('ignores an obsolete agent load', async () => {
   rendered.rerender(<AgentProfileDocuments agentId="b" />);
   const { editor } = await openRules(false);
   await act(async () => finish({ documents: [], globalProfile }));
-  expect(editor).toHaveProperty('value', 'Keep the current agent rules.');
+  expect(editor).toHaveProperty('value', 'Keep the current important notes.');
 });
 
 it.each([false, true])(
@@ -219,7 +222,7 @@ it.each([false, true])(
       'checked',
       true,
     );
-    expect(editor).toHaveProperty('value', 'Keep the current agent rules.');
+    expect(editor).toHaveProperty('value', 'Keep the current important notes.');
     expect(save).toHaveProperty('disabled', true);
     expect(screen.queryByRole('alert')).toBeNull();
   },

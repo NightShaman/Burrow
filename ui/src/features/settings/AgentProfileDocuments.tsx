@@ -21,7 +21,7 @@ const profileDocumentLabels: Record<ProfileDocument['kind'], string> = {
   SOUL: 'Soul',
   RULES: 'Rules',
   ORIENTATION: 'Orientation',
-  AGENT_RULES: 'Agent Rules',
+  AGENT_RULES: 'Important Notes',
   TOOLS: 'Tools',
 };
 const emptyDocuments = () => profileDocumentKinds.map((kind) => ({ kind, markdown: '' }));

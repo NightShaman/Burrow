@@ -1,9 +1,9 @@
 import { withChangeActor } from './change-actor.mjs';
-export const agentRulesTool = 'agent_edit_rules';
+export const agentRulesTool = 'agent_edit_important_notes';
 // Symbol keys cannot be supplied by a JSON action proposal.
 export const nativeRulesEdit = Symbol('nativeRulesEdit');
 export const agentRulesSchema = { type: 'function', function: { name: agentRulesTool,
-  description: 'Maintain your own standing instructions in AGENT_RULES.md as needed. No per-edit operator request is required. Preserve unrelated rules. Supply the exact complete prior and replacement Markdown; use an empty prior for a blank document. A conflict changes nothing.',
+  description: 'Update your own Important Notes: things you want your future self to remember, such as personal reminders, lessons learned, preferences or self-imposed guidelines. You can edit them without a separate operator request. Preserve unrelated notes. Supply the complete current Markdown as expectedMarkdown (empty string if blank) and the complete replacement as markdown. A conflict changes nothing. This cannot edit operator Rules.',
   parameters: { type: 'object', additionalProperties: false, properties: {
     expectedMarkdown: { type: 'string' }, markdown: { type: 'string' },
   }, required: ['expectedMarkdown', 'markdown'] },
