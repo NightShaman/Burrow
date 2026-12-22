@@ -1,3 +1,4 @@
+import { CopyReference } from '../../app/references';
 import type { ModPanel } from '../../app/modPanels';
 import { TaskBoardSelectionHost, type SelectionDecoration } from '../mods/TaskBoardSelectionHost';
 import { ModPanelHost } from '../mods/ModPanelHost';
@@ -32,8 +33,12 @@ export function Tasks({
   agents,
   onDispatch,
   taskViews = [],
+  initialId,
+  onArchived,
 }: {
   agents: Agent[];
+  initialId?: string;
+  onArchived?: (id: string) => void;
   taskViews?: ModPanel[];
   onDispatch?: (sessionId: string, agentId: string) => void;
 }) {
@@ -63,7 +68,7 @@ export function Tasks({
     saveTask,
     deleteTask,
     executeTask,
-  } = useTaskWorkflow(onDispatch, collectModFields);
+  } = useTaskWorkflow(onDispatch, collectModFields, onArchived);
   const [viewId, setViewId] = useState<string | null>(null);
   const activeView = taskViews.find((view) => view.modId === viewId);
   const selectionViews = taskViews.filter((view) => view.taskSelection);
@@ -104,7 +109,7 @@ export function Tasks({
   });
   const eligible = new Set(projectDecorations.flatMap(({ eligible }) => eligible));
   useEffect(clearSelection, [clearSelection, selectedProjectId, viewId]);
-  const [linkedTaskId] = useState(taskIdFromLocation);
+  const [linkedTaskId] = useState(() => initialId ?? taskIdFromLocation());
 
   useEffect(() => {
     if (!linkedTaskId) return;
@@ -347,6 +352,7 @@ export function Tasks({
                                     Owner · {agentFor(task.assignedAgentId)?.name ?? 'Unassigned'}
                                   </small>
                                 </button>
+                                <CopyReference compact target={{ kind: 'task', id: task.id }} />
                                 {projectDecorations.map(
                                   ({ modId, badge }) =>
                                     badge?.ids.includes(task.id) && (
@@ -440,6 +446,9 @@ export function Tasks({
                 <span className="eyebrow">{editingTask ? 'TASK DETAILS' : 'NEW TASK'}</span>
                 <h2 id="task-editor-title">{editingTask ? 'Edit task' : 'New task'}</h2>
               </div>
+              {editingTask && (
+                <CopyReference compact target={{ kind: 'task', id: editingTask.id }} />
+              )}
               <button
                 className="task-modal-close"
                 type="button"

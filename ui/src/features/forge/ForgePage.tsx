@@ -1,3 +1,4 @@
+import { copyReference, referenceText } from '../../app/references';
 import { admissionRefusal } from '../admission';
 import { ForgeSchematic } from './ForgeSchematic';
 import { useConfirm } from '../../app/ConfirmDialog';
@@ -96,32 +97,6 @@ type Job = {
   errorDetails?: ForgeErrorDetails | null;
   artifacts: Artifact[];
 };
-
-async function copyReference(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Local HTTP and denied clipboard access use the existing browser fallback.
-  }
-  const previous = document.activeElement;
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-  (previous?.closest('[role="dialog"]') ?? document.body).append(textarea);
-  textarea.select();
-  try {
-    return document.execCommand('copy');
-  } catch {
-    return false;
-  } finally {
-    textarea.remove();
-    if (previous instanceof HTMLElement) previous.focus();
-  }
-}
 
 function safeDiagnosticText(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -854,7 +829,9 @@ export function Forge({
             <button
               type="button"
               onClick={async () => {
-                const copied = await copyReference(`[forge:${jobId}:${artifact.id}]`);
+                const copied = await copyReference(
+                  referenceText({ kind: 'forge', jobId, id: artifact.id }),
+                );
                 setNotice(copied ? 'Reference copied.' : '');
                 setError(copied ? '' : 'Could not copy reference. Try again.');
               }}

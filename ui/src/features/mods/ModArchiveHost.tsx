@@ -10,6 +10,7 @@ export type { ArchiveHeader } from './archiveHeader';
 type ArchiveFilters = { search: string; participantId: string; category: string };
 const emptyFilters = (): ArchiveFilters => ({ search: '', participantId: '', category: '' });
 type ArchiveContext = {
+  reference?: { type: string; id: string };
   filters: ArchiveFilters;
   configureHeader?: (header: ArchiveHeader) => void;
   date: string;
@@ -26,6 +27,7 @@ type Cleanup =
 type ArchiveModule = { mountArchive?: (context: ArchiveContext) => Cleanup | Promise<Cleanup> };
 
 type Props = {
+  reference?: ArchiveContext['reference'];
   headerRoot?: HTMLElement | null;
   panel: ModArchive;
   date: string;
@@ -55,6 +57,7 @@ export function ModArchiveHost(props: Props) {
 
 function ArchiveSlot({
   panel,
+  reference,
   date,
   headerRoot,
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -117,6 +120,7 @@ function ArchiveSlot({
         if (typeof module.mountArchive !== 'function')
           throw new Error('The mod does not export mountArchive.');
         const context: ArchiveContext = {
+          ...(reference ? { reference: { type: reference.type, id: reference.id } } : {}),
           filters: { ...filtersRef.current },
           ...(headerRoot
             ? {
@@ -214,7 +218,15 @@ function ArchiveSlot({
           fail((cause instanceof Error && cause.message) || 'Could not load mod panel.');
       });
     return dispose;
-  }, [panel.modId, panel.archiveUrl, panel.version, revision, headerRoot]);
+  }, [
+    panel.modId,
+    panel.archiveUrl,
+    panel.version,
+    revision,
+    headerRoot,
+    reference?.type,
+    reference?.id,
+  ]);
   useEffect(() => {
     updateRef.current?.();
   }, [date, timeZone, filters]);

@@ -74,3 +74,22 @@ it('hides global heading filters for mods and restores them for Workflow Events'
   expect(tools.hidden).toBe(false);
   expect(screen.getByPlaceholderText('Search workflow events')).toBeTruthy();
 });
+
+it('requires an active exact Archive type and never replays a disabled reference on re-enable', () => {
+  const destination = { kind: 'mod' as const, modId: 'fixture', type: 'report', id: 'item' };
+  const shelf = (references: string[]) => (
+    <Archive
+      repository={archiveRepository}
+      agents={[]}
+      modArchives={[{ ...modArchives[0], references }]}
+      initialReference={destination}
+    />
+  );
+  const view = render(shelf(['report']));
+  expect(screen.getByTestId('mod-date')).toBeTruthy();
+  view.rerender(shelf(['other']));
+  expect(screen.queryByTestId('mod-date')).toBeNull();
+  expect(screen.getByText(/Mod reference is unavailable/)).toBeTruthy();
+  view.rerender(shelf(['report']));
+  expect(screen.queryByTestId('mod-date')).toBeNull();
+});

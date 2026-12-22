@@ -1,0 +1,54 @@
+.task-card {
+  position: relative;
+}
+.task-card > .reference-icon {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  margin: 0;
+}
+.task-card-open .task-priority {
+  margin-right: 22px;
+}
+.task-detail-header > .reference-icon {
+  margin-left: auto;
+}
+.archive-turn-meta .reference-icon {
+  margin: 0;
+  padding: 0 4px;
+  min-height: 18px;
+}
+.archive-turn-meta {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.reference-reader {
+  width: min(820px, 92vw);
+  max-height: 86dvh;
+  overflow: auto;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: 18px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.reference-reader > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.reference-reader .archive-turn {
+  max-width: none;
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+.reference-reader :is(img, video, audio) {
+  max-width: 100%;
+  max-height: 60dvh;
+}
+.reference-reader pre {
+  overflow: auto;
+}

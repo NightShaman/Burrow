@@ -459,6 +459,8 @@ export function Chat({
         selected,
         parent,
         agents,
+        referenceSession:
+          !selectionBlocked && sessionId && !('stream' in selected) ? sessionId : undefined,
         parentSessionName,
         parentSessionId,
         operator,

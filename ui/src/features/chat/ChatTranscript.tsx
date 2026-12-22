@@ -49,6 +49,7 @@ type ChatTranscriptProps = {
   parent: ChatParticipant;
   agents?: Agent[];
   parentSessionName?: string;
+  referenceSession?: string;
   parentSessionId?: string;
   operator: OperatorProfile;
   isNewSession: boolean;
@@ -87,6 +88,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   parent,
   agents = [],
   parentSessionName,
+  referenceSession,
   parentSessionId,
   operator,
   isNewSession,
@@ -436,6 +438,15 @@ export const ChatTranscript = memo(function ChatTranscript({
               text,
               replyTo: turn.metadata?.replyTo,
               replyTarget,
+              reference:
+                referenceSession && turn.id && turn !== livePeer
+                  ? {
+                      kind: 'message',
+                      agentId: selected.resourceId ?? selected.id,
+                      sessionId: referenceSession,
+                      id: turn.id,
+                    }
+                  : undefined,
               activity:
                 turn.role === 'assistant' && (!turn.runId || activityOwner.get(turn.runId) === turn)
                   ? (persistedActivity ??

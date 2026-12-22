@@ -1,3 +1,4 @@
+import { type Reference } from '../../app/references';
 import { AgentChangeHistory } from './AgentChangeHistory';
 import { DecisionHistory } from '../decisions/OperatorDecisions';
 import { enabledAgents } from '../../app/agentCatalog';
@@ -50,6 +51,7 @@ export function Archive({
   repository,
   decisionsEnabled = true,
   modArchives = [],
+  initialReference,
 }: {
   agents: Agent[];
   operatorName?: string;
@@ -57,6 +59,7 @@ export function Archive({
   repository?: ArchiveRepository;
   decisionsEnabled?: boolean;
   modArchives?: ModArchive[];
+  initialReference?: Reference;
 }) {
   const archiveRepository = useMemo(() => {
     const base = repository ?? createArchiveRepository();
@@ -86,10 +89,23 @@ export function Archive({
     () => new Map<string, string>(JSON.parse(agentNameKey)),
     [agentNameKey],
   );
-  const [modId, setModId] = useState('');
+  const [linked, setLinked] = useState(initialReference);
+  const [modId, setModId] = useState(linked?.kind === 'mod' ? linked.modId : '');
   const [modHeaderRoot, setModHeaderRoot] = useState<HTMLDivElement | null>(null);
   const activeMod = modArchives.find((mod) => mod.modId === modId);
-  const [kind, setKind] = useState<ArchiveKind>('chat');
+  // Removing or disabling a target retires that click. Enabling it later must not
+  // replay an old locator against a newly installed contribution.
+  const unsupported =
+    linked?.kind === 'mod' &&
+    (!activeMod ||
+      activeMod.modId !== linked.modId ||
+      !activeMod.references?.includes(linked.type));
+  useEffect(() => {
+    if (unsupported) setModId('');
+  }, [unsupported]);
+  const [kind, setKind] = useState<ArchiveKind>(
+    linked?.kind === 'task' ? 'tasks' : linked?.kind === 'proof' ? 'proof' : 'chat',
+  );
   const decisionsOpen = !activeMod && kind === 'decisions';
   // One-shot shelf entry. The destination owns subsequent row selection; a filter
   // remount or a later visit from Browse must never replay an old backlink.
@@ -98,7 +114,8 @@ export function Archive({
   >(null);
   useEffect(() => {
     if (entry) setEntry(null);
-  }, [entry]);
+    if (linked?.kind === 'proof') setLinked(undefined);
+  }, [entry, linked]);
   const openEvent = (event: EventKey) => {
     setEntry({ event });
     setKind('workflow-events');
@@ -377,6 +394,7 @@ export function Archive({
                   type="button"
                   className={!activeMod && kind === item.id ? 'active' : ''}
                   onClick={() => {
+                    setLinked(undefined);
                     setModId('');
                     setKind(item.id);
                   }}
@@ -409,7 +427,10 @@ export function Archive({
                 key={mod.modId}
                 type="button"
                 className={activeMod?.modId === mod.modId ? 'active' : ''}
-                onClick={() => setModId(mod.modId)}
+                onClick={() => {
+                  setLinked(undefined);
+                  setModId(mod.modId);
+                }}
               >
                 {mod.name}
               </button>
@@ -493,8 +514,11 @@ export function Archive({
           )}
         </aside>
         <main className="archive-content">
-          {activeMod ? (
+          {unsupported ? (
+            <p role="alert">This Mod reference is unavailable.</p>
+          ) : activeMod ? (
             <ModArchiveHost
+              reference={linked?.kind === 'mod' ? linked : undefined}
               key={`${activeMod.modId}:${activeMod.version || ''}`}
               panel={activeMod}
               date={selectedDate}
@@ -565,6 +589,7 @@ export function Archive({
             />
           ) : kind === 'tasks' ? (
             <TaskArchiveShelf
+              initialId={linked?.kind === 'task' ? linked.id : undefined}
               agents={agents}
               selectedAgent={selectedAgent}
               selectedDate={selectedDate}
@@ -575,7 +600,11 @@ export function Archive({
           ) : (
             <ArchiveRunsProof
               initialProof={
-                entry && 'run' in entry ? { ...entry.run, eventId: entry.event.id } : undefined
+                entry && 'run' in entry
+                  ? { ...entry.run, eventId: entry.event.id }
+                  : linked?.kind === 'proof'
+                    ? linked
+                    : undefined
               }
               onOpenEvent={openEvent}
               repository={archiveRepository}

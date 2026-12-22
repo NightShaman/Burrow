@@ -22,6 +22,7 @@ type CatalogMod = {
   version?: unknown;
   contributions?: {
     taskBoard?: { title?: unknown; editor?: unknown; selection?: unknown };
+    references?: unknown;
     sessionLabels?: unknown;
   };
   ui?: { controlUrl?: unknown; archiveUrl?: unknown };
@@ -122,10 +123,23 @@ function modArchivesFromCatalog(mods: ActiveMod[]): ModArchive[] {
         modId: mod.id,
         name: modName(mod),
         archiveUrl: url,
+        ...(Array.isArray(mod.contributions?.references)
+          ? {
+              references: mod.contributions.references.filter(
+                (x): x is string => typeof x === 'string',
+              ),
+            }
+          : {}),
         ...(typeof mod.version === 'string' ? { version: mod.version } : {}),
       },
     ];
   });
 }
 
-export type ModArchive = { modId: string; name: string; archiveUrl: string; version?: string };
+export type ModArchive = {
+  references?: string[];
+  modId: string;
+  name: string;
+  archiveUrl: string;
+  version?: string;
+};

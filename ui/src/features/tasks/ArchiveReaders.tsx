@@ -1,3 +1,4 @@
+import { CopyReference, type Reference, referenceLinks, ReferenceLink } from '../../app/references';
 import { modSpeaker, useModDirectory } from '../../app/modSpeaker';
 import { memo, useMemo, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -315,7 +316,9 @@ function Placeholder({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-const ArchiveChatTurn = memo(function ArchiveChatTurn({
+export const ArchiveChatTurn = memo(function ArchiveChatTurn({
+  reference,
+  passive = false,
   turn,
   sessionAgentName,
   agentNames,
@@ -331,6 +334,8 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
   operatorName: string;
   attachmentAgentId?: string;
   sessionAgentId: string | null;
+  reference?: Reference;
+  passive?: boolean;
   isGroup: boolean;
   bodyReady: boolean;
 }) {
@@ -359,14 +364,19 @@ const ArchiveChatTurn = memo(function ArchiveChatTurn({
           {formatTurnDate(turn.ts)}
           {turn.metadata?.chatInput ? ` · ${chatInputLabel(turn.metadata.chatInput)}` : ''}
         </span>
+        {reference && <CopyReference target={reference} compact />}
       </div>
       {!bodyReady ? (
         <div className="archive-turn-pending" aria-label="Message body rendering" />
       ) : text ? (
         <div className="archive-turn-body">
           <ReactMarkdown
-            remarkPlugins={markdownPlugins}
-            components={{ table: MarkdownTable, img: MarkdownImage }}
+            remarkPlugins={[...markdownPlugins, referenceLinks]}
+            components={{
+              table: MarkdownTable,
+              img: passive ? ({ alt }) => <span>{alt || 'Image'}</span> : MarkdownImage,
+              a: ReferenceLink,
+            }}
           >
             {text}
           </ReactMarkdown>
@@ -437,6 +447,23 @@ export function ChatArchiveReader({
     (session?.agentId ? agentNames.get(session.agentId) : '') ||
     session?.agentId ||
     'Agent';
+  // Keep the reference object stable across incremental archive body renders.
+  const referenceFor = useMemo(() => {
+    if (!session) return;
+    const channelId = detail?.session?.channelId ?? session.channelId ?? session.sessionId;
+    const generation = detail?.session?.generation ?? session.generation ?? '0';
+    const { agentId } = session;
+    const sessionId = session.sourceSessionId || session.sessionId;
+    const byTurn = new WeakMap<SessionTurn, Reference>();
+    return (turn: SessionTurn) => {
+      if (!turn.id) return;
+      if (!byTurn.has(turn)) {
+        if (isGroup) byTurn.set(turn, { kind: 'group', channelId, generation, id: turn.id });
+        else if (agentId) byTurn.set(turn, { kind: 'message', agentId, sessionId, id: turn.id });
+      }
+      return byTurn.get(turn);
+    };
+  }, [session, isGroup, detail?.session?.channelId, detail?.session?.generation]);
   const copyValue = () =>
     turns
       .map((turn) =>
@@ -523,6 +550,7 @@ export function ChatArchiveReader({
                   agentNames={agentNames}
                   operatorName={operatorName}
                   attachmentAgentId={attachmentAgentId}
+                  reference={referenceFor?.(turn)}
                   sessionAgentId={session.agentId}
                   isGroup={isGroup}
                   bodyReady={bodies.ready.has(turn)}

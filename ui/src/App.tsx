@@ -1,3 +1,4 @@
+import { ReferenceNavigation, type Reference, referenceText } from './app/references';
 import { ModDirectoryContext } from './app/modSpeaker';
 import { useConfirm } from './app/ConfirmDialog';
 import { taskIdFromLocation } from './features/tasks/taskLinks';
@@ -60,6 +61,7 @@ const Tasks = lazy(() =>
 const Brains = lazy(() =>
   import('./features/brains/BrainsPage').then(({ Brains }) => ({ default: Brains })),
 );
+const ReferenceReader = lazy(() => import('./features/tasks/ReferenceReader'));
 const Archive = lazy(() =>
   import('./features/tasks/ArchivePage').then(({ Archive }) => ({ default: Archive })),
 );
@@ -111,6 +113,15 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
   const [page, setPage] = useState<Page>(() =>
     previewFirstRun ? 'settings' : taskIdFromLocation() ? 'tasks' : 'chat',
   );
+  const [destination, setDestination] = useState<Reference>();
+  // Remount one-shot Archive/board destinations even on a repeated click after browsing.
+  const [visit, setVisit] = useState(0);
+  const [reader, setReader] =
+    useState<Extract<Reference, { kind: 'message' | 'group' | 'forge' }>>();
+  const openArchivedTask = useCallback((id: string) => {
+    setDestination({ kind: 'task', id });
+    setPage('archive');
+  }, []);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() =>
     previewFirstRun ? 'agents' : 'general',
   );
@@ -676,6 +687,22 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     '--left-split': `${leftSplit}%`,
     '--right-split': `${rightSplit}%`,
   } as React.CSSProperties;
+  const openReference = useCallback(
+    (ref: Reference) => {
+      if (ref.kind === 'message' || ref.kind === 'group' || ref.kind === 'forge') {
+        setReader(ref);
+        return;
+      }
+      navigate(() => {
+        setReader(undefined);
+        setVisit((value) => value + 1);
+        setDestination(ref);
+        setActiveModId(null);
+        setPage(ref.kind === 'task' ? 'tasks' : 'archive');
+      });
+    },
+    [navigate],
+  );
   // An empty registry is a valid configured state: keep the cockpit visible so
   // operators can inspect the chat and open Settings instead of hitting a
   // full-page dead end. Only block while the registry is still loading or
@@ -744,6 +771,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
   const changePage = (nextPage: Page) => {
     if (!activeMod && nextPage === page) return;
     navigate(() => {
+      setDestination(undefined);
       if (nextPage === 'settings' && !previewFirstRun) setSettingsTab('general');
       setActiveModId(null);
       setPage(nextPage);
@@ -947,7 +975,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
       }
     />
   );
-  return (
+  const cockpit = (
     <main
       className={`cockpit ${page === 'tasks' || page === 'archive' || page === 'brains' ? 'tasks-mode' : page === 'forge' ? 'forge-mode' : page === 'settings' ? `settings-mode${settingsNavigationVisible ? ' settings-top-navigation' : ''}` : activeMod ? 'mod-mode' : ''}`}
       data-theme={theme}
@@ -1031,6 +1059,9 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
             />
           ) : page === 'tasks' ? (
             <Tasks
+              key={visit}
+              initialId={destination?.kind === 'task' ? destination.id : undefined}
+              onArchived={openArchivedTask}
               agents={agents}
               taskViews={taskViews}
               onDispatch={(targetSessionId, agentId) => {
@@ -1049,6 +1080,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
             <Brains agents={agents} />
           ) : page === 'archive' ? (
             <Archive
+              key={visit}
+              initialReference={destination}
               onAgentsChanged={async () => {
                 settings.refresh();
                 await refreshAgents();
@@ -1247,6 +1280,22 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
       <ChatComposerDialogs session={composers.session} />
       <AppStatusBar runtimeVersion={runtimeVersion} registryStale={registryStale} />
     </main>
+  );
+  return (
+    <ReferenceNavigation.Provider value={openReference}>
+      {cockpit}
+      {reader && (
+        <Suspense fallback={null}>
+          <ReferenceReader
+            key={referenceText(reader)}
+            target={reader}
+            agents={agents}
+            operatorName={operatorProfile.name}
+            close={() => setReader(undefined)}
+          />
+        </Suspense>
+      )}
+    </ReferenceNavigation.Provider>
   );
 }
 

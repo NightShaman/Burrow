@@ -1,3 +1,4 @@
+import { type Reference, ReferenceLink, referenceLinks, CopyReference } from '../../app/references';
 import { flushSync } from 'react-dom';
 import { PersistentRunActivity } from './PersistentRunActivity';
 import type { PersistentActivity } from './persistentRun';
@@ -141,12 +142,15 @@ const markdownComponents: Components = {
   pre: CodeBlock,
   table: MarkdownTable,
   img: MarkdownImage,
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  a: ReferenceLink,
 };
 
 const Markdown = memo(function Markdown({ children }: { children: string }) {
   return (
-    <ReactMarkdown remarkPlugins={markdownPlugins} components={markdownComponents}>
+    <ReactMarkdown
+      remarkPlugins={[...markdownPlugins, referenceLinks]}
+      components={markdownComponents}
+    >
       {children}
     </ReactMarkdown>
   );
@@ -653,6 +657,7 @@ export const ChatMessage = memo(function ChatMessage({
   inputActionPending,
   showInputResume = true,
   replyTo,
+  reference,
   replyTarget,
   onReply,
   actions,
@@ -667,6 +672,7 @@ export const ChatMessage = memo(function ChatMessage({
   inputActionPending?: string;
   showInputResume?: boolean;
   replyTo?: ChatReplyReference;
+  reference?: Reference;
   replyTarget?: ChatReplyReference;
   onReply?: (reference: ChatReplyReference) => void;
   foldable?: boolean;
@@ -860,7 +866,7 @@ export const ChatMessage = memo(function ChatMessage({
               Use in main conversation
             </button>
           )}
-        {!live && (copyText || reply || actions) && (
+        {!live && (copyText || reply || actions || reference) && (
           <div className="message-actions">
             {actions}
             {reply && (
@@ -877,6 +883,7 @@ export const ChatMessage = memo(function ChatMessage({
                 <span>Reply</span>
               </button>
             )}
+            {reference && <CopyReference target={reference} compact />}
             {copyText && (
               <button
                 className="copy-message"

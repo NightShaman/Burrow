@@ -1219,6 +1219,14 @@ export function GroupChannelsPage({
                     avatar,
                     time: timeLabel(turn.createdAt),
                     text: turn.content,
+                    reference: turn.replyEligible
+                      ? {
+                          kind: 'group',
+                          channelId,
+                          generation: channel.generation ?? '0',
+                          id: turn.id,
+                        }
+                      : undefined,
                     replyTarget: turn.replyEligible ? replyReference(turn) : undefined,
                     replyTo: replyId
                       ? target

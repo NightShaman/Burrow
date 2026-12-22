@@ -46,6 +46,7 @@ export const GROUP_CHANNEL_AGENT_ID = '@group-channel';
 export const GROUP_CHANNEL_KIND = 'group-channel';
 
 type GroupArchiveIdentity = {
+  generation?: string;
   channelId?: string;
   participantAgentIds?: string[];
   participants?: { id: string; name: string }[];

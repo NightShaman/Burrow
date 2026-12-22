@@ -31,6 +31,7 @@ const prerequisiteErrors: Record<string, string> = {
 export function useTaskWorkflow(
   onDispatch?: (sessionId: string, agentId: string) => void,
   collectModFields?: () => TaskMetadataPatch | undefined,
+  onArchived?: (id: string) => void,
 ) {
   const confirm = useConfirm();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -84,6 +85,7 @@ export function useTaskWorkflow(
         .then(({ task }) => {
           if (request.signal.aborted) return;
           if (task?.id === taskId && !task.archived) setEditor({ mode: 'edit', task });
+          else if (task?.id === taskId && task.archived && onArchived) onArchived(task.id);
           else setError(unavailable);
         })
         .catch((error: { status?: number }) => {
@@ -95,7 +97,7 @@ export function useTaskWorkflow(
             );
         });
     },
-    [cancelTaskLookup, setEditor],
+    [cancelTaskLookup, setEditor, onArchived],
   );
 
   async function loadBoard() {

@@ -1,3 +1,4 @@
+import { CopyReference } from '../../app/references';
 import { useEffect, useMemo, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
 import type { Agent } from '../../app/types';
@@ -18,8 +19,10 @@ export function TaskArchiveShelf({
   search,
   onCount,
   onDates,
+  initialId,
 }: {
   agents: Agent[];
+  initialId?: string;
   selectedAgent: string;
   selectedDate: string;
   search: string;
@@ -28,7 +31,7 @@ export function TaskArchiveShelf({
 }) {
   const [tasks, setTasks] = useState<BoardTask[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(initialId ?? '');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -179,6 +182,7 @@ export function TaskArchiveShelf({
                   {selected.priority} · Done
                 </p>
               </div>
+              <CopyReference compact target={{ kind: 'task', id: selected.id }} />
               <button
                 className="secondary"
                 type="button"
@@ -215,7 +219,14 @@ export function TaskArchiveShelf({
           </div>
         ) : (
           <div className="archive-reader-empty">
-            <h3>Select a task</h3>
+            <h3>
+              {initialId &&
+              selectedId === initialId &&
+              !loading &&
+              !tasks.some((task) => task.id === initialId)
+                ? 'Archived task unavailable'
+                : 'Select a task'}
+            </h3>
           </div>
         )}
       </section>

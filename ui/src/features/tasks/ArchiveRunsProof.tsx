@@ -1,3 +1,4 @@
+import { CopyReference } from '../../app/references';
 import { RunRevisions, type Comparison } from './RunRevisions';
 import { minionOutcome } from '../../app/minionOutcome';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
@@ -627,6 +628,14 @@ function ProofDetail({
           </p>
         </div>
         <div className="proof-detail-actions">
+          <CopyReference
+            target={{
+              kind: 'proof',
+              agentId: run.agentId,
+              sessionId: run.sessionId,
+              runId: run.runId,
+            }}
+          />
           <button
             type="button"
             className="archive-copy-button"
