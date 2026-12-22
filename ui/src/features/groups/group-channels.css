@@ -344,9 +344,75 @@
   min-width: 0;
   overflow: hidden;
 }
-.group-chat-panel .group-room-actions > button.secondary {
+.room-unread {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-inline-end: 7px;
+}
+.group-room-actions {
+  background: var(--panel-2);
+}
+.room-auto-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  padding-inline: 7px;
+  white-space: nowrap;
+  color: var(--muted);
+  cursor: pointer;
+}
+.room-auto-open:has(+ .room-options .room-menu) {
+  visibility: hidden;
+}
+.room-options {
+  display: flex;
+  position: relative;
+}
+.room-options .room-more {
+  width: 32px;
+  justify-content: center;
+  align-items: center;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--muted);
+}
+/* Keep actions inside the row, including the last row of a scrolling list. */
+.room-menu {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  width: 100px;
+  padding: 1px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.room-menu button[role='menuitem'] {
+  font-size: 12px;
+  padding: 2px 5px;
+  min-height: 24px;
+  justify-content: center;
+  white-space: nowrap;
+}
+@container group-chat-settings (width < 24rem) {
+  .room-menu {
+    width: 68px;
+  }
+  .room-auto-open {
+    display: grid;
+    place-items: center;
+    align-content: center;
+    min-width: 68px;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+  }
 }
 .group-room-picker .group-room-rename {
   justify-content: flex-end;

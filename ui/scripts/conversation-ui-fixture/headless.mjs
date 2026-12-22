@@ -239,6 +239,22 @@ try {
     await assertRailLayout('Group Chat');
     if (side === 'right' && collapsed) {
       await screenshot('private-right-group');
+      const autoOpen = '[aria-label="Auto-open Release planning"]';
+      assert(
+        await evaluate(`!document.querySelector('${autoOpen}').checked`),
+        'Auto-open must start off',
+      );
+      await click(autoOpen);
+      await wait(
+        "conversationFixtureEvidence.some(r => r.path === '/api/group-channels?view=activity')",
+      );
+      assert(
+        await evaluate(
+          `document.querySelector('${autoOpen}').getBoundingClientRect().width > document.querySelector('${autoOpen}').getBoundingClientRect().height && !document.querySelector('.room-unread')`,
+        ),
+        'Auto-open switch layout or initial history',
+      );
+      await click(autoOpen);
       await click('.group-panel-heading button');
       await wait("document.activeElement.id==='new-group-name'");
       await screenshot('private-right-group-create');
@@ -266,16 +282,18 @@ try {
         ),
         'wrong add scope',
       );
+      await click('[aria-label="Room options for New release sync"]');
       await click('[aria-label="Delete New release sync"]');
       await click('.group-room-confirm .secondary');
       assert(
         await evaluate("!conversationFixtureEvidence.some(r=>r.method==='DELETE')"),
         'cancel deleted the room',
       );
+      await click('[aria-label="Room options for New release sync"]');
       await click('[aria-label="Delete New release sync"]');
       await click('.group-room-confirm .danger');
       await wait(
-        `document.querySelector('textarea')?.value==='Unsent private draft' && !document.querySelector('[aria-label="Delete New release sync"]')`,
+        `document.querySelector('textarea')?.value==='Unsent private draft' && !document.querySelector('[aria-label="Room options for New release sync"]')`,
       );
       assert(
         await evaluate(

@@ -44,8 +44,8 @@ describe('persisted app tabs', () => {
     expect(result.current.activeTabId).toBe('chat');
     expect(result.current.tabs).toEqual([{ id: 'chat', label: 'Chat', kind: 'chat' }, group]);
     expect(JSON.parse(localStorage.getItem(groupTabsStorageKey) ?? '{}')).toEqual({
-      version: 1,
-      value: [group],
+      version: 2,
+      value: { tabs: [group], autoOpen: [] },
     });
   });
 
@@ -65,16 +65,19 @@ describe('persisted app tabs', () => {
     );
     await waitFor(() =>
       expect(JSON.parse(localStorage.getItem(groupTabsStorageKey) ?? '{}')).toEqual({
-        version: 1,
-        value: [
-          {
-            id: 'group:node-1:one',
-            label: 'One',
-            kind: 'group',
-            channelId: 'one',
-            targetId: 'node-1',
-          },
-        ],
+        version: 2,
+        value: {
+          autoOpen: [],
+          tabs: [
+            {
+              id: 'group:node-1:one',
+              label: 'One',
+              kind: 'group',
+              channelId: 'one',
+              targetId: 'node-1',
+            },
+          ],
+        },
       }),
     );
   });

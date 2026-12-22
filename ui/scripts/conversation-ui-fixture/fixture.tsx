@@ -236,6 +236,17 @@ window.fetch = async (input, init) => {
     return json(value);
   }
   if (path === '/api/group-channels') {
+    if (url.searchParams.get('view') === 'activity') {
+      return json({
+        ok: true,
+        channels: Object.entries(roomNames).map(([id, name]) => ({
+          id,
+          name,
+          generation: '0',
+          lastMessageSequence: '0',
+        })),
+      });
+    }
     if (method === 'POST') {
       roomNames['room-created'] = body.name;
       members['room-created'] = body.participantAgentIds;
@@ -263,6 +274,8 @@ window.fetch = async (input, init) => {
       members[id] = [...new Set([...members[id], ...body.participantAgentIds])];
     return json({ ok: true, channel: group(id, url.searchParams.has('before')) });
   }
+  if (path === '/api/mods' && config.has('residents'))
+    return json({ mods: [{ id: 'burrow-menagerie', status: 'loaded' }] });
   if (path === '/api/mods' || path === '/api/mod-panels') return json({ mods: [], panels: [] });
   if (path === '/api/settings/ui-preferences') return json({ preferences: {} });
   return json({});

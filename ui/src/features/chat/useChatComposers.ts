@@ -9,6 +9,7 @@ import type { Agent, Tab } from '../../app/types';
 type ChatComposerOptions = {
   agents?: Agent[];
   groupVisible?: boolean;
+  onRoomDeleted?: (id: string) => void;
   activeTabId?: string;
   selectedAgentId: string;
   sessionId?: string;
@@ -26,6 +27,7 @@ type ChatComposerOptions = {
 export function useChatComposers({
   agents,
   groupVisible = false,
+  onRoomDeleted,
   activeTabId,
   sessionId = '',
   selectedAgentId,
@@ -214,6 +216,7 @@ export function useChatComposers({
       );
       if (!response.ok || response.id !== target.id) throw new Error('Invalid deletion response.');
       deletedRooms.current.add(target.id);
+      onRoomDeleted?.(target.id);
       setRooms((current) => current.filter((room) => room.id !== target.id));
       setTabs((current) =>
         current.filter((tab) => tab.kind !== 'group' || tab.channelId !== target.id),

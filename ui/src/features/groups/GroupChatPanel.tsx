@@ -1,31 +1,36 @@
 import { chatAgents } from '../../app/agentCatalog';
 import type { Agent } from '../../app/types';
 import type { useChatComposers } from '../chat/useChatComposers';
+import { rovingKeys } from '../../app/keyboardWidgets';
+import type { useGroupActivity } from './useGroupActivity';
 import { useState, useRef, type ReactNode } from 'react';
 
 export function GroupChatPanel({
   agents,
   group,
+  activity,
   activeRoomId,
   activeMemberCount,
   participantControls,
 }: {
   agents: Agent[];
+  activity: Pick<ReturnType<typeof useGroupActivity>, 'enabled' | 'toggle' | 'unavailable'>;
   group: ReturnType<typeof useChatComposers>['group'];
   activeRoomId?: string;
   activeMemberCount?: number;
   participantControls?: ReactNode;
 }) {
+  const [menu, setMenu] = useState<string>();
   const [editing, setEditing] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const renameTrigger = useRef<HTMLButtonElement | null>(null);
+  const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const finishRename = () => {
     setEditing(undefined);
     if (
       document.activeElement === document.body ||
       document.activeElement?.closest('.group-room-rename')
     )
-      renameTrigger.current?.focus();
+      actionTrigger.current?.focus();
   };
   const toggleCreate = useRef<HTMLButtonElement>(null);
   const closeCreate = () => {
@@ -49,6 +54,7 @@ export function GroupChatPanel({
             New room
           </button>
         </header>
+        {activity.unavailable && <p role="status">Room activity unavailable. Retrying…</p>}
         {group.roomsLoading && !group.rooms.length && <p role="status">Loading rooms…</p>}
         {group.roomsError && (
           <div>
@@ -78,33 +84,82 @@ export function GroupChatPanel({
                         {count} {count === 1 ? 'member' : 'members'}
                       </small>
                     </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={`Rename ${room.name}`}
-                      aria-expanded={editing === room.id}
-                      disabled={group.isDeleting || (saving && editing !== room.id)}
-                      onClick={(event) => {
-                        if (saving) return;
-                        group.cancelDelete();
-                        renameTrigger.current = event.currentTarget;
-                        setEditing(editing === room.id ? undefined : room.id);
+                    <label className="room-auto-open">
+                      Auto-open
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="a2a-default-switch"
+                        aria-label={`Auto-open ${room.name}`}
+                        checked={activity.enabled.includes(room.id)}
+                        disabled={group.isDeleting}
+                        onChange={(event) => activity.toggle(room.id, event.target.checked)}
+                      />
+                    </label>
+                    <div
+                      className="room-options"
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget)) setMenu(undefined);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape' && menu === room.id) {
+                          event.preventDefault();
+                          setMenu(undefined);
+                          actionTrigger.current?.focus();
+                        }
                       }}
                     >
-                      Rename
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={`Delete ${room.name}`}
-                      disabled={group.isDeleting || saving}
-                      onClick={() => {
-                        setEditing(undefined);
-                        group.requestDelete(room);
-                      }}
-                    >
-                      Delete
-                    </button>
+                      <button
+                        type="button"
+                        className="room-more"
+                        aria-label={`Room options for ${room.name}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menu === room.id}
+                        disabled={group.isDeleting || saving}
+                        onClick={(event) => {
+                          actionTrigger.current = event.currentTarget;
+                          setMenu(menu === room.id ? undefined : room.id);
+                        }}
+                      >
+                        <span aria-hidden="true">⋮</span>
+                      </button>
+                      {menu === room.id && (
+                        <div
+                          className="room-menu"
+                          role="menu"
+                          aria-label={`Options for ${room.name}`}
+                          onKeyDown={(event) => rovingKeys(event, '[role="menuitem"]', false)}
+                        >
+                          <button
+                            autoFocus
+                            role="menuitem"
+                            tabIndex={-1}
+                            type="button"
+                            aria-label={`Rename ${room.name}`}
+                            onClick={() => {
+                              setMenu(undefined);
+                              group.cancelDelete();
+                              setEditing(room.id);
+                            }}
+                          >
+                            Rename
+                          </button>
+                          <button
+                            role="menuitem"
+                            tabIndex={-1}
+                            type="button"
+                            aria-label={`Delete ${room.name}`}
+                            onClick={() => {
+                              setMenu(undefined);
+                              setEditing(undefined);
+                              group.requestDelete(room);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   {editing === room.id && (
                     <RenameRoom
@@ -134,7 +189,11 @@ export function GroupChatPanel({
                         type="button"
                         className="secondary"
                         disabled={group.isDeleting}
-                        onClick={group.cancelDelete}
+                        autoFocus
+                        onClick={() => {
+                          group.cancelDelete();
+                          actionTrigger.current?.focus();
+                        }}
                       >
                         Keep group
                       </button>

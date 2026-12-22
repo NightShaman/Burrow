@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Agent } from '../../app/types';
 import { GroupChatPanel } from './GroupChatPanel';
 afterEach(cleanup);
+const activity = { enabled: [], toggle: vi.fn(), unavailable: false };
 const groupControls = () => ({
   isOpen: false,
   isCreating: false,
@@ -47,6 +48,7 @@ it('shows Menagerie avatar in group selection without changing checkbox behavior
   };
   render(
     <GroupChatPanel
+      activity={activity}
       agents={[resident, { ...resident, id: 'kerning', name: 'Kerning', avatar: 'K' }]}
       group={{ ...groupControls(), isOpen: true, agentIds: [], toggleAgent }}
     />,
@@ -69,9 +71,16 @@ it('edits the selected room by ID and keeps the proposed name for retry', async 
     name: 'Studio',
     participantAgentIds: ['a', 'b'],
   }));
-  render(<GroupChatPanel agents={[]} group={{ ...groupControls(), rooms, renameRoom }} />);
-  const trigger = screen.getAllByRole('button', { name: 'Rename Studio' })[1];
+  render(
+    <GroupChatPanel
+      activity={activity}
+      agents={[]}
+      group={{ ...groupControls(), rooms, renameRoom }}
+    />,
+  );
+  const trigger = screen.getAllByRole('button', { name: 'Room options for Studio' })[1];
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename Studio' }));
   const input = screen.getByRole('textbox', { name: 'New room name' });
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: '   ' } });
@@ -84,7 +93,30 @@ it('edits the selected room by ID and keeps the proposed name for retry', async 
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename Studio' }));
   fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
   expect(document.activeElement).toBe(trigger);
   expect(renameRoom).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the per-room switch separate from navigation and exposes deletion through the keyboard menu', () => {
+  const group = {
+    ...groupControls(),
+    rooms: [{ id: 'a', name: 'Council', participantAgentIds: [] }],
+  };
+  render(<GroupChatPanel activity={activity} agents={[]} group={group} />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Auto-open Council' }));
+  expect(activity.toggle).toHaveBeenCalledWith('a', true);
+  expect(group.openExisting).not.toHaveBeenCalled();
+  const more = screen.getByRole('button', { name: 'Room options for Council' });
+  fireEvent.click(more);
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Rename Council' }));
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Delete Council' }));
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(more);
+  expect(screen.queryByRole('menu')).toBeNull();
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Council' }));
+  expect(group.requestDelete).toHaveBeenCalledWith(group.rooms[0]);
 });

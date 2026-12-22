@@ -43,6 +43,7 @@ import {
 import { admitAttachments, useAttachmentAdmission } from '../chat/useAttachmentAdmission';
 
 type GroupTurn = {
+  sequence?: string;
   id: string;
   content: string;
   createdAt?: string;
@@ -124,6 +125,7 @@ function normalizeTurn(value: unknown, index: number, page = ''): GroupTurn {
     text(item.authorId);
   return {
     id: text(item.id) || JSON.stringify(['legacy', page, index]),
+    sequence: text(item.sequence),
     content: text(item.content) || text(item.message) || text(item.text),
     createdAt: text(item.ts) || text(item.createdAt) || text(item.timestamp),
     authorId,
@@ -313,6 +315,7 @@ export function GroupChannelsPage({
   onParticipantSettings,
   onParticipantsChange,
   onRoomName,
+  onRead,
   roomLabel,
   participantControlsHost,
   sessionControlsHost,
@@ -326,6 +329,7 @@ export function GroupChannelsPage({
   chatSettingsOpen?: boolean;
   selectionBlocked?: boolean;
   onParticipantSettings?: (id: string) => void;
+  onRead?: (id: string, generation: string, sequence: string) => void;
   onRoomName?: (id: string, name: string) => void;
   roomLabel?: string;
   onParticipantsChange?: (ids: string[]) => void;
@@ -986,6 +990,20 @@ export function GroupChannelsPage({
       if (current()) setAdding(false);
     }
   }
+  const latest = visit.newest;
+  useEffect(() => {
+    if (!latest?.generation || !onRead) return;
+    const sequence = latest.turns
+      .slice()
+      .reverse()
+      .find(
+        (turn) =>
+          turn.sequence &&
+          turn.type === 'message' &&
+          (turn.role === 'user' || turn.role === 'agent'),
+      )?.sequence;
+    onRead(channelId, latest.generation, sequence || '0');
+  }, [channelId, latest, onRead]);
   const verifiedName = visit.detail?.name;
   useEffect(() => {
     if (verifiedName) onRoomName?.(channelId, verifiedName);

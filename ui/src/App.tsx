@@ -63,6 +63,7 @@ const Brains = lazy(() =>
 const Archive = lazy(() =>
   import('./features/tasks/ArchivePage').then(({ Archive }) => ({ default: Archive })),
 );
+import { useGroupActivity } from './features/groups/useGroupActivity';
 import { GroupChatPanel } from './features/groups/GroupChatPanel';
 import { GroupChannelsPage } from './features/groups/GroupChannelsPage';
 import { Forge } from './features/forge/ForgePage';
@@ -163,7 +164,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     showParentStream,
     toggleAgentExpanded,
   } = useRuntimeSelection();
-  const { tabs, setTabs, activeTabId, setActiveTabId } = useAppTabs();
+  const { tabs, setTabs, activeTabId, setActiveTabId, autoOpen, setAutoOpen } = useAppTabs();
   const {
     chatSettingsSide,
     setChatSettingsSide,
@@ -364,6 +365,12 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
   const resourceAgentId = selected.resourceId ?? selectedAgentId;
   const nativePrivate = Boolean(loadedSelected && !loadedSelected.modAgent);
   const inChat = page === 'chat' && !activeMod;
+  const groupActivity = useGroupActivity(
+    autoOpen,
+    setAutoOpen,
+    inChat ? roomId : undefined,
+    setTabs,
+  );
   const settings = useConversationSettings(
     !inChat
       ? null
@@ -504,6 +511,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
 
   const closeTab = (id: string) => {
     if (id === 'chat') return;
+    const closingRoom = tabs.find((tab) => tab.id === id)?.channelId;
+    if (closingRoom) groupActivity.dismiss(closingRoom);
     setTabs((all) => all.filter((tab) => tab.id !== id));
     if (activeTabId === id) setActiveTabId('chat');
   };
@@ -642,6 +651,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     clearError,
     tabs,
     setTabs,
+    onRoomDeleted: (id) => groupActivity.toggle(id, false),
     setActiveTabId,
   });
   const resizeVertical = (kind: 'left' | 'right', event: PointerEvent) => {
@@ -897,6 +907,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
           <GroupChatPanel
             agents={availableAgents}
             group={composers.group}
+            activity={groupActivity}
             activeRoomId={roomId}
             activeMemberCount={
               roomId && roomMembers?.roomId === roomId ? roomMembers.ids.length : undefined
@@ -1110,6 +1121,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
             <>
               <DocumentTabs
                 tabs={visibleTabs}
+                unreadRooms={groupActivity.unread}
                 activeTabId={activeTab.id}
                 onSelect={setActiveTabId}
                 onClose={closeTab}
@@ -1128,6 +1140,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
                   onParticipantSettings={openChatSettings}
                   onParticipantsChange={reportRoomMembers}
                   onRoomName={composers.group.syncRoomName}
+                  onRead={groupActivity.markRead}
                   roomLabel={activeTab.label}
                   participantControlsHost={participantControlsHost}
                   sessionControlsHost={groupSessionControlsHost}

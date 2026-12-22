@@ -4,12 +4,19 @@ import type { Tab } from './types';
 
 type DocumentTabsProps = {
   tabs: Tab[];
+  unreadRooms?: string[];
   activeTabId: string;
   onSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
 };
 
-export function DocumentTabs({ tabs, activeTabId, onSelect, onClose }: DocumentTabsProps) {
+export function DocumentTabs({
+  tabs,
+  unreadRooms,
+  activeTabId,
+  onSelect,
+  onClose,
+}: DocumentTabsProps) {
   return (
     <div
       className="document-tabs"
@@ -20,6 +27,8 @@ export function DocumentTabs({ tabs, activeTabId, onSelect, onClose }: DocumentT
       {tabs.map((tab) => {
         const active = activeTabId === tab.id;
         const closeable = tab.kind === 'group';
+        const unread =
+          !active && closeable && tab.channelId && unreadRooms?.includes(tab.channelId);
         return (
           <div
             className={`document-tab${active ? ' active' : ''}${closeable ? ' closeable' : ''}${tab.kind === 'group' ? ' document-tab-group' : ''}`}
@@ -31,8 +40,10 @@ export function DocumentTabs({ tabs, activeTabId, onSelect, onClose }: DocumentT
               role="tab"
               tabIndex={active ? 0 : -1}
               aria-selected={active}
+              aria-label={unread ? `${tab.label}, unread` : undefined}
               onClick={() => onSelect(tab.id)}
             >
+              {unread && <span className="room-unread" aria-hidden="true" />}
               {tab.label}
             </button>
             {closeable && (
