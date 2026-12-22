@@ -33,6 +33,7 @@ import { compactChatTurn } from '../src/compact-chat-turn.mjs';
 import { createArchiveReadProcess } from './ui/archive-read-process.mjs';
 import { createArchiveAgentContext } from './ui/archive-agent-context.mjs';
 import { createChatInputRunner } from '../src/chat-input-runner.mjs';
+import { createOperatorBroadcastRoute } from '../src/operator-broadcast.mjs';
 import { createChatInputService } from '../src/chat-input-service.mjs';
 import { createCompletionEventSettings } from '../src/completion-event-settings.mjs';
 import { createCompletionEventRunner } from '../src/completion-event-runner.mjs';
@@ -1685,6 +1686,7 @@ const generalSettingsRoute = createGeneralSettingsRoutes({ readJsonBody, sendJso
 const observabilityRoute = createObservabilityRoutes({ providerPoolMetrics: () => postgresApplication.stores.models.providerPoolMetrics.summary(), readJsonBody, sendJson, validateBoundaryBody, runtimeStatus, runtimeMetrics, antigravityOauthUsage, anthropicOauthUsage, anthropicResetInventory, activateAnthropicFullReset, openaiOauthUsage, openaiResetCredits, consumeOpenaiResetCredit, currentActiveChatRunSummaries, selectedAgentRuntime, resolveAgentRuntime, listWorkspaceFiles, readWorkspaceFile, writeWorkspaceFile, listTraces, runtimeConfig, traceRootForRun, readProviderRequestHistory, resolveAgentContext, conversationStore: postgresApplication.stores.conversations, summarizeTrace, authorityExplanationFromTraceSummary, projectRoot });
 const scheduledChannelRoute = createScheduledChannelRoutes({ groupChatService, readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore: postgresApplication.stores.conversations });
 const authRoute = createAuthRoutes({ serverLogger, runtimeConfig, oidcLoginUrl, setOidcStateCookie, completeOidcCallback, sendOidcSessionCookie, clearOidcCookies, oidcCookieClearHeader, oidcSessionFromRequest, sendJson });
+const broadcastRoute = createOperatorBroadcastRoute({ stores: postgresApplication.stores, chatInputs, readJsonBody, sendJson });
 const chatRoute = createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime: resolveAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs });
 const modsRuntimeRoot = process.env.BURROW_RUNTIME_ROOT || process.env.BURROW_DATA_ROOT || '/mnt/local/burrow';
 const coreOnly = process.env.BURROW_CORE_ONLY === '1';
@@ -2098,6 +2100,7 @@ async function handleRequest(req, res) {
     if (await agentRoute({ req, res, url })) return;
     if (await archiveReadProcess.route({ req, res, url })) return;
     if (await conversationSettingsRoute({ req, res, url, internal })) return;
+    if (await broadcastRoute({ req, res, url })) return;
     if (await operatorDecisionRoute({ req, res, url, internal })) return;
     if (req.method === 'DELETE' && url.pathname.startsWith('/api/sessions/') && !canAdministerCore(req, internal)) {
       return sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });

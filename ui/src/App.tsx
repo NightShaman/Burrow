@@ -49,6 +49,7 @@ import { useChatComposers } from './features/chat/useChatComposers';
 import { ChatComposerDialogs } from './features/chat/ChatComposerDialogs';
 import { AppStatusBar, DocumentTabs } from './app/AppChrome';
 import { OperatorDecisions } from './features/decisions/OperatorDecisions';
+import { OperatorBroadcast } from './features/broadcast/OperatorBroadcast';
 
 import { useChatSession } from './features/chat/useChatSession';
 import { observeConversationOperator } from './features/chat/chatConversationCache';
@@ -1014,7 +1015,12 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
               settings
             </button>
           </nav>
-          {!firstRun && <OperatorDecisions agents={agents} />}
+          {!firstRun && (
+            <div className="operator-actions">
+              <OperatorBroadcast />
+              <OperatorDecisions agents={agents} />
+            </div>
+          )}
         </header>
         {settingsNavigationVisible && (
           <div className="settings-navigation-card" ref={setSettingsNavigationTarget} />

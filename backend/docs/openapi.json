@@ -13709,6 +13709,150 @@
           }
         }
       }
+    },
+    "/api/operator/broadcast/recipients": {
+      "get": {
+        "tags": [
+          "Operator broadcast"
+        ],
+        "operationId": "listBroadcastRecipients",
+        "summary": "List available private chat recipients",
+        "description": "Operator UI only. Messages enter each selected default session queue independently, respecting Stop holds. Success means admission, not completed inference. Announcements append user history without waking. Duplicate IDs deliver once.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "recipients": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "agent",
+                              "resident"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "kind"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "recipients"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/operator/broadcast": {
+      "post": {
+        "tags": [
+          "Operator broadcast"
+        ],
+        "operationId": "sendOperatorBroadcast",
+        "summary": "Send individual private operator messages",
+        "description": "Operator UI only. Messages enter each selected default session queue independently, respecting Stop holds. Success means admission, not completed inference. Announcements append user history without waking. Duplicate IDs deliver once.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "ok"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "recipientIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "message",
+                      "announcement"
+                    ]
+                  }
+                },
+                "required": [
+                  "recipientIds",
+                  "message",
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
