@@ -1,3 +1,4 @@
+import { AgentConversationPrivacy } from './AgentConversationPrivacy';
 import { selectableConversationProviders } from '../../app/modelSelectionOptions';
 import { apiErrorMessage } from '../../app/apiError';
 import { usePersistedForgeEffects } from '../../app/usePersistedLayout';
@@ -146,7 +147,7 @@ export function Settings({
   const [settingsAgentId, setSettingsAgentId] = useState(selected.id);
   const [agentGlobal, setAgentGlobal] = useState(false);
   const [globalSection, setGlobalSection] = useState<
-    'crons' | 'global-documents' | 'execution-boundaries' | 'minions'
+    'privacy' | 'crons' | 'global-documents' | 'execution-boundaries' | 'minions'
   >('global-documents');
   const [agentSection, setAgentSection] = useState<
     | 'minions'
@@ -303,6 +304,7 @@ export function Settings({
     if (tab === 'skills') return skillsSection === 'installed' ? 'inventory' : 'single';
     if (tab === 'mods') return modsSection === 'automatic-checks' ? 'single' : 'inventory';
     if (tab === 'agents') {
+      if (agentGlobal && globalSection === 'privacy') return 'single';
       if (agentGlobal && (globalSection === 'execution-boundaries' || globalSection === 'crons'))
         return 'inventory';
       if (!agentGlobal && (agents.length === 0 || agentSection === 'skills')) return 'single';
@@ -560,6 +562,7 @@ export function Settings({
               {(
                 [
                   ['global-documents', 'Global documents'],
+                  ['privacy', 'Conversation privacy'],
                   ['crons', 'Crons'],
                   ['execution-boundaries', 'Execution boundaries'],
                   ['minions', 'Minions'],
@@ -767,7 +770,9 @@ export function Settings({
 
             {tab === 'agents' &&
               (agentGlobal ? (
-                globalSection === 'crons' ? (
+                globalSection === 'privacy' ? (
+                  <AgentConversationPrivacy />
+                ) : globalSection === 'crons' ? (
                   <AgentSchedules
                     agentId={null}
                     targets={enabledAgents(
