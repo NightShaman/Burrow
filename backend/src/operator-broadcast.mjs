@@ -1,3 +1,4 @@
+import { buildSessionEntry } from './session-entry.mjs';
 import { browserOriginConfig, browserRequestPolicy } from './browser-origin-policy.mjs';
 import { randomUUID } from 'node:crypto';
 import { canAdministerCore, coreApiCaller } from './core-api-dispatch.mjs';
@@ -29,7 +30,7 @@ export function createOperatorBroadcastRoute({ stores, chatInputs, readJsonBody,
       const target = { agentId: id, sessionId: 'default' };
       try {
         if (mode === 'announcement') {
-          await stores.conversations.append({ ...target, entry: { type: 'message', role: 'user', content: message } });
+          await stores.conversations.append({ ...target, entry: buildSessionEntry({ sessionId: target.sessionId, role: 'user', content: message }) });
         } else {
           // Same durable FIFO and Stop semantics as a private queued operator turn.
           await chatInputs.submit({ ...target, message, intent: 'queue_next', idempotencyKey: randomUUID() }, sharedLinks(message).length > 0);
