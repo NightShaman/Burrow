@@ -658,12 +658,21 @@ export class PostgresSessionStore {
   // The named history row is the cross-process family lock. Reservations are
   // durable even before a continuity head exists; an unfinished exchange is not
   // inferred closed merely because its most recent reply returned.
-  async prepareA2AHistory({ agentId, sessionId, executionSessionId, sourceAgentId, sourceSessionId, sourceRunId }) {
+  async prepareA2AHistory({ agentId, sessionId, executionSessionId, deliveryId, sourceAgentId, sourceSessionId, sourceRunId }) {
     if (sessionId === 'default') throw new Error('context_boundary_named_session_required');
-    await this.updateMetadata({ agentId, sessionId: executionSessionId, update: metadata => ({
-      ...metadata, contextIsolation: { ...metadata.contextIsolation, historySessionId: sessionId },
-      a2aExchange: metadata.a2aExchange || { state: 'open', sourceAgentId, sourceSessionId, sourceRunId },
-    }) });
+    await this.updateMetadata({ agentId, sessionId: executionSessionId, update: metadata => {
+      const previous = metadata.a2aExchange;
+      // Same-parent deliveries share history. An untracked (legacy) open
+      // reservation must still protect it until parent completion.
+      const open = previous?.state === 'open' ? previous.openDeliveryIds ?? [null] : [];
+      return {
+        ...metadata, contextIsolation: { ...metadata.contextIsolation, historySessionId: sessionId },
+        a2aExchange: {
+          state: 'open', sourceAgentId, sourceSessionId, sourceRunId,
+          openDeliveryIds: [...new Set([...open, deliveryId ?? null])],
+        },
+      };
+    } });
     return this.reset({ agentId, sessionId, freshExecutionSessionId: executionSessionId, a2aReservation: true });
   }
 

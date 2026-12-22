@@ -320,7 +320,7 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
           await assertFreshA2AParticipant(recipientRuntime, resolveRecipientRuntime);
           // Reserve/rotate before ingress, never after the new inbound exists.
           if (executionSession && typeof conversationStore.prepareA2AHistory === 'function') {
-            await conversationStore.prepareA2AHistory({ agentId: recipient, sessionId: session, executionSessionId: executionSession, sourceAgentId: sender, sourceSessionId: sourceSessionId || 'default', sourceRunId: runId });
+            await conversationStore.prepareA2AHistory({ agentId: recipient, sessionId: session, executionSessionId: executionSession, deliveryId, sourceAgentId: sender, sourceSessionId: sourceSessionId || 'default', sourceRunId: runId });
           }
           const delivery = await deliver();
           abortSignal?.throwIfAborted();
@@ -411,7 +411,12 @@ export async function sendAgentMessage({ conversationStore = null, senderRuntime
       const completed = await complete(result);
       if (executionSession && resolvedMode === 'request_reply_complete' && completed.ok && completed.reply?.ok) {
         await conversationStore.updateMetadata({ agentId: recipient, sessionId: executionSession,
-          update: metadata => ({ ...metadata, a2aExchange: { ...metadata.a2aExchange, state: 'closed' } }) });
+          update: metadata => {
+            const exchange = metadata.a2aExchange;
+            if (!exchange?.openDeliveryIds?.includes(deliveryId)) return metadata;
+            const openDeliveryIds = exchange.openDeliveryIds.filter(id => id !== deliveryId);
+            return { ...metadata, a2aExchange: { ...exchange, openDeliveryIds, state: openDeliveryIds.length ? 'open' : 'closed' } };
+          } });
       }
       return completed;
     } catch (error) {

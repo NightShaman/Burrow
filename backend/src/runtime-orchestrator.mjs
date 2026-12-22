@@ -317,18 +317,13 @@ export async function runPlainModelTurn({
   let interruptedInput = null;
   const executionPolicy = normalizeExecutionPolicyInput(executionPolicyInput || authorityDecision);
   const executionToolSchemas = executionContext?.toolSchemas || nativeToolSchemas();
-  let closePeerExchangeAfterReply = false;
   let canFinishGroupReply = false;
   let finishedByGroupReply = false;
   let groupReplyContinuationTranscript = null;
   let groupReplyFinishMethod = null;
   let finishedByWorkflowWait = false;
-  const continuationToolSchemas = () => {
-    const tools = closePeerExchangeAfterReply
-      ? executionToolSchemas.filter((tool) => tool?.function?.name !== 'agent_send_message')
-      : executionToolSchemas;
-    return canFinishGroupReply ? [...tools, finishGroupReplyTool] : tools;
-  };
+  const continuationToolSchemas = () => canFinishGroupReply
+    ? [...executionToolSchemas, finishGroupReplyTool] : executionToolSchemas;
   // Execution is not capped by history. These are bounded receipts only; raw
   // tool output lives in artifacts and the current evidence window, so a model
   // that keeps selecting tools cannot retain an ever-growing heap.
@@ -559,9 +554,6 @@ export async function runPlainModelTurn({
       chatToolLoop.omittedToolResults = chatToolLoop.toolResults.omittedToolResults || 0;
       for (const result of compactResults) appendBoundedChatHistory(promptEvidenceResults, result, CHAT_TOOL_HISTORY_LIMIT, 'omittedPromptEvidenceResults');
       chatToolLoop.omittedPromptEvidenceResults = promptEvidenceResults.omittedPromptEvidenceResults || 0;
-      if (rawToolResults.some((result) => result?.tool === 'agent_send_message' && result?.messageMode === 'request_reply_complete' && result?.reply?.ok)) {
-        closePeerExchangeAfterReply = true;
-      }
       const noMaterialProgress = recordMaterialProgress(observedEvidence, rawToolResults) === 0;
       const semanticStalls = semanticObservations.filter((item) => item.count >= 3);
       for (const stall of semanticStalls) {
