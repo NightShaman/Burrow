@@ -33,7 +33,11 @@ export function observedEffort(value) {
 // primary rate_limit object only; feature-specific limits can overlap it.
 export function quotaEvidence(source, data, usage) {
   const limit = data.rate_limit ?? data.rateLimit;
-  const accountKey = openaiAccountKey(source.token,source.accountId,data.account_id ?? data.accountId);
+  // Personal WHAM responses can use an empty string for an omitted ID.
+  // Keep the actual bearer, seat and requested workspace checks intact.
+  const reported = [data.account_id, data.accountId].filter(id => id != null && id !== '');
+  const accountKey = reported.length === 2 && reported[0] !== reported[1]
+    ? null : openaiAccountKey(source.token, source.accountId, reported[0]);
   const windows = usage.windows.flatMap(({key,windowSeconds,resetAt}) => {
     if (!['primary','secondary'].includes(key)) return [];
     const raw = limit[`${key}_window`] ?? limit[`${key}Window`];
