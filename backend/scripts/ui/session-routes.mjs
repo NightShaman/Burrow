@@ -1,4 +1,6 @@
 import { activeModAgentProvider, assertModAgentAvailable, hasActiveAgentOwner } from '../../src/mod-agent-runtime.mjs';
+import { parseReference } from '../../src/shared-reference.mjs';
+import { operatorReference } from '../../src/reference-read.mjs';
 import { requestReadOwner } from './request-read-owner.mjs';
 
 // Session discovery is a summary boundary, not a transport for execution evidence.
@@ -68,7 +70,7 @@ export function createSessionRoutes({
   finishSessionAdmissionsReset = null,
   latestAuthorityExplanationForSession,
   listAuthorityExplanationsForSession,
-  conversationStore = null,
+  conversationStore = null, forge = null,
   archiveReadTimeoutMs,
 } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
@@ -79,8 +81,23 @@ export function createSessionRoutes({
   return async function handleSessionRoute({ req, res, url } = {}) {
     let owner;
     try {
-    if (req.method === 'GET' && url.pathname.startsWith('/api/archive/')) owner = requestReadOwner(req, res, { timeoutMs: archiveReadTimeoutMs });
+    if (req.method === 'GET' && (url.pathname.startsWith('/api/archive/') || url.pathname === '/api/references')) owner = requestReadOwner(req, res, { timeoutMs: archiveReadTimeoutMs });
     const readOptions = owner?.options || {};
+    if (req.method === 'GET' && url.pathname === '/api/references') {
+      res.setHeader?.('Cache-Control', 'private, no-store');
+      const tokens = url.searchParams.getAll('reference');
+      const ref = tokens.length === 1 && parseReference(tokens[0]);
+      if (!['message', 'group', 'forge'].includes(ref?.kind)) {
+        sendJson(res, 400, { ok: false, error: 'reference_invalid' }); return true;
+      }
+      const record = await operatorReference(ref, { conversations: conversationStore, forge,
+        rootDir: await runtimeDataRoot(), resolveAgentRuntime: resolveArchiveAgentRuntime, ...readOptions }).catch(error => {
+        if (readOptions.signal?.aborted || error?.code === 'archive_query_timeout') throw error;
+        return null;
+      });
+      sendJson(res, record ? 200 : 404, record ? { ok: true, ...record } : { ok: false, error: 'reference_unavailable' });
+      return true;
+    }
     if (req.method === 'GET' && url.pathname === '/api/session/context') {
       const sessionId = url.searchParams.get('sessionId') || 'default';
       const agentRuntime = await resolveAgentRuntime(url.searchParams.get('agentId'));

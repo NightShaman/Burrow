@@ -70,7 +70,7 @@ export async function readGroupArchivePage({ rootDir, conversationStore, session
   // deletion/identity after the transcript transaction has released its checkout.
   const current = await readGroupChannel({ rootDir, id: sessionId, signal: options.signal, deadline: options.deadline });
   archiveReadCheckpoint(options);
-  if (!current || current.createdAt !== room.createdAt) {
+  if (!current || current.createdAt !== room.createdAt || (current.generation ?? '0') !== (room.generation ?? '0')) {
     if (before) throw staleGroupTranscriptCursor();
     return null;
   }

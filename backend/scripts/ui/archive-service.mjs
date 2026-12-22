@@ -295,7 +295,7 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
   async function archiveGroupRows({ rooms, agents, date, query, timezone, ...options }) {
     const names = agentNames(agents);
     const search = String(query).trim().toLowerCase();
-    const conversations = new Map(rooms.map(room => [room.id, groupChannelConversation(room, names)]).filter(([, room]) =>
+    const conversations = new Map(rooms.map(room => [room.id, { ...groupChannelConversation(room, names), generation: room.generation ?? '0' }]).filter(([, room]) =>
       !search || [room.id, room.archiveTitle, GROUP_CHANNEL_NAME, ...room.participants.flatMap(item => [item.id, item.name])]
         .some(value => value.toLowerCase().includes(search))));
     const channels = rooms.filter(room => conversations.has(room.id));
@@ -306,7 +306,7 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
       return { sortTimestamp: row.sortTimestamp, item: {
         ...archiveSessionListItem({ id, archiveTitle, turnCount: row.turnCount, updatedAt: row.sortTimestamp, matchedDate: date,
           metadata: { createdAt, chatTurnCount: row.turnCount, kind } }, { agentId: GROUP_CHANNEL_AGENT_ID }, { name: GROUP_CHANNEL_NAME }),
-        channelId, participantAgentIds, participants,
+        channelId, generation: conversations.get(row.id).generation, participantAgentIds, participants,
       } };
     });
   }
@@ -459,7 +459,7 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
       const names = agentNames(await agentsStore().list({ includeDisabled: true, ...options }));
       archiveReadCheckpoint(options);
       const { id, kind, channelId, archiveTitle: title, participantAgentIds, participants } = groupChannelConversation(page.room, names);
-      const session = { id, sessionId: id, agentId, agentName: GROUP_CHANNEL_NAME, title, kind, channelId, participantAgentIds, participants,
+      const session = { id, sessionId: id, agentId, agentName: GROUP_CHANNEL_NAME, title, kind, channelId, generation: page.room.generation ?? '0', participantAgentIds, participants,
         turnCount: page.turnCount, metadata: { kind, channelId, createdAt: page.room.createdAt, updatedAt: page.updatedAt, archived: false },
         summary: null, turns: page.entries.map(turn => compactGroupArchiveTurn(turn, compactChatTurn)), activities: [] };
       return { agentId, agentName: GROUP_CHANNEL_NAME, sessionId: id, session,

@@ -113,6 +113,12 @@ function manifestSettingsContribution(id, value, index, availableCapabilities) {
 function manifestContributions(id, value = {}, ui = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`mod_contributions_invalid:${id}`);
   const contributions = {};
+  if (value.references !== undefined) {
+    if (!ui.archive || !Array.isArray(value.references) || value.references.some(type => typeof type !== 'string' || !MOD_ID.test(type))) {
+      throw new Error(`mod_archive_references_invalid:${id}`);
+    }
+    contributions.references = [...new Set(value.references)];
+  }
   const capabilities = {};
   if (ui.settings) capabilities.settingsUi = true;
   if (value.taskBoard !== undefined) {
@@ -454,6 +460,7 @@ export function modCatalog(mods = []) {
       }
     }
     const contributions = active ? { ...mod.contributions } : {};
+    if (!ui.archiveUrl) delete contributions.references;
     if (contributions.panelBadge) {
       const relative = contributions.panelBadge.slice(`/api/mods/${mod.id}/`.length);
       if (!ui.controlUrl || isLegacyModUiPath(modUiRoots(mod.ui), relative) ||

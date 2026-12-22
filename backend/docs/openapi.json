@@ -3265,10 +3265,10 @@
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
           },
-          "404": {
+          "403": {
             "$ref": "#/components/responses/ErrorResponse"
           },
-          "403": {
+          "404": {
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
@@ -13615,6 +13615,100 @@
           }
         }
       }
+    },
+    "/api/references": {
+      "get": {
+        "tags": [
+          "Archive"
+        ],
+        "summary": "Read an exact message, group turn or Forge artifact descriptor",
+        "operationId": "getReference",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "query",
+            "required": true,
+            "description": "Bracket reference with URI-component encoded segments. Encode the entire token as a query parameter.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "[message:agent:default:entry]"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One retained target; no preview or mutation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "ok",
+                        "turn"
+                      ],
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "turn": {
+                          "$ref": "#/components/schemas/SessionTurn"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "ok",
+                        "artifact"
+                      ],
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "artifact": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "name",
+                            "mimeType",
+                            "downloadUrl"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "mimeType": {
+                              "type": "string"
+                            },
+                            "downloadUrl": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "504": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17031,7 +17125,7 @@
           "session": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Bounded visible chat with turns ordered chronologically within the page. Shared room details expose participant attribution, attachment owners and output artifact references on the original turns.",
+            "description": "Bounded visible chat with turns ordered chronologically within the page. Shared room details expose participant attribution, attachment owners and output artifact references on the original turns. Shared rooms include generation; reset snapshots include sourceSessionId.",
             "properties": {
               "id": {
                 "type": "string"
@@ -18574,6 +18668,10 @@
                 }
               }
             }
+          },
+          "generation": {
+            "type": "string",
+            "description": "Current shared room generation; legacy rooms use 0."
           }
         },
         "additionalProperties": true
@@ -20074,6 +20172,14 @@
               "$ref": "#/components/schemas/ModSettingsContribution"
             },
             "description": "Core-rendered Settings workspace slots declared by the mod. Legacy apiTargets remains available as a generic fallback."
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "description": "Archive locator types only; no tool, permission or record availability is implied."
           }
         },
         "additionalProperties": false

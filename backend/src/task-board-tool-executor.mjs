@@ -1,6 +1,6 @@
 function text(value) { return String(value ?? '').trim(); }
 
-function compactTask(task) {
+export function compactTask(task) {
   return task && {
     id: task.id, projectId: task.projectId, prerequisiteTaskId: task.prerequisiteTaskId ?? null, title: task.title,
     description: task.description, status: task.status, priority: task.priority,

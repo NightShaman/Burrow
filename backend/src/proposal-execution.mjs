@@ -29,6 +29,7 @@ import { invokeMcpTool } from './mcporter-adapter.mjs';
 import { executeMcpTool } from './mcp-tool-executor.mjs';
 import { activeModAgentProvider, executeModAgentTool } from './mod-agent-runtime.mjs';
 import { executeForgeTool, forgeFailure } from './forge-agent-tools.mjs';
+import { readReference } from './reference-read.mjs';
 import { viewForgeArtifactReference } from './forge-artifact-reference.mjs';
 import { protectToolOutput } from './protected-values.mjs';
 import { inspectRuntimeContext } from './runtime-context-inspect.mjs';
@@ -61,7 +62,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     agentId = executionContext.agentId;
     sessionId = executionContext.sessionId;
     conversationId = executionContext.conversationId;
-  } else if (actions.some(action => action.tool === 'mcp_call' || action.tool === 'mod_agent_tool' ||
+  } else if (actions.some(action => action.tool === 'reference_read' || action.tool === 'mcp_call' || action.tool === 'mod_agent_tool' ||
       (action.tool === 'shell_exec' && Object.keys(action.protectedBindings ?? {}).length))) {
     // Establish the same trusted tuple before invoking a potential issuer or consumer.
     for (const [key, value] of Object.entries({ agentId, sessionId, conversationId })) {
@@ -341,6 +342,16 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: action.tool, toolCallId: action.toolCallId || null,
         ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok,
         outcomeStatus: result.outcomeCheck?.status || null, error: result.error || null });
+      continue;
+    }
+
+    if (action.tool === 'reference_read') {
+      const call = { tool: action.tool, toolCallId: action.toolCallId || null };
+      const started = await traceLogger?.toolStart?.(call);
+      const result = await readReference(action.reference, executionContext, abortSignal);
+      toolResults.push(result);
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...call, activityId: started?.payload?.activityId,
+        ok: result.ok, kind: result.kind, error: result.error });
       continue;
     }
 
