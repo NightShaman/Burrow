@@ -58,6 +58,7 @@ import { assertTrustedGroupChannelContext, refreshGroupChannelContext } from './
 import './execution-context.mjs';
 import { resolveRuntimeTurnTarget } from './runtime-turn-target.mjs';
 import { runtimeHeapStage } from './runtime-heap-diagnostics.mjs';
+import { sharedLinks } from './conversation-privacy.mjs';
 import { loadRuntimeMcpCapabilities, createRuntimeExecutionContext } from './runtime-capability-context.mjs';
 
 
@@ -261,6 +262,7 @@ async function runAskChatUnserialized({
   // Optional process-owned OTel projection; never accepted from serialized args.
   telemetry = null,
   parentTraceContext = null,
+  allowOperatorLinks = true,
   runSource = null,
   latencyTiming = null,
   // Visible provider text only; never carried in serialized turn arguments.
@@ -401,11 +403,16 @@ async function runAskChatUnserialized({
       return json ? failure : compactAskChatResult(failure);
     }
   }
+  const steeredLinks = new Set();
   const steeringIdentity = { agentId: runtimeState.agentId, sessionId: resolvedSessionId, runId: resolvedRunId };
   if (stores.steering) {
     await stores.steering.open(steeringIdentity);
     onSteeringReady?.(steeringIdentity);
-    normalizedArgs.live_steering = { boundary: options => stores.steering.boundary(steeringIdentity, options) };
+    normalizedArgs.live_steering = { boundary: async options => {
+      const inputs = await stores.steering.boundary(steeringIdentity, options);
+      for (const input of inputs) if (input.operatorLinks) for (const link of sharedLinks(input.message)) steeredLinks.add(link);
+      return inputs;
+    } };
   }
   let telemetryRun = null;
   let telemetryTerminalResult = null;
@@ -625,6 +632,9 @@ async function runAskChatUnserialized({
       (!decisionTask && (completionEvent || turnSourceName === 'scheduled' || (incomingAgentMessage && !groupChannelContext))),
   }));
   const executionContext = createRuntimeExecutionContext({ taskCheckout,
+    steeredLinks, operatorLinkText: allowOperatorLinks && operatorTurn && !decisionTask && !recoveryTurn && !followThrough && !workflowFollowThrough &&
+      !contextBoundary && minionDepth.depth === 0 && (['chat','operator','operator-chat','group-channel'].includes(turnSourceName) || chatInput?.operatorLinks === true)
+      ? message : null,
     decisionSource: !modAgent && minionDepth.depth === 0 ? {resetGeneration:Number(priorSession.metadata?.resetGeneration || 0),
       taskId:decisionTask?.id, projectId:decisionTask?.projectId ?? ambientWorkingContext?.activeProject?.id,
       projectName:decisionTask?.projectName ?? ambientWorkingContext?.activeProject?.name} : null,

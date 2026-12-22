@@ -1,7 +1,9 @@
 import { canAdministerCore } from '../../src/core-api-dispatch.mjs';
 import { classifyModelFailure } from '../../src/model-failure.mjs';
 
-export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, resetAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
+import { conversationPrivacy } from '../../src/conversation-privacy.mjs';
+
+export function createSettingsRoutes({ privacyMetadata, globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, resetAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
   const resultResponse = (res, result, success = 200) => {
     sendJson(res, result.ok ? success : (result.status || 500), result);
     return true;
@@ -15,6 +17,12 @@ export function createSettingsRoutes({ globalProfileDocuments, timezoneSettings,
     }
   };
   return async function handleSettingsRoute({ req, res, url, internal } = {}) {
+    if (url.pathname === '/api/settings/agent-conversation-privacy' && ['GET','PUT'].includes(req.method)) {
+      if (req.method === 'PUT' && (internal || !canAdministerCore(req, internal)))
+        return resultResponse(res, { ok: false, status: 403, error: 'operator_required' });
+      return resultResponse(res, await invoke(async () => conversationPrivacy(privacyMetadata,
+        req.method === 'PUT' ? (await readJsonBody(req)) ?? null : undefined), 'conversation_privacy_failed'));
+    }
     if (req.method === 'GET' && url.pathname === '/api/settings/global-profile-documents') return resultResponse(res, await globalProfileDocuments());
     if (req.method === 'PUT' && url.pathname === '/api/settings/global-profile-documents') return resultResponse(res, await globalProfileDocuments(await readJsonBody(req)));
     if (req.method === 'GET' && url.pathname === '/api/settings/timezone') { sendJson(res, 200, await timezoneSettings()); return true; }

@@ -29,7 +29,7 @@ import { invokeMcpTool } from './mcporter-adapter.mjs';
 import { executeMcpTool } from './mcp-tool-executor.mjs';
 import { activeModAgentProvider, executeModAgentTool } from './mod-agent-runtime.mjs';
 import { executeForgeTool, forgeFailure } from './forge-agent-tools.mjs';
-import { readReference } from './reference-read.mjs';
+import { readReference, searchOtherDialogue } from './reference-read.mjs';
 import { viewForgeArtifactReference } from './forge-artifact-reference.mjs';
 import { protectToolOutput } from './protected-values.mjs';
 import { inspectRuntimeContext } from './runtime-context-inspect.mjs';
@@ -366,7 +366,9 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     if (action.tool === 'session_search') {
       const started = await traceLogger?.toolStart?.({ tool: 'session_search', toolCallId: action.toolCallId || null, query: action.query, scope: action.sessionScope });
       let result;
-      try { result = await searchAgentSessionEvidence({
+      try { result = action.sourceAgentId != null && action.sourceAgentId !== executionContext?.agentId
+        ? await searchOtherDialogue(action, executionContext, abortSignal)
+        : await searchAgentSessionEvidence({
         conversationStore: conversationStore || executionContext?.conversationStore || executionContext?.stores?.conversations,
         continuityStore: executionContext?.stores?.continuity,
         rootDir: executionContext?.agentWorkspaceRoot || rootDir,

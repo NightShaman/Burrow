@@ -52,7 +52,7 @@ export class PostgresLiveRunSteering {
   async submit(args) {
     const ids = identity(args), { idempotencyKey, message, attachments = [] } = args;
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) throw Object.assign(new Error('idempotency_key_required'), { statusCode: 400 });
-    const payload = { message, attachments, ...(args.promotedFrom ? { promotedFrom: args.promotedFrom } : {}) };
+    const payload = { message, attachments, ...(args.operatorLinks === true ? { operatorLinks: true } : {}), ...(args.promotedFrom ? { promotedFrom: args.promotedFrom } : {}) };
     return withPostgresTransaction(this.pool, async client => {
       const run = await this.lock(client, ids);
       if (args.generation !== undefined && Number(run.generation) !== args.generation) throw Object.assign(new Error('chat_input_generation_conflict'),{statusCode:409});

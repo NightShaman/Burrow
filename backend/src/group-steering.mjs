@@ -1,3 +1,4 @@
+import { sharedLinks } from './conversation-privacy.mjs';
 import { serializeSessionAdmission } from './session-admission.mjs';
 
 // Keep the recipient's place until the room final is durable. The runtime session
@@ -24,6 +25,10 @@ export function createGroupSteering() {
     const available = target => active && !signal.aborted && target && target !== item
       && !target.signal.aborted && !target.handled && lane.pending.get(target.entry.id) === target;
     const steering = Object.freeze({
+      sharesLink(reference) {
+        return [...offered.values()].some(target => available(target) && target.entry.metadata?.sender === 'operator' &&
+          sharedLinks(target.entry.content).includes(reference));
+      },
       offer(messages) {
         // Reassembly after compaction replaces speculative offers, not staged acknowledgements.
         offered.clear();

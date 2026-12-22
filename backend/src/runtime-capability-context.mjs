@@ -34,7 +34,9 @@ export async function loadRuntimeMcpCapabilities({ agentId, stores, agentRuntime
   return { mcpTools, mcpConnections };
 }
 
-export function createRuntimeExecutionContext({ taskCheckout = null, stores = null, runtimeState, resolvedSessionId, conversationId, continuityScope, agentRuntime, resolveAgentRuntime, runAgentReply, agentMessageReplyTo = null, groupChannelContext = null, resolvedWorkingRoot, resolvedTarget, dataRoot, executionBoundaries, mcpTools, mcpConnections, parentRunId = null, traceContext = null, telemetry = null, abortSignal = null, skillOverrides = {}, minionDepth = null, minionProfiles = [], sharedContextContinuation = null, callingThreadEvidenceOrigin = null, decisionSource = null, followThroughOrigin = null, workflowFollowThrough = null, followThroughProgress = null } = {}) {
+import { sharedLinks } from './conversation-privacy.mjs';
+
+export function createRuntimeExecutionContext({ steeredLinks = null, operatorLinkText = null, taskCheckout = null, stores = null, runtimeState, resolvedSessionId, conversationId, continuityScope, agentRuntime, resolveAgentRuntime, runAgentReply, agentMessageReplyTo = null, groupChannelContext = null, resolvedWorkingRoot, resolvedTarget, dataRoot, executionBoundaries, mcpTools, mcpConnections, parentRunId = null, traceContext = null, telemetry = null, abortSignal = null, skillOverrides = {}, minionDepth = null, minionProfiles = [], sharedContextContinuation = null, callingThreadEvidenceOrigin = null, decisionSource = null, followThroughOrigin = null, workflowFollowThrough = null, followThroughProgress = null } = {}) {
   const includeAgentChat = Boolean(agentRuntime && typeof resolveAgentRuntime === 'function');
   const includeTaskBoard = Boolean(runtimeState.agentId);
   const context = createExecutionContext({
@@ -79,6 +81,8 @@ export function createRuntimeExecutionContext({ taskCheckout = null, stores = nu
   // Preserve non-enumerable live dependencies; object spread silently drops them.
   return Object.freeze(Object.defineProperties({}, {
     ...Object.getOwnPropertyDescriptors(context),
+    steeredLinks: { value: steeredLinks, enumerable: false },
+    operatorSharedLinks: { value: sharedLinks(operatorLinkText), enumerable: false },
     skillOverrides: { value: skillOverrides, enumerable: true },
     sharedContextContinuation: { value: sharedContextContinuation, enumerable: false },
     // Run-local trusted return address, never serialized into model tool args.

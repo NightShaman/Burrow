@@ -1,10 +1,12 @@
-import { coreApiCaller } from '../../src/core-api-dispatch.mjs';
+import { sharedLinks } from '../../src/conversation-privacy.mjs';
+import { canAdministerCore, coreApiCaller } from '../../src/core-api-dispatch.mjs';
+const sharesLinks = (req, body) => !coreApiCaller(req) && canAdministerCore(req) && sharedLinks(body?.message).length > 0;
 export function createChatRoutes({ handleChat, readJsonBody, sendJson, selectedAgentRuntime, cancelChatRun, steerChatRun, listChatSteering, extendChatRun, chatInputs = null } = {}) {
   return async function handleChatRoute({ req, res, url } = {}) {
     if (chatInputs && url.pathname === '/api/chat/inputs' && ['GET','POST'].includes(req.method)) {
       try {
         const body = req.method === 'POST' ? await readJsonBody(req) : Object.fromEntries(url.searchParams);
-        sendJson(res, req.method === 'POST' ? 202 : 200, await chatInputs[req.method === 'POST' ? 'submit' : 'list'](body));
+        sendJson(res, req.method === 'POST' ? 202 : 200, (req.method === 'POST' ? await chatInputs.submit(body, sharesLinks(req, body)) : await chatInputs.list(body)));
       } catch(error) { sendJson(res, error.statusCode || 500, { ok:false, error:String(error.message || error) }); }
       return true;
     }
@@ -38,7 +40,7 @@ export function createChatRoutes({ handleChat, readJsonBody, sendJson, selectedA
       const body = req.method === 'POST' ? await readJsonBody(req) : Object.fromEntries(url.searchParams);
       try {
         const runtime = await selectedAgentRuntime(body.agentId);
-        const response = req.method === 'POST' ? await steerChatRun(runId, body, runtime) : await listChatSteering(runId, body, runtime);
+        const response = req.method === 'POST' ? await steerChatRun(runId, body, runtime, sharesLinks(req, body)) : await listChatSteering(runId, body, runtime);
         sendJson(res, 200, response);
       } catch (error) { sendJson(res, error.statusCode || 500, { ok: false, error: String(error.message || error) }); }
       return true;

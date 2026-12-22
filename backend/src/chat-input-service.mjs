@@ -9,7 +9,7 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
     if (!run || run.sessionId !== sessionId || run.lane === 'side_question' || run.controller.signal.aborted) fail('chat_input_target_not_active');
     return run;
   }
-  async function submit(body) {
+  async function submit(body, operatorLinks = false) {
     const runtime = await resolveAgentRuntime(body.agentId);
     const normalized = chatTurnInputFromBody({ body });
     const identity = { agentId: runtime.agentId, sessionId: normalized.sessionId };
@@ -18,7 +18,7 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
     if (!['queue_next', 'side_question'].includes(body.intent)) fail('chat_input_invalid_intent', 400);
     // Retry accepted work without requiring the old main run still to be live.
     const replay = await stores.chatInputs.findByKey?.(input);
-    let snapshot = null;
+    let snapshot = operatorLinks && body.intent === 'queue_next' ? { operatorLinks: true } : null;
     if (!replay && body.intent === 'side_question') {
       const run = target(identity.agentId, identity.sessionId, body.targetRunId);
       snapshot = await capture({ stores, agentRuntime: runtime, sessionId: identity.sessionId, targetRun: run });

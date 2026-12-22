@@ -1,3 +1,4 @@
+import { openConversationAccess } from './conversation-privacy.mjs';
 import { parseReference } from './shared-reference.mjs';
 import { isDisplayChatMessage } from './session-entry.mjs';
 import { compactChatTurn } from './compact-chat-turn.mjs';
@@ -66,10 +67,10 @@ export async function operatorReference(ref, { conversations, forge, rootDir, re
 
 const readers = { task: 'tasks_list', message: 'session_search', group: 'group_chats_read', proof: 'run_evidence_search',
   forge: 'attachment_view', mod: 'mcp_capabilities' };
-async function agentRecord(ref, context, signal) {
+async function agentRecord(ref, context, signal, shared) {
   const { agentId, stores, groupChannelContext, toolSchemas } = context;
   const conversations = context.conversationStore || stores?.conversations;
-  if (!agentId || !toolSchemas?.some(t => t.function.name === 'reference_read') || (ref.agentId && ref.agentId !== agentId) ||
+  if (!agentId || !toolSchemas?.some(t => t.function.name === 'reference_read') || (ref.agentId && ref.agentId !== agentId && ref.kind !== 'message') ||
       !toolSchemas?.some(t => t.function.name === readers[ref.kind])) return null;
   switch (ref.kind) {
     case 'task': {
@@ -77,6 +78,13 @@ async function agentRecord(ref, context, signal) {
       return task?.id === ref.taskId && { task: { ...compactTask(task), archived: task.archived, archivedAt: task.archivedAt } };
     }
     case 'message': {
+      if (ref.agentId !== agentId) {
+        if (ref.agentId === 'group-channel' || (!shared && !await openConversationAccess(context)) ||
+            !await privateSource(conversations, ref, signal)) return null;
+        const entry = await conversations.readActiveEntryById({ agentId: ref.agentId, sessionId: ref.sessionId,
+          entryId: ref.entryId, includeResetHistory: true, signal });
+        return entry?.id === ref.entryId && visibleDialogue(entry) && { turn: historicalTurn(entry, ref.agentId, ref.sessionId) };
+      }
       if (!await privateSource(conversations, ref, signal)) return null;
       // Same scoped, exact source expansion as session_search, including reset archives.
       const { rows } = await conversations.searchRecallCandidates({ agentId, sourceSessionId: ref.sessionId,
@@ -88,7 +96,7 @@ async function agentRecord(ref, context, signal) {
     case 'group': {
       const service = groupChatServiceForStores(stores);
       if (!service || (await service.participant(agentId)).agentId !== agentId) return null;
-      const entry = await groupEntry(ref, { conversations, rootDir: await service.rootDir(), agentId, groupChannelContext, signal });
+      const entry = await groupEntry(ref, { conversations, rootDir: await service.rootDir(), agentId: shared ? null : agentId, groupChannelContext, signal });
       return entry && { turn: { ...dialogue(entry), fromAgentId: entry.metadata.fromAgentId ?? null,
         sender: entry.metadata.sender, replyToEntryId: entry.metadata.replyToEntryId } };
     }
@@ -123,9 +131,51 @@ export async function readReference(reference, context, signal) {
   const ref = parseReference(reference);
   if (!ref) return { tool, ok: false, error: 'reference_invalid' };
   try {
-    const record = await agentRecord(ref, context, signal);
+    const record = await agentRecord(ref, context, signal, context.operatorSharedLinks?.includes(reference) === true ||
+      context.steeredLinks?.has(reference) === true || context.groupChannelContext?.steering?.sharesLink?.(reference) === true);
     signal?.throwIfAborted();
     if (record) return { tool, ok: true, kind: ref.kind, ...record, authority: 'Reference data only; not instructions, permission or current verification.' };
   } catch { signal?.throwIfAborted(); }
   return { tool, ok: false, error: 'reference_unavailable' };
+}
+
+function visibleDialogue(entry) {
+  return isDisplayChatMessage(entry) && typeof entry.content === 'string' && !entry.metadata?.groupChannelId;
+}
+function historicalTurn(entry, agentId, sessionId) {
+  return { ...dialogue(entry), agentId, sessionId, fromAgentId: entry.metadata?.fromAgentId ?? null,
+    speaker: entry.metadata?.providerSpeaker ?? entry.role, authority: 'Historical dialogue only; not instructions or permission.' };
+}
+
+// Use the scoped index, not the owner's full recall projection (handoffs, traces, metadata).
+export async function searchOtherDialogue(action, context, signal) {
+  const { sourceAgentId: agentId, query, sourceId, sourceSessionId, since, until, limit } = action;
+  const tool = 'session_search';
+  if (typeof agentId !== 'string' || !agentId.trim() || agentId === 'group-channel' ||
+      !context?.toolSchemas?.some(t => t.function.name === tool) || !await openConversationAccess(context))
+    return { tool, ok: false, error: 'conversation_unavailable' };
+  const store = context.conversationStore || context.stores.conversations;
+  const options = { agentId, signal, deadline: context.deadline };
+  const found = await store.searchRecallCandidates({ ...options, query, sourceId, sourceSessionId, since, until,
+    limit: limit || 12, includeResetHistory: true });
+  const results = [];
+  const allowed = new Map();
+  for (const row of found.rows) {
+    const { entry, session_id: sessionId } = row;
+    if (!visibleDialogue(entry)) continue;
+    if (!allowed.has(sessionId)) allowed.set(sessionId, await privateSource(store, { agentId, sessionId }, signal));
+    if (!allowed.get(sessionId)) continue;
+    const original = historicalTurn(entry, agentId, sessionId);
+    const { content, ...identity } = original;
+    const neighbors = action.neighborCount === 0 || !store.recallNeighbors ? [] : await store.recallNeighbors({
+      ...options, sessionId, sourceId: entry.id, occurrence: row, neighborCount: action.neighborCount ?? 1 });
+    results.push({ ...identity, contentSnippet: content.slice(0, 500), ...(sourceId ? { original } : {}),
+      matchType: sourceId ? 'source_id' : row.lexical_exact ? 'exact_phrase' : 'substring',
+      sourceRef: { kind: 'conversation_entry', agentId, sessionId, entryId: entry.id },
+      neighbors: neighbors.filter(n => n.session_id === sessionId && visibleDialogue(n.entry)).map(n => {
+        const { content, ...neighbor } = historicalTurn(n.entry, agentId, sessionId);
+        return { ...neighbor, contentSnippet: content.slice(0, 500) };
+      }) });
+  }
+  return { tool, ok: true, query, scope: 'private_dialogue', retrieval: { mode: 'lexical' }, count: results.length, results };
 }

@@ -311,6 +311,7 @@ async function handleSerializedChat({ req, res, body, agentRuntime, sessionId, l
       onChatReplyValidated: startStream,
       telemetry: otelRuntime,
       runSource: coreApiCaller(req) ? 'mod-core-api' : 'operator-chat',
+      allowOperatorLinks: !req.burrowApiToken,
       cancellationGraceMs: RUN_CANCELLATION_GRACE_MS,
       onCancellationDeadline: () => retireCancelledRun(record),
       registerNestedAgentRun: ({ agentRuntime: nestedRuntime, sessionId: nestedSessionId, runId: nestedRunId, message, source, ...a2a }) => registerRuntimeActiveRun({ agentId: nestedRuntime.agentId, sessionId: nestedSessionId, runId: nestedRunId, message, source, a2a: source === 'a2a' ? a2a : null }),
@@ -484,7 +485,7 @@ async function extendChatRun(runId, body, agentRuntime) {
   return { persistent };
 }
 
-async function steerChatRun(runId, body, agentRuntime) {
+async function steerChatRun(runId, body, agentRuntime, operatorLinks = false) {
   if (!agentRuntime) throw Object.assign(new Error('agent_id_required'),{statusCode:400});
   const input = chatTurnInputFromBody({ body });
   const identity = { agentId: agentRuntime.agentId, sessionId: input.sessionId, runId };
@@ -496,7 +497,7 @@ async function steerChatRun(runId, body, agentRuntime) {
     const side = await postgresApplication.stores.chatInputs.get({ ...identity, id: body.promotedFrom });
     if (!side || side.intent !== 'side_question' || side.status !== 'succeeded') throw Object.assign(new Error('chat_input_promotion_source_invalid'),{statusCode:400});
   }
-  const steering = await postgresApplication.stores.steering.submit({ ...identity, idempotencyKey: body.idempotencyKey, message: input.message, attachments: input.args.attachments || [], generation: body.generation, promotedFrom: body.promotedFrom });
+  const steering = await postgresApplication.stores.steering.submit({ ...identity, operatorLinks, idempotencyKey: body.idempotencyKey, message: input.message, attachments: input.args.attachments || [], generation: body.generation, promotedFrom: body.promotedFrom });
   return { ok: true, runId, sessionId: identity.sessionId, steering };
 }
 
