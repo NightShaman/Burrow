@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, waitFor, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OperatorBroadcast } from './OperatorBroadcast';
 
@@ -30,8 +30,17 @@ it('loads on demand, preserves hidden selections and retries only failed recipie
   render(<OperatorBroadcast />);
   expect(request).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Broadcast' }));
-  await screen.findByText('Two');
-  fireEvent.click(screen.getByText('All Residents'));
+  await screen.findByText('Residents');
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.queryByText('Two')).toBeNull();
+  fireEvent.click(screen.getByText('Everyone'));
+  screen.getByText('Send to 2');
+  fireEvent.click(screen.getByText('Residents'));
+  screen.getByText('Send to 1');
+  expect(screen.queryByText('Clear')).toBeNull();
+  fireEvent.click(screen.getByText('Individuals'));
+  screen.getByText('Send to 0');
+  fireEvent.click(screen.getByRole('checkbox', { name: /Two/ }));
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'One' } });
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hello' } });
@@ -50,4 +59,24 @@ it('loads on demand, preserves hidden selections and retries only failed recipie
     mode: 'announcement',
     message: 'hello',
   });
+});
+it('hides Residents without eligible residents and collapses the picker for Agents', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue(Response.json({ recipients: [{ id: 'a', name: 'One', kind: 'agent' }] })),
+  );
+  render(<OperatorBroadcast />);
+  fireEvent.click(screen.getByRole('button', { name: 'Broadcast' }));
+  await waitFor(() =>
+    expect((screen.getByText('Individuals') as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(screen.getByText('Individuals'));
+  screen.getByText('One');
+  expect(screen.queryByText('Residents')).toBeNull();
+  fireEvent.click(screen.getByText('Agents'));
+  screen.getByText('Send to 1');
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
 });

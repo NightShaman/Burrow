@@ -5,6 +5,8 @@ import './broadcast.css';
 
 const endpoint = '/api/operator/broadcast';
 type Recipient = { id: string; name: string; kind: 'agent' | 'resident' };
+const audiences = ['Everyone', 'Agents', 'Residents', 'Individuals'] as const;
+type Audience = (typeof audiences)[number];
 type Result = { id: string; ok: boolean; error?: string };
 
 export function OperatorBroadcast() {
@@ -43,6 +45,7 @@ function BroadcastDialog({ close }: { close: () => void }) {
   const [people, setPeople] = useState<Recipient[]>();
   const [attempt, reload] = useState(0);
   const [loadError, setLoadError] = useState(false);
+  const [audience, setAudience] = useState<Audience>();
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<'message' | 'announcement'>('message');
@@ -65,9 +68,19 @@ function BroadcastDialog({ close }: { close: () => void }) {
   const visible = people?.filter((r) =>
     `${r.name} ${r.id}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  function preset(kind?: Recipient['kind']) {
+  function choose(value: Audience) {
+    if (value === audience) return;
+    setAudience(value);
     setQuery('');
-    setSelected((people ?? []).filter((r) => !kind || r.kind === kind).map((r) => r.id));
+    setNotice('');
+    if (value === 'Individuals') {
+      if (audience) setSelected([]);
+      return;
+    }
+    const kind = value === 'Agents' ? 'agent' : 'resident';
+    setSelected(
+      (people ?? []).filter((r) => value === 'Everyone' || r.kind === kind).map((r) => r.id),
+    );
   }
   async function send() {
     if (sending || !message.trim() || !selected.length) return;
@@ -81,6 +94,7 @@ function BroadcastDialog({ close }: { close: () => void }) {
       const byId = new Map(results.map((r) => [r.id, r]));
       const remaining = selected.filter((id) => byId.get(id)?.ok !== true);
       setSelected(remaining);
+      if (!remaining.length || audience !== 'Individuals') setAudience(undefined);
       setQuery('');
       if (!remaining.length) setMessage('');
       const failures = remaining.map(
@@ -120,63 +134,68 @@ function BroadcastDialog({ close }: { close: () => void }) {
         </button>
       </header>
       <fieldset disabled={sending} className="broadcast-fields">
-        <div className="broadcast-row">
-          <strong>Recipients</strong>
-          <button className="secondary" onClick={() => setSelected([])}>
-            Clear
-          </button>
-        </div>
-        <div className="broadcast-row">
-          {(['Everyone', 'All Agents', 'All Residents'] as const).map((label, i) => (
-            <button
-              key={label}
-              className="secondary"
-              disabled={!people}
-              onClick={() => preset(i === 0 ? undefined : i === 1 ? 'agent' : 'resident')}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <input
-          type="search"
-          aria-label="Search recipients"
-          placeholder="Search by name or ID"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="broadcast-list">
-          {loadError ? (
-            <span role="alert">
-              Could not load recipients.{' '}
-              <button className="secondary" onClick={() => reload(attempt + 1)}>
-                Retry
+        <strong>Recipients</strong>
+        <div className="broadcast-row" role="group" aria-label="Recipients">
+          {audiences.map((label) =>
+            label === 'Residents' && !people?.some((r) => r.kind === 'resident') ? null : (
+              <button
+                key={label}
+                className="secondary"
+                disabled={!people}
+                aria-pressed={audience === label}
+                onClick={() => choose(label)}
+              >
+                {label}
               </button>
-            </span>
-          ) : !visible ? (
-            'Loading recipients…'
-          ) : !visible.length ? (
-            'No recipients found'
-          ) : (
-            visible.map(({ id, name, kind }) => (
-              <label key={id}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(id)}
-                  onChange={(e) =>
-                    setSelected(
-                      e.target.checked ? [...selected, id] : selected.filter((x) => x !== id),
-                    )
-                  }
-                />
-                <span>
-                  {name} <small>{id}</small>
-                </span>
-                <small>{kind}</small>
-              </label>
-            ))
+            ),
           )}
         </div>
+        {loadError ? (
+          <span role="alert">
+            Could not load recipients.{' '}
+            <button className="secondary" onClick={() => reload(attempt + 1)}>
+              Retry
+            </button>
+          </span>
+        ) : !visible ? (
+          'Loading recipients…'
+        ) : audience === 'Individuals' ? (
+          <>
+            <div className="broadcast-search">
+              <input
+                type="search"
+                aria-label="Search recipients"
+                placeholder="Search by name or ID"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button className="secondary" onClick={() => setSelected([])}>
+                Clear
+              </button>
+            </div>
+            <div className="broadcast-list">
+              {!visible.length
+                ? 'No recipients found'
+                : visible.map(({ id, name, kind }) => (
+                    <label key={id}>
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(id)}
+                        onChange={(e) =>
+                          setSelected(
+                            e.target.checked ? [...selected, id] : selected.filter((x) => x !== id),
+                          )
+                        }
+                      />
+                      <span>
+                        {name} <small>{id}</small>
+                      </span>
+                      <small>{kind}</small>
+                    </label>
+                  ))}
+            </div>
+          </>
+        ) : null}
         <div className="broadcast-row">
           {(['message', 'announcement'] as const).map((value) => (
             <label key={value}>
