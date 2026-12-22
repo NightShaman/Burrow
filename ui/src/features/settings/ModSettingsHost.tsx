@@ -1,3 +1,5 @@
+import type { InstructionSnapshot } from './instructionLayers';
+import { InstructionPicker } from './InstructionPicker';
 import { SettingsEntitySelector, type SettingsEntityItem } from './SettingsEntitySelector';
 import type { optimizeAvatar } from '../../app/avatar';
 import { enabledAgents } from '../../app/agentCatalog';
@@ -8,7 +10,7 @@ import {
   type UnsavedDraft,
 } from '../../app/UnsavedChanges';
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useLayoutEffect, useCallback } from 'react';
 import type { Agent } from '../../app/types';
 import type { projectSkillsBridge } from '../tasks/projectSkills';
 import { apiLocal } from '../../app/api';
@@ -44,6 +46,7 @@ export type ModEntitySelector = {
   onAdd?: () => void;
 };
 export type ModSettingsContext = {
+  pickInstructions?: () => Promise<InstructionSnapshot | null>;
   setEntitySelector: (selector: ModEntitySelector | null) => void;
   selectedAgentId?: string;
   modId: string;
@@ -126,7 +129,10 @@ function settingsFactoryContext(modId: string, agents: readonly Agent[]) {
   return { api: modApi(modId), accessApi: modAccessApi(modId), agents };
 }
 
-export function ModSettingsHost({
+export function ModSettingsHost(props: Parameters<typeof SettingsOwner>[0]) {
+  return <SettingsOwner key={JSON.stringify([props.modId, props.settingsUrl])} {...props} />;
+}
+function SettingsOwner({
   selectedAgentId,
   modId,
   settingsUrl,
@@ -151,6 +157,34 @@ export function ModSettingsHost({
   selectedSectionId?: string;
   onSectionChange?: (sectionId: string) => void;
 }) {
+  type Request = { signal: AbortSignal; finish: (result: InstructionSnapshot | null) => void };
+  const pending = useRef<Request | null>(null);
+  const [picker, setPicker] = useState<Request | null>(null);
+  const requestInstructions = useCallback(
+    (signal: AbortSignal) =>
+      new Promise<InstructionSnapshot | null>((resolve) => {
+        if (signal.aborted || pending.current) {
+          resolve(null);
+          return;
+        }
+        const cancel = () => request.finish(null);
+        const request: Request = {
+          signal,
+          finish(result) {
+            if (pending.current !== request) return;
+            signal.removeEventListener('abort', cancel);
+            pending.current = null;
+            setPicker(null);
+            resolve(signal.aborted ? null : result);
+          },
+        };
+        signal.addEventListener('abort', cancel, { once: true });
+        pending.current = request;
+        setPicker(request);
+      }),
+    [],
+  );
+
   const primaryRef = useRef<HTMLDivElement>(null);
   const confirm = useConfirm();
   const navigate = useUnsavedNavigation();
@@ -159,6 +193,10 @@ export function ModSettingsHost({
   const [contribution, setContribution] = useState<SettingsContribution | null>(null);
   const [sections, setSections] = useState<ModSettingsSection[]>([]);
   const [section, setSection] = useState('');
+  useLayoutEffect(
+    () => () => pending.current?.finish(null),
+    [selectedSectionId, selectedAgentId, section],
+  );
   const [error, setError] = useState('');
   const [entitySelector, setEntitySelector] = useState<ModEntitySelector | null>(null);
   // The header belongs to the loaded settings owner, not an individual section.
@@ -246,6 +284,7 @@ export function ModSettingsHost({
     }
     if (!primary || !section) return;
     return mountImperativeSettings({
+      requestInstructions,
       primary,
       overflowTarget,
       module,
@@ -293,6 +332,7 @@ export function ModSettingsHost({
     : undefined;
   return (
     <>
+      {picker && <InstructionPicker {...picker} modId={modId} settingsUrl={settingsUrl} />}
       {entitySelector &&
         (selectorTarget ? (
           createPortal(

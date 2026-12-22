@@ -35,6 +35,7 @@ export function modAccessApi(modId: string) {
 
 // One owner for the surfaces, context, navigation cancellations and late cleanup.
 export function mountImperativeSettings({
+  requestInstructions,
   primary,
   overflowTarget,
   module,
@@ -52,6 +53,9 @@ export function mountImperativeSettings({
   setSection,
   setError,
 }: {
+  requestInstructions?: (
+    signal: AbortSignal,
+  ) => ReturnType<NonNullable<ModSettingsContext['pickInstructions']>>;
   primary: HTMLElement;
   overflowTarget: HTMLElement | null;
   module: ModSettingsModule;
@@ -92,6 +96,11 @@ export function mountImperativeSettings({
   const navigationCancellations = new Set<() => void>();
   const lifetime = new AbortController();
   const context: ModSettingsContext = {
+    pickInstructions: async () => {
+      if (disposed || !node.isConnected || !requestInstructions) return null;
+      const result = await requestInstructions(lifetime.signal);
+      return disposed || !node.isConnected ? null : result;
+    },
     projectSkills: projectSkillsBridge(lifetime.signal),
     setEntitySelector: (selector) => {
       if (disposed) return;
@@ -186,6 +195,7 @@ export function mountImperativeSettings({
     })
     .catch((cause) => {
       if (!disposed) {
+        lifetime.abort();
         setEntitySelector(null);
         setError(cause instanceof Error ? cause.message : 'Could not mount mod settings.');
       }
