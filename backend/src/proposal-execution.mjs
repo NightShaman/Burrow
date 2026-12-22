@@ -15,7 +15,7 @@ import { listAgentPeers } from './agent-directory-tool.mjs';
 import { GROUP_CHAT_TOOLS } from './group-chat-contract.mjs';
 import { executeGroupChatTool } from './group-chat-tools.mjs';
 import { sendAgentMessage } from './agent-chat-tool.mjs';
-import { agentRulesTool, executeRulesEdit } from './agent-rules-tool.mjs';
+import { importantNotesTool, executeImportantNotesEdit } from './important-notes-tool.mjs';
 import { executeToolsProfile, toolsProfileTools } from './agent-profile-tool.mjs';
 import { createAgentScheduledJob, executeAgentScheduledJobTool } from './agent-scheduled-job-tool.mjs';
 import { executeContinuityHandoffWriteTool, executeRollingContinuitySearchTool, executeSessionHandoffReadTool, executeWorkingMemoryRecordTool, executeWorkingMemorySearchTool } from './memory-tool-executor.mjs';
@@ -529,9 +529,9 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'tasks_delete', ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, task: result.task || null, error: result.error || null });
       continue;
     }
-    if (action.tool === agentRulesTool) {
-      const started = await traceLogger?.toolStart?.({ tool: agentRulesTool, toolCallId: action.toolCallId });
-      const result = await executeRulesEdit(action, executionContext);
+    if (action.tool === importantNotesTool) {
+      const started = await traceLogger?.toolStart?.({ tool: importantNotesTool, toolCallId: action.toolCallId });
+      const result = await executeImportantNotesEdit(action, executionContext);
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...result, activityId: started?.payload?.activityId });
       continue;

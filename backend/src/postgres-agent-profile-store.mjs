@@ -128,15 +128,14 @@ export class PostgresAgentProfileStore {
       return rows.rows.map(document);
     });
   }
-  async editOwnRules(agent, expectedMarkdown, replacement) {
-    const id = agentId(agent), expected = markdown(expectedMarkdown), content = markdown(replacement);
+  async editOwnImportantNotes(agent, replacement) {
+    const id = agentId(agent), content = markdown(replacement);
     return withPostgresChangeTransaction(this.pool, async client => {
       // Same owning-row lock as Settings, imports and other profile writers.
       const found = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [id]);
       if (!found.rows.length) throw new Error('agent_not_found');
       const result = await client.query("SELECT markdown FROM agent_profile_documents WHERE agent_id=$1 AND kind='AGENT_RULES'", [id]);
       const current = result.rows[0]?.markdown ?? '';
-      if (current !== expected) throw new Error('agent_rules_conflict');
       if (content === current) return 'already_current';
       await client.query(`INSERT INTO agent_profile_documents(agent_id,kind,markdown,created_at,updated_at) VALUES($1,'AGENT_RULES',$2,$3,$3)
         ON CONFLICT(agent_id,kind) DO UPDATE SET markdown=EXCLUDED.markdown,updated_at=EXCLUDED.updated_at`, [id, content, this.clock()]);

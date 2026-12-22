@@ -1,5 +1,5 @@
 import { readToolsProfile, toolsProfileWrites } from './agent-profile-tool.mjs';
-import { agentRulesTool, canEditOwnRules, nativeRulesEdit } from './agent-rules-tool.mjs';
+import { importantNotesTool, canEditOwnImportantNotes, nativeImportantNotesEdit } from './important-notes-tool.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath, resolveRemotePath } from './remote-execution-path.mjs';
 import path from 'node:path';
@@ -68,7 +68,7 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
   const risk = [];
   const boundaries = executionContext?.executionBoundaries || null;
 
-  if (action.tool === agentRulesTool && (!canEditOwnRules(executionContext) || !action[nativeRulesEdit])) blockers.push('agent_rules_edit_not_allowed');
+  if (action.tool === importantNotesTool && (!canEditOwnImportantNotes(executionContext) || !action[nativeImportantNotesEdit])) blockers.push('important_notes_edit_not_allowed');
   if (action.errors?.length) blockers.push(...action.errors);
   const remote = (executionContext?.processExecutionTarget || executionContext?.executionEnvironment)?.kind === 'remote';
   const executionRoot = workspaceRoot || (executionContext?.target?.kind === 'filesystem' ? executionContext.target.root : executionContext?.workspaceRoot || (executionContext?.processExecutionTarget || executionContext?.executionEnvironment)?.workspaceRoot);
@@ -163,8 +163,8 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
     };
   }
 
-  if (['operator_decision_request','operator_decision_register','operator_decision_wait'].includes(action.tool) || action.tool === 'memory_working_write' || action.tool === 'session_write_handoff' || action.tool === 'tasks_wait_for_workflow' || action.tool === 'workflow_wait' || action.tool === 'mod_wait' || action.tool === 'workflow_wait_cancel' || ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) || action.tool === 'tasks_create' || action.tool === 'tasks_update' || action.tool === 'tasks_assign' || action.tool === 'tasks_delete' || [...toolsProfileWrites, agentRulesTool].includes(action.tool) || ['scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_jobs_run_now'].includes(action.tool)) {
-    risk.push(action.tool.startsWith('operator_decision_') ? 'operator-decision' : [...toolsProfileWrites, agentRulesTool].includes(action.tool) ? 'agent-profile-write' : ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) ? 'task-board-write' : 'working-memory-write');
+  if (['operator_decision_request','operator_decision_register','operator_decision_wait'].includes(action.tool) || action.tool === 'memory_working_write' || action.tool === 'session_write_handoff' || action.tool === 'tasks_wait_for_workflow' || action.tool === 'workflow_wait' || action.tool === 'mod_wait' || action.tool === 'workflow_wait_cancel' || ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) || action.tool === 'tasks_create' || action.tool === 'tasks_update' || action.tool === 'tasks_assign' || action.tool === 'tasks_delete' || [...toolsProfileWrites, importantNotesTool].includes(action.tool) || ['scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_jobs_run_now'].includes(action.tool)) {
+    risk.push(action.tool.startsWith('operator_decision_') ? 'operator-decision' : [...toolsProfileWrites, importantNotesTool].includes(action.tool) ? 'agent-profile-write' : ['projects_create', 'projects_update', 'projects_delete'].includes(action.tool) ? 'task-board-write' : 'working-memory-write');
     return {
       index: action.index,
       tool: action.tool,
