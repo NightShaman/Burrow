@@ -1,3 +1,4 @@
+import { validateRoomWakeOverride } from './conversation-settings.mjs';
 import { assertRoomGeneration } from './group-channel-store.mjs';
 import { groupSessionId } from './group-session-id.mjs';
 import { createHash } from 'node:crypto';
@@ -121,10 +122,16 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
           controller.signal.throwIfAborted();
           record.phase = 'thinking';
           notify();
+          let selection = {};
+          if (wake && entry.metadata?.sender === 'mod' && entry.metadata.wakeOverride) {
+            const { ownerModId, recipientAgentIds, wakeOverride } = entry.metadata;
+            if (!ownerModId || recipientAgentIds?.length !== 1 || recipientAgentIds[0] !== agentId) throw new Error('invalid_wake_override');
+            selection = await validateRoomWakeOverride({ stores, channel, agentId, wakeOverride });
+          }
           result = await executeTurn({
             attachmentInput: attachments,
             ...createGroupRunObservers(record, notify),
-            body: { message: entry.content, attachments, sessionId, runId, abortSignal: controller.signal,
+            body: { ...selection, message: entry.content, attachments, sessionId, runId, abortSignal: controller.signal,
               ...(job?.modelConnectionId ? { modelConnectionId: job.modelConnectionId, model: job.model } : {}) },
             rootDir: projectRoot, stores, agentRuntime: runtime, resolveAgentRuntime, telemetry,
             turnSource: job ? 'scheduled' : entry.metadata?.sender === 'operator' ? null : 'group-chat', runSource: job ? 'scheduled' : entry.metadata?.sender === 'operator' ? 'group-channel' : 'group-chat',
@@ -187,7 +194,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
     return lifecycle.track(() => admitSend(options), 'send_admission');
   }
   async function admitSend({ channelId, senderAgentId, content, recipientAgentIds, wake = true,
-    expectedGeneration, sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, projectBinding = null, assertCallerActive = null } = {}) {
+    expectedGeneration, sourceRunId, sourceSessionId, toolCallId, abortSignal = null, modOwnerId = null, wakeOverride = null, projectBinding = null, assertCallerActive = null } = {}) {
     abortSignal?.throwIfAborted();
     lifecycle.signal.throwIfAborted();
     assertCallerActive?.();
@@ -227,6 +234,10 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               await Promise.all(targets.map(participant));
             }
             abortSignal?.throwIfAborted(); lifecycle.signal.throwIfAborted(); assertCallerActive?.();
+            if (wakeOverride) {
+              if (!modOwnerId || !wake || recipientAgentIds?.length !== 1) throw new Error('invalid_wake_override');
+              await validateRoomWakeOverride({ stores, channel, agentId: targets[0], wakeOverride });
+            }
             // The existing session lock lends one transaction to transcript,
             // wake outbox, and immutable admission receipt. No visible post can
             // commit while silently losing its promised recipient wakes.
@@ -234,7 +245,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
               assertCallerActive?.(); abortSignal?.throwIfAborted();
               const entry = await appendTurn({ expectedGeneration:channel.generation, conversationStore: transactionStore, role: 'agent', content: message, runId: sourceRunId,
                 idempotencyKey: `group-chat-send:${identity}`, updateChannelMetadata: false,
-                metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, ...(projectBinding ? {projectBinding} : {}), sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
+                metadata: { ...(modOwnerId ? { sender: 'mod', ownerModId: modOwnerId, ...(wakeOverride ? { wakeOverride } : {}), ...(projectBinding ? {projectBinding} : {}), sourceSessionId, sourceRunId } : {}), fromAgentId: senderRuntime.agentId, fromAgentName: senderRuntime.agent?.name || senderRuntime.agentId,
                   recipientAgentIds: targets, delivery: 'group-chat', audience: recipientAgentIds === undefined ? 'broadcast' : 'targeted', wake, deliveryId: identity } });
               const wakes = wake ? await wakeStore.enqueue(targets.map(agentId => ({
                 deliveryId: identity, agentId, channelId, channelCreatedAt: channel.createdAt, entryId: entry.id,

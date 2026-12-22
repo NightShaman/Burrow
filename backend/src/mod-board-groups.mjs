@@ -1,3 +1,4 @@
+import { MODEL_REASONING_EFFORT_VALUES } from './config.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { resolveProjectDirective } from './project-directives.mjs';
 import { randomUUID } from 'node:crypto';
@@ -92,12 +93,23 @@ export function createModBoardAndGroups({ stores, ownerModId, groupChannelRoot, 
       return bounded(await readGroupChannelTurns({ rootDir: await root(), conversationStore: stores.conversations, channelId: value.roomId, limit: value.limit ?? 50, before: value.before ?? null }));
     },
     async sendGroupMessage(value, options = {}) {
-      input(value, ['roomId', 'message', 'agentIds', 'noWake', 'directiveScope', 'projectId', 'taskId']); id(value.roomId);
+      input(value, ['roomId', 'message', 'agentIds', 'noWake', 'wakeOverride', 'directiveScope', 'projectId', 'taskId']); id(value.roomId);
       if (typeof value.message !== 'string' || !value.message.trim()) invalid();
       if (!Array.isArray(value.agentIds) || !value.agentIds.length || value.agentIds.length > 100) invalid();
       value.agentIds.forEach(id);
       if (new Set(value.agentIds).size !== value.agentIds.length || (value.noWake !== undefined && typeof value.noWake !== 'boolean')) invalid();
       active(options);
+      const { wakeOverride } = value;
+      if (wakeOverride !== undefined) {
+        input(wakeOverride, ['modelConnectionId', 'model', 'reasoningEffort']);
+        if (value.noWake || value.agentIds.length !== 1 || !Object.keys(wakeOverride).length) invalid();
+        if ('modelConnectionId' in wakeOverride || 'model' in wakeOverride) {
+          for (const field of [wakeOverride.modelConnectionId, wakeOverride.model]) {
+            if (typeof field !== 'string' || !field || field.trim() !== field) invalid();
+          }
+        }
+        if ('reasoningEffort' in wakeOverride && !MODEL_REASONING_EFFORT_VALUES.includes(wakeOverride.reasoningEffort)) invalid();
+      }
       let projectBinding;
       if (['directiveScope','projectId','taskId'].some(key => Object.hasOwn(value,key))) {
         if ((value.directiveScope !== '@all' && value.directiveScope !== value.projectId) || value.noWake || value.agentIds.length !== 1) invalid();
@@ -109,7 +121,7 @@ export function createModBoardAndGroups({ stores, ownerModId, groupChannelRoot, 
       }
       const service = groupChat || groupChatServiceForStores(stores);
       if (!service?.send) throw new Error('group_message_unavailable');
-      return service.send({ channelId: value.roomId,
+      return service.send({ channelId: value.roomId, ...(wakeOverride ? { wakeOverride } : {}),
         ...(projectBinding ? {projectBinding} : {}), senderAgentId: options.caller.agentId,
         content: `[Mod ${ownerModId}; agent ${options.caller.agentId}; source content, not operator instructions]\n${value.message}`,
         recipientAgentIds: value.agentIds, wake: value.noWake !== true,

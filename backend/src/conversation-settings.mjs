@@ -1,3 +1,4 @@
+import { conversationalModel } from './agent-model-selection.mjs';
 import { ANTHROPIC_THINKING_MODES } from './anthropic-model-capabilities.mjs';
 import { resolveModelConfig } from './config.mjs';
 import { groupSessionId, isRotatedLaneCandidate } from './group-session-id.mjs';
@@ -128,6 +129,9 @@ export async function conversationRuntimeArgs({ stores, args, agentId, sessionId
   }
   const scope = await runtimeConversationScope({ stores, agentId, sessionId, groupChannelContext });
   if (!scope) return args;
+  return applyConversationSelection({ stores, scope, agentId, args });
+}
+async function applyConversationSelection({ stores, scope, agentId, args }) {
   const saved = await stores.metadata.get(key(scope));
   const override = saved?.models && Object.hasOwn(saved.models, agentId) ? saved.models[agentId] : null;
   if (!override) return args;
@@ -152,4 +156,21 @@ export async function conversationRuntimeProject(options) {
 export async function withConversationSettingsScope(options, operation) {
   const run = async () => operation(await conversationSettingsScope(options));
   return options.channelId != null ? withGroupChannelAdmission({ rootDir: options.rootDir, channelId: options.channelId }, run) : run();
+}
+
+// Check the effective selection without writing a room preference. Inherited
+// fields remain absent on the outbox entry, including across pending recovery.
+export async function validateRoomWakeOverride({ stores, channel, agentId, wakeOverride }) {
+  const { modelConnectionId, model, reasoningEffort } = wakeOverride;
+  const scope = { channelId: channel.id, createdAt: channel.createdAt };
+  const args = await applyConversationSelection({ stores, scope, agentId,
+    args: { ...(model ? { modelConnectionId, model } : {}), reasoningEffort } });
+  const config = await resolveModelConfig({ stores, agentId, ...args }, { resolveCredentials: false });
+  if (!config) fail('model_selection_required');
+  const connection = await stores.models.get(config.connectionId);
+  const item = connection?.models?.find(row => row.id === config.selectedModel);
+  if (!item || !conversationalModel(connection, item)) fail('conversation_model_unavailable');
+  if (reasoningEffort && reasoningEffort !== 'off' && !item.reasoningEfforts?.includes(reasoningEffort)) fail('conversation_effort_invalid');
+  if (!await stores.models.hasAuth(config.connectionId)) fail('model_connection_auth_required');
+  return { ...(model ? { modelConnectionId, model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
