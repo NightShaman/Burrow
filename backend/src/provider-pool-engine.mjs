@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 export const AFFINITY_CACHE_TTL_MS = 1_800_000;
 export const USAGE_STALE_MS = 120_000;
-// Sticky accounts move only at the applicable five-hour headroom boundary.
+// Five-hour headroom applies within the eligible routing tier.
 export const STICKY_REMAINING_FLOOR = 5;
 const CAPACITIES = { openai: [1, 5, 10, 25], anthropic: [1, 5, 20, 1.25, 6.25] };
 const time = (value) => typeof value === 'number' ? value : Date.parse(value);
@@ -15,6 +15,9 @@ export function poolThreadKey(options = {}) {
   return String(value || `request:${randomUUID()}`);
 }
 
+const fiveHour = window => Number(window.windowSeconds) === 18_000 ||
+  (window.key === 'five_hour' && !(Number(window.windowSeconds) > 0));
+
 export function evaluatePoolUsage(result, { family, model = '', now = Date.now(), staleMs = USAGE_STALE_MS } = {}) {
   // Usage telemetry is advisory unless it carries positive exhaustion evidence.
   // A failed refresh may still carry the last successful sample; keep its real
@@ -23,7 +26,7 @@ export function evaluatePoolUsage(result, { family, model = '', now = Date.now()
   const fetched = time(result.fetchedAt);
   const stale = !Number.isFinite(fetched) || now - fetched >= staleMs || fetched > now + 60_000;
   const usage = result.usage;
-  const windows = (usage.windows || []).filter((window) => {
+  const applicable = (usage.windows || []).filter((window) => {
     if (family !== 'anthropic') return !window.scope || window.scope === model;
     // A retained sample can still be fresh when its provider window resets.
     const reset = time(window.resetAt);
@@ -32,6 +35,14 @@ export function evaluatePoolUsage(result, { family, model = '', now = Date.now()
     if (window.key === 'seven_day_opus') return /opus/i.test(model);
     return window.key === 'five_hour' || window.key === 'seven_day' || window.key === 'seven_day_oauth_apps';
   });
+  // The quota sample may outlive its window. Retain the account class but
+  // never carry pre-reset pressure or exhaustion into the renewed window.
+  const renewed = window => family === 'openai' && fiveHour(window) &&
+    fetched < time(window.resetAt) && time(window.resetAt) <= now;
+  const windows = applicable.filter(window => !renewed(window));
+  const renewedWall = applicable.some(window => renewed(window) && Number(window.usedPercent) >= 100);
+  const blocked = usage.blocked === true && !(renewedWall &&
+    (!usage.accountStatus || usage.accountStatus.reason === 'short_window_exhausted'));
   const exhaustedWindows = windows.filter(window => Number.isFinite(Number(window.usedPercent)) && Number(window.usedPercent) >= 100);
   const resetTimes = windows.map(window => time(window.resetAt)).filter(reset => Number.isFinite(reset) && reset > now);
   const blockingResets = exhaustedWindows.map(window => time(window.resetAt)).filter(reset => Number.isFinite(reset) && reset > now);
@@ -39,7 +50,7 @@ export function evaluatePoolUsage(result, { family, model = '', now = Date.now()
   // authoritative until each exhausted window resets; absent reset evidence
   // requires a successful refresh, rather than treating expiry as recovery.
   const unresolvedExhaustion = exhaustedWindows.some(window => !Number.isFinite(time(window.resetAt)) || time(window.resetAt) > now);
-  const authoritativeExhaustion = unresolvedExhaustion || (usage.blocked === true && (!stale || !exhaustedWindows.length));
+  const authoritativeExhaustion = unresolvedExhaustion || (blocked && (!stale || !exhaustedWindows.length));
   if (stale) return { eligible: !authoritativeExhaustion, reason: authoritativeExhaustion ? 'quota_exhausted' : 'usage_stale', exhausted: Boolean(authoritativeExhaustion), pressure: false, weight: 1, advisory: true, blockedUntil: blockingResets.length ? Math.max(...blockingResets) : null, resetAt: resetTimes.length ? Math.min(...resetTimes) : null };
   const metadata = usage.tierMetadata;
   const capacity = Number(metadata?.capacity ?? metadata?.capacityMultiplier ?? metadata?.weight ?? metadata?.multiplier);
@@ -50,11 +61,10 @@ export function evaluatePoolUsage(result, { family, model = '', now = Date.now()
     return { eligible: !authoritativeExhaustion, reason: authoritativeExhaustion ? 'quota_exhausted' : 'usage_missing', weight: 1, advisory: true, exhausted: Boolean(authoritativeExhaustion), blockedUntil: blockingResets.length ? Math.max(...blockingResets) : null };
   }
   // Pressure and independent exhaustion are intentionally separate predicates.
-  const exhausted = Boolean(usage.blocked) || windows.some((window) => Number(window.usedPercent) >= 100);
+  const exhausted = blocked || windows.some((window) => Number(window.usedPercent) >= 100);
   // Only provider-declared five-hour windows qualify. A weekly/unknown primary
   // (including Pro plans without a short window) must not acquire a fake wall.
-  const atHeadroom = window => (Number(window.windowSeconds) === 18_000 ||
-    (window.key === 'five_hour' && !(Number(window.windowSeconds) > 0))) && Number(window.usedPercent) >= 95;
+  const atHeadroom = window => fiveHour(window) && Number(window.usedPercent) >= 95;
   const pressure = windows.some(atHeadroom);
   const used = Math.max(...windows.map((window) => Number(window.usedPercent)));
   const resets = resetTimes;
@@ -100,7 +110,9 @@ export class ProviderPoolEngine {
         if (refreshed && !refreshed.members.find(member => member.id === id)?.models?.some(item => item.id === model)) return { id, eligible: false, reason: 'model_unavailable' };
         const method = family === 'anthropic' ? 'anthropicOauthUsage' : 'openaiOauthUsage';
         const usage = await this.usageService?.[method]?.({ connectionId: id });
-        return { id, ...evaluatePoolUsage(usage, { family, model, now: this.clock() }) };
+        const renewable = family === 'openai' && usage?.usage?.windows?.some(window =>
+          (!window.scope || window.scope === model) && fiveHour(window));
+        return { id, ...(renewable ? { renewable: true } : {}), ...evaluatePoolUsage(usage, { family, model, now: this.clock() }) };
       } catch { return { id, ...evaluatePoolUsage(null, { family, model, now: this.clock() }) }; }
     }));
     const client = await this.db.connect();
@@ -141,12 +153,19 @@ export class ProviderPoolEngine {
         let cursor = this.random() * total;
         return candidates.find((candidate) => (cursor -= candidate.weight) < 0) || candidates.at(-1);
       };
+      // Account-bound and portable active turns may keep their serving
+      // account. Durable affinity alone never outranks recovered capacity.
+      const renewable = available.filter(candidate => candidate.renewable);
+      const tier = renewable.length ? renewable : available;
+      const sticky = id => tier.find(candidate => candidate.id === id);
       const weeklyCandidates = family === 'openai' && flags.preferEarlierReset === true
-        ? available.filter(candidate => candidate.weeklyResetAt != null) : [];
+        ? tier.filter(candidate => candidate.weeklyResetAt != null) : [];
       if (requiredMemberId) {
         // Native IDs and signed blocks may only return to the account that made them.
         selected = eligible(requiredMemberId) || pinnedHeadroom;
         if (!selected) throw Object.assign(new Error('provider_pool_continuation_owner_unavailable'), { diagnostics, retryNotBefore: diagnostics.find(row => row.id === requiredMemberId)?.blockedUntil || null, rejection: { memberId: requiredMemberId, reason: diagnostics.find(row => row.id === requiredMemberId)?.reason || 'member_unavailable', hard: true } });
+      } else if (renewable.length && eligible(preferredMemberId) && !sticky(preferredMemberId)) {
+        selected = eligible(preferredMemberId);
       } else if (weeklyCandidates.length) {
         const earliest = Math.min(...weeklyCandidates.map(candidate => candidate.weeklyResetAt));
         selected = weighted(weeklyCandidates.filter(candidate => candidate.weeklyResetAt === earliest));
@@ -154,14 +173,14 @@ export class ProviderPoolEngine {
       } else if (preferredMemberId && eligible(preferredMemberId)) {
         selected = eligible(preferredMemberId);
       } else if (flags.sticky !== false && owner && ids.includes(owner)) {
-        if (affinity.substitute_id && time(affinity.substitute_until) > now) selected = eligible(affinity.substitute_id);
-        if (!selected) selected = eligible(owner);
+        if (affinity.substitute_id && time(affinity.substitute_until) > now) selected = sticky(affinity.substitute_id);
+        if (!selected) selected = sticky(owner);
       }
       if (!requiredMemberId && !rebalanceReason && owner && !eligible(owner) &&
         diagnostics.find(candidate => candidate.id === owner)?.pressure) rebalanceReason = 'sticky_headroom_floor';
       if (!selected && available.length) {
         if (family === 'anthropic' && flags.preferEarlierReset === true) selected = [...available].sort((a, b) => (a.resetAt ?? Infinity) - (b.resetAt ?? Infinity))[0];
-        else selected = weighted(available);
+        else selected = weighted(tier);
       }
       // Only an existing portable continuation may use its pressured owner as
       // last resort. New requests and a failed/excluded owner never acquire it.
@@ -170,6 +189,8 @@ export class ProviderPoolEngine {
         if (selected) rebalanceReason = 'owner_continued_past_headroom';
       }
       if (!selected) throw Object.assign(new Error('provider_pool_no_eligible_members'), { diagnostics, retryNotBefore: poolRetryNotBefore(diagnostics, now) });
+      if (!requiredMemberId && !rebalanceReason && flags.sticky !== false && selected.renewable &&
+          diagnostics.some(row => row.id === owner && !row.renewable)) rebalanceReason = 'five_hour_preference';
       // A temporarily unavailable owner retains ownership indefinitely. Removal is permanent.
       if (!owner || !ids.includes(owner) || flags.sticky === false) owner = selected.id;
       if (owner !== selected.id) {

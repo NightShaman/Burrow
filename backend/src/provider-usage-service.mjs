@@ -407,7 +407,11 @@ function anthropicConnectionCandidate(connection = {}) {
     const sourceFingerprint = fingerprint(source);
     const cached = openaiOauthUsageCache.get(cacheKey);
     const nowMs = clock();
-    if (!force && cached?.sourceFingerprint === sourceFingerprint && nowMs - cached.fetchedAtMs < OPENAI_OAUTH_USAGE_CACHE_MS) return { ...cached.result, cached: true, cacheTtlMs: Math.max(0, OPENAI_OAUTH_USAGE_CACHE_MS - (nowMs - cached.fetchedAtMs)) };
+    // Recheck a short window on the first request across its reset, even
+    // when the pre-reset sample would otherwise be a valid cache hit.
+    const crossedReset = cached?.result.usage?.windows?.some(window => window.windowSeconds === 18_000 &&
+      cached.fetchedAtMs < Date.parse(window.resetAt) && Date.parse(window.resetAt) <= nowMs);
+    if (!force && !crossedReset && cached?.sourceFingerprint === sourceFingerprint && nowMs - cached.fetchedAtMs < OPENAI_OAUTH_USAGE_CACHE_MS) return { ...cached.result, cached: true, cacheTtlMs: Math.max(0, OPENAI_OAUTH_USAGE_CACHE_MS - (nowMs - cached.fetchedAtMs)) };
     try {
       const { response, source: used } = await readWham(source, current => {
         const headers = { accept: 'application/json', authorization: `Bearer ${current.token}`, originator: 'burrow', 'user-agent': 'burrow/dev' };
