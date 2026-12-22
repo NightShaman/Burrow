@@ -24,7 +24,7 @@ const views = {
   mods: `SELECT mod_id, enabled, created_at, updated_at FROM public.mod_lifecycle`,
 };
 
-export const REPORTING_VIEWS = Object.freeze(Object.keys(views));
+export const REPORTING_VIEWS = Object.freeze([...Object.keys(views), 'quota_observations']);
 // Keep non-public deployments and disposable test schemas self-contained.
 // PostgreSQL quotes both the source and destination names, never caller data.
 export const REPORTING_VIEWS_SQL = `

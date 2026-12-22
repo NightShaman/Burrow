@@ -2,6 +2,7 @@ import { AGENT_HISTORY_RUNS_SQL } from './agent-history-runs.mjs';
 import { POSTGRES_AGENT_HISTORY_SQL } from './agent-history-sql.mjs';
 import { POSTGRES_WORKFLOW_WEBHOOK_SQL } from './workflow-webhook.mjs';
 import { POSTGRES_SESSION_UUID_SQL } from './postgres-session-schema.mjs';
+import { POSTGRES_QUOTA_SQL } from './postgres-quota-observations.mjs';
 import { REPORTING_VIEWS_SQL } from './postgres-reporting-views.mjs';
 import { POSTGRES_TASK_FOCUS_SQL } from './postgres-task-focus.mjs';
 import { POSTGRES_CONVERSATION_STATISTICS_SQL } from './postgres-conversation-statistics.mjs';
@@ -661,4 +662,5 @@ ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_target_check CHECK (
 ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destination_session_uuid UUID;
 ` },
   { version: 157, name: 'image-usage-subsets', sql: POSTGRES_IMAGE_USAGE_SQL },
+  { version: 158, name: 'quota-observations', sql: POSTGRES_QUOTA_SQL },
 ]);

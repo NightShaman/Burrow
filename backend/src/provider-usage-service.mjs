@@ -1,5 +1,6 @@
 import { createAntigravityUsage } from './antigravity-usage.mjs';
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
+import { quotaEvidence } from './openai-usage-evidence.mjs';
 import { createHash } from 'node:crypto';
 import { createAnthropicResetService } from './anthropic-reset-service.mjs';
 import { isProviderPool } from './provider-pool-settings.mjs';
@@ -79,6 +80,7 @@ function anthropicConnectionCandidate(connection = {}) {
     return null;
   }
 
+  const sourceStores = new WeakMap();
   async function resolveOpenAiOauthUsageSource(connectionId = '', rejectedAccessToken = null) {
     const store = modelLookup();
     const requestedId = String(connectionId || '').trim();
@@ -91,7 +93,11 @@ function anthropicConnectionCandidate(connection = {}) {
       const authProvider = String(auth.provider || '').toLowerCase();
       if (authProvider && authProvider !== 'openai') continue;
       const token = authSecretToken(auth);
-      if (token) return { token, accountId: auth.accountId || null, baseUrl: connection.baseUrl || null, connectionId: connection.id, provider: connection.provider || 'OpenAI', expiresAt: auth.expiresAt || null };
+      if (token) {
+        const source = { token, accountId: auth.accountId || null, baseUrl: connection.baseUrl || null, connectionId: connection.id, provider: connection.provider || 'OpenAI', expiresAt: auth.expiresAt || null };
+        sourceStores.set(source,store);
+        return source;
+      }
     }
     return null;
   }
@@ -433,6 +439,15 @@ function anthropicConnectionCandidate(connection = {}) {
         fetchedAt: new Date(nowMs).toISOString(),
         usage,
       };
+      // One optional observation per validated network read. Never delay a
+      // routing decision, retry a write or serialize provider/persistence errors.
+      try {
+        const recorder = sourceStores.get(used)?.usageRecorder;
+        if (recorder?.observeQuota) {
+          void Promise.resolve(recorder.observeQuota(quotaEvidence(used,data,usage)))
+            .catch(() => console.warn('quota_observation_write_failed'));
+        }
+      } catch { console.warn('quota_observation_write_failed'); }
       if (fetchGeneration === openaiUsageGeneration) openaiOauthUsageCache.set(cacheKey, { fetchedAtMs: nowMs, sourceFingerprint: fingerprint(used), result });
       return result;
     } catch (error) {

@@ -101,7 +101,7 @@ export async function settleProviderDiagnostics(traceLogger, operation, { timing
   });
 }
 
-export function providerTiming({ traceLogger, requestId, provider, api, model, modelCall = null, identity = {}, contextBudgetTokens = null, clock = () => new Date().toISOString(), monotonicClock = () => performance.now() } = {}) {
+export function providerTiming({ traceLogger, requestId, provider, api, model, modelCall = null, identity = {}, evidence, contextBudgetTokens = null, clock = () => new Date().toISOString(), monotonicClock = () => performance.now() } = {}) {
   const route = routing.getStore();
   const usageState = currentModelUsage();
   let usageAttempt = null, usageCompletion = null, usageDetails = {};
@@ -162,7 +162,7 @@ export function providerTiming({ traceLogger, requestId, provider, api, model, m
     async dispatch() {
       if (!usageState) return;
       usageAttempt = ++usageState.attempts;
-      await persistModelUsage(() => usageState.store.dispatch(usageState.id, usageAttempt, ownership), 'dispatch');
+      await persistModelUsage(() => usageState.store.dispatch(usageState.id, usageAttempt, evidence ? { ...ownership,...evidence } : ownership), 'dispatch');
     },
     async persist() {
       if (usageState && usageAttempt !== null && usageCompletion) await persistModelUsage(() => usageState.store.complete(usageState.id, usageAttempt, usageCompletion), 'complete');

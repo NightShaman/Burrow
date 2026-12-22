@@ -89,13 +89,13 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
   const responses = new Set();
   const childId = () => `${invocation}:${++sequence}`;
 
-  function start({ model: reportedModel, fresh: isFresh, connectionId: servingConnectionId = connectionId, poolId } = {}) {
+  function start({ reasoningEffort, model: reportedModel, fresh: isFresh, connectionId: servingConnectionId = connectionId, poolId } = {}) {
     if (started) return;
     started = true;
     startedAt = performance.now();
     if (recorder) {
       write('start', () => recorder.start({id:invocation,model:requestModel || modelId(reportedModel) || 'unknown',agentId:configuredProviderId(agentId),connectionId:configuredProviderId(servingConnectionId),poolId:configuredProviderId(poolId),workload:'native-minion',unit:'native-invocation'}));
-      write('dispatch', () => recorder.dispatch(invocation,1,{provider:harness,api:'native-harness',accountId:configuredProviderId(servingConnectionId)}));
+      write('dispatch', () => recorder.dispatch(invocation,1,{provider:harness,api:'native-harness',...(harness === 'codex' ? {reasoningEffort} : {}),accountId:configuredProviderId(servingConnectionId)}));
     }
     fresh = isFresh;
     model = modelId(reportedModel);
@@ -217,7 +217,7 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
         }
       } catch { /* telemetry never controls native execution */ }
     },
-    finish(result, { cancelled, timedOut } = {}) {
+    finish(result, { accountKey, cancelled, timedOut } = {}) {
       if (!started || ended) return;
       ended = true;
       const outcome = cancelled ? 'cancelled' : timedOut ? 'timeout' : result?.ok ? 'success' : 'failure';
@@ -226,7 +226,7 @@ export function createNativeMinionTelemetry({ harness, runId, telemetry, executi
       const supplied = harness === 'codex' ? (!invalidCodexUsage ? codexSnapshot : undefined) : usage;
       const durationMs = performance.now() - startedAt;
       if (recorder) {
-        write('complete', () => recorder.complete(invocation,1,{outcome,durationMs,normalizedUsage:supplied || {}}));
+        write('complete', () => recorder.complete(invocation,1,{outcome,durationMs,...(harness === 'codex' ? {accountKey} : {}),normalizedUsage:supplied || {}}));
         write('finish', () => recorder.finish(invocation,{outcome:outcome === 'success' ? 'success' : outcome === 'cancelled' ? 'cancelled' : 'failed',durationMs}));
       }
       emit('native-minion', { phase: 'result', activityId: invocation, model, outcome, nativeOutcome,

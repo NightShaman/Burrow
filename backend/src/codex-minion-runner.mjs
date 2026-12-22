@@ -1,3 +1,4 @@
+import { observedEffort, openaiAccountKey } from './openai-usage-evidence.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
@@ -48,7 +49,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
   modelConfig, traceDir = null, parentExecutionContext = null, onTraceRecord = null,
   signal = parentExecutionContext?.abortSignal, executionPolicy = null, continuation = null, poolRecovery = null } = {}) {
   const cancellation = new AbortController();
-  let nativeTelemetry;
+  let nativeTelemetry, accountKey = null;
   signal = signal ? AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
   let cancellationPoll;
   let nativeStarted = false;
@@ -160,6 +161,9 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     }
     const executable = remote ? null : await discoverCodexExecutable();
     const login = await tokens();
+    // An invocation is an aggregate. Bind it only at completion, and only
+    // if the same seat is evidenced through every credential rotation.
+    accountKey = openaiAccountKey(login.accessToken,login.chatgptAccountId);
     let currentAccessToken = login.accessToken;
     const handoff = continuation && (poolRecovery?.replay || continuation.accountId !== login.chatgptAccountId
       || (continuation.resolvedConnectionId && continuation.resolvedConnectionId !== connectionId));
@@ -178,6 +182,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
         try {
           const fresh = await tokens(currentAccessToken);
           if (fresh.chatgptAccountId !== login.chatgptAccountId) fail('codex_session_account_changed');
+          if (openaiAccountKey(fresh.accessToken,fresh.chatgptAccountId) !== accountKey) accountKey = null;
           currentAccessToken = fresh.accessToken;
           return fresh;
         }
@@ -244,7 +249,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
       await saveNative({ state: 'running', runId: id, portableHistory: false, preparedHistory });
       signal?.throwIfAborted();
       dispatched = true;
-      nativeTelemetry?.start({ model: actualModel, connectionId, poolId:poolEngine ? logicalConnectionId : undefined, fresh: !continuation || Boolean(handoff) });
+      nativeTelemetry?.start({ reasoningEffort:observedEffort(modelConfig.extra?.reasoning?.effort), model: actualModel, connectionId, poolId:poolEngine ? logicalConnectionId : undefined, fresh: !continuation || Boolean(handoff) });
       const turn = await client.startTurn({ threadId: thread.id,
         ...(modelConfig.extra?.reasoning?.effort ? { effort: modelConfig.extra.reasoning.effort } : {}),
         input: [{ type: 'text', text: `${handoff || poolRecovery?.replay ? codexHandoffContext(preparedHistory) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${poolRecovery?.reconciled ? 'Continue the unfinished work in the last checkpoint. Completed actions must not be repeated.' : task}${reviewerInput(reviewerView)}` }] }, { signal, onTurnEvent: nativeTelemetry?.observe });
@@ -327,7 +332,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
       blockers: [code], warnings: [], sideEffectsApplied: dispatched ? null : false };
     if (launchAttempted && !client) attachDiagnostics(result, { stage: 'open', processError: diagnosticText(error?.message, redact), ...(error?.code ? { code: diagnosticText(String(error.code), redact) } : {}) });
   } finally {
-    nativeTelemetry?.finish(result, { cancelled: signal.aborted, timedOut: result?.blockers?.includes('codex_turn_timeout') });
+    nativeTelemetry?.finish(result, { accountKey, cancelled: signal.aborted, timedOut: result?.blockers?.includes('codex_turn_timeout') });
     clearInterval(cancellationPoll);
     if (nativeSession && !result?.ok) {
       try { await saveNative({ state: signal.aborted ? 'interrupted' : 'failed', ...(checkpointFailure ? { checkpointFailure } : {}) }); }

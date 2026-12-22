@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback } from './provider-fetch.mjs';
 import { emptyGenerationFailure, classifyModelFailure, providerErrorSecrets, markProviderEnvelopeFailure, providerFailureResult } from '../model-failure.mjs';
+import { observedEffort, wireAccountKey } from '../openai-usage-evidence.mjs';
 import { apiMode, isChatGptBackendBaseUrl, isCodexBackendConfig, responsesUrl, completionUrl } from './openai-transport.mjs';
 import { toolNames, responseApiTool, messagesToResponsesInput, readResponseSseBounded, normalizeResponseChoice, normalizeChoice, validateOpenAIEnvelope, portableResponsesOutputOrder } from './openai-transport.mjs';
 import { responseReasoningMessage, isResponsesReasoning } from './openai-reasoning.mjs';
@@ -188,7 +189,8 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     if (recoveryContext?.nextModelCall) modelCall = await recoveryContext.nextModelCall();
     const requestId = idFactory();
     const identity = providerIdentity(config);
-    const timing = providerTiming({ identity, traceLogger, requestId, provider: 'openai-compatible', api: mode, model, modelCall, contextBudgetTokens: config.contextTokens ?? config.contextWindow, clock });
+    const evidence = {};
+    const timing = providerTiming({ evidence, identity, traceLogger, requestId, provider: 'openai-compatible', api: mode, model, modelCall, contextBudgetTokens: config.contextTokens ?? config.contextWindow, clock });
     const protectedReasoning = (toolContinuation?.preparedMessages || toolContinuation?.baseMessages || messages || [])
       .flatMap(message => isResponsesReasoning(message?.responsesReasoning) ? message.responsesReasoning.items.map(item => item.encrypted_content) : [])
       .filter(value => typeof value === 'string' && value.length > 0);
@@ -249,6 +251,11 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
         ts: clock(),
       }));
 
+      // Keep these fields off traces. Only the headers and final request
+      // body of this physical member can identify its account and effort.
+      if (chatGptBackend) evidence.accountKey = wireAccountKey(config.auth,headers);
+      if (chatGptBackend || publicOpenAI) evidence.reasoningEffort = observedEffort(
+        mode === 'openai-responses' ? body.reasoning?.effort : body.reasoning_effort);
       const response = await invokeProviderFetch(fetchImpl, url, { method: 'POST', headers, body: serializedBody, ...(signal ? { signal } : {}) }, { traceLogger, requestId, provider: 'openai-compatible', api: mode, model, modelCall, recoveryContext, clock, timing });
       if (codexBackend) {
         const returnedTurnState = response?.headers?.get?.('x-codex-turn-state') || response?.headers?.get?.('x-codex-turn-state-token');
