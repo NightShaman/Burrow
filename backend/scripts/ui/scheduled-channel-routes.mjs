@@ -1,6 +1,6 @@
 import { globalSummary } from '../../src/global-scheduled-prompt.mjs';
 import { readPersistent } from '../../src/persistent-turn.mjs';
-import { renameGroupChannel, resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
+import { listGroupChannelActivity, renameGroupChannel, resetGroupChannel, subscribeGroupChannelChanges, addGroupChannelParticipants, readGroupChannel, withGroupChannelAdmission, deleteGroupChannel } from '../../src/group-channel-store.mjs';
 export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateBoundaryBody, withScheduledJobs, scheduler, listGroupChannels, createGroupChannel, readGroupChannelTurns, groupChannelRuns, startGroupChannelMessage, cancelGroupChannelRun, runtimeDataRoot, conversationStore, groupChatService } = {}) {
   return async function handleScheduledChannelRoute({ req, res, url } = {}) {
     if (req.method === 'GET' && url.pathname === '/api/scheduled-jobs') {
@@ -62,7 +62,11 @@ export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateB
       }
     }
     if (url.pathname === '/api/group-channels') {
-      if (req.method === 'GET') { sendJson(res, 200, { ok: true, channels: await listGroupChannels({ rootDir: await runtimeDataRoot() }) }); return true; }
+      if (req.method === 'GET') {
+        const list = url.searchParams.get('view') === 'activity' ? listGroupChannelActivity : listGroupChannels;
+        sendJson(res, 200, { ok: true, channels: await list({ rootDir: await runtimeDataRoot() }) });
+        return true;
+      }
       if (req.method === 'POST') { const body = await readJsonBody(req); const channel = await createGroupChannel({ rootDir: await runtimeDataRoot(), name: validateBoundaryBody('group-create', body).name, participantAgentIds: body.participantAgentIds }); sendJson(res, 201, { ok: true, channel }); return true; }
     }
     if (url.pathname.startsWith('/api/group-channels/')) {

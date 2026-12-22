@@ -135,6 +135,10 @@ export async function readGroupChannel({ rootDir, id, signal, deadline } = {}) {
   return channel;
 }
 
+export async function listGroupChannelActivity({ rootDir }) {
+  return metadataStore(rootDir).listActivity();
+}
+
 export async function listGroupChannels({ rootDir, signal, deadline } = {}) {
   signal?.throwIfAborted();
   const channels = await metadataStore(rootDir).list({ signal, deadline });

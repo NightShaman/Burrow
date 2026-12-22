@@ -1631,7 +1631,20 @@
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "description": "Omit for the full listing. Activity returns only id, name, generation and lastMessageSequence for each live room.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "activity"
+              ]
+            }
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -16138,6 +16151,11 @@
                 "generation": {
                   "type": "string",
                   "description": "Opaque room session token from channel.generation. Initially \"0\"."
+                },
+                "lastMessageSequence": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$",
+                  "description": "Activity view only. Latest visible user or agent message sequence in the current generation, or 0 when empty."
                 }
               }
             }

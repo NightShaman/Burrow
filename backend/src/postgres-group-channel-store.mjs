@@ -72,6 +72,20 @@ export class PostgresGroupChannelStore {
     const read = async client => (await client.query(`SELECT * FROM group_channels LEFT JOIN LATERAL (SELECT metadata->>'roomGeneration' AS room_generation FROM conversation_sessions WHERE agent_id='group-channel' AND session_id=group_channels.id) AS session ON true WHERE deleted_at IS NULL ORDER BY updated_at DESC,id`)).rows.map(project);
     return signal || deadline !== undefined ? withArchiveRead(this.pool, read, { signal, deadline }) : read(this.pool);
   }
+  async listActivity() {
+    // Read generation and live tail in one snapshot, including rooms with no session yet.
+    const { rows } = await this.pool.query(`SELECT c.id, c.name,
+      COALESCE(s.metadata->>'roomGeneration','0') AS generation,
+      COALESCE((SELECT e.sequence::text FROM conversation_entries e
+        WHERE e.agent_id='group-channel' AND e.session_id=c.id
+          AND e.entry->>'type'='message' AND e.entry->>'role' IN ('user','agent')
+          AND COALESCE(e.entry->>'visibility','chat')='chat'
+        ORDER BY e.sequence DESC LIMIT 1),'0') AS "lastMessageSequence"
+      FROM group_channels c LEFT JOIN conversation_sessions s
+        ON s.agent_id='group-channel' AND s.session_id=c.id
+      WHERE c.deleted_at IS NULL ORDER BY c.id`);
+    return rows;
+  }
   async touch(id, ts) {
     const result = await this.pool.query('UPDATE group_channels SET updated_at=GREATEST(updated_at,$2::timestamptz) WHERE id=$1 AND deleted_at IS NULL', [id, ts]);
     if (!result.rowCount) throw new Error('group_channel_not_found');
