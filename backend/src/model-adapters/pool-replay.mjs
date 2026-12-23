@@ -85,9 +85,15 @@ export function portableReplayMessages(messages, family) {
       !call?.id || call.type !== 'function' || !call.function?.name || typeof call.function.arguments !== 'string' ||
       Object.keys(call).some(key => !['id', 'type', 'function'].includes(key)) ||
       Object.keys(call.function).some(key => !['name', 'arguments'].includes(key))))) fail('nonportable_history');
-    return { role: message.role, content, ...(Object.hasOwn(message, 'phase') ? { phase: message.phase } : {}),
+    const portable = { role: message.role, content, ...(Object.hasOwn(message, 'phase') ? { phase: message.phase } : {}),
       ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}), ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
       ...(Array.isArray(message.responsesOutputOrder) ? { responsesOutputOrder: portableResponsesOutputOrder(message.responsesOutputOrder) } : {}) };
+    // Keep the room slot identifiable for the next refresh on the alternate.
+    // Never serialize metadata or copy arbitrary fields from the old account.
+    if (message.metadata?.providerMessageSource === 'group-channel-provider') {
+      Object.defineProperty(portable, 'metadata', { value: { providerMessageSource: 'group-channel-provider' } });
+    }
+    return portable;
   });
 }
 

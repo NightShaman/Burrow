@@ -1,6 +1,6 @@
 import { attestPreparation } from './pool-replay-attestation.mjs';
 export { isPreparedPoolReplay } from './pool-replay-attestation.mjs';
-import { normalizeProviderMessages, replaceSharedContextMessages, replaceTaskObjective } from './provider-messages.mjs';
+import { normalizeProviderMessages, replaceGroupChannelMessages, replaceSharedContextMessages, replaceTaskObjective } from './provider-messages.mjs';
 import { compactSearchMatch } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { createHash } from 'node:crypto';
@@ -125,11 +125,12 @@ function compactContinuationDialogue(messages, { maxChars, recapText, sources = 
   return [...messages.slice(0, first), recap, ...messages.slice(first).filter(m => !selected.has(m) && !isContinuationRecap(m))];
 }
 
-// Core supplies this volatile replacement after trusted outgoing routing. Keep
+// Core refreshes room history and shared guidance between tool rounds. Keep
 // the original base intact for provider-pool replay proof, and attest the
 // replacement through the same projector as compaction and steering.
 function continuationMessages(options) {
   let baseMessages = options.baseMessages || [];
+  if (Array.isArray(options.groupMessages)) baseMessages = replaceGroupChannelMessages(baseMessages, options.groupMessages);
   if (Array.isArray(options.sharedContextMessages)) {
     baseMessages = replaceSharedContextMessages(baseMessages, options.sharedContextMessages);
   }

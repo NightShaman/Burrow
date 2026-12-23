@@ -604,7 +604,6 @@ export async function runPlainModelTurn({
       const groupMessages = await executionContext?.groupChatContinuation?.refresh({ modelConfig, contextConfig: { contextThreshold } });
       if (groupMessages) {
         modelInput = { ...modelInput, prompt: null, messages: replaceGroupChannelMessages(modelInput.messages || [], groupMessages) };
-        if (nativeTranscript) nativeTranscript = replaceGroupChannelMessages(nativeTranscript, groupMessages);
       }
       const taskObjective = await executionContext?.taskCheckout?.refresh();
       if (taskObjective?.length) modelInput = { ...modelInput, prompt: null,
@@ -656,7 +655,7 @@ export async function runPlainModelTurn({
             tools: continuationToolSchemas(),
             contextThreshold,
             pendingSteering,
-            sharedContextMessages: sharedMessages, taskObjective,
+            groupMessages, sharedContextMessages: sharedMessages, taskObjective,
           }, { adapter, signal: abortSignal, traceLogger })
         : null;
       if (!nativeContinuation) {
