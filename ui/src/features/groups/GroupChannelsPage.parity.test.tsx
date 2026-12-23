@@ -457,3 +457,87 @@ it('restores drafts and staged files when App remounts a room tab', async () => 
   expect((textbox() as HTMLTextAreaElement).value).toBe('Keep across tab mounts');
   expect(screen.getByRole('button', { name: 'Remove keep.txt' })).toBeTruthy();
 });
+
+it('keeps queued and empty active runs out of messages, updating a single room-local status', async () => {
+  let change!: () => void;
+  vi.mocked(watchGroupChannel).mockImplementation(async (_, __, onChange) => {
+    change = onChange;
+    return new Promise(() => {});
+  });
+  const queued = { agentId: 'beta', phase: 'queued', answerText: '', activity: [], progress: [] };
+  const working = {
+    agentId: 'alpha',
+    phase: 'thinking',
+    answerText: '  ',
+    progress: [{ type: 'model.started' }],
+  };
+  let response = room('one', {
+    participantAgentIds: ['alpha', 'beta'],
+    runs: [
+      { ...working, runId: 'a' },
+      { ...working, runId: 'b', activity: { items: [] } },
+      { ...queued, runId: 'c' },
+      { ...queued, runId: 'd' },
+      { ...queued, runId: 'e', cancelled: true },
+      { ...queued, runId: 'f', status: 'completed' },
+    ],
+  });
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities' ? {} : response,
+  );
+  render(<GroupChannelsPage channelId="one" agents={[agent('alpha'), agent('beta')]} />);
+  const status = await screen.findByText('Working: alpha');
+  expect(status.closest('[role=status]')?.contains(screen.getByText('2 queued'))).toBe(true);
+  expect(document.querySelectorAll('.group-work-status')).toHaveLength(1);
+  expect(document.querySelector('.chat-messages .message')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Stop alpha' })).toBeTruthy();
+  response = room('one', { runs: [{ ...queued, runId: 'c' }] });
+  await act(async () => change());
+  await screen.findByText('1 queued');
+  expect(screen.queryByText(/Working:/)).toBeNull();
+  response = room('one', { turns: [{ id: 'answer', content: 'Final answer' }] });
+  await act(async () => change());
+  await screen.findByText('Final answer');
+  expect(document.querySelector('.group-work-status')).toBeNull();
+  expect(document.querySelectorAll('.chat-messages .message')).toHaveLength(1);
+});
+
+it('retains attachment-only messages, activity details, progress and errors before answer text', async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities'
+      ? {}
+      : room('one', {
+          turns: [
+            {
+              id: 'upload',
+              role: 'user',
+              content: '',
+              metadata: { attachments: [{ name: 'notes.txt', type: 'text/plain' }] },
+            },
+          ],
+          runs: [
+            {
+              runId: 'action',
+              agentId: 'alpha',
+              phase: 'thinking',
+              activity: [
+                { runId: 'action', items: [{ id: 'one', label: 'Read file', status: 'pending' }] },
+              ],
+            },
+            {
+              runId: 'progress',
+              agentId: 'beta',
+              phase: 'thinking',
+              progress: { items: [{ id: 'step', text: 'Inspecting the draft' }] },
+            },
+            { runId: 'failed', agentId: 'gamma', status: 'failed', terminalStatus: 'failed' },
+          ],
+        }),
+  );
+  render(<GroupChannelsPage channelId="one" agents={[agent('alpha')]} />);
+  await screen.findByLabelText('1 attachment');
+  expect(screen.getAllByText('Read file').length).toBeGreaterThan(0);
+  expect(screen.getByText('Inspecting the draft')).toBeTruthy();
+  expect(document.querySelector('.model-error-card')).toBeTruthy();
+  expect(document.querySelectorAll('.chat-messages .message')).toHaveLength(4);
+});

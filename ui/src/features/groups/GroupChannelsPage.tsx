@@ -114,6 +114,86 @@ function activityMetadata(value: unknown): Record<string, unknown> {
   );
 }
 
+// Room detail returns a run from admission onward, even while it is queued.
+// Lifecycle events (progress arrays) aren't displayable RunProgress cards.
+function runRow(
+  run: GroupRun,
+  active: boolean,
+  name: string,
+  avatar: string,
+): TranscriptRow | false {
+  const { metadata, sessionId, agentId, runId } = run;
+  const progress = metadata.progress as RunProgress | undefined;
+  const terminal = chatTerminalMetadata({
+    chatResultVersion: 2,
+    terminalStatus: run.status === 'failed' ? 'failed' : undefined,
+    ...metadata,
+  });
+  const decision = text(metadata.decision).trim();
+  const followThroughMinions = projectBackgroundMinions(
+    record(metadata.workflowFollowThrough).subagents as ActiveSubagent[] | undefined,
+    agentId,
+  );
+  const persistentActivity =
+    active && sessionId && isPersistentRun(metadata.persistent)
+      ? {
+          runId,
+          sessionId,
+          agentId,
+          persistent: metadata.persistent,
+          cancelling: run.status === 'cancelling',
+        }
+      : undefined;
+  if (
+    !run.answerText.trim() &&
+    !run.activity?.items?.length &&
+    !progress?.items?.length &&
+    !followThroughMinions.length &&
+    !persistentActivity &&
+    !decision &&
+    (!terminal || terminal.terminalStatus === 'completed')
+  )
+    return false;
+  return {
+    key: `run:${runId}`,
+    message: {
+      side: 'agent',
+      name,
+      avatar,
+      time: 'Now',
+      text: run.answerText,
+      activity: run.activity,
+      activityLive: active,
+      persistentActivity,
+      progress,
+      terminal,
+      followThroughMinions,
+      actions: decision ? <span>Decision: {decision}</span> : undefined,
+    },
+  };
+}
+
+function GroupWorkStatus({ runs, agents }: { runs: GroupRun[]; agents: Map<string, Agent> }) {
+  if (!runs.length) return null;
+  const working = new Set<string>();
+  let queued = 0;
+  for (const run of runs) {
+    if (run.status === 'queued') queued++;
+    else working.add(run.agentId);
+  }
+  const names = [...working].map((id) => agents.get(id)?.name || id).join(', ');
+  return (
+    <div className="group-work-status" role="status" aria-atomic="true">
+      {names && (
+        <span className="group-workers" title={names}>
+          Working: {names}
+        </span>
+      )}
+      {queued > 0 && <span className="group-queued">{queued} queued</span>}
+    </div>
+  );
+}
+
 function normalizeTurn(value: unknown, index: number, page = ''): GroupTurn {
   const item = record(value);
   const metadata = record(item.metadata);
@@ -1030,11 +1110,11 @@ export function GroupChannelsPage({
     }
     return { messages, activities };
   }, [channel?.turns]);
-  const activeRuns =
-    channel?.runs.filter(
-      (run) =>
-        !['completed', 'complete', 'failed', 'cancelled', 'superseded'].includes(run.status || ''),
-    ) ?? [];
+  const activeRuns = (channel?.runs ?? []).filter(
+    (run) =>
+      !['completed', 'complete', 'failed', 'cancelled', 'superseded'].includes(run.status || ''),
+  );
+  const active = new Set(activeRuns);
   function replyReference(turn: GroupTurn): ChatReplyReference {
     return { entryId: turn.id, authorLabel: turn.authorName, excerpt: turn.content.slice(0, 280) };
   }
@@ -1261,41 +1341,14 @@ export function GroupChannelsPage({
               }),
             ...channel.runs
               .filter((run) => !turnRunIndex.messages.has(run.runId))
-              .map<TranscriptRow>((run) => ({
-                key: `run:${run.runId}`,
-                message: {
-                  side: 'agent',
-                  name: agentById.get(run.agentId)?.name || run.agentId,
-                  avatar: identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A',
-                  time: 'Now',
-                  text: run.answerText,
-                  activity: run.activity,
-                  activityLive: activeRuns.includes(run),
-                  persistentActivity:
-                    activeRuns.includes(run) &&
-                    run.sessionId &&
-                    isPersistentRun(run.metadata.persistent)
-                      ? {
-                          runId: run.runId,
-                          sessionId: run.sessionId,
-                          agentId: run.agentId,
-                          persistent: run.metadata.persistent,
-                          cancelling: run.status === 'cancelling',
-                        }
-                      : undefined,
-                  progress: run.metadata.progress as RunProgress | undefined,
-                  terminal: chatTerminalMetadata({ chatResultVersion: 2, ...run.metadata }),
-                  followThroughMinions: projectBackgroundMinions(
-                    record(run.metadata.workflowFollowThrough).subagents as
-                      | ActiveSubagent[]
-                      | undefined,
-                    run.agentId,
-                  ),
-                  actions: text(run.metadata.decision) ? (
-                    <span>Decision: {text(run.metadata.decision)}</span>
-                  ) : undefined,
-                },
-              })),
+              .map((run) =>
+                runRow(
+                  run,
+                  active.has(run),
+                  agentById.get(run.agentId)?.name || run.agentId,
+                  identityAvatars[run.agentId] || agentById.get(run.agentId)?.avatar || 'A',
+                ),
+              ),
           ],
         }}
         beforeComposer={
@@ -1320,7 +1373,12 @@ export function GroupChannelsPage({
                         <span className="group-avatar">
                           {image ? <img src={image} alt="" /> : agent?.name.slice(0, 1) || '?'}
                         </span>
-                        {run && <span className="group-agent-state" aria-label="Working" />}
+                        {run && (
+                          <span
+                            className="group-agent-state"
+                            aria-label={run.status === 'queued' ? 'Queued' : 'Working'}
+                          />
+                        )}
                         {run && (
                           <button
                             className="group-cancel"
@@ -1346,6 +1404,7 @@ export function GroupChannelsPage({
                   );
                 })}
               {participantControlsHost === undefined && participantControls}
+              <GroupWorkStatus runs={activeRuns} agents={agentById} />
             </div>
 
             {mentionCandidates.length > 0 && (

@@ -131,13 +131,46 @@ const fixtureRun = (runId: string, agentId: string, sessionId: string) => ({
 });
 const privateRun = fixtureRun('private-persistent', 'smatchet', 'notes');
 const groupRun = fixtureRun('group-persistent', 'hatchet', 'group-room-a');
+const activityFixture = config.has('groupActivity');
+let activityStage = activityFixture ? (sessionStorage.getItem('groupStage') ?? 'busy') : 'busy';
+const activityRuns = () =>
+  Array.from(
+    { length: activityStage === 'busy' ? 10 : activityStage === 'stream' ? 2 : 0 },
+    (_, i) => ({
+      runId: `work-${i}`,
+      agentId: i % 2 ? 'hatchet' : 'smatchet',
+      phase: activityStage === 'stream' && !i ? 'streaming' : i < 2 ? 'thinking' : 'queued',
+      answerText: activityStage === 'stream' && !i ? 'Draft in progress' : '',
+      activity: [],
+      progress: i < 2 ? [{ type: 'model.started', data: {} }] : [],
+    }),
+  );
 const group = (id: string, before = false) => ({
   id,
   name: roomNames[id],
   participantAgentIds: members[id],
   turns: config.has('empty') ? [] : before ? makeTurns(16, 0) : makeTurns(20, 16),
   olderCursor: before || config.has('empty') ? null : 'older-fixture',
-  runs: persistentFixture && id === 'room-a' ? [groupRun] : [],
+  runs:
+    activityFixture && id === 'room-a'
+      ? activityRuns()
+      : persistentFixture && id === 'room-a'
+        ? [groupRun]
+        : [],
+  ...(activityFixture && id === 'room-a' && !before && activityStage === 'done'
+    ? {
+        turns: [
+          ...makeTurns(20, 16),
+          {
+            id: 'final',
+            role: 'agent',
+            authorId: 'smatchet',
+            runId: 'work-0',
+            content: 'Review complete',
+          },
+        ],
+      }
+    : {}),
 });
 const evidence: Array<{ path: string; method: string; body: any }> = [];
 Object.assign(window, { conversationFixtureEvidence: evidence });
@@ -263,6 +296,24 @@ window.fetch = async (input, init) => {
       delete roomNames[id];
       delete members[id];
       return json({ ok: true, id });
+    }
+    if (operation === 'events' && activityFixture && id === 'room-a') {
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            Object.assign(window, {
+              groupStage(stage: string) {
+                activityStage = stage;
+                sessionStorage.setItem('groupStage', stage);
+                controller.enqueue(
+                  new TextEncoder().encode('event: change\ndata: {"channelId":"room-a"}\n\n'),
+                );
+              },
+            });
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
     }
     if (operation === 'events' && config.has('residents'))
       return json({ error: 'fixture_uses_polling' }, { status: 503 });

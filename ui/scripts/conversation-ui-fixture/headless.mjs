@@ -750,6 +750,69 @@ try {
   console.log(
     'Resident model/effort save and reset, native-only Persistent Mode and independent Extend, unavailable-member guard, room isolation, and accessible narrow room verified',
   );
+  for (const width of [1366, 390]) {
+    await c('Emulation.setDeviceMetricsOverride', {
+      width,
+      height: 820,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await evaluate("sessionStorage.removeItem('groupStage')");
+    await c('Page.navigate', { url: `${base}?groupActivity` });
+    const openActivityRoom = async () => {
+      await wait(`!!document.querySelector('.document-tab-group ${planningTab}')`);
+      await openRoom('Release planning');
+      await wait("!!document.querySelector('.group-transcript .message')");
+    };
+    const messages = "document.querySelector('.group-transcript .chat-messages')";
+    const status = "document.querySelector('.group-work-status')";
+    const count = "document.querySelectorAll('.group-transcript .message').length";
+    const busy = `${status}?.innerText.includes('Working: Smatchet, Hatchet') && ${status}.innerText.includes('8 queued') && ${count} === 20`;
+    await openActivityRoom();
+    await wait(busy);
+    const reloadRoom = async () => {
+      const start = await evaluate('performance.timeOrigin');
+      await c('Page.reload');
+      await wait(`performance.timeOrigin !== ${start}`);
+      await openActivityRoom();
+    };
+    await reloadRoom();
+    await wait(busy);
+    assert(
+      await evaluate(
+        `(()=>{const s=${status}; const m=${messages}; return s.scrollWidth<=s.clientWidth && s.getBoundingClientRect().right<=innerWidth && m.scrollHeight-m.clientHeight-m.scrollTop<2;})()`,
+      ),
+      'Status overflow or latest message displaced',
+    );
+    // Narrow layouts scroll the entire page; desktop scrolls the transcript.
+    await evaluate(`${status}.scrollIntoView({block:'center'})`);
+    await screenshot(`busy-group-${width}`);
+    const innerScroll = await evaluate(`${messages}.scrollHeight > ${messages}.clientHeight`);
+    const anchor = `${messages}.querySelectorAll('.message')[4]`;
+    await evaluate(`${anchor}.scrollIntoView({block:'center'})`);
+    if (innerScroll) await wait(`${messages}.dataset.followLatest==='false'`);
+    const anchorY = `${anchor}.getBoundingClientRect().top`;
+    const position = await evaluate(anchorY);
+    assert(position > 0 && position < 820, 'Reader anchor not visible');
+    await evaluate("groupStage('stream')");
+    await wait(
+      `${count} === 21 && ${messages}.textContent.includes('Draft in progress') && !${status}.innerText.includes('queued')`,
+    );
+    assert((await evaluate(anchorY)) === position, 'Streaming moved the reader');
+    await evaluate("groupStage('done')");
+    const settled = `!${status} && ${count}===21 && ${messages}.textContent.includes('Review complete') && !${messages}.textContent.includes('Draft in progress')`;
+    await wait(settled);
+    assert((await evaluate(anchorY)) === position, 'Completion moved the reader');
+    if (innerScroll) {
+      await click('[aria-label="Jump to latest message"]');
+      await wait(`${messages}.dataset.followLatest==='true'`);
+    }
+    await reloadRoom();
+    await wait(settled);
+    console.log(
+      `Group activity ${width}px: concurrent runs, queue, refresh, streaming, reader position, completion and idle refresh passed`,
+    );
+  }
   assert(!exceptions.length, 'Uncaught browser exception');
   assert(
     network.every((url) => url.startsWith('http://127.0.0.1:') || url.startsWith('data:')),

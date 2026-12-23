@@ -24,3 +24,8 @@ model, and native run Extend while the resident is selected. It also checks no w
 to another member or room, no fallback when membership or A2A eligibility changes,
 restoration when A2A returns, and long active room names at 390px and in the
 accessibility tree.
+
+The `?groupActivity` case renders two concurrent workers and eight queued runs,
+then drives room change events through streaming and completion. It verifies
+message counts, the compact status, reader position and active/idle reloads at
+1366 and 390 pixels. Only the synthetic API is used.
