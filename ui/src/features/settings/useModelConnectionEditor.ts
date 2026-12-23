@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type ModelConnection, type RuntimeModel } from '../../app/api';
+import { api, type ProviderPool, type ModelConnection, type RuntimeModel } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import type { SavedProvider } from '../../app/types';
@@ -8,6 +8,24 @@ import { modelConnectionsApi, type OpenAiOAuthConnection } from './modelConnecti
 import { compatiblePoolMembers, isProviderPool } from './providerPools';
 import { useClaudeCodeLoginFlow } from './useClaudeCodeLoginFlow';
 import { useOpenAiOAuthConnectionFlow } from './useOpenAiOAuthConnectionFlow';
+
+function routingDraft(item?: SavedProvider) {
+  const pool = item?.pool;
+  return {
+    sticky: pool?.sticky ?? true,
+    routingStrategy:
+      pool?.routingStrategy ?? (item?.apiType === 'openai-lb' ? 'five_hour_first' : 'balanced'),
+    headroomPercent: String(pool?.headroomPercent ?? 5),
+    memberPriorities: Object.fromEntries(
+      Object.entries(pool?.memberPriorities ?? {}).map(([id, value]) => [id, String(value)]),
+    ),
+  } satisfies {
+    sticky: boolean;
+    routingStrategy: NonNullable<ProviderPool['routingStrategy']>;
+    headroomPercent: string;
+    memberPriorities: Record<string, string>;
+  };
+}
 
 const selectedRuntimeModels = (models: Array<string | RuntimeModel> = []): RuntimeModel[] =>
   models.map((model) => {
@@ -51,10 +69,26 @@ export function useModelConnectionEditor({
   const missingPoolMembers = memberConnectionIds.filter(
     (id) => !poolMembers.some((member) => member.id === id),
   );
+  const [routing, setRouting] = useState(() => routingDraft());
+  const headroomPercent = Number(routing.headroomPercent);
+  const memberPriorities = Object.fromEntries(
+    memberConnectionIds.map((id) => [
+      id,
+      Number(Object.hasOwn(routing.memberPriorities, id) ? routing.memberPriorities[id] : 1),
+    ]),
+  );
+  const routingError =
+    !routing.headroomPercent.trim() || !(headroomPercent >= 0 && headroomPercent <= 100)
+      ? 'Headroom must be between 0 and 100%.'
+      : Object.values(memberPriorities).some((n) => !Number.isSafeInteger(n) || n < 1)
+        ? 'Custom priorities must be whole numbers from 1 to 9007199254740991.'
+        : '';
   const pool = {
     enabled: poolEnabled,
     memberConnectionIds,
-    sticky: true as const,
+    ...routing,
+    headroomPercent,
+    memberPriorities,
     preferEarlierReset,
   };
   const [url, setUrl] = useState('');
@@ -65,7 +99,7 @@ export function useModelConnectionEditor({
       (antigravity
         ? editingId && antigravityAuthenticated
         : poolConnection
-          ? memberConnectionIds.length && !missingPoolMembers.length
+          ? memberConnectionIds.length && !missingPoolMembers.length && !routingError
           : url.trim()),
   );
   const [apiKey, setApiKey] = useState('');
@@ -113,6 +147,7 @@ export function useModelConnectionEditor({
     availableModels,
     autoUseExpiringResets,
     preferEarlierReset,
+    routing,
   ]);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
@@ -133,6 +168,7 @@ export function useModelConnectionEditor({
       [],
       false,
       false,
+      routingDraft(),
     ]),
   );
 
@@ -144,6 +180,7 @@ export function useModelConnectionEditor({
     setConnectionRecoveryRequired(false);
     setPoolEnabled(true);
     setPreferEarlierReset(false);
+    setRouting(routingDraft());
     setMemberConnectionIds([]);
     setProvider(loadBalancing ? 'OpenAI LB' : '');
     setApiType(loadBalancing ? 'openai-lb' : 'openai-chat-completions');
@@ -177,6 +214,7 @@ export function useModelConnectionEditor({
         [],
         false,
         false,
+        routingDraft(),
       ]),
     );
     resetClaudeLogin();
@@ -421,6 +459,7 @@ export function useModelConnectionEditor({
     setOauthConnection(Boolean(connection.authConfigured));
     setAutoUseExpiringResets(connection.autoUseExpiringResets === true);
     setPreferEarlierReset(false);
+    setRouting(routingDraft());
     const models = selectedRuntimeModels(connection.models);
     setAvailableModels(models);
     setSelectedModelId(models[0]?.id ?? null);
@@ -440,6 +479,7 @@ export function useModelConnectionEditor({
         models,
         connection.autoUseExpiringResets === true,
         false,
+        routingDraft(),
       ]),
     );
   };
@@ -595,6 +635,7 @@ export function useModelConnectionEditor({
     setProvider(item.provider);
     setApiType(item.apiType);
     setPoolEnabled(item.pool?.enabled ?? true);
+    setRouting(routingDraft(item));
     setPreferEarlierReset(item.pool?.preferEarlierReset === true);
     setMemberConnectionIds(item.pool?.memberConnectionIds ?? []);
     setUrl(item.url);
@@ -648,6 +689,7 @@ export function useModelConnectionEditor({
         models,
         item.autoUseExpiringResets === true,
         item.pool?.preferEarlierReset === true,
+        routingDraft(item),
       ]),
     );
     setRequestError('');
@@ -711,9 +753,22 @@ export function useModelConnectionEditor({
     busy: requestState !== 'idle',
     save: () => saveProvider(),
     discard: () => {
-      const [id, name, type, enabled, members, baseUrl, , , , , models, autoResets] = JSON.parse(
-        baseline,
-      ) as [
+      const [
+        id,
+        name,
+        type,
+        enabled,
+        members,
+        baseUrl,
+        ,
+        ,
+        ,
+        ,
+        models,
+        autoResets,
+        resetPreference,
+        savedRouting,
+      ] = JSON.parse(baseline) as [
         string | null,
         string,
         string,
@@ -726,6 +781,8 @@ export function useModelConnectionEditor({
         string,
         RuntimeModel[],
         boolean,
+        boolean,
+        typeof routing,
       ];
       editorGeneration.current += 1;
       setEditingId(id);
@@ -733,6 +790,8 @@ export function useModelConnectionEditor({
       setProvider(name);
       setApiType(type);
       setPoolEnabled(enabled);
+      setRouting(savedRouting);
+      setPreferEarlierReset(resetPreference);
       setMemberConnectionIds(members);
       setUrl(baseUrl);
       setAutoUseExpiringResets(autoResets);
@@ -861,6 +920,9 @@ export function useModelConnectionEditor({
     poolConnection,
     poolEnabled,
     setPoolEnabled,
+    routing,
+    setRouting,
+    routingError,
     preferEarlierReset,
     setPreferEarlierReset,
     poolMembers,

@@ -222,7 +222,10 @@ export type OpenAiUsage = {
 export type ProviderPool = {
   enabled: boolean;
   memberConnectionIds: string[];
-  sticky?: true;
+  sticky?: boolean;
+  routingStrategy?: 'balanced' | 'five_hour_first' | 'custom';
+  memberPriorities?: Record<string, number>;
+  headroomPercent?: number;
   preferEarlierReset?: boolean;
 };
 

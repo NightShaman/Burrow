@@ -407,38 +407,106 @@ function LoadBalancingPools({
             />
             <span>Enabled</span>
           </label>
-          {editor.apiType === 'openai-lb' && (
-            <div>
-              <label className="pool-account">
-                <input
-                  type="checkbox"
-                  checked={editor.preferEarlierReset}
-                  onChange={(event) => editor.setPreferEarlierReset(event.target.checked)}
-                  aria-describedby="pool-weekly-reset-help"
-                />
-                <span>Prefer earlier weekly reset</span>
-              </label>
-              <p id="pool-weekly-reset-help" className="settings-help">
-                Spend weekly allowance that resets soonest. Overrides sticky routing only when safe;
-                account-bound continuations stay pinned.
-              </p>
-            </div>
-          )}
+          <div className="field-pair">
+            <Field label="Routing strategy">
+              <select
+                value={editor.routing.routingStrategy}
+                onChange={(e) =>
+                  editor.setRouting({
+                    ...editor.routing,
+                    routingStrategy: e.target.value as typeof editor.routing.routingStrategy,
+                  })
+                }
+              >
+                <option value="balanced">Balanced</option>
+                <option value="five_hour_first">Five-hour first</option>
+                <option value="custom">Custom priority</option>
+              </select>
+            </Field>
+            <Field label="Five-hour headroom (%)">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                aria-describedby="pool-reserve"
+                value={editor.routing.headroomPercent}
+                onChange={(e) =>
+                  editor.setRouting({ ...editor.routing, headroomPercent: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+          <p className="settings-help" id="pool-reserve">
+            Set headroom to 0 to disable the five-hour reserve.
+          </p>
+          <label className="pool-account">
+            <input
+              type="checkbox"
+              checked={editor.routing.sticky}
+              onChange={(e) => editor.setRouting({ ...editor.routing, sticky: e.target.checked })}
+            />
+            <span>Sticky routing</span>
+          </label>
+          <div>
+            <label className="pool-account">
+              <input
+                type="checkbox"
+                checked={editor.preferEarlierReset}
+                onChange={(event) => editor.setPreferEarlierReset(event.target.checked)}
+                aria-describedby="pool-weekly-reset-help"
+              />
+              <span>Prefer earlier weekly reset</span>
+            </label>
+            <p id="pool-weekly-reset-help" className="settings-help">
+              Spend weekly allowance that resets soonest. Overrides sticky routing only when safe;
+              account-bound continuations stay pinned.
+            </p>
+          </div>
           <fieldset className="provider-pool">
             <legend>Member accounts</legend>
+            {editor.routing.routingStrategy === 'custom' && (
+              <p className="settings-help">Priority 1 is highest. Equal numbers share a tier.</p>
+            )}
             <div className="pool-accounts">
               {editor.poolMembers.map((member) => (
-                <label className="pool-account" key={member.id}>
-                  <input
-                    type="checkbox"
-                    checked={editor.memberConnectionIds.includes(member.id)}
-                    onChange={() => editor.togglePoolMember(member.id)}
-                  />
-                  <span>
-                    {member.provider}
-                    <AccountEmail email={member.accountEmail} />
-                  </span>
-                </label>
+                <div className="pool-member" key={member.id}>
+                  <label className="pool-account">
+                    <input
+                      type="checkbox"
+                      checked={editor.memberConnectionIds.includes(member.id)}
+                      onChange={() => editor.togglePoolMember(member.id)}
+                    />
+                    <span>
+                      {member.provider}
+                      <AccountEmail email={member.accountEmail} />
+                    </span>
+                  </label>
+                  {editor.routing.routingStrategy === 'custom' &&
+                    editor.memberConnectionIds.includes(member.id) && (
+                      <input
+                        type="number"
+                        aria-label={`Priority for ${member.provider}`}
+                        min="1"
+                        max={Number.MAX_SAFE_INTEGER}
+                        step="1"
+                        value={
+                          Object.hasOwn(editor.routing.memberPriorities, member.id)
+                            ? editor.routing.memberPriorities[member.id]
+                            : '1'
+                        }
+                        onChange={(e) =>
+                          editor.setRouting({
+                            ...editor.routing,
+                            memberPriorities: {
+                              ...editor.routing.memberPriorities,
+                              [member.id]: e.target.value,
+                            },
+                          })
+                        }
+                      />
+                    )}
+                </div>
               ))}
             </div>
             {!editor.poolMembers.length && (
@@ -459,6 +527,11 @@ function LoadBalancingPools({
               </p>
             )}
           </fieldset>
+          {editor.routingError && (
+            <p role="alert" className="settings-request-error">
+              {editor.routingError}
+            </p>
+          )}
           <div className="model-actions">
             <button className="secondary" onClick={editor.resetProvider}>
               Cancel

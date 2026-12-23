@@ -163,6 +163,15 @@ try {
     evaluate(
       "({width:innerWidth,body:document.documentElement.scrollWidth, columns:[...document.querySelectorAll('.settings-blank-column')].map(e=>({width:e.clientWidth,scroll:e.scrollWidth})),pool:document.querySelector('.provider-pool')?.getBoundingClientRect().toJSON()})",
     );
+  const strategy = '.field-pair:nth-of-type(2) select';
+  await fill(strategy, 'custom');
+  await fill('.pool-member > input', '3');
+  await fill(strategy, 'balanced');
+  await fill(strategy, 'custom');
+  assert(
+    await evaluate(`document.querySelector('.pool-member > input').value==='3'`),
+    'priority lost',
+  );
   const desktop = await overflow();
   assert(
     desktop.body <= desktop.width && desktop.columns.every((e) => e.scroll <= e.width + 1),
@@ -187,6 +196,9 @@ try {
     "document.querySelector('.connections-models-column .pool-account input').click()",
   );
   await sleep(80);
+  await fill(strategy, 'custom');
+  await fill('.pool-member > input', '2');
+  await fill('input[max="100"]', '0');
   await click('Save');
   const anthropic = await evaluate(
     "window.fixtureEvidence.requests.filter(r=>r.path==='/api/settings/model-connections').at(-1).body",
@@ -194,6 +206,9 @@ try {
   assert(
     anthropic.apiType === 'anthropic-lb' &&
       anthropic.pool.enabled === false &&
+      anthropic.pool.headroomPercent === 0 &&
+      anthropic.pool.routingStrategy === 'custom' &&
+      anthropic.pool.memberPriorities.claude === 2 &&
       anthropic.pool.memberConnectionIds[0] === 'claude',
     'Anthropic disabled pool write failed',
   );
@@ -214,6 +229,18 @@ try {
     mobile: false,
   });
   await sleep(80);
+  assert(
+    await evaluate(
+      `document.querySelector('.pool-member > input').value==='2' && document.querySelector('input[max="100"]').value==='0'`,
+    ),
+    'saved routing lost',
+  );
+  assert(
+    await evaluate(
+      `(()=>{const b=document.querySelector(".model-actions .primary");b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b})()`,
+    ),
+    'Save unreachable',
+  );
   const narrow = await overflow();
   console.log(JSON.stringify({ narrow }));
   assert(

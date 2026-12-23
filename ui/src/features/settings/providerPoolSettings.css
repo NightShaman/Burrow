@@ -36,3 +36,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.pool-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.pool-member > input[type='number'] {
+  width: 6rem;
+  flex: none;
+}

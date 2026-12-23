@@ -83,7 +83,15 @@ it.each(['openai-lb', 'anthropic-lb'])(
     const saved = JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body));
     expect(saved).toMatchObject({
       apiType,
-      pool: { enabled: true, memberConnectionIds: [id], sticky: true, preferEarlierReset: false },
+      pool: {
+        enabled: true,
+        memberConnectionIds: [id],
+        sticky: true,
+        preferEarlierReset: false,
+        routingStrategy: 'balanced',
+        headroomPercent: 5,
+        memberPriorities: { [id]: 1 },
+      },
     });
     for (const key of ['id', 'baseUrl', 'apiKey', 'oauthTokens', 'models'])
       expect(saved).not.toHaveProperty(key);
@@ -305,6 +313,9 @@ it.each(['openai-lb', 'anthropic-lb'])(
         },
       }),
     );
+    expect(result.current.routing.routingStrategy).toBe(
+      apiType === 'openai-lb' ? 'five_hour_first' : 'balanced',
+    );
     expect(result.current.preferEarlierReset).toBe(true);
     await act(async () => {
       await result.current.saveProvider();
@@ -352,5 +363,48 @@ it('loads the OpenAI checkbox, persists toggles both ways and defaults new pools
   );
   await waitFor(() => expect(preference().checked).toBe(false));
   fireEvent.change(screen.getByLabelText('Adapter'), { target: { value: 'anthropic-lb' } });
-  expect(screen.queryByRole('checkbox', { name: 'Prefer earlier weekly reset' })).toBeNull();
+  expect(preference().checked).toBe(false);
+});
+it('checks custom priorities and reserve bounds, preserving only selected priorities when switching strategy', async () => {
+  vi.mocked(api).mockResolvedValue({});
+  render(
+    <ModelConnections
+      loadBalancing
+      savedProviders={accounts}
+      onModelConnectionsChanged={vi.fn().mockResolvedValue(undefined)}
+      mcpConnections={null}
+    />,
+  );
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+  fireEvent.click(screen.getByLabelText('first'));
+  fireEvent.click(screen.getByLabelText('second'));
+  change('Routing strategy', 'custom');
+  for (const value of ['0', '1.5', '9007199254740992', '']) {
+    change('Priority for first', value);
+    expect(save.disabled).toBe(true);
+  }
+  change('Priority for first', '2');
+  change('Priority for second', '2');
+  expect(save.disabled).toBe(false);
+  for (const value of ['-1', '101', '']) {
+    change('Five-hour headroom (%)', value);
+    expect(save.disabled).toBe(true);
+  }
+  change('Five-hour headroom (%)', '100');
+  expect(save.disabled).toBe(false);
+  change('Five-hour headroom (%)', '2.5');
+  change('Routing strategy', 'balanced');
+  fireEvent.click(screen.getByLabelText('second'));
+  fireEvent.click(screen.getByLabelText('Sticky routing'));
+  fireEvent.click(save);
+  await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body));
+  expect(body.pool.memberPriorities).toEqual({ first: 2 });
+  expect(body.pool).toMatchObject({
+    sticky: false,
+    headroomPercent: 2.5,
+    routingStrategy: 'balanced',
+  });
 });
