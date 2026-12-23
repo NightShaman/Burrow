@@ -353,7 +353,7 @@ export class PostgresModelSettingsStore {
       // while acquiring locks in opposite (id/provider) orders.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
-      const existing = await client.query('SELECT id,provider,api_type FROM model_connections WHERE id=$1 FOR UPDATE', [id]);
+      const existing = await client.query('SELECT id,provider,api_type,pool_json FROM model_connections WHERE id=$1 FOR UPDATE', [id]);
       const priorAuth = existing.rows[0] ? await this.authWithClient(client, id, existing.rows[0].provider) : null;
       if (input.oauthTokens !== undefined && (input.auth !== undefined || input.apiKey)) throw new Error('model_oauth_tokens_conflicting_auth');
       const supplied = input.oauthTokens !== undefined
@@ -361,6 +361,16 @@ export class PostgresModelSettingsStore {
         : normalizeAuth(input, input.provider);
       const auth = supplied || priorAuth;
       const connection = canonicalizeOauthConnection(assertConnection(input), auth);
+      if (connection.pool) {
+        // Older clients omit policy fields. Preserve explicit values on edit,
+        // but distinguish new pools from pre-strategy OpenAI pools.
+        const prior = existing.rows[0]?.api_type === connection.apiType ? existing.rows[0].pool_json : null;
+        const policy = connection.pool;
+        policy.routingStrategy ??= prior?.routingStrategy ?? (prior && connection.apiType === 'openai-lb' ? 'five_hour_first' : 'balanced');
+        policy.headroomPercent ??= prior?.headroomPercent ?? 5;
+        policy.memberPriorities ??= Object.fromEntries(Object.entries(prior?.memberPriorities ?? {})
+          .filter(([memberId]) => policy.memberConnectionIds.includes(memberId)));
+      }
       const antigravity = connection.apiType === 'antigravity';
       if (antigravity || existing.rows[0]?.api_type === 'antigravity') {
         if (!antigravity || existing.rows[0]?.api_type !== 'antigravity' || priorAuth?.provider !== ANTIGRAVITY_PROVIDER || supplied) throw new Error('antigravity_oauth_connection_required');

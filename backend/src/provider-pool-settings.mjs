@@ -10,7 +10,18 @@ export function normalizeProviderPool(value = {}) {
   if (value.preferEarlierReset !== undefined && typeof value.preferEarlierReset !== 'boolean') throw new Error('provider_pool_prefer_earlier_reset_invalid');
   const memberConnectionIds = [...new Set(value.memberConnectionIds.map(normalize))];
   if (!memberConnectionIds.length) throw new Error('provider_pool_members_required');
-  return { enabled: value.enabled, memberConnectionIds, sticky: value.sticky ?? true, preferEarlierReset: value.preferEarlierReset ?? false };
+  const { routingStrategy, headroomPercent, memberPriorities } = value;
+  if (routingStrategy !== undefined && !['balanced', 'five_hour_first', 'custom'].includes(routingStrategy))
+    throw new Error('provider_pool_routing_strategy_invalid');
+  if (headroomPercent !== undefined && (!Number.isFinite(headroomPercent) || headroomPercent < 0 || headroomPercent > 100))
+    throw new Error('provider_pool_headroom_invalid');
+  if (memberPriorities !== undefined && (!memberPriorities || typeof memberPriorities !== 'object' || Array.isArray(memberPriorities) ||
+    Object.entries(memberPriorities).some(([id, rank]) => !memberConnectionIds.includes(id) || !Number.isSafeInteger(rank) || rank < 1)))
+    throw new Error('provider_pool_member_priorities_invalid');
+  return { enabled: value.enabled, memberConnectionIds,
+    ...(routingStrategy !== undefined ? { routingStrategy } : {}),
+    ...(headroomPercent !== undefined ? { headroomPercent } : {}),
+    ...(memberPriorities !== undefined ? { memberPriorities: { ...memberPriorities } } : {}), sticky: value.sticky ?? true, preferEarlierReset: value.preferEarlierReset ?? false };
 }
 
 export function assertProviderPoolMembers(connection, members = []) {

@@ -18,7 +18,7 @@ export function poolThreadKey(options = {}) {
 const fiveHour = window => Number(window.windowSeconds) === 18_000 ||
   (window.key === 'five_hour' && !(Number(window.windowSeconds) > 0));
 
-export function evaluatePoolUsage(result, { family, model = '', now = Date.now(), staleMs = USAGE_STALE_MS } = {}) {
+export function evaluatePoolUsage(result, { family, model = '', now = Date.now(), headroomPercent = STICKY_REMAINING_FLOOR, staleMs = USAGE_STALE_MS } = {}) {
   // Usage telemetry is advisory unless it carries positive exhaustion evidence.
   // A failed refresh may still carry the last successful sample; keep its real
   // timestamp and use it for quota walls, while allowing unknown telemetry.
@@ -64,7 +64,7 @@ export function evaluatePoolUsage(result, { family, model = '', now = Date.now()
   const exhausted = blocked || windows.some((window) => Number(window.usedPercent) >= 100);
   // Only provider-declared five-hour windows qualify. A weekly/unknown primary
   // (including Pro plans without a short window) must not acquire a fake wall.
-  const atHeadroom = window => fiveHour(window) && Number(window.usedPercent) >= 95;
+  const atHeadroom = window => headroomPercent > 0 && fiveHour(window) && Number(window.usedPercent) >= 100 - headroomPercent;
   const pressure = windows.some(atHeadroom);
   const used = Math.max(...windows.map((window) => Number(window.usedPercent)));
   const resets = resetTimes;
@@ -110,9 +110,9 @@ export class ProviderPoolEngine {
         if (refreshed && !refreshed.members.find(member => member.id === id)?.models?.some(item => item.id === model)) return { id, eligible: false, reason: 'model_unavailable' };
         const method = family === 'anthropic' ? 'anthropicOauthUsage' : 'openaiOauthUsage';
         const usage = await this.usageService?.[method]?.({ connectionId: id });
-        const renewable = family === 'openai' && usage?.usage?.windows?.some(window =>
-          (!window.scope || window.scope === model) && fiveHour(window));
-        return { id, ...(renewable ? { renewable: true } : {}), ...evaluatePoolUsage(usage, { family, model, now: this.clock() }) };
+        const renewable = usage?.usage?.windows?.some(window => family === 'anthropic'
+          ? window.key === 'five_hour' : (!window.scope || window.scope === model) && fiveHour(window));
+        return { id, ...(renewable ? { renewable: true } : {}), ...evaluatePoolUsage(usage, { family, model, headroomPercent: flags.headroomPercent, now: this.clock() }) };
       } catch { return { id, ...evaluatePoolUsage(null, { family, model, now: this.clock() }) }; }
     }));
     const client = await this.db.connect();
@@ -155,8 +155,14 @@ export class ProviderPoolEngine {
       };
       // Account-bound and portable active turns may keep their serving
       // account. Durable affinity alone never outranks recovered capacity.
-      const renewable = available.filter(candidate => candidate.renewable);
-      const tier = renewable.length ? renewable : available;
+      const strategy = flags.routingStrategy ?? (family === 'openai' ? 'five_hour_first' : 'balanced');
+      const priorities = flags.memberPriorities ?? {};
+      const rank = candidate => {
+        if (strategy === 'custom') return Object.hasOwn(priorities, candidate.id) ? priorities[candidate.id] : 1;
+        return strategy === 'five_hour_first' && !candidate.renewable ? 2 : 1;
+      };
+      const best = available.reduce((min, candidate) => Math.min(min, rank(candidate)), Infinity);
+      const tier = available.filter(candidate => rank(candidate) === best);
       const sticky = id => tier.find(candidate => candidate.id === id);
       const weeklyCandidates = family === 'openai' && flags.preferEarlierReset === true
         ? tier.filter(candidate => candidate.weeklyResetAt != null) : [];
@@ -164,7 +170,7 @@ export class ProviderPoolEngine {
         // Native IDs and signed blocks may only return to the account that made them.
         selected = eligible(requiredMemberId) || pinnedHeadroom;
         if (!selected) throw Object.assign(new Error('provider_pool_continuation_owner_unavailable'), { diagnostics, retryNotBefore: diagnostics.find(row => row.id === requiredMemberId)?.blockedUntil || null, rejection: { memberId: requiredMemberId, reason: diagnostics.find(row => row.id === requiredMemberId)?.reason || 'member_unavailable', hard: true } });
-      } else if (renewable.length && eligible(preferredMemberId) && !sticky(preferredMemberId)) {
+      } else if (eligible(preferredMemberId) && !sticky(preferredMemberId)) {
         selected = eligible(preferredMemberId);
       } else if (weeklyCandidates.length) {
         const earliest = Math.min(...weeklyCandidates.map(candidate => candidate.weeklyResetAt));
@@ -179,7 +185,7 @@ export class ProviderPoolEngine {
       if (!requiredMemberId && !rebalanceReason && owner && !eligible(owner) &&
         diagnostics.find(candidate => candidate.id === owner)?.pressure) rebalanceReason = 'sticky_headroom_floor';
       if (!selected && available.length) {
-        if (family === 'anthropic' && flags.preferEarlierReset === true) selected = [...available].sort((a, b) => (a.resetAt ?? Infinity) - (b.resetAt ?? Infinity))[0];
+        if (family === 'anthropic' && flags.preferEarlierReset === true) selected = [...tier].sort((a, b) => (a.resetAt ?? Infinity) - (b.resetAt ?? Infinity))[0];
         else selected = weighted(tier);
       }
       // Only an existing portable continuation may use its pressured owner as
@@ -189,8 +195,10 @@ export class ProviderPoolEngine {
         if (selected) rebalanceReason = 'owner_continued_past_headroom';
       }
       if (!selected) throw Object.assign(new Error('provider_pool_no_eligible_members'), { diagnostics, retryNotBefore: poolRetryNotBefore(diagnostics, now) });
-      if (!requiredMemberId && !rebalanceReason && flags.sticky !== false && selected.renewable &&
-          diagnostics.some(row => row.id === owner && !row.renewable)) rebalanceReason = 'five_hour_preference';
+      if (!requiredMemberId && !rebalanceReason && flags.sticky !== false &&
+          diagnostics.some(row => row.id === owner && rank(row) > rank(selected))) {
+        rebalanceReason = strategy === 'custom' ? 'custom_priority' : 'five_hour_preference';
+      }
       // A temporarily unavailable owner retains ownership indefinitely. Removal is permanent.
       if (!owner || !ids.includes(owner) || flags.sticky === false) owner = selected.id;
       if (owner !== selected.id) {
