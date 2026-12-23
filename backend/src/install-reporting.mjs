@@ -38,6 +38,11 @@ async function installationId(file) {
 export async function reportInstallation({
   runtimeRoot, version, provenance, signal, env = process.env, send = fetch, pause = delay,
 }) {
+  // Packaged integration tests have genuine release provenance. Suppress
+  // before creating IDs, reading acknowledgements or scheduling retries.
+  const enabled = value => /^(1|true|yes|on)$/i.test(String(value).trim());
+  if (enabled(env.BURROW_DISABLE_INSTALL_REPORTING) || enabled(env.BURROW_TRACE_ISOLATION) ||
+      env.NODE_TEST_CONTEXT || env.BURROW_POSTGRES_TEST_URL || env.npm_lifecycle_event === 'test') return;
   // Both packaged channels stamp the running version into release provenance.
   // Loose source is not an install; CI and package smoke runs are not adoption.
   if (typeof version !== 'string' || version.trim() !== version || !releaseVersion.test(version) || provenance?.assembly !== version ||

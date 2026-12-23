@@ -125,7 +125,7 @@ export function testRuntimeEnv(runtime, baseEnv = process.env) {
   // Isolated settings stores still encrypt connection secrets. This fixed test-only
   // key never reaches a deployed runtime and avoids inheriting host credentials.
   const disabledSocket = path.join(runtime.root, 'no-postgres-socket');
-  return { ...env, PGHOST: disabledSocket, PGPORT: '5432', PGDATABASE: 'burrow_test_disabled', PGUSER: 'burrow_test_disabled', BURROW_POSTGRES_HOST: disabledSocket, BURROW_POSTGRES_DATABASE: 'burrow_test_disabled', BURROW_POSTGRES_USER: 'burrow_test_disabled', TMPDIR: runtime.tmp, TMP: runtime.tmp, TEMP: runtime.tmp, BURROW_RUNTIME_ROOT: runtime.root, BURROW_WORKSPACE_ROOT: runtime.workspace, BURROW_CACHE_ROOT: runtime.cache, BURROW_TRACE_ISOLATION: '1', BURROW_SETTINGS_KEY: Buffer.alloc(32, 7).toString('base64') };
+  return { ...env, PGHOST: disabledSocket, PGPORT: '5432', PGDATABASE: 'burrow_test_disabled', PGUSER: 'burrow_test_disabled', BURROW_POSTGRES_HOST: disabledSocket, BURROW_POSTGRES_DATABASE: 'burrow_test_disabled', BURROW_POSTGRES_USER: 'burrow_test_disabled', TMPDIR: runtime.tmp, TMP: runtime.tmp, TEMP: runtime.tmp, BURROW_RUNTIME_ROOT: runtime.root, BURROW_WORKSPACE_ROOT: runtime.workspace, BURROW_CACHE_ROOT: runtime.cache, BURROW_TRACE_ISOLATION: '1', BURROW_DISABLE_INSTALL_REPORTING: '1', BURROW_SETTINGS_KEY: Buffer.alloc(32, 7).toString('base64') };
 }
 
 export async function removeTestRuntime(runtime) {
