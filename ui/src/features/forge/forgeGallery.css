@@ -178,6 +178,10 @@
   display: none;
 }
 
+.forge-gallery-open-video + div {
+  display: inline-block;
+  margin-inline-start: 8px;
+}
 .forge-gallery-media video {
   width: 100%;
   height: 245px;

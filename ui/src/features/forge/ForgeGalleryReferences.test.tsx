@@ -53,6 +53,7 @@ async function setup({
   available = true,
   sessionId = 'conversation',
   count = 1,
+  mixed = false,
 } = {}) {
   const image = { ...artifact, ...media };
   const sourceJob = { ...job, ...source, artifacts: [image] };
@@ -102,11 +103,14 @@ async function setup({
     if (path.endsWith('/gallery'))
       return {
         folders: [],
-        images: sources.map((item) => ({
+        images: sources.map((item, index) => ({
           jobId: item.id,
           artifactId: item.artifacts[0].id,
-          artifact: item.artifacts[0],
-          folderId: null,
+          artifact:
+            mixed && index === 1
+              ? { ...item.artifacts[0], kind: 'video', mimeType: 'video/webm', name: 'Movie.webm' }
+              : item.artifacts[0],
+          folderId: mixed && index === 2 ? 'elsewhere' : null,
         })),
       };
     // An unrelated current output must never supply the Gallery action identity.
@@ -140,6 +144,69 @@ async function setup({
 }
 
 describe('Gallery full-size media actions', () => {
+  it('browses the visible grid in order, keeping one dialog and targeting the displayed item', async () => {
+    const viewer = await setup({ count: 4, mixed: true });
+    const modal = screen.getByRole('dialog');
+    const previous = viewer.getByRole('button', { name: 'Previous item' });
+    const next = viewer.getByRole('button', { name: 'Next item' });
+    const position = viewer.getByLabelText('Gallery position');
+    expect(position.textContent).toBe('1 / 3');
+    expect(previous.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(previous);
+    expect(position.textContent).toBe('1 / 3');
+    fireEvent.click(viewer.getByText('Actual size'));
+    fireEvent.click(next);
+    const video = viewer.getByLabelText('Movie.webm') as HTMLVideoElement;
+    expect(video.controls).toBe(true);
+    expect(video.autoplay).toBe(false);
+    expect(viewer.queryByText('Copy reference')).toBeNull();
+    fireEvent.keyDown(video, { key: 'ArrowRight' });
+    expect(position.textContent).toBe('2 / 3');
+    fireEvent.click(viewer.getByText('Attach to conversation'));
+    await viewer.findByText('Attached to the current conversation.');
+    expect(posts[0]).toMatchObject({
+      path: '/api/forge/jobs/gallery-job-1/attach',
+      body: { artifactId: 'gallery-artifact-1' },
+    });
+    fireEvent.keyDown(modal, { key: 'ArrowRight' });
+    expect(screen.getByRole('dialog')).toBe(modal);
+    expect(viewer.getByRole('img', { name: 'Portrait 3.png' })).toBeTruthy();
+    expect(viewer.getByText('Actual size')).toBeTruthy();
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.keyDown(modal, { key: 'ArrowRight' });
+    expect(position.textContent).toBe('3 / 3');
+    fireEvent.keyDown(modal, { key: 'ArrowLeft' });
+    expect(position.textContent).toBe('2 / 3');
+    fireEvent.keyDown(modal, { key: 'Escape' });
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Enlarge Old portrait.png');
+    fireEvent.click(screen.getByLabelText('Open in viewer: Movie.webm'));
+    expect(screen.getByLabelText('Gallery position').textContent).toBe('2 / 3');
+  });
+  it('ignores pans and short or vertical gestures, but swipes between previews past a failed image', async () => {
+    const viewer = await setup({ count: 3 });
+    const swipe = (x: number, y: number) => {
+      const stage = screen.getByRole('dialog').querySelector('.image-viewer-stage')!;
+      fireEvent.touchStart(stage, { touches: [{ clientX: 100, clientY: 100 }] });
+      fireEvent.touchEnd(stage, {
+        touches: [],
+        changedTouches: [{ clientX: 100 + x, clientY: 100 + y }],
+      });
+    };
+    const position = viewer.getByLabelText('Gallery position');
+    fireEvent.click(viewer.getByText('Actual size'));
+    swipe(-90, 0);
+    fireEvent.click(viewer.getByText('Fit to screen'));
+    swipe(-12, 0);
+    swipe(-75, 100);
+    expect(position.textContent).toBe('1 / 3');
+    swipe(-90, 5);
+    expect(position.textContent).toBe('2 / 3');
+    fireEvent.error(viewer.getByRole('img'));
+    expect(viewer.getByRole('alert')).toBeTruthy();
+    swipe(90, 0);
+    expect(position.textContent).toBe('1 / 3');
+    expect(viewer.getByRole('img', { name: artifact.name })).toBeTruthy();
+  });
   it('copies the selected Gallery identity inside the focus-trapped viewer and reports failure/retry', async () => {
     const viewer = await setup();
     copy.mockImplementation(() => {

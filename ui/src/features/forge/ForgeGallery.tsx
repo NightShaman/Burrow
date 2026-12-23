@@ -2,6 +2,7 @@ import { apiErrorMessage } from '../../app/apiError';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { AccessibleModal } from '../../app/AccessibleModal';
+import { MediaViewer } from '../../app/ImagePreview';
 import './forgeGallery.css';
 import { useOwnedApi } from '../../app/useOwnedApi';
 
@@ -14,7 +15,7 @@ type Artifact = {
   previewUrl: string;
   downloadUrl: string;
 };
-type Picture = { id: string; name: string; media: ReactNode; jobId: string; artifactId: string };
+type Picture = { id: string; name: string; artifact: Artifact; jobId: string; artifactId: string };
 type Folder = { id: string; name: string; parentId: string | null };
 type Catalog = {
   folders: Folder[];
@@ -22,10 +23,18 @@ type Catalog = {
 };
 const folderEndpoint = (id: string) => `/api/forge/gallery/folders/${encodeURIComponent(id)}`;
 
+export type GalleryPreview = {
+  open: () => void;
+  preload: boolean;
+  show?: (src: string | null | undefined) => void;
+};
+
 export function ForgeGallery({
   renderArtifact,
+  renderViewerFooter,
 }: {
-  renderArtifact: (artifact: Artifact, jobId: string) => ReactNode;
+  renderArtifact: (artifact: Artifact, jobId: string, preview: GalleryPreview) => ReactNode;
+  renderViewerFooter?: (artifact: Artifact, jobId: string, close: () => void) => ReactNode;
 }) {
   const owned = useOwnedApi();
   const confirm = useConfirm();
@@ -55,16 +64,6 @@ export function ForgeGallery({
     };
   }, [owned, attempt]);
   const { folders } = catalog;
-  const galleryPictures: Picture[] = catalog.images.map((image) => ({
-    id: `${image.jobId}:${image.artifactId}`,
-    name: image.artifact.name,
-    jobId: image.jobId,
-    artifactId: image.artifactId,
-    media: renderArtifact(image.artifact, image.jobId),
-  }));
-  const placements = Object.fromEntries(
-    catalog.images.map((image) => [`${image.jobId}:${image.artifactId}`, image.folderId]),
-  );
   const [current, setCurrent] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<Folder | null>(null);
@@ -88,7 +87,25 @@ export function ForgeGallery({
     ancestors.unshift(folder);
     cursor = folder.parentId;
   }
-  const visible = galleryPictures.filter((picture) => (placements[picture.id] ?? null) === current);
+  const visible: Picture[] = catalog.images
+    .filter((image) => (image.folderId ?? null) === current)
+    .map((image) => ({
+      ...image,
+      id: `${image.jobId}:${image.artifactId}`,
+      name: image.artifact.name,
+    }));
+  const media = visible.filter(
+    ({ artifact }) =>
+      (artifact.kind === 'image' || artifact.kind === 'video') && artifact.previewUrl,
+  );
+  const [viewerId, setViewerId] = useState<string | null>(null);
+  const [viewerSrc, setViewerSrc] = useState<string | null>();
+  const index = media.findIndex((item) => item.id === viewerId);
+  const viewing = media[index];
+  const closeViewer = () => {
+    setViewerId(null);
+    setViewerSrc(undefined);
+  };
   const children = folders.filter((folder) => folder.parentId === current);
   const lineage = (folder: Folder) => {
     const chain = [folder];
@@ -175,6 +192,24 @@ export function ForgeGallery({
   };
   return (
     <section className="forge-gallery" aria-label="Media gallery">
+      {viewing && (
+        <MediaViewer
+          video={viewing.artifact.kind === 'video'}
+          alt={viewing.name}
+          src={viewerSrc}
+          onClose={closeViewer}
+          navigation={{
+            index,
+            count: media.length,
+            onSelect: (next) => {
+              setViewerSrc(undefined);
+              setViewerId(media[next].id);
+            },
+          }}
+        >
+          {renderViewerFooter?.(viewing.artifact, viewing.jobId, closeViewer)}
+        </MediaViewer>
+      )}
       <header className="forge-gallery-toolbar">
         <nav aria-label="Gallery folders">
           <button
@@ -330,7 +365,14 @@ export function ForgeGallery({
                     />
                     Select
                   </label>
-                  <div className="forge-gallery-media">{picture.media}</div>
+                  <div className="forge-gallery-media">
+                    {renderArtifact(picture.artifact, picture.jobId, {
+                      open: () => setViewerId(picture.id),
+                      preload:
+                        !!viewing && (media[index - 1] === picture || media[index + 1] === picture),
+                      show: viewing === picture ? setViewerSrc : undefined,
+                    })}
+                  </div>
                   <footer>
                     <span title={picture.name}>{picture.name}</span>
                     <button

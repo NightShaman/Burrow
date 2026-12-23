@@ -19,9 +19,10 @@ function syncModalIsolation() {
 // Keep existing dialog markup and styling; isolate its portal from the application.
 export function AccessibleModal({
   onClose,
+  restoreFocusWithoutScroll = false,
   children,
   ...props
-}: HTMLAttributes<HTMLElement> & { onClose: () => void }) {
+}: HTMLAttributes<HTMLElement> & { onClose: () => void; restoreFocusWithoutScroll?: boolean }) {
   const host = useRef<HTMLDivElement | null>(null);
   if (!host.current) host.current = document.createElement('div');
   const dialog = useRef<HTMLElement>(null);
@@ -85,7 +86,8 @@ export function AccessibleModal({
       container.remove();
       backgroundInert.delete(container);
       syncModalIsolation();
-      if (opener?.isConnected && !opener.closest('[inert]')) opener.focus();
+      if (opener?.isConnected && !opener.closest('[inert]'))
+        opener.focus({ preventScroll: restoreFocusWithoutScroll });
     };
   }, []);
   return createPortal(

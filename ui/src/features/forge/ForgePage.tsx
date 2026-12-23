@@ -5,12 +5,12 @@ import { useConfirm } from '../../app/ConfirmDialog';
 import { rovingKeys } from '../../app/keyboardWidgets';
 import { useOwnedApi } from '../../app/useOwnedApi';
 import { ImagePreview } from '../../app/ImagePreview';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { Agent, SavedProvider } from '../../app/types';
 import './forge.css';
 import './forge-motion.css';
-import { ForgeGallery } from './ForgeGallery';
+import { ForgeGallery, type GalleryPreview } from './ForgeGallery';
 import { useForgeMotion } from './useForgeMotion';
 import {
   defaultImageDraft,
@@ -196,10 +196,10 @@ function artifactPath(url: string): string {
 export function ArtifactOutput({
   artifact,
   fetchMedia,
-  viewerFooter,
+  galleryPreview,
 }: {
   artifact: Artifact;
-  viewerFooter?: (close: () => void) => ReactNode;
+  galleryPreview?: GalleryPreview;
   fetchMedia: ReturnType<typeof useOwnedApi>['fetch'];
 }) {
   const [src, setSrc] = useState('');
@@ -269,6 +269,14 @@ export function ArtifactOutput({
       cancelled = true;
     };
   }, [resource, attempt]);
+  // The active card owns its URL (including retries and cleanup). Share that
+  // source with the one open viewer before paint, even when it is still loading.
+  const inlineVideo = useRef<HTMLVideoElement>(null);
+  const show = galleryPreview?.show;
+  useLayoutEffect(() => {
+    if (show && inlineVideo.current && !inlineVideo.current.paused) inlineVideo.current.pause();
+    show?.(previewState === 'failed' ? null : src || undefined);
+  }, [show, src, previewState]);
   const download = async () => {
     if (!artifact.downloadUrl || downloadState === 'loading') return;
     setDownloadState('loading');
@@ -302,13 +310,31 @@ export function ArtifactOutput({
           Loading preview…
         </div>
       ) : artifact.kind === 'image' ? (
-        <ImagePreview src={src} alt={artifact.name} viewerFooter={viewerFooter} />
+        <ImagePreview
+          src={src}
+          alt={artifact.name}
+          onEnlarge={galleryPreview?.open}
+          preloadImage={galleryPreview?.preload}
+        />
       ) : artifact.kind === 'video' ? (
-        <video controls src={src} />
+        <video ref={inlineVideo} controls src={src} />
       ) : artifact.kind === 'audio' ? (
         <audio controls src={src} />
       ) : (
         <div className="forge-file">{artifact.name}</div>
+      )}
+      {galleryPreview && artifact.kind === 'video' && src && (
+        <button
+          type="button"
+          className="forge-gallery-open-video"
+          aria-label={`Open in viewer: ${artifact.name}`}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            galleryPreview.open();
+          }}
+        >
+          Open in viewer
+        </button>
       )}
       {artifact.downloadUrl && (
         <div>
@@ -943,17 +969,18 @@ export function Forge({
         <>
           {feedback}
           <ForgeGallery
-            renderArtifact={(artifact, jobId) => (
+            renderViewerFooter={(artifact, jobId, close) => (
+              <>
+                {renderMediaActions(jobId, artifact, close)}
+                {feedback}
+              </>
+            )}
+            renderArtifact={(artifact, jobId, preview) => (
               <>
                 <ArtifactOutput
                   artifact={artifact}
                   fetchMedia={owned.fetch}
-                  viewerFooter={(close) => (
-                    <>
-                      {renderMediaActions(jobId, artifact, close)}
-                      {feedback}
-                    </>
-                  )}
+                  galleryPreview={preview}
                 />
                 {artifact.kind !== 'image' && renderMediaActions(jobId, artifact)}
               </>
