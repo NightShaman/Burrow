@@ -148,15 +148,22 @@ function continuationTarget(inspection, options) {
 // Try the unprojected request first, then the ordinary tool-evidence projector.
 // Keep the best hard-capacity candidate even when the preferred threshold is
 // unreachable. A caller may still try dialogue compaction before using it.
-function projectContinuationTools(complete, inspection, targetTokens, options) {
-  const original = { messages: complete, inspection, compacted: false };
-  if (inspection.estimatedTokens <= targetTokens) return { preferred: true, result: original };
+// Reserve 10% of the configured trigger for subsequent rounds. In a replay
+// of 195 tool calls this stopped consecutive rewrites while retaining more
+// tool output than a 20% reserve. Never require a recap just for headroom.
+const TOOL_RECOVERY_RATIO = 0.9;
 
+function projectContinuationTools(complete, inspection, triggerTokens, options) {
+  const original = { messages: complete, inspection, compacted: false };
+  if (inspection.estimatedTokens <= triggerTokens) return { preferred: true, result: original };
+
+  const targetTokens = Math.floor(triggerTokens * TOOL_RECOVERY_RATIO);
   let fallback = inspection.estimatedTokens <= inspection.contextTokens ? original : null;
   let smallest = original;
   if (!complete.some(message => message.role === 'tool')) return { preferred: false, result: fallback, smallest };
   let low = 0;
   let high = transcriptChars(complete);
+  let partialRecovery = null;
   let best = null;
   while (low <= high) {
     const budget = Math.floor((low + high) / 2);
@@ -165,12 +172,16 @@ function projectContinuationTools(complete, inspection, targetTokens, options) {
     const result = { messages, inspection: candidate, compacted: true };
     if (candidate.estimatedTokens < smallest.inspection.estimatedTokens) smallest = result;
     if (candidate.estimatedTokens <= candidate.contextTokens && (!fallback || candidate.estimatedTokens < fallback.inspection.estimatedTokens)) fallback = result;
+    // If fixed context prevents full recovery, prefer the first budget that
+    // cleared the trigger over stripping every remaining tool detail.
+    if (candidate.estimatedTokens <= triggerTokens) partialRecovery ??= result;
     if (candidate.estimatedTokens <= targetTokens) {
       best = result;
       low = budget + 1;
     } else high = budget - 1;
   }
-  return { preferred: Boolean(best), result: best || fallback, smallest };
+  const recovered = best || partialRecovery;
+  return { preferred: Boolean(recovered), result: recovered || fallback, smallest };
 }
 
 function requireContinuationFit(projection, options) {
