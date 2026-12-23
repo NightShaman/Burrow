@@ -375,3 +375,57 @@ it('deduplicates native queued projection against recovered runtime user bubble'
     screen.getAllByText('Next message').filter((node) => node.tagName !== 'TEXTAREA'),
   ).toHaveLength(1);
 });
+
+it('waits for history before showing completed broadcasts but keeps the live queue visible', async () => {
+  const broadcast: ChatInput = {
+    ...input,
+    id: 'broadcast',
+    intent: 'queue_next',
+    runId: 'input-broadcast',
+    message: 'Royal announcement',
+    targetRunId: null,
+    snapshot: null,
+  };
+  const queued: ChatInput = {
+    ...broadcast,
+    id: 'next',
+    runId: 'input-next',
+    message: 'Still waiting',
+    status: 'queued',
+    result: null,
+    completedAt: null,
+  };
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.includes('/api/chat/inputs?')
+      ? { generation: 7, inputs: [broadcast, queued] }
+      : ({ steering: [] } as never),
+  );
+  const { props, rerender } = fixture({
+    isLoading: true,
+    isSending: false,
+    activeRunId: '',
+    liveAnswer: '',
+  });
+  await screen.findByText(queued.message);
+  expect(screen.queryByText(broadcast.message)).toBeNull();
+  rerender(
+    <Chat
+      {...props}
+      isLoading={false}
+      turns={[
+        {
+          type: 'message',
+          role: 'user',
+          runId: broadcast.runId,
+          ts: broadcast.createdAt,
+          content: broadcast.message,
+          metadata: { chatInput: { id: broadcast.id, intent: broadcast.intent } },
+        },
+        { type: 'message', role: 'assistant', content: 'Welcome!', ts: broadcast.completedAt! },
+      ]}
+    />,
+  );
+  expect(screen.getAllByText(broadcast.message)).toHaveLength(1);
+  expect(screen.getByText('Welcome!')).toBeTruthy();
+  expect(screen.getByText(queued.message)).toBeTruthy();
+});

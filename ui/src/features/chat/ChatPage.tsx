@@ -284,14 +284,15 @@ export function Chat({
   const transcriptTurns = useMemo(() => {
     const rows = reconcileChatInputs(
       reconcileSteeringTurns(visibleTurns, steering.inputs),
-      inputs.inputs,
+      // The input poll can beat history. Don't render past inputs as a standalone transcript.
+      isLoading ? inputs.inputs.filter(pendingChatInput) : inputs.inputs,
     );
     if (!sessionOwner) return rows;
     return rows.map((turn) => {
       const metadata = displayModMetadata(turn.metadata, sessionOwner);
       return metadata === turn.metadata ? turn : { ...turn, metadata };
     });
-  }, [visibleTurns, steering.inputs, inputs.inputs, sessionOwner]);
+  }, [visibleTurns, steering.inputs, inputs.inputs, isLoading, sessionOwner]);
   const [steeringError, setSteeringError] = useState('');
   const [intent, setIntent] = useState<BusyIntent>('queue_next');
   const [intentRunId, setIntentRunId] = useState('');
