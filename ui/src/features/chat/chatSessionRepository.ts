@@ -90,6 +90,7 @@ export type ChatSessionRepository = {
   ) => Promise<ChatSession | null>;
   loadOlder: (agentId: string, sessionId: string) => Promise<ChatSession>;
   captureIdentity: (agentId: string, sessionId: string) => Promise<string>;
+  invalidateSession: (agentId: string, sessionId: string) => void;
   resetSession: (
     agentId: string,
     sessionId: string,
@@ -130,12 +131,15 @@ export function createChatSessionRepository(
     for (const evicted of pages.remember(key, session)) olderPrefixIds.delete(evicted);
   };
   const key = (agentId: string, sessionId: string) => JSON.stringify([agentId, sessionId]);
-  const revokeAccess = (agentId: string, sessionId: string, error: unknown) => {
+  const invalidateSession = (agentId: string, sessionId: string) => {
     const cacheKey = key(agentId, sessionId);
     pages.forget(cacheKey);
     olderPrefixIds.delete(cacheKey);
     olderRequests.delete(cacheKey);
     readLanes.get(cacheKey)?.lane.invalidate();
+  };
+  const revokeAccess = (agentId: string, sessionId: string, error: unknown) => {
+    invalidateSession(agentId, sessionId);
     onAccessLost?.(agentId, sessionId, error);
   };
   const read = async (
@@ -251,6 +255,12 @@ export function createChatSessionRepository(
     return session;
   }
   const repository: ChatSessionRepository = {
+    invalidateSession(agentId, sessionId) {
+      syncCacheGeneration();
+      const cacheKey = key(agentId, sessionId);
+      epochs.set(cacheKey, (epochs.get(cacheKey) ?? 0) + 1);
+      invalidateSession(agentId, sessionId);
+    },
     async listSessions(agentId) {
       const generation = conversationCacheGeneration;
       const response = await api<{ sessions: SessionSummary[] }>(

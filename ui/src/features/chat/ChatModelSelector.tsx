@@ -22,6 +22,8 @@ export function ChatModelSelector({
   sessionId,
   onSessionChange,
   onNewSession,
+  onResetDefaults,
+  resettingDefaults,
   onDeleteSession,
   deleting = false,
   onNewNamedSession,
@@ -44,6 +46,8 @@ export function ChatModelSelector({
   onDeleteSession?: () => void;
   deleting?: boolean;
   onNewSession: () => void;
+  onResetDefaults?: () => void;
+  resettingDefaults?: boolean;
   onNewNamedSession: () => void;
   onCreateGroup?: () => void;
   section?: 'all' | 'agent' | 'room';
@@ -386,10 +390,20 @@ export function ChatModelSelector({
           <button
             className="new-session"
             onClick={onNewSession}
-            disabled={locked || isResettingSession || deleting}
+            disabled={locked || isResettingSession || deleting || resettingDefaults}
           >
             {isResettingSession ? 'Resetting…' : 'Reset Session'}
           </button>
+          {onResetDefaults && (
+            <button
+              className="new-session"
+              onClick={onResetDefaults}
+              aria-disabled={resettingDefaults || undefined}
+              disabled={isResettingSession || deleting}
+            >
+              {resettingDefaults ? 'Resetting defaults…' : 'Reset All Default Sessions'}
+            </button>
+          )}
           <label className="a2a-default-control" htmlFor="chat-a2a-in-default">
             <span>A2A in default</span>
             <input
@@ -427,7 +441,7 @@ export function ChatModelSelector({
             <button
               type="button"
               className="new-session delete-session"
-              disabled={locked || isResettingSession || deleting}
+              disabled={locked || isResettingSession || deleting || resettingDefaults}
               onClick={onDeleteSession}
             >
               {deleting ? 'Deleting…' : 'Delete Session'}

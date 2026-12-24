@@ -12,6 +12,7 @@ import {
 type ConfirmOptions = {
   title: string;
   message: string;
+  acknowledgeOnly?: boolean;
   confirmLabel?: string;
   tone?: 'danger' | 'default';
 };
@@ -65,13 +66,22 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               !
             </div>
             <div className="confirm-dialog-content">
-              <span className="eyebrow">CONFIRM ACTION</span>
+              <span className="eyebrow">
+                {request.acknowledgeOnly ? 'SUMMARY' : 'CONFIRM ACTION'}
+              </span>
               <h2 id="confirm-dialog-title">{request.title}</h2>
-              <p id="confirm-dialog-message">{request.message}</p>
+              <p
+                className={request.acknowledgeOnly ? 'confirm-summary' : undefined}
+                id="confirm-dialog-message"
+              >
+                {request.message}
+              </p>
               <div className="confirm-dialog-actions">
-                <button className="secondary" type="button" onClick={() => finish(false)}>
-                  Cancel
-                </button>
+                {!request.acknowledgeOnly && (
+                  <button className="secondary" type="button" onClick={() => finish(false)}>
+                    Cancel
+                  </button>
+                )}
                 <button
                   className={request.tone === 'danger' ? 'danger' : 'primary'}
                   type="button"

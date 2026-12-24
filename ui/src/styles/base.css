@@ -554,6 +554,11 @@ input:focus-visible {
   color: var(--text-strong);
   font-size: 19px;
 }
+.confirm-dialog .confirm-summary {
+  max-height: 40dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .confirm-dialog p {
   margin: 0;
   color: var(--muted);

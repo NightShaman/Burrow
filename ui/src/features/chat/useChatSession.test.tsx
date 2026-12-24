@@ -1929,3 +1929,20 @@ it('restores retained stream metadata from server history after navigation and a
   expect(second.result.current.turns).toEqual([saved]);
   second.unmount();
 });
+
+it.each(['default', 'notes'])('applies a bulk reset while viewing %s', async (id) => {
+  let reset = false;
+  apiMock.mockImplementation(async (path) =>
+    path === sessionListPath
+      ? { sessions: [{ id }] }
+      : { session: { id, turns: reset ? [] : [{ role: 'user', content: 'history' }] } },
+  );
+  const { result } = renderHook(() => useChatSession(agentId));
+  await waitFor(() => expect(result.current.turns[0]?.content).toBe('history'));
+  apiMock.mockClear();
+  reset = true;
+  await act(async () => result.current.applyDefaultResets([agentId, 'other']));
+  expect(result.current.sessionId).toBe(id);
+  expect(result.current.turns).toHaveLength(id === 'default' ? 0 : 1);
+  if (id === 'notes') expect(apiMock).not.toHaveBeenCalled();
+});

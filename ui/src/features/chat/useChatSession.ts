@@ -61,6 +61,7 @@ export function useChatSession(selectedAgentId: string) {
     revokeAgentAccess,
     appendLocalTurn,
     resetSnapshot,
+    forgetSnapshot,
     sessionRepository,
     loadSession,
     navigationReads,
@@ -608,6 +609,29 @@ export function useChatSession(selectedAgentId: string) {
     parentSessionIdForAgent,
     captureSessionIdentity,
     resetSession,
+    async applyDefaultResets(ids: string[]) {
+      if (ownerGeneration !== conversationOwnerGeneration || conversationAuthBlocked) return;
+      const current = selectedChatRef.current;
+      for (const agent of ids) {
+        navigationReads.current.delete(
+          JSON.stringify([conversationCacheGeneration, agent, 'default']),
+        );
+        sessionRepository.invalidateSession(agent, 'default');
+        const key = conversationCacheKey(agent, 'default');
+        if (
+          conversationCacheRef.current[key] ||
+          (current.agentId === agent && current.sessionId === 'default')
+        )
+          resetSnapshot(key);
+        else forgetSnapshot(key);
+      }
+      if (current.sessionId !== 'default' || !ids.includes(current.agentId)) return;
+      setTurns([]);
+      await Promise.all([
+        refreshSessions(current.agentId),
+        refreshConversation(current.agentId, 'default'),
+      ]);
+    },
     appendTurn,
     appendTransientTurn,
     storeToolActivity,

@@ -7,6 +7,7 @@ import { ConfirmProvider } from './app/ConfirmDialog';
 const mocks = vi.hoisted(() => ({
   child: false,
   resetSession: vi.fn(),
+  applyDefaultResets: vi.fn(),
   captureSessionIdentity: vi.fn(),
   refreshSessions: vi.fn(),
   reportError: vi.fn(),
@@ -329,4 +330,57 @@ it('reports unsupported deletion without suggesting stale identity', async () =>
   await act(async () => fireEvent.click(within(dialog).getByText('Delete Session')));
   expect(mocks.reportError).toHaveBeenCalledWith('This type of session cannot be deleted.');
   expect(mocks.setDraft).not.toHaveBeenCalled();
+});
+
+it('confirms once, sends one UUID and refreshes only reset defaults', async () => {
+  renderApp();
+  const path = '/api/sessions/reset-defaults';
+  const requests = () => vi.mocked(api).mock.calls.filter(([url]) => url === path);
+  const open = () => fireEvent.click(resetButton('Reset All Default Sessions'));
+  open();
+  await act(async () => {
+    fireEvent.click(resetButton('Cancel'));
+  });
+  expect(requests()).toHaveLength(0);
+  open();
+  vi.mocked(api).mockImplementation(async (url) =>
+    url === path
+      ? {
+          ok: true,
+          results: ['reset', 'busy', 'empty', 'failed'].map((status, i) => ({
+            agentId: `agent${i}`,
+            status,
+          })),
+        }
+      : {},
+  );
+  fireEvent.click(resetButton('Reset All'));
+  expect(
+    await screen.findByText(
+      'Reset: 1. Skipped busy: 1 (agent1). Skipped empty: 1. Failed: 1 (agent3).',
+    ),
+  ).toBeTruthy();
+  expect(requests()).toHaveLength(1);
+  const init = requests()[0][1]!;
+  expect(init.method).toBe('POST');
+  expect(JSON.parse(String(init.body))).toEqual({
+    operationId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+  });
+  expect(mocks.applyDefaultResets).toHaveBeenCalledWith(['agent0']);
+  expect(mocks.setDraft).not.toHaveBeenCalled();
+});
+
+it('reports an uncertain result without retrying', async () => {
+  renderApp();
+  fireEvent.click(resetButton('Reset All Default Sessions'));
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url === '/api/sessions/reset-defaults') throw Error('offline');
+    return {};
+  });
+  fireEvent.click(resetButton('Reset All'));
+  expect(await screen.findByText(/Reset results could not be confirmed/)).toBeTruthy();
+  expect(
+    vi.mocked(api).mock.calls.filter(([url]) => url === '/api/sessions/reset-defaults'),
+  ).toHaveLength(1);
+  expect(mocks.applyDefaultResets).not.toHaveBeenCalled();
 });

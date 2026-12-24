@@ -310,6 +310,7 @@ export function useConversationAuthority(
     commitSnapshot,
     appendLocalTurn,
     resetSnapshot,
+    forgetSnapshot,
     sessionRepository,
     loadSession,
     navigationReads,
