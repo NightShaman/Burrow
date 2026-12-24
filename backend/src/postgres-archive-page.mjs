@@ -97,7 +97,8 @@ const targetSQL = `WITH target AS (
 // One scalar per relevant snapshot, never one hash per retained row. A
 // source revision is maintained transactionally on all ordinary SQL writes.
 // Scope filters exclude post-reset live/future compact mutations.
-const revisionSQL = `SELECT count(*)::text AS n, COALESCE(sum(hashtextextended(stamp,0)::numeric),0)::text AS h1,
+const revisionSQL = `SELECT EXISTS(SELECT 1 FROM conversation_archives a WHERE ${compactWindow}) AS has_compact,
+ count(*)::text AS n, COALESCE(sum(hashtextextended(stamp,0)::numeric),0)::text AS h1,
  COALESCE(sum(hashtextextended(stamp,1)::numeric),0)::text AS h2 FROM (
  SELECT json_build_array('compact',a.archive_id,a.generation::text,r.revision::text)::text AS stamp
  FROM conversation_archives a LEFT JOIN conversation_archive_revisions r
@@ -151,6 +152,53 @@ function identityBranches(candidate, other, anonymous) {
   ];
 }
 
+const liveFallback = `g.agent_id=n.agent_id AND g.session_id=n.session_id AND g.sequence=n.sequence`;
+const archiveFallback = `g.agent_id=n.agent_id AND g.session_id=n.session_id AND g.source_store=n.source_store
+  AND g.source_id=n.source_id AND g.ordinal=n.ordinal`;
+// A NULL instant in an existing side projection is meaningful. Check row
+// presence separately rather than COALESCE-ing its value with a payload parse.
+const projection = (table, key, column) => `CASE WHEN n.archive_chat_projected THEN n.archive_chat_${column}
+  WHEN EXISTS (SELECT 1 FROM ${table} g WHERE ${key}) THEN
+    (SELECT g.${column === 'at' ? 'instant' : column} FROM ${table} g WHERE ${key})
+  ELSE (SELECT p.${column === 'at' ? 'instant' : column} FROM burrow_archive_chat_projection(n.entry,
+    COALESCE(n.search_projection,burrow_json_member(n.entry,'content')::text,'')) p) END`;
+
+// Active Chat often runs out of visible live turns immediately after compaction.
+// Resolve the current generation window once, not a correlated search through
+// every fallback ID for every hidden tool row. Sort only identity, position and
+// visibility; payloads still cross the SQL boundary only for the selected page.
+// A later copy can make a previously hidden position visible (or vice versa).
+// $3 is the exclusive ordinal, $6/$7 the optional compact generation/source.
+const activeWindowSQL = `WITH occurrences AS MATERIALIZED (
+  SELECT COALESCE('p:' || ${archivePayloadKeySQL('n')}, 'o:' || NULLIF(n.entry_id,''),
+      'r:' || json_build_array(n.source_store,n.source_id,n.ordinal::text)::text) COLLATE "C" AS display_key,
+    false AS live,a.generation,n.source_store,n.source_id,n.ordinal,
+    ${projection('conversation_archive_chat_grandfathered',archiveFallback,'visible')} AS visible
+  FROM conversation_archives a JOIN conversation_archive_entries n
+    ON n.agent_id=a.agent_id AND n.session_id=a.session_id AND n.source_id=a.archive_id
+  WHERE ${compactWindow}
+  UNION ALL
+  SELECT COALESCE('p:' || ${archivePayloadKeySQL('n')}, 'o:' || NULLIF(n.entry_id,''),
+      'r:' || json_build_array('live',n.sequence::text,n.sequence::text)::text) COLLATE "C",
+    true,NULL::bigint,'live',n.sequence::text,n.sequence,
+    ${projection('conversation_live_chat_grandfathered',liveFallback,'visible')}
+  FROM conversation_entries n WHERE n.agent_id=$1 AND n.session_id=$2
+), resolved AS (
+  SELECT DISTINCT ON (display_key) display_key,source_store,source_id,ordinal,visible,
+    first_value(live) OVER pos AS first_live,first_value(generation) OVER pos AS first_generation,
+    first_value(source_id) OVER pos AS first_source,first_value(ordinal) OVER pos AS first_ordinal
+  FROM occurrences
+  WINDOW pos AS (PARTITION BY display_key ORDER BY live,generation,CASE WHEN NOT live THEN source_id END,ordinal)
+  ORDER BY display_key,live DESC,generation DESC,CASE WHEN NOT live THEN source_id END DESC,ordinal
+)
+SELECT display_key,source_store,source_id,ordinal::text AS winner_ordinal,first_live,
+  first_generation::text AS generation,first_source,first_ordinal::text AS ordinal
+FROM resolved WHERE visible AND ($3::bigint IS NULL OR
+  CASE WHEN $6::bigint IS NULL THEN NOT first_live OR first_ordinal<$3
+    ELSE NOT first_live AND (first_generation,first_source,first_ordinal)<($6,$7::text,$3) END)
+ORDER BY first_live DESC,first_generation DESC,CASE WHEN NOT first_live THEN first_source END DESC,first_ordinal DESC
+LIMIT $8`;
+
 // Work one ordered snapshot at a time. The source/ordinal keyset is exclusive;
 // neither OFFSET nor an array of retained transcript bodies is used. A row is
 // emitted only at its *first* occurrence; the correlated winner is the first
@@ -182,16 +230,6 @@ function snapshotPageSQL(kind) {
   }).join(' AND ');
   const archiveAnonymous = live ? 'false' : `(n.source_store=c.source_store AND n.source_id=c.source_id AND n.ordinal=c.ordinal)`;
   const liveAnonymous = live ? 'n.sequence=c.ordinal' : 'false';
-  const liveFallback = `g.agent_id=n.agent_id AND g.session_id=n.session_id AND g.sequence=n.sequence`;
-  const archiveFallback = `g.agent_id=n.agent_id AND g.session_id=n.session_id AND g.source_store=n.source_store
-    AND g.source_id=n.source_id AND g.ordinal=n.ordinal`;
-  // A NULL instant in an existing side projection is meaningful. Check row
-  // presence separately rather than COALESCE-ing its value with a payload parse.
-  const projection = (table, key, column) => `CASE WHEN n.archive_chat_projected THEN n.archive_chat_${column}
-    WHEN EXISTS (SELECT 1 FROM ${table} g WHERE ${key}) THEN
-      (SELECT g.${column === 'at' ? 'instant' : column} FROM ${table} g WHERE ${key})
-    ELSE (SELECT p.${column === 'at' ? 'instant' : column} FROM burrow_archive_chat_projection(n.entry,
-      COALESCE(n.search_projection,burrow_json_member(n.entry,'content')::text,'')) p) END`;
   const winnerLive = identityBranches('c','n',liveAnonymous).map(match => `
     (SELECT 'live'::text AS store,'live'::text AS source_store,n.sequence::text AS source_id,
       n.sequence AS ordinal,${projection('conversation_live_chat_grandfathered',liveFallback,'visible')} AS archive_chat_visible,
@@ -306,6 +344,30 @@ export async function readArchiveTranscriptPage(pool, {
     let snapshot = cursor?.position?.kind === 'archive'
       ? { kind: 'compact', source: cursor.position.source, generation: cursor.position.generation, before: cursor.position.ordinal }
       : { kind: target.reset ? 'reset' : 'live', source: target.archive_id, generation: null, before: cursor?.position?.ordinal ?? null };
+    if (transactionClient && version.has_compact && !target.reset && !modScope && !lower && !upper) {
+      // Only probe live winners when there are enough candidates to fill the
+      // page AND its lookahead. Overlaps can still disqualify candidates, so
+      // trust only the canonical pager, never the candidate count itself.
+      signal?.throwIfAborted();
+      if (snapshot.kind === 'live' && (await client.query(`SELECT 1 FROM conversation_entries
+          WHERE agent_id=$1 AND session_id=$2 AND ($3::bigint IS NULL OR sequence<$3)
+            AND (NOT archive_chat_projected OR archive_chat_visible)
+          ORDER BY sequence DESC OFFSET $4 LIMIT 1`, [agentId, target.source, snapshot.before, size])).rows.length) {
+        const tail = await client.query(livePageSQL, [...params, snapshot.source, null, snapshot.before, lower, upper, size + 1, false]);
+        if (tail.rows.length > size) {
+          for (const row of tail.rows) found.push({ ...row, position: { kind: 'terminal', ordinal: row.ordinal } });
+        }
+      }
+      if (!found.length) {
+        signal?.throwIfAborted();
+        const { rows } = await client.query(activeWindowSQL, [agentId, target.source, snapshot.before,
+          params[3], null, snapshot.generation, snapshot.source, size + 1]);
+        for (const row of rows) found.push({ ...row, position: row.first_live
+          ? { kind: 'terminal', ordinal: row.ordinal }
+          : { kind: 'archive', source: row.first_source, generation: row.generation, ordinal: row.ordinal } });
+      }
+      snapshot = null;
+    }
     while (snapshot && found.length <= size) {
       signal?.throwIfAborted();
       const query = snapshot.kind === 'live' ? livePageSQL : snapshot.kind === 'reset' ? resetPageSQL : compactPageSQL;

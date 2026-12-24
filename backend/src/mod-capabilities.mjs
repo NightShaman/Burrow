@@ -643,8 +643,13 @@ export function createModCapabilities({ reportingViews, callingThreadEnabled = f
           let entries;
           if (isRoomInventory) entries = await groupConversationInventory(rootDir, signal);
           else {
-            const sessions = (await conversationStore.listSessions({ agentId, includeArchived })).filter(record => !isInternalContextSession(record));
-            const resets = !includeArchived ? [] : (await conversationStore.listArchives({ agentId, limit: null })).filter((archive) => archive.kind === 'reset' && !isInternalContextSession(archive));
+            const fields = ['archiveTitle', 'archived', 'sessionKind', 'groupChannelId'];
+            const sessions = (await conversationStore.listSessions({ agentId, includeArchived, signal,
+              summaryFields: { top: fields, nested: fields } })).filter(record => !isInternalContextSession(record));
+            const archives = !includeArchived ? [] : conversationStore.listResetInventory
+              ? await conversationStore.listResetInventory({ agentId, signal })
+              : await conversationStore.listArchives({ agentId, limit: null, signal });
+            const resets = archives.filter(archive => archive.kind === 'reset' && !isInternalContextSession(archive));
             const legacyCandidates = [...new Set([...sessions, ...resets].filter(record => !groupParticipantConversation(record))
               .map(record => record.sessionId || record.sourceSessionId || record.id).filter(id => id?.startsWith('group-')))];
             const legacySessions = new Set(await conversationStore.listLegacyGroupParticipantSessions?.({ agentId, sessionIds: legacyCandidates, signal }) ?? []);

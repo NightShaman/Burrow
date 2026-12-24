@@ -986,6 +986,8 @@ export class PostgresSessionStore {
 
   async listArchiveCalendarDates(args = {}) { return this.archiveReads.listArchiveCalendarDates(args); }
 
+  async listResetInventory(args = {}) { return this.archiveReads.listResetInventory(args); }
+
   async listArchives(args = {}) { return this.archiveReads.listArchives(args); }
 
   async readArchiveById(args = {}) { return this.archiveReads.readArchiveById(args); }

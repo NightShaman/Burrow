@@ -107,16 +107,24 @@ async function readPostgresConversationPage({ conversationStore, agentId, sessio
 // Segment content at Unicode scalar boundaries. Offsets are code-point indexes,
 // allowing exact reassembly without splitting UTF-16 surrogate pairs.
 function segmentTurn(turn, offset, target, status, before, next, scope, json = false) {
-  const chars = Array.from(json ? JSON.stringify(turn) : turn.content);
-  if (offset >= chars.length) badCursor();
+  const text = json ? JSON.stringify(turn) : turn.content;
+  // Count the full turn, but retain UTF-16 boundaries for at most one response.
+  const offsets = new Uint32Array(Math.min(text.length, MOD_CAPABILITY_RESULT_MAX_BYTES) + 1);
+  let total = 0;
+  for (let i = 0; i < text.length; total++) {
+    if (total >= offset && total - offset < offsets.length) offsets[total - offset] = i;
+    i += text.codePointAt(i) > 0xffff ? 2 : 1;
+  }
+  if (offset >= total) badCursor();
+  if (total - offset < offsets.length) offsets[total - offset] = text.length;
   const hash = digest(turn);
-  let low = 1, high = Math.min(chars.length - offset, MOD_CAPABILITY_RESULT_MAX_BYTES), best = 0;
+  let low = 1, high = Math.min(total - offset, MOD_CAPABILITY_RESULT_MAX_BYTES), best = 0;
   const make = (length) => {
     const end = offset + length;
-    const slice = chars.slice(offset, end).join('');
-    const segment = { turnId: turn.id, index: offset, start: offset, end, total: chars.length, digest: hash };
-    const more = end < chars.length || Boolean(next);
-    const cursor = end < chars.length ? encode({ v: 1, before, offset: end, digest: hash, scope, ...(json ? { json: true } : {}) }) : next;
+    const slice = text.slice(offsets[0], offsets[length]);
+    const segment = { turnId: turn.id, index: offset, start: offset, end, total, digest: hash };
+    const more = end < total || Boolean(next);
+    const cursor = end < total ? encode({ v: 1, before, offset: end, digest: hash, scope, ...(json ? { json: true } : {}) }) : next;
     if (json) {
       // Never overload turns[].content: old consumers append that to prose.
       const page = output(target, [], [], more, cursor, status);

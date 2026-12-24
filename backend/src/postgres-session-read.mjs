@@ -890,6 +890,19 @@ export class PostgresSessionReadStore {
     }, { signal, deadline });
   }
 
+  // An inventory needs neither compaction snapshots nor transcript bodies.
+  async listResetInventory({ agentId, signal } = {}) {
+    const { rows } = await sessionReadQuery(this.pool, `SELECT archive_id,session_id,created_at,
+      jsonb_build_object('archiveTitle',metadata->'archiveTitle','sessionKind',metadata->'sessionKind',
+        'groupChannelId',metadata->'groupChannelId','contextIsolation',metadata->'contextIsolation',
+        'workflowFollowThroughExecution',metadata->'workflowFollowThroughExecution') AS metadata
+      FROM conversation_archives WHERE agent_id=$1 AND kind='reset'
+        AND NULLIF(metadata->'contextIsolation'->>'historySessionId','') IS NULL`,
+      [required(agentId, 'agentId')], { signal });
+    return rows.map(row => ({ archiveId: row.archive_id, sessionId: row.session_id,
+      createdAt: row.created_at, metadata: row.metadata, kind: 'reset' }));
+  }
+
   async listArchives({ agentId: rawAgentId, sessionId: rawSessionId, limit = 100, signal, deadline } = {}) {
     const readQuery = (sql, values) => sessionReadQuery(this.pool, sql, values, { signal, deadline });
     const agentId = required(rawAgentId, 'agentId'); const params = [agentId]; let where = 'agent_id=$1';
