@@ -1447,6 +1447,14 @@
   outline-offset: 2px;
 }
 
+.chat-error.default-reset-error {
+  position: fixed;
+  inset: 64px 12px auto;
+  z-index: 100;
+  max-height: 35dvh;
+  overflow: auto;
+  background: var(--panel);
+}
 .chat-error > span {
   min-width: 0;
 }

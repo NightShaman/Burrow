@@ -531,6 +531,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     if (activeTabId === id) setActiveTabId('chat');
   };
   const [resettingDefaults, setResettingDefaults] = useState(false);
+  const [resetError, setResetError] = useState('');
   const resetAllDefaults = async () => {
     if (resettingSessionRef.current) return;
     resettingSessionRef.current = true;
@@ -546,13 +547,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
       )
         return;
       setResettingDefaults(true);
-      const message = await resetDefaults(applyDefaultResets);
-      await confirmDelete({
-        title: 'Default session results',
-        message,
-        acknowledgeOnly: true,
-        confirmLabel: 'Close',
-      });
+      setResetError('');
+      setResetError(await resetDefaults(applyDefaultResets));
     } finally {
       resettingSessionRef.current = false;
       setResettingDefaults(false);
@@ -1322,6 +1318,14 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
   return (
     <ReferenceNavigation.Provider value={openReference}>
       {cockpit}
+      {resetError && (
+        <div className="chat-error default-reset-error" role="alert">
+          <span>{resetError}</span>
+          <button className="secondary" type="button" onClick={() => setResetError('')}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {reader && (
         <Suspense fallback={null}>
           <ReferenceReader

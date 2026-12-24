@@ -355,11 +355,10 @@ it('confirms once, sends one UUID and refreshes only reset defaults', async () =
       : {},
   );
   fireEvent.click(resetButton('Reset All'));
-  expect(
-    await screen.findByText(
-      'Reset: 1. Skipped busy: 1 (agent1). Skipped empty: 1. Failed: 1 (agent3).',
-    ),
-  ).toBeTruthy();
+  expect(await screen.findByText('Default session reset failed for: agent3.')).toBeTruthy();
+  expect(screen.queryByText('Default session results')).toBeNull();
+  fireEvent.click(screen.getByText('Dismiss'));
+  expect(screen.queryByText(/Default session reset failed/)).toBeNull();
   expect(requests()).toHaveLength(1);
   const init = requests()[0][1]!;
   expect(init.method).toBe('POST');
@@ -383,4 +382,18 @@ it('reports an uncertain result without retrying', async () => {
     vi.mocked(api).mock.calls.filter(([url]) => url === '/api/sessions/reset-defaults'),
   ).toHaveLength(1);
   expect(mocks.applyDefaultResets).not.toHaveBeenCalled();
+});
+
+it('silently refreshes successes and skips busy and empty defaults', async () => {
+  renderApp();
+  fireEvent.click(resetButton('Reset All Default Sessions'));
+  vi.mocked(api).mockResolvedValue({
+    ok: true,
+    results: ['reset', 'busy', 'empty'].map((status, i) => ({ agentId: `agent${i}`, status })),
+  });
+  await act(async () => fireEvent.click(resetButton('Reset All')));
+  expect(mocks.applyDefaultResets).toHaveBeenCalledWith(['agent0']);
+  expect(document.querySelector('.default-reset-error')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
 });

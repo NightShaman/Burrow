@@ -30,13 +30,13 @@ export async function resetDefaults(apply: (ids: string[]) => Promise<void>) {
   } catch {
     return unknown;
   }
-  const { reset, busy, empty, failed } = groups;
-  const details = (ids: string[]) => (ids.length ? ` (${ids.join(', ')})` : '');
-  let summary = `Reset: ${reset.length}. Skipped busy: ${busy.length}${details(busy)}. Skipped empty: ${empty.length}. Failed: ${failed.length}${details(failed)}.`;
+  const { reset, failed } = groups;
+  const errors: string[] = [];
+  if (failed.length) errors.push(`Default session reset failed for: ${failed.join(', ')}.`);
   try {
     if (reset.length) await apply(reset);
   } catch {
-    summary += ' Could not refresh the chat. Reload to see current history.';
+    errors.push('Could not refresh the chat. Reload to see current history.');
   }
-  return summary;
+  return errors.join(' ');
 }
