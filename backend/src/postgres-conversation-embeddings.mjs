@@ -378,7 +378,7 @@ export class PostgresConversationEmbeddings {
  // reindex. Never hold a database connection across a provider request.
  async suggest(input) {
   if (!this.vectorSchema || input.room) return [];
-  const {agentId,signal,deadline,query,embed} = input;
+  const {agentId,signal,deadline,query,embed = (provider, request) => provider.embed(request)} = input;
   const snapshot = async client => {
    if (!await privateDestination(client,input)) return null;
    const {rows:[s]} = await client.query(`SELECT b.*,c.signature,c.epoch,c.dimensions

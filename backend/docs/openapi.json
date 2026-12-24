@@ -7513,7 +7513,7 @@
         ],
         "operationId": "getBrainEmbeddingSettings",
         "summary": "Embedding settings and persistent index status",
-        "description": "Operator-authorized optional embeddings use an existing shared model connection. Brains and conversation indexing are independently enabled; conversation indexing defaults off. Hosted test/index operations can incur provider charges and transmit content. No automatic recall injection. Provider errors never include credentials or response bodies.",
+        "description": "Operator-authorized optional embeddings use an existing shared model connection. Brains and conversation indexing are independently enabled; conversation indexing defaults off. Hosted test/index operations can incur provider charges and transmit content. Eligible turns may include temporary Brains titles and scoped dialogue excerpts with references. Lexical hints work without embeddings; enabled semantic recall may send query text to the provider. Provider errors never include credentials or response bodies.",
         "responses": {
           "200": {
             "description": "Embedding result",
@@ -7536,7 +7536,7 @@
         ],
         "operationId": "putBrainEmbeddingSettings",
         "summary": "Configure shared embedding backend and independently enabled scopes",
-        "description": "Operator-authorized optional embeddings use an existing shared model connection. Brains and conversation indexing are independently enabled; conversation indexing defaults off. Hosted test/index operations can incur provider charges and transmit content. No automatic recall injection. Provider errors never include credentials or response bodies.",
+        "description": "Operator-authorized optional embeddings use an existing shared model connection. Brains and conversation indexing are independently enabled; conversation indexing defaults off. Hosted test/index operations can incur provider charges and transmit content. Eligible turns may include temporary Brains titles and scoped dialogue excerpts with references. Lexical hints work without embeddings; enabled semantic recall may send query text to the provider. Provider errors never include credentials or response bodies.",
         "responses": {
           "200": {
             "description": "Embedding result",
@@ -7571,7 +7571,7 @@
         ],
         "operationId": "getBrainEmbeddingModels",
         "summary": "Discover actual embedding-capable models",
-        "description": "Operator-authorized optional Brains embeddings; existing UI authentication and browser-origin policy. Hosted test/index operations can incur provider charges when explicitly configured. No automatic recall injection. Provider errors never include credentials or response bodies.",
+        "description": "Operator-authorized optional Brains embeddings; existing UI authentication and browser-origin policy. Hosted test/index operations can incur provider charges when explicitly configured. Eligible turns may include temporary Brains titles and scoped dialogue excerpts with references. Lexical hints work without embeddings; enabled semantic recall may send query text to the provider. Provider errors never include credentials or response bodies.",
         "responses": {
           "200": {
             "description": "Embedding result",
@@ -7607,7 +7607,7 @@
         ],
         "operationId": "testBrainEmbeddingModel",
         "summary": "Test embedding model without saving settings",
-        "description": "Operator-authorized optional Brains embeddings; existing UI authentication and browser-origin policy. Hosted test/index operations can incur provider charges when explicitly configured. No automatic recall injection. Provider errors never include credentials or response bodies.",
+        "description": "Operator-authorized optional Brains embeddings; existing UI authentication and browser-origin policy. Hosted test/index operations can incur provider charges when explicitly configured. Eligible turns may include temporary Brains titles and scoped dialogue excerpts with references. Lexical hints work without embeddings; enabled semantic recall may send query text to the provider. Provider errors never include credentials or response bodies.",
         "responses": {
           "200": {
             "description": "Embedding result",
@@ -7656,7 +7656,7 @@
         ],
         "operationId": "reindexBrainEmbeddings",
         "summary": "Invalidate and requeue Brains and conversation indexes",
-        "description": "Operator-authorized optional embeddings use an existing shared model connection. Brains and conversation indexing are independently enabled; conversation indexing defaults off. Hosted test/index operations can incur provider charges and transmit content. No automatic recall injection. Provider errors never include credentials or response bodies. Reindex invalidates and requeues both Brains and conversation indexes asynchronously.",
+        "description": "Operator-authorized optional embeddings use an existing shared model connection. Brains and conversation indexing are independently enabled; conversation indexing defaults off. Hosted test/index operations can incur provider charges and transmit content. Eligible turns may include temporary Brains titles and scoped dialogue excerpts with references. Lexical hints work without embeddings; enabled semantic recall may send query text to the provider. Provider errors never include credentials or response bodies. Reindex invalidates and requeues both Brains and conversation indexes asynchronously.",
         "responses": {
           "200": {
             "description": "Embedding result",

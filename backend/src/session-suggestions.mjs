@@ -71,7 +71,10 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
     const query = clean(task).slice(0,768);
     if (!terms(query).length) return null;
     const pairs = anchors(query,recentSpeech(recentMessages));
-    const active = { ids:new Set([...recentMessages,...(room?.turns || [])].map(m => m.id)),
+    // The fetched room tail includes turns already compacted out of the prompt.
+    const ids = new Set(recentMessages.map(m => m.id));
+    if (room?.triggerEntryId) ids.add(room.triggerEntryId);
+    const active = { ids,
       text:messages.flatMap(m => (Array.isArray(m.content) ? m.content.map(p => p?.text) : [m.content])
         .filter(t => typeof t === 'string').map(clean)) };
     const args = {agentId,sessionId,room,pairs,query,embed,signal:bound,deadline};
