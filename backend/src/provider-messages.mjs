@@ -331,7 +331,7 @@ function replaceContextMessages(messages, sharedMessages, source) {
   const normalized = normalizeProviderMessages(messages);
   const existing = normalized.findIndex(message => message.metadata?.providerMessageSource === source);
   const retained = normalized.filter(message => message.metadata?.providerMessageSource !== source);
-  const current = retained.findIndex(message => ['brain-suggestions', 'current-task'].includes(message.metadata?.providerMessageSource));
+  const current = retained.findIndex(message => ['session-suggestions', 'brain-suggestions', 'current-task'].includes(message.metadata?.providerMessageSource));
   const firstDialogue = retained.findIndex(message => !['system', 'developer'].includes(message.role));
   const index = existing >= 0 ? existing : current >= 0 ? current : firstDialogue >= 0 ? firstDialogue : retained.length;
   retained.splice(index, 0, ...normalizeProviderMessages(sharedMessages));

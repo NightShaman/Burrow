@@ -1,3 +1,5 @@
+import { privateDestination, privateDialogue } from './postgres-session-retrieval.mjs';
+import { fingerprint } from './postgres-brain-embeddings.mjs';
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
 import { operationalEvent } from './operational-log.mjs';
 import pg from 'pg';
@@ -131,13 +133,13 @@ function abortable(work,signal) {
 
 /** SQL-only vector ranking. The dimension is validated and interpolated so the
  * planner can match the corresponding partial HNSW expression index. */
-export function conversationEmbeddingCandidateQuery({agentId,vector,dimensions,epoch,vectorSchema='public',since=null,until=null,sourceSessionId=null,role='any',includeResetHistory=true,limit=12}={}) {
+export function conversationEmbeddingCandidateQuery({agentId,vector,dimensions,epoch,vectorSchema='public',privateOnly=false,since=null,until=null,sourceSessionId=null,role='any',includeResetHistory=true,limit=12}={}) {
  if(typeof agentId!=='string'||!agentId.trim())throw new Error('conversation_embedding_agent_required');
  if(!Number.isSafeInteger(dimensions)||dimensions<1||dimensions>4000)throw new Error('conversation_embedding_dimensions_invalid');
  const v=checkedVector(vector,dimensions),n=Math.min(200,Math.max(1,Math.floor(Number(limit)||12)));
  const type=`${ident(vectorSchema)}.halfvec(${dimensions})`,distance=`v.embedding::${type} OPERATOR(${ident(vectorSchema)}.<=>) $3::${type}`;
  const filters=`r.agent_id=$1 AND ($4::text IS NULL OR r.session_id=$4) AND r.eligible AND NOT r.summary
- AND ${scope} AND ($5::text IS NULL OR r.role=burrow_history_text($5))
+ AND ${privateOnly ? privateDialogue : scope} AND ($5::text IS NULL OR r.role=burrow_history_text($5))
  AND ($6::timestamptz IS NULL OR COALESCE(r.entry_at,f.message_at)>=$6::timestamptz)
  AND ($7::timestamptz IS NULL OR COALESCE(r.entry_at,f.message_at)<=$7::timestamptz)
  ${includeResetHistory===false?`AND NOT (${reset})`:''} AND ${canonical('r')}`;
@@ -168,7 +170,7 @@ export class PostgresConversationEmbeddings {
  constructor({pool,models,settings,provider=new BrainEmbeddingProvider({models,workload:'conversation-embedding'}),retryBaseMs=30000,retryMaxMs=3600000,batchSize=64,embeddingBatchSize=8,pollMs=2000,logger=console}={}) {
   if(!pool||typeof settings?.reconcile!=='function')throw new Error('conversation_embedding_settings_required');
   if(!Number.isSafeInteger(retryBaseMs)||retryBaseMs<1||!Number.isSafeInteger(retryMaxMs)||retryMaxMs<retryBaseMs||!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>256||!Number.isSafeInteger(embeddingBatchSize)||embeddingBatchSize<1||embeddingBatchSize>256||!Number.isSafeInteger(pollMs)||pollMs<10)throw new Error('conversation_embedding_options_invalid');
-  Object.assign(this,{pool,settings,provider,retryBaseMs,retryMaxMs,batchSize,embeddingBatchSize,pollMs,logger});
+  Object.assign(this,{pool,models,settings,provider,retryBaseMs,retryMaxMs,batchSize,embeddingBatchSize,pollMs,logger});
   this.running=null;this.timer=null;this.stopped=false;this.active=new Set();this.vectorSchema=null;this.lastError=null;this.settingSignature=null;
  }
  reportFailure(error, stage) { operationalEvent(this.logger, 'conversation_embedding_unavailable', boundaryDiagnostic(error, stage), { component:'conversation-embeddings' }); }
@@ -371,6 +373,34 @@ export class PostgresConversationEmbeddings {
   return {enabled:enabled(s),total:counts.total,indexed:counts.indexed,pending:counts.jobs+counts.dirty,failed:counts.failed,
    lastError:this.lastError||counts.error||null,storage:available?'postgres_pgvector_halfvec_hnsw':'unavailable',
    dimensions:state.dimensions,generation:String(s.generation),epoch:String(state.epoch),backfillComplete:state.backfill_complete && lexical.ready,dirty:counts.dirty};
+ }
+ // Prompt assembly must not run migrations, reconcile configuration, or
+ // reindex. Never hold a database connection across a provider request.
+ async suggest(input) {
+  if (!this.vectorSchema || input.room) return [];
+  const {agentId,signal,deadline,query,embed} = input;
+  const snapshot = async client => {
+   if (!await privateDestination(client,input)) return null;
+   const {rows:[s]} = await client.query(`SELECT b.*,c.signature,c.epoch,c.dimensions
+    FROM brain_embedding_settings b CROSS JOIN conversation_embedding_state c
+    WHERE b.singleton AND c.singleton AND b.conversation_enabled AND c.dimensions IS NOT NULL
+    AND EXISTS(SELECT 1 FROM conversation_embedding_refs f WHERE f.agent_id=$1)`,[agentId]);
+   return enabled(s) && s.signature===signature(s) ? s : null;
+  };
+  const s = await withArchiveRead(this.pool,snapshot,{signal,deadline});
+  if (!s) return [];
+  const valid = async () => fingerprint(await this.models.get(s.connection_id)) === s.connection_fingerprint;
+  if (!await valid()) return [];
+  signal.throwIfAborted();
+  const vector = await embed(this.provider,{connectionId:s.connection_id,model:s.model,text:query,query:true,signal},s.generation);
+  if (!await valid()) return [];
+  return withArchiveRead(this.pool, async client => {
+   const current = await snapshot(client);
+   if (!same(s,current) || current.epoch!==s.epoch) return [];
+   const q = conversationEmbeddingCandidateQuery({agentId,vector,dimensions:s.dimensions,epoch:s.epoch,
+    vectorSchema:this.vectorSchema,privateOnly:true});
+   return (await client.query(q.sql,q.values)).rows;
+  },{signal,deadline});
  }
  async candidates(input={}) {
   if(typeof input.agentId!=='string'||!input.agentId.trim())throw new Error('conversation_embedding_agent_required');

@@ -651,3 +651,49 @@ export async function recallNeighbors(pool,{agentId,sessionId,sourceId=null,occu
 }
 
 export const __test__={utf16Key,gramsFor};
+
+// Automatic recall has a narrower audience than an explicit session_search.
+// Check both ends, including sessions from before room metadata was introduced.
+export const privateDialogue = `s.agent_id <> 'group-channel' AND s.session_id NOT LIKE 'mod:%' AND ${visibleSession}
+ AND NULLIF(s.metadata->>'groupChannelId','') IS NULL AND NULLIF(s.metadata->>'externalModOwnerId','') IS NULL
+ AND COALESCE(s.metadata->>'parentChild','false')='false'
+ AND COALESCE(s.metadata->>'kind','') NOT IN ('group','subagent')
+ AND COALESCE(s.metadata->>'sessionKind','') NOT IN ('group-channel','subagent')`;
+
+export async function privateDestination(client, {agentId,sessionId}) {
+  return (await client.query(`SELECT 1 FROM conversation_sessions s WHERE s.agent_id=$1 AND s.session_id=$2
+    AND ${privateDialogue}`, [agentId,sessionId])).rowCount === 1;
+}
+
+export async function suggestDialogue(pool, embeddings, input) {
+  const {agentId,sessionId,room,pairs,kind,signal,deadline} = input;
+  if (!agentId || !sessionId || agentId === 'group-channel') return [];
+  if (kind === 'semantic') return room ? [] : embeddings?.suggest?.(input) ?? [];
+  if (!pairs.length) return [];
+  return withArchiveRead(pool, async client => {
+    if (room) {
+      // Shared messages are display-only (entersPrompt=false), so recall rows
+      // intentionally lack grams. Read only this live generation, never lanes.
+      const values = [room.channelId,agentId,room.generation ?? '0',room.channelCreatedAt];
+      const probes = pairs.map(pair => '(' + pair.map(word =>
+        `strpos(lower(e.entry::text),$${values.push(word)})>0`).join(' AND ') + ')');
+      return (await client.query(`SELECT e.entry FROM conversation_entries e
+        JOIN conversation_sessions s USING(agent_id,session_id) JOIN group_channels g ON g.id=s.session_id
+        WHERE e.agent_id='group-channel' AND g.id=$1 AND g.deleted_at IS NULL
+        AND g.created_at=$4::timestamptz AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3
+        AND (${probes.join(' OR ')}) ORDER BY e.sequence DESC LIMIT 24`,values)).rows;
+    }
+    if (!await privateDestination(client,input) || !(await sessionRecallReadinessInTransaction(client)).ready) return [];
+    const values = [agentId];
+    const probes = pairs.map(pair => `r.grams @> $${values.push(pair.flatMap(gramsFor))}::text[]`);
+    const domain = `r.eligible AND ${privateDialogue} AND ${canonical()}`;
+    // Filter via GIN before hydrating originals. Bound repeat occurrences (the
+    // prompt can only hold a few); verify exact tokens after trigram lookup.
+    const result = await client.query(`WITH selected AS MATERIALIZED (
+      SELECT r.agent_id,r.session_id,r.source_store,r.source_id,r.ordinal FROM conversation_recall_rows r
+      JOIN conversation_sessions s USING(agent_id,session_id) WHERE r.agent_id=$1 AND NOT r.summary
+      AND (${probes.join(' OR ')}) AND ${domain}
+      ORDER BY r.entry_at DESC NULLS LAST,r.ordinal DESC LIMIT 24) ${hydrate}`,values);
+    return result.rows;
+  },{signal,deadline});
+}

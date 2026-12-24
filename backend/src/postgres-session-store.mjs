@@ -5,7 +5,7 @@ import { readPostgresAgentActivity, readPostgresAgentActivitySnapshot } from './
 import { text, required, cursorValue, limitValue, rowEntry, proofRunKey } from './postgres-session-values.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
 import { archivePayloadKeySQL } from './postgres-archive-lexical.mjs';
-import { searchRecallCandidates, recallNeighbors } from './postgres-session-retrieval.mjs';
+import { suggestDialogue, searchRecallCandidates, recallNeighbors } from './postgres-session-retrieval.mjs';
 import { projectPendingActions } from './session-entry.mjs';
 import { fenceChatInputsForReset } from './postgres-chat-input-store.mjs';
 import { matchCompactionOccurrences, COMPACTION_COPY_BATCH_SIZE } from './postgres-compaction.mjs';
@@ -418,6 +418,18 @@ export class PostgresSessionStore {
   }
 
   async searchRecallCandidates(args = {}) { return searchRecallCandidates(this.pool, args); }
+  async suggestDialogue(input) {
+    const {agentId,sessionId,signal,deadline} = input;
+    const lanes = sessionIds => this.listLegacyGroupParticipantSessions({agentId,sessionIds,signal,deadline});
+    if (!input.room && sessionId.startsWith('group-') && (await lanes([sessionId])).length) return [];
+    const hits = await suggestDialogue(this.pool,this.embeddings,input);
+    if (input.room) return hits;
+    // A private session name can start with group-. Check durable provenance.
+    const possible = [...new Set(hits.map(r=>r.session_id).filter(id=>id.startsWith('group-')))];
+    if (!possible.length) return hits;
+    const participants = new Set(await lanes(possible));
+    return hits.filter(r=>!participants.has(r.session_id));
+  }
   async recallNeighbors(args = {}) { return recallNeighbors(this.pool, args); }
 
   // Indexed candidate pages; final query/ranking/filter semantics stay in JS.

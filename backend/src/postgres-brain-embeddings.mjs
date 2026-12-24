@@ -35,7 +35,7 @@ END $$;
 CREATE TRIGGER brain_embedding_changed AFTER INSERT OR UPDATE ON brain_memories FOR EACH ROW EXECUTE FUNCTION brain_embedding_changed();
 INSERT INTO brain_embedding_jobs(agent_id,id,revision) SELECT agent_id,id,revision FROM brain_memories WHERE deleted_at IS NULL;
 `;
-const fingerprint=c=>createHash('sha256').update(JSON.stringify(c ? [c.id,c.apiType,c.baseUrl,c.updatedAt] : null)).digest('hex');
+export const fingerprint=c=>createHash('sha256').update(JSON.stringify(c ? [c.id,c.apiType,c.baseUrl,c.updatedAt] : null)).digest('hex');
 const publicSettings=r=>({enabled:r.enabled,conversationEnabled:r.conversation_enabled === true,connectionId:r.connection_id,model:r.model,generation:String(r.generation)});
 export function cosine(a,b) {
  if(a.length!==b.length) return null;
@@ -229,7 +229,7 @@ export class PostgresBrainEmbeddings {
  }
  // No provider call for empty scopes. Automatic embedding of message text
  // needs both consents; previous messages never leave the local matcher.
- async suggest({agentId,sessionId,query,recent,signal,deadline}) {
+ async suggest({agentId,sessionId,query,recent,signal,deadline,embed=(provider,input)=>provider.embed(input)}) {
   const read=(sql,args)=>archiveReadQuery(this.pool,sql,args,{signal,deadline});
   const s=(await read(`SELECT s.*, EXISTS(SELECT 1 FROM brain_embedding_vectors v
    WHERE v.agent_id=$1 AND v.generation=s.generation) AS indexed,
@@ -245,7 +245,7 @@ export class PostgresBrainEmbeddings {
    const valid=async()=>fingerprint(await this.models.get(s.connection_id))===s.connection_fingerprint;
    if(!await valid()) return [];
    signal.throwIfAborted();
-   vector=embeddingVector(await this.provider.embed({connectionId:s.connection_id,model:s.model,text:query,query:true,signal}));
+   vector=embeddingVector(await embed(this.provider,{connectionId:s.connection_id,model:s.model,text:query,query:true,signal},s.generation));
    signal.throwIfAborted();
    if(!await valid()) return [];
   }

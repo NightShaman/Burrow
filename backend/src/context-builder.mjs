@@ -1,3 +1,4 @@
+import { sessionSuggestions } from './session-suggestions.mjs';
 import { brainSuggestions } from './brain-suggestions.mjs';
 import { replaceTaskObjective } from './provider-messages.mjs';
 import { buildTurnContext, conversationContextFromEngine } from './context-engine.mjs';
@@ -268,19 +269,38 @@ export async function buildContextForTurn({
   // in budget probes. Resolve once, after the final rebuild and task checkout.
   let budget = inspectAssembledPromptBudget({ prompt, modelConfig, tools });
   let indexBytes = 0;
+  const sessionStats = {};
   const capacity = budget.contextTokens == null ? Infinity : budget.contextTokens * contextConfig.contextThreshold;
   if (shouldCallModel && (operatorTurn || incomingAgentMessage?.senderAgentId) && !recoveryManifest &&
       budget.estimatedTokens < capacity && prompt.modelMessages.at(-1)?.metadata?.providerMessageSource === 'current-task') {
-    const suggestion = await brainSuggestions({ store: contextOptions.stores?.brains, agentId: contextOptions.agentId,
-      sessionId, task, recentMessages: conversationContextFromEngine(turnContext).recentMessages,
-      inboundId: incomingAgentMessage?.inboundEntryId, tools, signal: promptPressure?.signal });
-    if (suggestion) {
-      const candidate = { ...prompt, modelMessages: prompt.modelMessages.toSpliced(-1, 0, suggestion) };
+    // Identical queries share one provider call, never cached beyond this turn.
+    const vectors = new Map();
+    const embed = (provider, options, generation) => {
+      const key = JSON.stringify([generation,options.connectionId,options.model,options.text]);
+      if (!vectors.has(key)) vectors.set(key, provider.embed(options));
+      return vectors.get(key);
+    };
+    const shared = { agentId:contextOptions.agentId, sessionId, task, tools, embed,
+      recentMessages:conversationContextFromEngine(turnContext).recentMessages || [], signal:promptPressure?.signal };
+    const [brain, history] = await Promise.all([
+      brainSuggestions({ ...shared, store:contextOptions.stores?.brains, inboundId:incomingAgentMessage?.inboundEntryId }),
+      contextOptions.sessionRecallAllowed && sessionSuggestions({ ...shared, store:contextOptions.stores?.conversations,
+        room:supportContext?.groupChannel, messages:prompt.modelMessages, stats:sessionStats }),
+    ]);
+    for (const suggestion of [brain,history]) {
+      if (!suggestion) continue;
+      // Prefer the existing memory index when there is room for only one.
+      const offset = suggestion === history && indexBytes ? -2 : -1;
+      const candidate = { ...prompt, modelMessages: prompt.modelMessages.toSpliced(offset, 0, suggestion) };
       const cost = inspectAssembledPromptBudget({ prompt: candidate, modelConfig, tools });
       if (cost.estimatedTokens <= capacity) {
         prompt = candidate;
         budget = cost;
-        indexBytes = Buffer.byteLength(suggestion.content);
+        if (suggestion === brain) indexBytes = Buffer.byteLength(suggestion.content);
+        else sessionStats.bytes = Buffer.byteLength(suggestion.content);
+      } else if (suggestion === history) {
+        sessionStats.omitted = 'budget';
+        delete sessionStats.references;
       }
     }
   }
@@ -290,6 +310,7 @@ export async function buildContextForTurn({
   }));
   assertPromptFitsProviderBudget({ budget, promptPressureCompression });
   const providers = {
+    ...(sessionStats.elapsedMs != null ? { sessionSuggestions: sessionStats } : {}),
     ...(indexBytes ? { brainSuggestions: { bytes: indexBytes } } : {}),
     ...(taskObjective?.length ? { taskCheckout: { included: true, chars: taskObjective[0].content.length } } : {}),
     compression: {

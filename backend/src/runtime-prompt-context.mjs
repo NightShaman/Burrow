@@ -81,7 +81,11 @@ export async function prepareRuntimePromptContext({ shouldCallModel = true, exte
     dataRoot: sessionRoot,
     sessionId: resolvedSessionId,
     preparedContext,
-    contextOptions: { stores, agentId: runtimeState.agentId },
+    contextOptions: {
+      stores, agentId: runtimeState.agentId,
+      sessionRecallAllowed: !externalOwner && !modAgentContext && !groupChannelContext?.scheduledJobId &&
+        (Boolean(groupSupport.groupChannel) || (!groupChannelContext && operatorTurn && !incomingAgentMessage)),
+    },
     shouldCallModel,
     modAgentContext,
     sharedModContext,

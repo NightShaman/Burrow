@@ -53,7 +53,7 @@ export function historicalProviderMessage(message, { attachments = message?.meta
 export function historicalProviderTurnMessages(snapshot, { attachments = [] } = {}) {
   if (snapshot?.version !== 1 || !Array.isArray(snapshot.messages)) return [];
   const messages = snapshot.messages.filter(message => !['system', 'developer'].includes(message?.role)
-    && !['brain-suggestions', 'support-context-provider', 'historical-support-snapshot', 'prior-execution-continuity', 'mod-shared-context-provider', 'mod-agent-context-provider', 'historical-execution-evidence']
+    && !['session-suggestions', 'brain-suggestions', 'support-context-provider', 'historical-support-snapshot', 'prior-execution-continuity', 'mod-shared-context-provider', 'mod-agent-context-provider', 'historical-execution-evidence']
       .includes(message?.metadata?.providerMessageSource));
   const lastUser = messages.findLastIndex(message => message?.role === 'user');
   return messages.map((message, index) => historicalProviderMessage(message, { attachments: index === lastUser ? attachments : [] }));
