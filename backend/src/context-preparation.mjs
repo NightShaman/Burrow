@@ -69,9 +69,10 @@ export function activeConversationLimits({ modelConfig = null, contextConfig = {
   };
 }
 
-function turnContextOptions({ rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support, transcript, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId, includeProfileFiles = true }) {
+function turnContextOptions({ evidenceReplay, rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support, transcript, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId, includeProfileFiles = true }) {
   return {
     rootDir,
+    evidenceReplay,
     ...(Array.isArray(transcript) ? { transcript } : {}),
     dataRoot,
     agentRuntime,
@@ -91,6 +92,7 @@ export async function prepareSessionTurnContext({
   rootDir,
   dataRoot,
   agentRuntime = null,
+  evidenceReplay = null,
   sessionId,
   contextConfig = {},
   modelConfig = null,
@@ -128,7 +130,8 @@ export async function prepareSessionTurnContext({
       sessionId, maxChars: tokenTargetToCharBudget(contextConfig.summaryTargetTokens, 6000), signal,
     });
   }
-  const options = turnContextOptions({ rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support, transcript: resolvedTranscript, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId });
+  await evidenceReplay?.prepare?.(resolvedTranscript, signal);
+  const options = turnContextOptions({ evidenceReplay, rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support, transcript: resolvedTranscript, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId });
   let turnContext = await buildTurnContext(options);
   signal?.throwIfAborted();
   const preCompressionInspection = inspectContextEngineResult({
@@ -146,7 +149,7 @@ export async function prepareSessionTurnContext({
   const compressionBudget = uncoveredEntryIds.length ? { ...selectedBudget, uncoveredEntryIds } : selectedBudget;
   let compressionResult = null;
   try {
-    compressionResult = await compressionRunner({ rootDir: dataRoot, sessionId, config: contextConfig, conversation, contextBudget: compressionBudget, transcriptSnapshot: resolvedTranscript, logger, stores, agentId, signal });
+    compressionResult = await compressionRunner({ evidenceReplay, rootDir: dataRoot, sessionId, config: contextConfig, conversation, contextBudget: compressionBudget, transcriptSnapshot: resolvedTranscript, logger, stores, agentId, signal });
     signal?.throwIfAborted();
   } catch (error) {
     signal?.throwIfAborted();
@@ -160,8 +163,9 @@ export async function prepareSessionTurnContext({
   if (compressionResult.compressed) {
     const refreshed = await (conversation || conversationAuthority({ store: stores?.conversations || null, agentId })).sessionSnapshot(sessionId, { signal, limits: activeConversationLimits({ modelConfig, contextConfig }) });
     signal?.throwIfAborted();
+    await evidenceReplay?.prepare?.(refreshed.entries, signal);
     turnContext = await buildTurnContext(turnContextOptions({
-      rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support,
+      evidenceReplay, rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support,
       transcript: refreshed.entries, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId,
     }));
     signal?.throwIfAborted();
@@ -183,6 +187,7 @@ export async function compressContextForPromptPressure({
   rootDir,
   dataRoot,
   agentRuntime = null,
+  evidenceReplay = null,
   sessionId,
   contextConfig = {},
   modelConfig = null,
@@ -208,7 +213,7 @@ export async function compressContextForPromptPressure({
   if (!shouldCompress) return { compressed: false, reason: 'prompt_pressure_ok', promptInspection };
   let compressionResult = null;
   try {
-    compressionResult = await runSessionCompression({ rootDir: dataRoot, sessionId, config: contextConfig, conversation, contextBudget: promptInspection, logger, stores, agentId, signal });
+    compressionResult = await runSessionCompression({ evidenceReplay, rootDir: dataRoot, sessionId, config: contextConfig, conversation, contextBudget: promptInspection, logger, stores, agentId, signal });
     signal?.throwIfAborted();
   } catch (error) {
     signal?.throwIfAborted();
@@ -218,7 +223,8 @@ export async function compressContextForPromptPressure({
   if (!compressionResult.compressed) return { ...compressionResult, promptInspection };
   const refreshed = await (conversation || conversationAuthority({ store: stores?.conversations || null, agentId })).sessionSnapshot(sessionId, { signal, limits: activeConversationLimits({ modelConfig, contextConfig }) });
   signal?.throwIfAborted();
-  const turnContext = await buildTurnContext(turnContextOptions({ rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support, transcript: refreshed.entries, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId, includeProfileFiles }));
+  await evidenceReplay?.prepare?.(refreshed.entries, signal);
+  const turnContext = await buildTurnContext(turnContextOptions({ evidenceReplay, rootDir, dataRoot, agentRuntime, sessionId, contextConfig, modelConfig, support, transcript: refreshed.entries, agentWorkspaceRoot, agentDataRoot, cacheRoot, stores, agentId, includeProfileFiles }));
   signal?.throwIfAborted();
   return { ...compressionResult, promptInspection, turnContext, conversationContext: conversationContextFromEngine(turnContext) };
 }

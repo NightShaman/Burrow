@@ -200,8 +200,8 @@ export async function appendCompressionSummary({ rootDir, sessionId = 'default',
 // Comparable conversation-only estimates, not a claim about the next assembled
 // provider request. Historical dispatch snapshots contribute their replayed
 // text/reference estimate, not original image bytes or obsolete support.
-function conversationTokenEstimate(transcript = [], summary = null, sourceEntryIds = null) {
-  const turns = providerTurnsFromTranscript(transcript);
+function conversationTokenEstimate(transcript = [], summary = null, sourceEntryIds = null, evidenceReplay = null) {
+  const turns = providerTurnsFromTranscript(transcript, evidenceReplay);
   const removed = sourceEntryIds === null ? null : new Set(sourceEntryIds);
   let chars = 0;
   for (const entry of transcript) {
@@ -229,9 +229,9 @@ export async function runSessionCompression(options = {}) {
   // Optional observation must neither affect storage nor create a second owner.
   const observe = (phase, details = {}) => {
     try {
-      if (phase === 'assessed') beforeTokens = conversationTokenEstimate(details.transcript);
+      if (phase === 'assessed') beforeTokens = conversationTokenEstimate(details.transcript, null, null, options.evidenceReplay);
       if (phase === 'stale') beforeTokens = null;
-      if (phase === 'completed') afterTokens = conversationTokenEstimate(details.transcript, details.summary, details.plan.sourceEntryIds);
+      if (phase === 'completed') afterTokens = conversationTokenEstimate(details.transcript, details.summary, details.plan.sourceEntryIds, options.evidenceReplay);
       if (phase === 'started') {
         started = true;
         operationalTelemetry('context-compaction-started', { ...fields(), reason: compactionReason(details.reason), outcome: 'started', durationMs: 0 });
@@ -253,7 +253,7 @@ export async function runSessionCompression(options = {}) {
   }
 }
 
-async function compressSession({ rootDir, sessionId = 'default', config = {}, contextBudget = null, force = false, maxChars = null, logger = null, stores = null, agentId, conversation = null, transcriptSnapshot = null, transcriptGeneration = null, expectedGeneration = null, signal = null } = {}, observe) {
+async function compressSession({ evidenceReplay = null, rootDir, sessionId = 'default', config = {}, contextBudget = null, force = false, maxChars = null, logger = null, stores = null, agentId, conversation = null, transcriptSnapshot = null, transcriptGeneration = null, expectedGeneration = null, signal = null } = {}, observe) {
   signal?.throwIfAborted();
   if (!conversation && !stores?.conversations) throw new Error('conversation_store_required');
   if (force) contextBudget = { ...contextBudget, pressure: 'compress', reason: 'manual' };
@@ -276,12 +276,13 @@ async function compressSession({ rootDir, sessionId = 'default', config = {}, co
     observe('stale');
     throw Object.assign(new Error('session_generation_stale'), { statusCode: 409 });
   }
+  await evidenceReplay?.prepare?.(transcript, signal);
   observe('assessed', { transcript });
   const existingSummaries = compressionSummariesFromTranscript(transcript);
   // The active successor already contains the current semantic summary. Only
   // its unsummarized chat tail is eligible for the next rotation.
   const candidateTranscript = transcript.filter((entry) => !entry?.metadata?.compressionSummary);
-  const plan = planContextCompression({ transcript: candidateTranscript, config, contextBudget });
+  const plan = planContextCompression({ evidenceReplay, transcript: candidateTranscript, config, contextBudget });
   if (force && plan.shouldCompress) plan.reason = 'manual';
   const result = {
     ok: true,
@@ -298,7 +299,7 @@ async function compressSession({ rootDir, sessionId = 'default', config = {}, co
   }
   // A preparation snapshot is safe for assessment, not a mutation authority.
   // Refresh/replan before rotation so intervening durable entries survive.
-  if (Array.isArray(transcriptSnapshot)) return compressSession({ rootDir, sessionId, config, contextBudget, force, maxChars, logger, stores, agentId, conversation: authority, expectedGeneration, signal }, observe);
+  if (Array.isArray(transcriptSnapshot)) return compressSession({ evidenceReplay, rootDir, sessionId, config, contextBudget, force, maxChars, logger, stores, agentId, conversation: authority, expectedGeneration, signal }, observe);
   const lifecycle = { sessionId, reason: plan.reason, compressed: false };
   await logger?.event?.('context-compaction-started', lifecycle);
   signal?.throwIfAborted();
@@ -323,7 +324,8 @@ async function compressSession({ rootDir, sessionId = 'default', config = {}, co
     return skipped;
   }
   if (appended.stale) {
-    const skipped = { ...result, reason: 'stale_transcript', plan: appended.rotation?.currentEntries ? planContextCompression({ transcript: appended.rotation.currentEntries.filter((entry) => !entry?.metadata?.compressionSummary), config, contextBudget }) : plan };
+    if (appended.rotation?.currentEntries) await evidenceReplay?.prepare?.(appended.rotation.currentEntries, signal);
+    const skipped = { ...result, reason: 'stale_transcript', plan: appended.rotation?.currentEntries ? planContextCompression({ evidenceReplay, transcript: appended.rotation.currentEntries.filter((entry) => !entry?.metadata?.compressionSummary), config, contextBudget }) : plan };
     await logger?.event?.('context-compaction-completed', { ...lifecycle, reason: skipped.reason });
     signal?.throwIfAborted();
     await logger?.event?.('context-compression-skip', skipped);

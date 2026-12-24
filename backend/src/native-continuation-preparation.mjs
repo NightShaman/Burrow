@@ -1,6 +1,6 @@
 import { attestPreparation } from './pool-replay-attestation.mjs';
 export { isPreparedPoolReplay } from './pool-replay-attestation.mjs';
-import { normalizeProviderMessages, replaceGroupChannelMessages, replaceSharedContextMessages, replaceTaskObjective } from './provider-messages.mjs';
+import { isRetainedResultEnvelope, normalizeProviderMessages, replaceGroupChannelMessages, replaceSharedContextMessages, replaceTaskObjective } from './provider-messages.mjs';
 import { compactSearchMatch } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { createHash } from 'node:crypto';
@@ -34,7 +34,7 @@ function projectValue(value, { maxChars, artifactRef = null } = {}) {
   if (Array.isArray(value)) return value.map((item) => projectValue(item, { maxChars, artifactRef }));
   if (!value || typeof value !== 'object') return value;
   // Receipt locators are identities, not excerpts: never clip the recovery path.
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, ['channelId', 'deliveryId', 'entryId', 'runId', 'id', 'participantAgentIds', 'recipientAgentIds', 'olderCursor', 'nextCursor', 'sourceRef', 'sessionId', 'sourceSessionId', 'artifacts', 'artifactRef', 'execution', 'childRun', 'childSessionId', 'target', 'verification', 'blockers', 'readiness', 'retryable'].includes(key) ? item : projectValue(item, { maxChars, artifactRef })]));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, ['channelId', 'deliveryId', 'entryId', 'runId', 'id', 'participantAgentIds', 'recipientAgentIds', 'olderCursor', 'nextCursor', 'sourceRef', 'proofRef', 'attachmentIds', 'sessionId', 'sourceSessionId', 'artifacts', 'artifactRef', 'execution', 'childRun', 'childSessionId', 'target', 'verification', 'blockers', 'readiness', 'retryable'].includes(key) ? item : projectValue(item, { maxChars, artifactRef })]));
 }
 
 function projectToolFields(messages = [], maxChars = 0) {
@@ -44,7 +44,16 @@ function projectToolFields(messages = [], maxChars = 0) {
     if (message?.role !== 'tool' || typeof message.content !== 'string') return message;
     try {
       const parsed = JSON.parse(message.content);
-      if (['load_skill', 'spawn_subagent', 'finish_subagent'].includes(parsed.tool)) return message;
+      if (isRetainedResultEnvelope(parsed) || ['load_skill', 'spawn_subagent', 'finish_subagent'].includes(parsed.tool)) return message;
+      // The cursor describes the exact page delivered. Never trim the JSON
+      // string without adjusting the offset or split a surrogate pair.
+      if (parsed.tool === 'run_evidence_read' && typeof parsed.evidence?.text === 'string') {
+        const { evidence } = parsed;
+        if (evidence.text.length <= fieldBudget) return message;
+        const end = /[\uD800-\uDBFF]/.test(evidence.text[fieldBudget - 1]) ? fieldBudget - 1 : fieldBudget;
+        return { ...message, content: JSON.stringify({ ...parsed, evidence: { ...evidence,
+          text: evidence.text.slice(0, end), truncated: true, nextOffset: (evidence.offset ?? 0) + end } }) };
+      }
       const scheduled = scheduledResultReceipt(parsed);
       if (scheduled) return { ...message, content: JSON.stringify({ tool: parsed.tool, ok: parsed.ok, error: parsed.error, ...scheduled }) };
       if (parsed.tool === 'files_search' && Array.isArray(parsed.matches)) {

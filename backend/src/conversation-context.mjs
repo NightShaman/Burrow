@@ -118,7 +118,7 @@ function buildSummaryProvenance({ priorMessages, recentMessages, priorSummary, p
   };
 }
 
-export function buildConversationContext({ transcript = [], limits = {} } = {}) {
+export function buildConversationContext({ transcript = [], evidenceReplay = null, limits = {} } = {}) {
   const rawRecentCharBudget = limits.rawRecentChars ?? limits.recentDialogueChars ?? 6_000;
   const priorSummaryCharBudget = limits.priorSummaryChars ?? 4_000;
   const minRawRecentTurns = Math.max(1, limits.minRawRecentTurns ?? 6);
@@ -127,7 +127,7 @@ export function buildConversationContext({ transcript = [], limits = {} } = {}) 
   const excludedCounts = { events: 0, receipts: 0, debug: 0 };
   const excludedChars = { events: 0, receipts: 0, debug: 0 };
   const chatMessages = [];
-  const providerTurns = providerTurnsFromTranscript(entries);
+  const providerTurns = providerTurnsFromTranscript(entries, evidenceReplay);
   const promptEnteringEntries = entries.filter((entry) => entry?.entersPrompt === true && entry?.type !== 'execution_digest').map(promptEnteringProjection);
 
   for (const entry of entries) {

@@ -55,7 +55,7 @@ export async function runtimeHostContext(executionContext = {}) {
   return context;
 }
 
-export async function prepareRuntimePromptContext({ shouldCallModel = true, externalOwner, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
+export async function prepareRuntimePromptContext({ evidenceReplay = null, shouldCallModel = true, externalOwner, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores = null, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation = null, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, temporalContext = null, incomingAgentMessage = null, operatorTurn = false, currentSpeaker = null, chatReply = null, recoveryManifest = null, signal = null, modAgentContext = null, sharedModContext = null } = {}) {
   signal?.throwIfAborted();
   const groupSupport = groupChannelContext?.channelId && Array.isArray(groupChannelContext.turns) ? { groupChannel: groupChannelContext } : {};
   const hostContext = modAgentContext ? null : runtimeHostReference(executionContext);
@@ -76,11 +76,15 @@ export async function prepareRuntimePromptContext({ shouldCallModel = true, exte
   const promptSkills = !allowSkills ? [] : await projectPromptSkills({
     stores, project, existing: route.promptPlan.promptSkills, directiveSkillIds: directive?.directiveSkillIds,
   });
+  const working = evidenceReplay ? await evidenceReplay.workingView(ambientWorkingContext, signal) : ambientWorkingContext;
+  const workingNotes = !modAgentContext && executionContext.toolSchemas?.some(tool => tool.function?.name === 'memory_working_search')
+    ? working?.continuity : null;
   const contextBuild = await buildContextForTurn({
     rootDir,
     dataRoot: sessionRoot,
     sessionId: resolvedSessionId,
     preparedContext,
+    evidenceReplay,
     contextOptions: {
       stores, agentId: runtimeState.agentId,
       sessionRecallAllowed: !externalOwner && !modAgentContext && !groupChannelContext?.scheduledJobId &&
@@ -98,7 +102,7 @@ export async function prepareRuntimePromptContext({ shouldCallModel = true, exte
     selectedSkills: route.promptPlan.selectedSkills,
     promptSkills,
     availableSkills: allowSkills ? route.skills?.catalog : [],
-    supportContext: modAgentContext ? { temporalContext, ...groupSupport, projectDirection: directive?.direction } : { subagents: structuredSubagents, extraEyesReview, workingContext: directive ? { ...ambientWorkingContext, activeProject: project } : ambientWorkingContext, projectDirection: directive?.direction, runtimeHost: hostContext, temporalContext, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, ...groupSupport },
+    supportContext: modAgentContext ? { temporalContext, ...groupSupport, projectDirection: directive?.direction } : { subagents: structuredSubagents, extraEyesReview, workingNotes, workingContext: directive ? { ...working, activeProject: project } : working, projectDirection: directive?.direction, runtimeHost: hostContext, temporalContext, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, ...groupSupport },
     modelProfile: null,
     task: modelTask, taskObjective: executionContext.taskCheckout?.initial,
     attachments: promptAttachments,
@@ -109,7 +113,7 @@ export async function prepareRuntimePromptContext({ shouldCallModel = true, exte
     limits: { rawRecentChars: preparedContext.turnContext?.limits?.rawRecentChars, recentDialogueChars: preparedContext.turnContext?.limits?.rawRecentChars, priorSummaryChars: preparedContext.turnContext?.limits?.priorSummaryChars },
     modelConfig,
     tools: executionContext.toolSchemas,
-    promptPressure: { signal, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
+    promptPressure: { signal, evidenceReplay, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
   });
   signal?.throwIfAborted();
   executionContext?.groupChatContinuation?.configure(async (fresh) => {

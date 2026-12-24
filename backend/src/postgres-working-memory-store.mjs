@@ -174,6 +174,12 @@ export class PostgresWorkingMemoryStore {
           [r.id, r.agentId],
         )
       ).rows[0];
+      // Replacement of a native note is not an upsert into another scope.
+      // Check the active row under the same lock as its revision.
+      if (input.replaceActiveNote && (!old || old.session_id !== r.sessionId || old.conversation_id !== r.conversationId
+          || old.project !== r.project || old.state !== 'active' || old.pinned || new Date(old.expires_at) < new Date(stamp))) {
+        throw Error('working_note_unavailable');
+      }
       const refs = json(r.sourceRefs);
       const material =
         !old ||
@@ -218,17 +224,21 @@ export class PostgresWorkingMemoryStore {
     project = null,
     includeInactive = false,
     limit = 50,
+    note = null,
   } = {}) {
     await this.ready();
     if (!text(agentId)) throw Error("working_memory_agent_id_required");
     const q = await this.pool.query(
-      `SELECT * FROM working_memory WHERE agent_id=$1 AND ($2::text IS NULL OR project=$2) AND (pinned OR expires_at >= $3) AND ($4 OR state='active') ORDER BY updated_at DESC LIMIT $5`,
+      `SELECT * FROM working_memory WHERE agent_id=$1 AND ($2::text IS NULL OR project=$2) AND (pinned OR expires_at >= $3) AND ($4 OR state='active')
+       AND ($6::text IS NULL OR (session_id=$6 AND conversation_id=$7 AND starts_with(id,$8)))
+       ORDER BY updated_at DESC,id LIMIT $5`,
       [
         agentId,
         project || null,
         this.clock(),
         includeInactive,
         clamp(limit, 1, 100, 50),
+        note?.sessionId || null, note?.conversationId || null, note?.prefix || null,
       ],
     );
     return q.rows.map(row);
@@ -237,6 +247,7 @@ export class PostgresWorkingMemoryStore {
     agentId,
     project = null,
     query,
+    note = null,
     limit = 5,
     includeInactive = false,
   } = {}) {
@@ -244,7 +255,9 @@ export class PostgresWorkingMemoryStore {
     if (!text(agentId)) throw Error("working_memory_agent_id_required");
     if (!text(query)) return [];
     const q = await this.pool.query(
-      `WITH matches AS (SELECT m.*, ts_rank_cd(to_tsvector('simple',m.title || ' ' || m.content), websearch_to_tsquery('simple',$3)) score FROM working_memory m WHERE m.agent_id=$1 AND ($2::text IS NULL OR m.project=$2) AND (m.pinned OR m.expires_at >= $4) AND ($5 OR m.state='active') AND to_tsvector('simple',m.title || ' ' || m.content) @@ websearch_to_tsquery('simple',$3)) SELECT * FROM matches ORDER BY score DESC,updated_at DESC LIMIT $6`,
+      `WITH matches AS (SELECT m.*, ts_rank_cd(to_tsvector('simple',m.title || ' ' || m.content), websearch_to_tsquery('simple',$3)) score FROM working_memory m WHERE m.agent_id=$1 AND ($2::text IS NULL OR m.project=$2) AND (m.pinned OR m.expires_at >= $4) AND ($5 OR m.state='active')
+        AND ($7::text IS NULL OR NOT starts_with(m.id,'note:') OR (m.session_id=$8 AND m.conversation_id=$9 AND starts_with(m.id,$7)))
+        AND to_tsvector('simple',m.title || ' ' || m.content) @@ websearch_to_tsquery('simple',$3)) SELECT * FROM matches ORDER BY score DESC,updated_at DESC LIMIT $6`,
       [
         agentId,
         project || null,
@@ -252,6 +265,7 @@ export class PostgresWorkingMemoryStore {
         this.clock(),
         includeInactive,
         clamp(limit, 1, 10, 5),
+        note?.prefix || null, note?.sessionId || null, note?.conversationId || null,
       ],
     );
     return q.rows.map((x) => ({ ...row(x), score: Number(x.score) }));

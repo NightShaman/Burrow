@@ -41,9 +41,9 @@ function sideChannelExclusionsFromConversation(conversation = {}) {
   };
 }
 
-export function buildContextEngineResult({ transcript = [], limits = {}, support = {}, promptSections = [] } = {}) {
+export function buildContextEngineResult({ transcript = [], evidenceReplay = null, limits = {}, support = {}, promptSections = [] } = {}) {
   const resolvedLimits = normalizeLimits(limits);
-  const conversation = buildConversationContext({ transcript, limits: resolvedLimits });
+  const conversation = buildConversationContext({ transcript, evidenceReplay, limits: resolvedLimits });
   const result = createContextEngineResult({
     recentMessages: conversation.recentMessages,
     priorSummary: conversation.priorSummary,
@@ -66,6 +66,7 @@ export async function buildTurnContext({
   dataRoot = rootDir,
   sessionId = 'default',
   transcript = null,
+  evidenceReplay = null,
   limits = {},
   support = {},
   promptSections = [],
@@ -99,6 +100,7 @@ export async function buildTurnContext({
   }
   const context = buildContextEngineResult({
     transcript: resolvedTranscript,
+    evidenceReplay,
     limits,
     support: profileFiles?.files?.length ? { ...support, profileFiles } : support,
     promptSections,

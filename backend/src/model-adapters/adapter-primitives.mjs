@@ -361,6 +361,7 @@ function nativeToolReceipt(result = {}) {
     tasks_list_workflow_waits: ['waits', 'hasMore', 'nextCursor'],
     runtime_context_inspect: ['section', 'environment', 'references', 'hasMore', 'nextCursor'],
     reference_read: ['kind', 'task', 'turn', 'proof', 'artifact', 'locator', 'recordChecked', 'accessChecked', 'authority'],
+    run_evidence_read: ['status', 'evidence', 'authority'],
     run_evidence_search: ['agentId', 'query', 'count', 'totalMatches', 'results', 'diagnostics', 'authority'],
     brain_search: ['agentId', 'result'],
     brain_read: ['agentId', 'result'],

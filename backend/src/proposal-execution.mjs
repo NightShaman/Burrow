@@ -1,3 +1,4 @@
+import { readRetainedEvidence } from './retained-tool-evidence.mjs';
 import { redactText } from './redaction.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { executeOperatorDecisionTool, OPERATOR_DECISION_TOOLS } from './operator-decision-tools.mjs';
@@ -355,6 +356,16 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       continue;
     }
 
+    if (action.tool === 'run_evidence_read') {
+      const call = { tool: action.tool, toolCallId: action.toolCallId || null };
+      const started = await traceLogger?.toolStart?.(call);
+      const result = await readRetainedEvidence(action.evidenceArguments, executionContext, abortSignal);
+      toolResults.push(result);
+      await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...call, activityId: started?.payload?.activityId,
+        ok: result.ok, status: result.status, error: result.error });
+      continue;
+    }
+
     if (action.tool === 'run_evidence_search') {
       const started = await traceLogger?.toolStart?.({ tool: action.tool, query: action.query });
       const result = await searchAgentRunEvidence({ conversationStore: conversationStore || executionContext?.conversationStore || executionContext?.stores?.conversations, agentId: agentId || executionContext?.agentId, sessionId: sessionId || executionContext?.sessionId, query: action.query, limit: action.limit });
@@ -369,6 +380,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       try { result = action.sourceAgentId != null && action.sourceAgentId !== executionContext?.agentId
         ? await searchOtherDialogue(action, executionContext, abortSignal)
         : await searchAgentSessionEvidence({
+        toolSchemas: executionContext?.toolSchemas,
         conversationStore: conversationStore || executionContext?.conversationStore || executionContext?.stores?.conversations,
         continuityStore: executionContext?.stores?.continuity,
         rootDir: executionContext?.agentWorkspaceRoot || rootDir,
@@ -417,7 +429,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
     }
     if (action.tool === 'memory_working_search') {
       const started = await traceLogger?.toolStart?.({ tool: 'memory_working_search', query: action.query, project: action.project || null });
-      const result = await executeWorkingMemorySearchTool({ arguments: { query: action.query, project: action.project, limit: action.limit }, agentId, continuityScope: executionContext?.continuityScope, store: workingMemoryStore || executionContext?.stores?.workingMemory });
+      const result = await executeWorkingMemorySearchTool({ sessionId, conversationId: resolvedConversationId || executionContext?.sessionId, resetGeneration: executionContext?.resetGeneration, arguments: { query: action.query, project: action.project, limit: action.limit }, agentId, continuityScope: executionContext?.continuityScope, store: workingMemoryStore || executionContext?.stores?.workingMemory });
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'memory_working_search', ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, query: result.query, project: result.project, resultCount: result.resultCount ?? 0, error: result.error || null });
       continue;
@@ -433,7 +445,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
 
     if (action.tool === 'memory_working_write') {
       const started = await traceLogger?.toolStart?.({ tool: 'memory_working_write', project: action.project, kind: action.memoryKind });
-      const result = await executeWorkingMemoryRecordTool({ arguments: { project: action.project, kind: action.memoryKind, state: action.state, title: action.title, content: action.content, sourceRefs: action.sourceRefs }, agentId, sessionId, conversationId: resolvedConversationId, continuityScope: executionContext?.continuityScope, store: workingMemoryStore || executionContext?.stores?.workingMemory });
+      const result = await executeWorkingMemoryRecordTool({ resetGeneration: executionContext?.resetGeneration, arguments: { recordId: action.recordId, project: action.project, kind: action.memoryKind, state: action.state, title: action.title, content: action.content, sourceRefs: action.sourceRefs }, agentId, sessionId, conversationId: resolvedConversationId || executionContext?.sessionId, continuityScope: executionContext?.continuityScope, store: workingMemoryStore || executionContext?.stores?.workingMemory });
       toolResults.push(result);
       await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'memory_working_write', ...(started?.payload?.activityId ? { activityId: started.payload.activityId } : {}), ok: result.ok, record: result.record || null, error: result.error || null });
       continue;

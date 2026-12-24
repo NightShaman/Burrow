@@ -4,7 +4,7 @@ import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { turnWorkspaceFacts } from './turn-workspace-facts.mjs';
 import { applyWorkingContextEvents, verifiedEventsFromTurnInput, workingContextFromSession } from './working-context.mjs';
-import { loadWorkingContinuityAsync, normalizeContinuityScope, projectHandoffsIntoWorkingContinuity } from './working-memory-continuity.mjs';
+import { notePrefix, loadWorkingContinuityAsync, normalizeContinuityScope, projectHandoffsIntoWorkingContinuity } from './working-memory-continuity.mjs';
 import { validateReadEvidence } from './read-evidence.mjs';
 import { recentFileReferentSummaryFromTurns, resolveFileReferent } from './file-referents.mjs';
 
@@ -101,7 +101,8 @@ export async function prepareRuntimeSessionContext({ sessionRoot, resolvedSessio
   const deicticFiles = { files: explicitWorkspaceFiles, summary: null, applied: false, ambiguous: false, question: null };
   const workspaceFiles = deicticFiles.files.length ? deicticFiles.files : explicitWorkspaceFiles;
   const workingContinuity = projectHandoffsIntoWorkingContinuity({
-    continuity: await loadWorkingContinuityAsync({ store: stores.workingMemory, agentId: runtimeState.agentId || null, continuityScope }),
+    continuity: await loadWorkingContinuityAsync({ store: stores.workingMemory, agentId, continuityScope,
+      note: { sessionId: resolvedSessionId, conversationId: conversationId || resolvedSessionId, prefix: notePrefix(Number(metadata?.resetGeneration || 0)) } }),
     handoffs: continuityHandoffs,
     agentId: runtimeState.agentId || null,
     continuityScope,

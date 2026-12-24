@@ -1,3 +1,5 @@
+import { notePrefix } from './working-memory-continuity.mjs';
+import { redactText } from './redaction.mjs';
 import { randomUUID } from 'node:crypto';
 
 function selectedProject(requestedProject) {
@@ -14,7 +16,7 @@ function authorizedProject({ requestedProject, continuityScope }) {
 
 // Working memory is local, agent- and continuity-scope-bound operational
 // evidence. A model can select within its scope, never select the scope.
-export async function executeWorkingMemorySearchTool({ arguments: args = {}, agentId = null, continuityScope = null, store = null } = {}) {
+export async function executeWorkingMemorySearchTool({ sessionId, conversationId, resetGeneration = 0, arguments: args = {}, agentId = null, continuityScope = null, store = null } = {}) {
   const query = String(args.query || '').trim();
   const { project, error: scopeError } = authorizedProject({ requestedProject: args.project, continuityScope });
   if (!query) return { tool: 'memory_working_search', ok: false, query: null, project, results: [], error: 'query_required' };
@@ -23,7 +25,8 @@ export async function executeWorkingMemorySearchTool({ arguments: args = {}, age
   if (!store) return { tool: 'memory_working_search', ok: false, results: [], error: 'working_memory_store_required' };
   const workingStore = store;
   try {
-    const results = await workingStore.search({ agentId, project, query, limit: args.limit });
+    const results = await workingStore.search({ agentId, project, query, limit: args.limit,
+      note: { sessionId, conversationId, prefix: notePrefix(resetGeneration) } });
     return {
       tool: 'memory_working_search', ok: true, query, project, agentId,
       results: results.map((item) => ({ id: item.id, project: item.project, kind: item.kind, state: item.state, title: item.title, content: item.content, sourceRefs: item.sourceRefs, updatedAt: item.updatedAt, expiresAt: item.expiresAt, score: item.score })),
@@ -55,16 +58,23 @@ export async function executeRollingContinuitySearchTool({ arguments: args = {},
   } finally { /* composed store remains open */ }
 }
 
-export async function executeWorkingMemoryRecordTool({ arguments: args = {}, agentId = null, sessionId = null, conversationId = null, continuityScope = null, store = null } = {}) {
+export async function executeWorkingMemoryRecordTool({ resetGeneration = 0, arguments: args = {}, agentId = null, sessionId = null, conversationId = null, continuityScope = null, store = null } = {}) {
   if (!agentId || !sessionId || !conversationId) return { tool: 'memory_working_write', ok: false, error: 'working_memory_scope_unavailable' };
   const { project, error: scopeError } = authorizedProject({ requestedProject: args.project, continuityScope });
   if (scopeError) return { tool: 'memory_working_write', ok: false, error: scopeError };
   if (!store) return { tool: 'memory_working_write', ok: false, error: 'working_memory_store_required' };
   const workingStore = store;
   try {
+    const prefix = notePrefix(resetGeneration);
+    const replace = args.recordId !== undefined;
+    if (replace && (typeof args.recordId !== 'string' || !args.recordId.startsWith(prefix))) {
+      return { tool: 'memory_working_write', ok: false, error: 'working_note_unavailable' };
+    }
     const item = await workingStore.record({
-      id: randomUUID(), agentId, sessionId, conversationId, project, kind: args.kind,
-      state: args.state || 'active', title: args.title, content: args.content, sourceRefs: args.sourceRefs,
+      id: replace ? args.recordId : prefix + randomUUID(), replaceActiveNote: replace,
+      agentId, sessionId, conversationId, project, kind: args.kind,
+      state: args.state || 'active', title: redactText(args.title), content: redactText(args.content),
+      sourceRefs: args.sourceRefs?.map(ref => redactText(ref)),
     });
     return { tool: 'memory_working_write', ok: true, record: { id: item.id, agentId: item.agentId, project: item.project, kind: item.kind, state: item.state, title: item.title, sourceRefs: item.sourceRefs, expiresAt: item.expiresAt }, error: null };
   } catch (error) {

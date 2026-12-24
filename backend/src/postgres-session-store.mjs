@@ -150,6 +150,13 @@ export class PostgresSessionStore {
         await client.query('LOCK TABLE tiddle_entries,tiddle_envelopes IN SHARE ROW EXCLUSIVE MODE');
         await purgeModContinuitySource(client, agentId, sessionId);
       }
+      // Retention can remove the entire generation counter. Retire only the
+      // disappearing session's active native notes under its authority lock;
+      // a later session reusing this route must not inherit or update them.
+      if ((await client.query("SELECT to_regclass('working_memory') AS relation")).rows[0]?.relation) {
+        await client.query(`UPDATE working_memory SET state='superseded',updated_at=now()
+          WHERE agent_id=$1 AND session_id=$2 AND state='active' AND starts_with(id,'note:')`, [agentId, sessionId]);
+      }
       const result = await client.query('DELETE FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2', [agentId, sessionId]);
       return {deleted:result.rowCount === 1};
     });
@@ -337,16 +344,48 @@ export class PostgresSessionStore {
 
   // Resolve a durable chat ID in the active history (including compaction,
   // excluding older reset generations unless Archive explicitly requests them).
-  async readActiveEntryById({ agentId, sessionId, entryId, signal, includeResetHistory = false } = {}) {
+  // Discover only provider snapshots in this session and reset generation.
+  // A run can span compactions. Newer active copies win over older originals.
+  // Use the Proof index and lexical type field without coercing bodies to jsonb.
+  async activeProviderEntries({ agentId, sessionId, runId, entryId = null, signal } = {}) {
+    // Inline locators must not depend on the auxiliary run index. Legacy
+    // originals can have a payload ID without an entry_id or run_key.
+    const match = entryId == null ? 'e.run_key=$3'
+      : `burrow_history_key(e.entry_key)=burrow_history_text($3) AND (e.entry_id=$3 OR NULLIF(e.entry_id,'') IS NULL)`;
+    const { rows } = await sessionReadQuery(this.pool, `WITH candidates AS (
+      SELECT e.entry_id,e.entry,0 AS priority,0::bigint AS generation,e.sequence
+      FROM conversation_entries e WHERE e.agent_id=$1 AND e.session_id=$2 AND ${match}
+      UNION ALL
+      SELECT e.entry_id,e.entry,1,a.generation,e.ordinal FROM conversation_archive_entries e
+      JOIN conversation_archives a ON a.agent_id=e.agent_id AND a.session_id=e.session_id AND a.archive_id=e.source_id
+      JOIN conversation_sessions s ON s.agent_id=e.agent_id AND s.session_id=e.session_id
+      WHERE e.agent_id=$1 AND e.session_id=$2 AND ${match} AND a.kind='compacted'
+        AND a.generation>=COALESCE((s.metadata->>'resetGeneration')::bigint,
+          (SELECT max(r.generation)+1 FROM conversation_archives r
+            WHERE r.agent_id=$1 AND r.session_id=$2 AND r.kind='reset'),0)
+    ) SELECT DISTINCT ON(entry_id) entry_id,entry,sequence FROM candidates
+      JOIN conversation_sessions owner ON owner.agent_id=$1 AND owner.session_id=$2
+      WHERE owner.metadata->>'forkedFrom' IS NULL AND (burrow_json_members(entry,ARRAY['type']))[1]::text='"provider_history"'
+      ORDER BY entry_id,priority,generation DESC,sequence`, [agentId,sessionId,entryId ?? proofRunKey({ runId })], { signal });
+    // Rename moves the owner row, never the original bytes. Only this
+    // scoped projection follows it. A fork contains copies, not owned runs.
+    return rows.map(row => ({ ...rowEntry(row), sessionId }));
+  }
+
+  async readActiveEntryById({ agentId, sessionId, entryId, signal, includeResetHistory = false, withOccurrence = false } = {}) {
     // The logical identity projection is indexed on both stores and includes
     // older rows with only a payload ID. Never parse archived bodies to find a
     // quote: validation runs before the browser receives send acknowledgment.
-    const { rows } = await sessionReadQuery(this.pool, `SELECT sequence,entry FROM (
-      SELECT e.sequence,e.entry,0 AS priority,0::bigint AS generation,'' AS source FROM conversation_entries e
+    const { rows } = await sessionReadQuery(this.pool, `SELECT sequence,entry,reset_archive FROM (
+      SELECT e.sequence,e.entry,0 AS priority,0::bigint AS generation,'' AS source,false AS reset_archive FROM conversation_entries e
       WHERE e.agent_id=$1 AND e.session_id=$2 AND burrow_history_key(e.entry_key)=burrow_history_text($3)
         AND (e.entry_id=$3 OR NULLIF(e.entry_id,'') IS NULL)
       UNION ALL
-      SELECT e.ordinal,e.entry,1,a.generation,a.archive_id FROM conversation_archive_entries e
+      SELECT e.ordinal,e.entry,1,a.generation,a.archive_id,
+        (a.kind='reset' OR a.generation<COALESCE((s.metadata->>'resetGeneration')::bigint,
+          (SELECT max(r.generation)+1 FROM conversation_archives r WHERE r.agent_id=$1 AND r.session_id=$2 AND r.kind='reset'),0)
+          OR COALESCE(a.created_at<=burrow_legacy_instant(s.metadata->>'resetAt'),false))
+      FROM conversation_archive_entries e
       JOIN conversation_archives a ON a.agent_id=e.agent_id AND a.session_id=e.session_id AND a.archive_id=e.source_id
       JOIN conversation_sessions s ON s.agent_id=e.agent_id AND s.session_id=e.session_id
       WHERE e.agent_id=$1 AND e.session_id=$2 AND ($4::boolean OR (a.kind='compacted'
@@ -356,6 +395,7 @@ export class PostgresSessionStore {
         AND burrow_history_key(e.entry_key)=burrow_history_text($3)
         AND (e.entry_id=$3 OR NULLIF(e.entry_id,'') IS NULL)
     ) matches ORDER BY priority,generation DESC,source DESC,sequence LIMIT 1`, [agentId, sessionId, entryId, includeResetHistory], { signal });
+    if (withOccurrence && rows[0]) return { entry: rowEntry(rows[0]), session_id: sessionId, reset_archive: rows[0].reset_archive };
     return rowEntry(rows[0]);
   }
 

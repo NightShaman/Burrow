@@ -5,8 +5,11 @@ import { contextUsageFromRequest, providerInputAccounting } from './model-adapte
 // Retention and compression charge the same historical input that replay sends:
 // original user text and media references, without old support or image bytes.
 // Complete dispatch snapshots remain immutable archival evidence.
-export function providerTurnsFromTranscript(entries = []) {
+export function providerTurnsFromTranscript(entries = [], evidenceReplay = null) {
   const turns = new Map();
+  const completed = new Set(evidenceReplay ? entries.filter(entry => entry.type === 'message' && entry.role === 'assistant'
+    && entry.entersPrompt && entry.visibility === 'chat' && entry.metadata?.terminalStatus === 'completed'
+    && entry.metadata.decision === 'answered').map(entry => entry.runId) : []);
   const interruptions = new Map();
   const steering = new Map();
   for (const entry of entries) {
@@ -26,7 +29,8 @@ export function providerTurnsFromTranscript(entries = []) {
         && snapshot.messages.every(item => ['assistant', 'tool'].includes(item?.role))
         && snapshot.messages.some(item => Array.isArray(item.responsesOutputOrder))) {
         // Repair older split batches on read only, before accounting and replay.
-        const messages = assistantHistorySuffix(snapshot.messages);
+        const original = assistantHistorySuffix(snapshot.messages);
+        const messages = completed.has(entry.runId) ? evidenceReplay(entry, original) : original;
         if (!turns.has(`${entry.runId}:assistant`)) turns.set(`${entry.runId}:assistant`, { ...snapshot, messages });
       }
       if (snapshot?.version === 1 && Array.isArray(snapshot.messages)

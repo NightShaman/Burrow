@@ -85,9 +85,9 @@ export function normalizeContextCompressionConfig(config = {}) {
   };
 }
 
-export function planContextCompression({ transcript = [], config = {}, contextBudget = null } = {}) {
+export function planContextCompression({ transcript = [], evidenceReplay = null, config = {}, contextBudget = null } = {}) {
   const compression = normalizeContextCompressionConfig(config);
-  const providerTurns = providerTurnsFromTranscript(transcript);
+  const providerTurns = providerTurnsFromTranscript(transcript, evidenceReplay);
   const chatMessages = (Array.isArray(transcript) ? transcript : []).filter(isCompressionEntry).map((entry) => ({
     id: entry.id || null,
     ts: entry.ts || null,

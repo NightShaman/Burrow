@@ -1,3 +1,4 @@
+import { dialogueSnippet, dialogueTurn } from './dialogue-projection.mjs';
 import { recallLexicalQuery } from './session-recall-query.mjs';
 import { archiveReadCheckpoint, archiveReadTasks } from './archive-read-scope.mjs';
 import { archiveReadBudget } from './postgres-archive-read.mjs';
@@ -187,6 +188,15 @@ function compactEntry(entry, query) {
   };
 }
 
+// Native recall, unlike operator/CLI search, returns historical dialogue.
+// Keep the original store occurrence private to ranking and window lookups.
+function recalledDialogue(entry, scope, query = '', expand = false) {
+  const { sessionId } = scope;
+  const turn = dialogueTurn(entry, scope);
+  return { ...dialogueSnippet(turn, snippet(turn.content, query), expand), sessionId,
+    type: entry.metadata?.compressionSummary ? 'summary' : 'message' };
+}
+
 function parseTime(value) {
   const text = String(value || '').trim();
   if (!text) return null;
@@ -302,7 +312,7 @@ export async function searchSessionEvidence({ conversationStore = null, agentId 
  * outside automatic prompt/context construction, but this explicit tool may
  * retrieve them with reset-archive provenance.
  */
-async function searchAgentSessionEvidenceOwned({ conversationStore = null, continuityStore = null, rootDir, additionalRootDirs = [], dataRoot = null, agentId = null, sessionId = 'default', query = '', scope = 'agent_sessions', role = 'any', includeSummaries = false, limit = 12, since = null, until = null, sourceId = null, sourceSessionId = null, neighborCount = 1, signal, deadline } = {}) {
+async function searchAgentSessionEvidenceOwned({ conversationStore = null, continuityStore = null, toolSchemas = [], rootDir, additionalRootDirs = [], dataRoot = null, agentId = null, sessionId = 'default', query = '', scope = 'agent_sessions', role = 'any', includeSummaries = false, limit = 12, since = null, until = null, sourceId = null, sourceSessionId = null, neighborCount = 1, signal, deadline } = {}) {
   // Explicit retrieval may search reset snapshots; ordinary prompt/context never does.
   const normalizedScope = 'agent_sessions';
   const max = parseLimit(limit, 12);
@@ -313,7 +323,7 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
   const currentSessionId = await canonicalHistorySessionId(metadataStore, { agentId, sessionId: String(sessionId || 'default') });
   if (sourceSessionId) sourceSessionId = await canonicalHistorySessionId(metadataStore, { agentId, sessionId: sourceSessionId });
   if (typeof conversationStore.searchRecallCandidates === 'function') return indexedAgentSessionEvidence({
-    conversationStore, continuityStore, agentId, currentSessionId, query, role, includeSummaries, limit: max, since, until, sourceId, sourceSessionId, neighborCount, signal, deadline,
+    conversationStore, continuityStore, toolSchemas, agentId, currentSessionId, query, role, includeSummaries, limit: max, since, until, sourceId, sourceSessionId, neighborCount, signal, deadline,
   });
   const lexical = sourceId ? null : recallLexicalQuery(query);
   const sessionRecords = (await Promise.all(roots.map(async (candidateRoot) => (await evidenceSessions({ conversationStore, agentId, rootDir: candidateRoot, includeArchived: true, signal, deadline })).map((record) => ({ rootDir: candidateRoot, sessionId: record.id }))))).flat();
@@ -337,10 +347,9 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
       seenEntries.add(entryKey);
 
       matches.push({
-        ...compactEntry(entry, query),
+        ...recalledDialogue(entry, { agentId, sessionId: candidate.sessionId, ownTools: toolSchemas,
+          resetArchive: Boolean(entry.metadata?.resetArchive) }, query, sourceId),
         matchType: lexicalType(hit?.exact, lexical),
-        original: sourceId ? entry : undefined,
-        sourceRef: { kind: 'conversation_entry', agentId, sessionId: candidate.sessionId, entryId: entry.id },
         expandable: Boolean(entry.id),
         recallScore: recallScore(entry, query),
         source: {
@@ -371,9 +380,8 @@ async function searchAgentSessionEvidenceOwned({ conversationStore = null, conti
     const index = dialogue.findIndex(entry => entry.id === match.id);
     const radius = Math.min(3, Math.max(0, Number(neighborCount) || 0));
     match.neighbors = index < 0 ? [] : dialogue.slice(Math.max(0, index - radius), index + radius + 1)
-      .filter(entry => entry.id !== match.id).map(entry => ({ ...compactEntry(entry, ''),
-        sourceRef: { kind: 'conversation_entry', agentId, sessionId: sid, entryId: entry.id },
-        resetArchive: Boolean(entry.metadata?.resetArchive) }));
+      .filter(entry => entry.id !== match.id).map(entry => recalledDialogue(entry, {
+        agentId, sessionId: sid, ownTools: toolSchemas, resetArchive: Boolean(entry.metadata?.resetArchive) }));
   }
   const activeAgentId = String(agentId || '').trim();
   const handoffs = !sourceId && activeAgentId && continuityStore
@@ -428,13 +436,12 @@ export async function searchAgentSessionEvidence(options = {}) {
   } finally { budget.dispose(); }
 }
 
-function recallRowEntry(row) {
-  return row.source_store === 'archive'
-    ? { ...row.entry, metadata: { ...row.entry?.metadata, resetArchive: Boolean(row.reset_archive) } }
-    : row.entry;
+function recalledRow(row, agentId, ownTools, query, expand) {
+  return recalledDialogue(row.entry, { agentId, sessionId: row.session_id, ownTools,
+    resetArchive: Boolean(row.reset_archive) }, query, expand);
 }
 
-async function indexedAgentSessionEvidence({ conversationStore, continuityStore, agentId, currentSessionId, query, role, includeSummaries, limit, since, until, sourceId, sourceSessionId, neighborCount, signal, deadline }) {
+async function indexedAgentSessionEvidence({ conversationStore, continuityStore, toolSchemas, agentId, currentSessionId, query, role, includeSummaries, limit, since, until, sourceId, sourceSessionId, neighborCount, signal, deadline }) {
   const options = { signal, deadline };
   const found = await conversationStore.searchRecallCandidates({ agentId, query, role, includeSummaries, limit, since, until, sourceId, sourceSessionId, currentSessionId, includeResetHistory: true, ...options });
   archiveReadCheckpoint(options);
@@ -468,9 +475,8 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
     // Merged rows keep their lexical slot; appended rows are semantic only.
     const matchType = index >= found.rows.length ? 'semantic'
       : lexicalType(row.lexical_exact === true, lexical) + (row.semantic_score !== undefined ? '+semantic' : '');
-    const entry = recallRowEntry(row);
-    return { ...compactEntry(entry, query), matchType, original: sourceId ? entry : undefined,
-      sourceRef: { kind: 'conversation_entry', agentId, sessionId: row.session_id, entryId: entry.id },
+    const entry = row.entry;
+    return { ...recalledRow(row, agentId, toolSchemas, query, sourceId), matchType,
       expandable: Boolean(entry.id),
       _relevanceTier: row.lexical_exact === true ? 2 : row.semantic_score !== undefined ? 1 : 0,
       recallScore: row.lexical_exact === true ? Number(row.score ?? 2000)
@@ -499,8 +505,7 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
   await archiveReadTasks(selected.filter(x=>x._occurrence && found.readiness?.ready !== false).map(match => async readOptions => {
     const rows = await conversationStore.recallNeighbors({ agentId, sessionId: match.source.sessionId,
       sourceId: match.id, occurrence: match._occurrence, neighborCount, ...readOptions });
-    match.neighbors = rows.map(row => { const entry=recallRowEntry(row); return { ...compactEntry(entry, ''),
-      sourceRef: { kind: 'conversation_entry', agentId, sessionId: row.session_id, entryId: entry.id }, resetArchive: Boolean(row.reset_archive) }; });
+    match.neighbors = rows.map(row => recalledRow(row, agentId, toolSchemas));
   }), options);
   return { ok: true, tool: 'session_search', query: query || null, scope: 'agent_sessions', sessionId: currentSessionId,
     searchedSessionCount: found.searchedSessionCount, count: selected.length,

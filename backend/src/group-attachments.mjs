@@ -3,6 +3,16 @@ import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { readGroupChannel } from './group-channel-store.mjs';
 import { pageSessionAttachments, readAttachmentArtifact } from './attachment-store.mjs';
 
+// Shared by attachment discovery and exact dialogue references. A link to
+// the message does not confer membership or change the original audience.
+export function isRoomUploadFor(entry, room, agentId) {
+  const m = entry.metadata;
+  return entry.role === 'user' && !m?.failed && m?.replyEntersPrompt !== false && m?.sender === 'operator' &&
+    m.channelId === room.id && m.kind === 'group-channel' && Array.isArray(m.attachments) &&
+    Array.isArray(m.recipientAgentIds) && m.recipientAgentIds.includes(agentId) && m.recipientAgentIds.includes(m.attachmentAgentId) &&
+    room.participantAgentIds.includes(agentId) && room.participantAgentIds.includes(m.attachmentAgentId);
+}
+
 // A room upload has one canonical ID. Only the persisted operator entry can
 // name its byte owner; a participant cannot supply another workspace or path.
 export function groupAttachments({ context, agentId, conversationStore, resolveAgentRuntime, signal }) {
@@ -28,10 +38,8 @@ export function groupAttachments({ context, agentId, conversationStore, resolveA
       const page = await conversationStore.readMessageTail({ agentId: 'group-channel', sessionId: channelId, before });
       for (const entry of page.entries) {
         const m = entry.metadata;
-        if (entry.role !== 'user' || m?.failed || m?.replyEntersPrompt === false || m?.sender !== 'operator' || m.channelId !== channelId || m.kind !== 'group-channel'
-          || !Array.isArray(m.attachments) || !Array.isArray(m.recipientAgentIds) || !m.recipientAgentIds.includes(agentId)) continue;
+        if (!isRoomUploadFor(entry, room, agentId)) continue;
         const owner = m.attachmentAgentId;
-        if (!room.participantAgentIds.includes(owner) || !m.recipientAgentIds.includes(owner)) continue;
         for (const item of m.attachments) {
           if (!item?.artifactPath || (id && id !== item.artifactPath)) continue;
           if (!roots.has(owner)) {

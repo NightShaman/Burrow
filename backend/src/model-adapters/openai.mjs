@@ -12,33 +12,8 @@ import { redactStructuredJsonText, redactProtectedText } from '../redaction.mjs'
 import { googleCompatibleWireModel } from './google-wire.mjs';
 import { readResponseTextBounded, chatToolContinuationMessages, buildProviderMessageManifest, serializedMessageHash, providerInputAccounting, contextUsageFromRequest, contextUsageFromResponse, contextUsageCallback, providerResponseModel, providerResponseIdentifier, redactHeaders, boundedText, randomUUID, nativeToolCall } from './adapter-primitives.mjs';
 
-// Direct OAuth caches through the last eligible user item. Current-only
-// records disappear on replay, so putting them between history and the task
-// breaks the previous user boundary on every turn. Reinsert fresh records as
-// a prefix instead: changes invalidate reuse, never replay stale authority.
-const contextRecords = new Set(['mod-shared-context-provider', 'mod-agent-context-provider',
-  'support-context-provider', 'task-board-objective']);
-function orderChatGptRuntimeSupport(input) {
-  const task = input.findLastIndex(item => item.role === 'user' && item.metadata?.providerMessageSource === 'current-task');
-  if (task < 0) return input;
-  const records = [];
-  const dialogue = [];
-  let support;
-  for (const item of input.slice(0, task)) {
-    const source = item.metadata?.providerMessageSource;
-    if (item.role === 'user' && contextRecords.has(source)) records.push(item);
-    else if (item.role === 'developer' && source === 'support-context-provider' && !support) support = item;
-    else dialogue.push(item);
-  }
-  // Preserve roles and ordering within each group, including all native tool
-  // pairs. Only the fresh wire array changes, never the archived transcript.
-  const start = dialogue.findIndex(item => item.role !== 'developer' && item.role !== 'system');
-  dialogue.splice(start < 0 ? dialogue.length : start, 0, ...records);
-  dialogue.push(input[task]);
-  if (support) dialogue.push(support);
-  return dialogue.concat(input.slice(task + 1));
-}
-
+// Keep the same history-first order as the assembled prompt. Current-only
+// records must not precede completed dialogue or follow the current task.
 export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = globalThis.fetch, clock = () => new Date().toISOString(), idFactory = randomUUID } = {}) {
   if (!fetchImpl) throw new Error('fetch implementation is required');
   const mode = apiMode(config);
@@ -125,10 +100,9 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     // Codex upstream rejects previous_response_id, and proxies can hoist system
     // messages into non-inherited instructions. Replay preserves both rules and calls.
     const transcript = compatibleTranscript(providerContinuationMessages || resolvedMessages, estimate);
-    let responseInput = mode === 'openai-responses'
+    const responseInput = mode === 'openai-responses'
       ? ((!isToolContinuation && !messages?.length) ? String(prompt || '') : messagesToResponsesInput(transcript, prompt, reasoningOwner, estimate, turn?.runId))
       : null;
-    if (chatGptBackend && Array.isArray(responseInput)) responseInput = orderChatGptRuntimeSupport(responseInput);
     const continuationMessages = isToolContinuation && mode !== 'openai-responses' ? transcript : null;
     const body = mode === 'openai-responses'
       ? {

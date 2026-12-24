@@ -133,6 +133,7 @@ export async function buildContextForTurn({
   dataRoot = rootDir,
   sessionId = 'default',
   preparedContext = null,
+  evidenceReplay = null,
   contextOptions = {},
   kernel = '',
   incomingAgentMessage = null,
@@ -183,6 +184,10 @@ export async function buildContextForTurn({
   });
 
   const assemble = async (context, workingContextChars = 0) => {
+    const conversationContext = conversationContextFromEngine(context);
+    const support = evidenceReplay && effectiveSupportContext?.workingContext && !effectiveSupportContext.groupChannel
+      ? { ...effectiveSupportContext, workingContext: evidenceReplay.selectedWorkingView(effectiveSupportContext.workingContext, conversationContext.recentMessages) }
+      : effectiveSupportContext;
     const assembled = await assemblePrompt({
       rootDir,
       kernel,
@@ -195,13 +200,13 @@ export async function buildContextForTurn({
       promptSkills,
       availableSkills,
       tools,
-      conversationContext: conversationContextFromEngine(context),
+      conversationContext,
       modelProfile,
       modelConfig,
       profileFiles: context.support?.profileFiles || null,
       modAgentContext: modContext,
       sharedModContext: sharedContext,
-      supportContext: effectiveSupportContext,
+      supportContext: support,
       task,
       attachments,
       // Only current uploads render; retained references remain in diagnostics
@@ -290,7 +295,12 @@ export async function buildContextForTurn({
     for (const suggestion of [brain,history]) {
       if (!suggestion) continue;
       // Prefer the existing memory index when there is room for only one.
-      const offset = suggestion === history && indexBytes ? -2 : -1;
+      // Current hints follow completed history and scoped working notes, but
+      // precede dynamic support. Never move one inside a native tool exchange.
+      const runtimeIndex = prompt.modelMessages.findIndex(item => item.role === 'developer'
+        && item.metadata?.providerMessageSource === 'support-context-provider' && item.metadata.providerSpeaker !== 'runtime');
+      const offset = (runtimeIndex < 0 ? prompt.modelMessages.length - 1 : runtimeIndex)
+        - (suggestion === history && indexBytes ? 1 : 0);
       const candidate = { ...prompt, modelMessages: prompt.modelMessages.toSpliced(offset, 0, suggestion) };
       const cost = inspectAssembledPromptBudget({ prompt: candidate, modelConfig, tools });
       if (cost.estimatedTokens <= capacity) {

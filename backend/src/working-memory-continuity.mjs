@@ -1,3 +1,7 @@
+import { redactStructuredJsonText } from './redaction.mjs';
+
+// Only explicit native notes, never legacy records, derived Dream rows or Tiddle.
+export const notePrefix = generation => `note:${generation}:`;
 
 export const DEFAULT_WORKING_CONTINUITY_LIMIT = 12_000;
 export const DEFAULT_WORKING_CONTINUITY_ITEM_LIMIT = 1_800;
@@ -15,7 +19,7 @@ export function normalizeContinuityScope(value) {
 // Compatibility export for callers not yet migrated to the generic name.
 export const normalizeWorkingMemoryProject = normalizeContinuityScope;
 
-export function selectWorkingContinuity({ records = [], agentId = null, continuityScope = null, project = null, maxChars = DEFAULT_WORKING_CONTINUITY_LIMIT, maxItemChars = DEFAULT_WORKING_CONTINUITY_ITEM_LIMIT } = {}) {
+export function selectWorkingContinuity({ records = [], note = null, agentId = null, continuityScope = null, project = null, maxChars = DEFAULT_WORKING_CONTINUITY_LIMIT, maxItemChars = DEFAULT_WORKING_CONTINUITY_ITEM_LIMIT } = {}) {
   const scope = normalizeContinuityScope(continuityScope ?? project);
   if (!text(agentId)) return { scope: null, reason: 'agent_unavailable', records: [], cards: [], omittedCount: 0, chars: 0, candidateCount: 0, cardCount: 0 };
   if (!scope) return { scope: null, reason: 'scope_unavailable', records: [], cards: [], omittedCount: 0, chars: 0, candidateCount: 0, cardCount: 0 };
@@ -25,14 +29,30 @@ export function selectWorkingContinuity({ records = [], agentId = null, continui
   // prompt assembly must not inject them as ambient context.
   const activeRecords = (Array.isArray(records) ? records : [])
     .filter((record) => record?.agentId === agentId && record?.project === scope && record?.state === 'active');
+  const candidates = activeRecords.filter(record => note && record.sessionId === note.sessionId
+    && record.conversationId === note.conversationId && record.id?.startsWith(note.prefix));
+  const notes = [];
+  let chars = 0;
+  for (const { id, kind, title, content, sourceRefs, updatedAt } of candidates) {
+    const item = { id, kind, title, content, sourceRefs, updatedAt };
+    let line = redactStructuredJsonText(JSON.stringify(item));
+    if (line.length > maxItemChars) {
+      // Do not clip a hypothesis into a finding, or split a source reference.
+      line = redactStructuredJsonText(JSON.stringify({ id, kind, title, updatedAt, details: 'omitted; use memory_working_search' }));
+    }
+    if (line.length > maxItemChars || chars + line.length > maxChars || notes.length >= DEFAULT_WORKING_CONTINUITY_RECORD_LIMIT) continue;
+    notes.push(line);
+    chars += line.length;
+  }
   return {
     scope,
-    reason: activeRecords.length ? 'legacy_records_available_for_explicit_search_only' : 'no_ambient_records',
+    reason: notes.length ? 'active_working_notes' : 'no_ambient_records',
+    notes,
     records: [],
     cards: [],
-    omittedCount: 0,
-    chars: 0,
-    candidateCount: activeRecords.length,
+    omittedCount: candidates.length - notes.length,
+    chars,
+    candidateCount: candidates.length,
     cardCount: 0,
   };
 }
@@ -45,7 +65,7 @@ export async function loadWorkingContinuityAsync(options = {}) {
   const { store, agentId = null, continuityScope = null, project = null, ...limits } = options;
   const scope = normalizeContinuityScope(continuityScope ?? project);
   if (!scope || !text(agentId)) return selectWorkingContinuity({ records: [], agentId, continuityScope: scope, ...limits });
-  const records = await store.list({ agentId, project: scope, includeInactive: false, limit: DEFAULT_WORKING_CONTINUITY_RECORD_LIMIT });
+  const records = await store.list({ agentId, project: scope, includeInactive: false, limit: DEFAULT_WORKING_CONTINUITY_RECORD_LIMIT + 1, note: options.note });
   return selectWorkingContinuity({ records, agentId, continuityScope: scope, ...limits });
 }
 

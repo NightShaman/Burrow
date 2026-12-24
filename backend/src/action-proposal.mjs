@@ -1,3 +1,4 @@
+import { evidenceReadSchema } from './retained-tool-evidence.mjs';
 import { protectedBindingName } from './protected-binding-name.mjs';
 import { GROUP_CHAT_TOOLS, groupChatToolSchemas, validateGroupChatArguments } from './group-chat-contract.mjs';
 import { validProcessTimeout, DEFAULT_PROCESS_TIMEOUT_MS, MAX_PROCESS_TIMEOUT_MS } from './process-execution-timeout.mjs';
@@ -15,7 +16,7 @@ import { PROJECT_TOOLS, projectToolSchemas } from './project-tools.mjs';
 import { importantNotesSchema, importantNotesTool, nativeImportantNotesEdit } from './important-notes-tool.mjs';
 import { toolsProfileTools, toolsProfileSchemas, toolsProfileArgumentError } from './agent-profile-tool.mjs';
 import { operatorDecisionSchemas, OPERATOR_DECISION_TOOLS } from './operator-decision-tools.mjs';
-export const ALLOWED_TOOLS = new Set(['reference_read', ...OPERATOR_DECISION_TOOLS, importantNotesTool, ...toolsProfileTools, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
+export const ALLOWED_TOOLS = new Set(['reference_read', ...OPERATOR_DECISION_TOOLS, importantNotesTool, ...toolsProfileTools, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_read', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
 
 const TARGET_KIND_ALIASES = new Map([
   ['filesystem', 'filesystem'],
@@ -74,6 +75,8 @@ function normalizeAction(action, index, executionContext = null) {
   const normalized = {
     ...(action?.executionTarget !== undefined ? { executionTarget: action.executionTarget } : {}),
     ...(tool === 'reference_read' ? { reference: action.reference } : {}),
+    ...(tool === 'run_evidence_read' ? { evidenceArguments: action.evidenceArguments ?? action } : {}),
+    ...(tool === 'memory_working_write' && action.recordId !== undefined ? { recordId: action.recordId } : {}),
     brainId: action?.id || null,
     expectedRevision: action?.expectedRevision,
     index,
@@ -231,6 +234,7 @@ function normalizeAction(action, index, executionContext = null) {
   if ((tool === 'session_search' || tool === 'memory_working_search' || tool === 'memory_rolling_search') && !normalized.query && !(tool === 'session_search' && normalized.sourceId)) errors.push('query_required');
   if (tool === 'runtime_context_inspect' && !['environment', 'attachments'].includes(normalized.contextSection)) errors.push('runtime_context_section_invalid');
   if (tool === 'reference_read' && (typeof normalized.reference !== 'string' || !normalized.reference)) errors.push('reference_required');
+  if (tool === 'run_evidence_read' && !(typeof normalized.evidenceArguments.runId === 'string' && normalized.evidenceArguments.runId.trim())) errors.push('evidence_identity_required');
   if (tool === 'run_evidence_search' && !normalized.query?.trim()) errors.push('query_required');
   if (tool === 'session_search' && normalized.sessionScope !== 'agent_sessions') errors.push('session_history_scope_invalid');
   if (tool === 'attachment_view' && !normalized.attachmentId) errors.push('attachmentId_required');
@@ -342,6 +346,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
     { type: 'function', function: { name: 'runtime_context_inspect', description: 'Read details for this turn: environment lists assigned execution target IDs in environment.executionTargets[].id and returns the selected host report (including available interfaces), execution workspace and configured browser target; attachments pages reopenable attachments in this session without loading bytes; follow nextCursor as cursor until hasMore is false. Pass a returned attachment ID to attachment_view.', parameters: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, section: { type: 'string', enum: ['environment', 'attachments'] }, reason: { type: 'string' } }, required: ['section'] } } },
     outcomeToolSchema,
     ...(includeTaskBoard ? [referenceSchema] : []),
+    structuredClone(evidenceReadSchema),
     { type: 'function', function: { name: 'run_evidence_search', description: 'Find what this agent actually ran and what its tools recorded on a previous run, even across sessions. For what someone said, use session_search. Historical proof is subject to retention; it does not establish current state or authorize repeating an action.', parameters: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', minLength: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, reason: { type: 'string' } }, required: ['query'] } } },
     ...Object.entries({
       brain_search: 'Look up what you remember about a person, relationship, preference, decision, or shared experience. Saved memories are not preloaded. For a full account, also use session_search when available: conversations may contain details nobody saved.',
@@ -448,10 +453,10 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
       type: 'function',
       function: {
         name: 'memory_working_write',
-        description: 'Record one compact, verified derived operational event for this active agent. Omit project to use the current conversation scope; if supplied it must match exactly. Use only after verification or a durable receipt. Never store ordinary chat, speculation, raw tool output, or transcript text.',
+        description: 'Save compact operational state in the current conversation. Active notes inform follow-ups until resolved, superseded or expired. Use finding only for verified observations; handoff for explicitly labeled open questions, hypotheses or ruled-out explanations. Cite sources; never store secrets, ordinary chat or raw output. To replace or close a note, pass its recordId and full revised fields.',
         parameters: {
           type: 'object', additionalProperties: false,
-          properties: { project: { type: 'string', description: 'Exact continuity scope (legacy field name).' }, kind: { type: 'string', enum: ['decision', 'finding', 'blocker', 'handoff', 'task'] }, state: { type: 'string', enum: ['active', 'resolved', 'superseded'] }, title: { type: 'string' }, content: { type: 'string' }, sourceRefs: { type: 'array', items: { type: 'string' } }, reason: { type: 'string' } },
+          properties: { recordId: { type: 'string', minLength: 1 }, project: { type: 'string', description: 'Exact continuity scope (legacy field name).' }, kind: { type: 'string', enum: ['decision', 'finding', 'blocker', 'handoff', 'task'] }, state: { type: 'string', enum: ['active', 'resolved', 'superseded'] }, title: { type: 'string' }, content: { type: 'string' }, sourceRefs: { type: 'array', items: { type: 'string' } }, reason: { type: 'string' } },
           required: ['kind', 'title', 'content', 'sourceRefs'],
         },
       },
@@ -630,6 +635,7 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   if (tool === 'verify_outcome') return normalizeNative({ tool, outcomeArguments: args, reason: args.reason });
   if (tool === 'runtime_context_inspect') return normalizeNative({ tool, section: args.section, cursor: args.cursor, limit: args.limit, reason: args.reason });
   if (tool === 'reference_read') return normalizeNative({ tool, reference: args.reference, reason: args.reason });
+  if (tool === 'run_evidence_read') return normalizeNative({ tool, reason: args.reason, evidenceArguments: args });
   if (tool === 'run_evidence_search') return normalizeNative({ tool, query: args.query, limit: args.limit, reason: args.reason });
   if (tool === 'session_search') return normalizeNative({ tool, reason: args.reason, query: args.query, scope: args.scope, limit: args.limit, since: args.since, until: args.until, sourceId: args.sourceId, sourceAgentId: args.sourceAgentId, sourceSessionId: args.sourceSessionId, neighborCount: args.neighborCount });
   if (tool === 'files_list') return normalizeNative({ tool, reason: args.reason, dirPath: args.dirPath, maxDepth: args.maxDepth, maxEntries: args.maxEntries });
@@ -639,7 +645,7 @@ export function actionFromNativeToolCall(call = {}, index = 0, executionContext 
   if (tool === 'files_edit') return normalizeNative({ tool, reason: args.reason, filePath: args.filePath, oldText: args.oldText, newText: args.newText });
   if (tool === 'git_status' || tool === 'git_diff') return normalizeNative({ tool, reason: args.reason, dirPath: args.dirPath });
   if (tool === 'memory_working_search' || tool === 'memory_rolling_search') return normalizeNative({ tool, reason: args.reason, query: args.query, project: args.project, limit: args.limit });
-  if (tool === 'memory_working_write') return normalizeNative({ tool, reason: args.reason, project: args.project, kind: args.kind, state: args.state, title: args.title, content: args.content, sourceRefs: args.sourceRefs });
+  if (tool === 'memory_working_write') return normalizeNative({ tool, reason: args.reason, recordId: args.recordId, project: args.project, kind: args.kind, state: args.state, title: args.title, content: args.content, sourceRefs: args.sourceRefs });
   if (tool === 'session_read_handoff') return normalizeNative({ tool, reason: args.reason });
   if (tool === 'session_write_handoff') return normalizeNative({ tool, reason: args.reason, title: args.title, content: args.content, sourceRefs: args.sourceRefs });
   if (OPERATOR_DECISION_TOOLS.includes(tool)) return normalizeNative({ tool, decisionArguments:args, reason:args.reason });
