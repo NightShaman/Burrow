@@ -2102,7 +2102,8 @@ async function handleRequest(req, res) {
     if (await conversationSettingsRoute({ req, res, url, internal })) return;
     if (await broadcastRoute({ req, res, url })) return;
     if (await operatorDecisionRoute({ req, res, url, internal })) return;
-    if (req.method === 'DELETE' && url.pathname.startsWith('/api/sessions/') && !canAdministerCore(req, internal)) {
+    if (((req.method === 'DELETE' && url.pathname.startsWith('/api/sessions/')) ||
+         (req.method === 'POST' && url.pathname === '/api/sessions/reset-defaults')) && !canAdministerCore(req, internal)) {
       return sendJson(res, 403, { ok: false, error: 'boss_authorization_required' });
     }
     if (await sessionRoute({ req, res, url })) return;

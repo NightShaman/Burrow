@@ -688,13 +688,31 @@ export class PostgresSessionStore {
     return this.reset({ agentId, sessionId, freshExecutionSessionId: executionSessionId, a2aReservation: true });
   }
 
-  async reset({ agentId: rawAgentId, sessionId: rawSessionId, metadata = {}, operationId = null, freshExecutionSessionId = null, a2aReservation = false } = {}) {
+  async idleResetSkip({ agentId, sessionId }, db = this.pool) {
+    const { rows: [state] } = await db.query(`SELECT
+      EXISTS (SELECT 1 FROM continuity_state WHERE agent_id=$1 AND session_id=$2
+        AND (head_state IN ('running','finalizing') OR queue_status IN ('pending','running')))
+      OR EXISTS (SELECT 1 FROM chat_inputs WHERE agent_id=$1 AND session_id=$2
+        AND status IN ('queued','held','running')) AS busy,
+      EXISTS (SELECT 1 FROM conversation_entries WHERE agent_id=$1 AND session_id=$2) AS populated`,
+    [agentId, sessionId]);
+    return state.busy ? 'busy' : state.populated ? null : 'empty';
+  }
+
+  async reset({ agentId: rawAgentId, sessionId: rawSessionId, metadata = {}, operationId = null, freshExecutionSessionId = null, a2aReservation = false, idleOnly = false } = {}) {
     const agentId = required(rawAgentId, 'agentId'); const sid = required(rawSessionId, 'sessionId'); const now = this.clock();
     return withPostgresTransaction(this.pool, async (client) => {
       await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [migrationLockKey(`burrow-session-boundary:${JSON.stringify([agentId,sid])}`)]);
-      await client.query(`INSERT INTO conversation_sessions(agent_id,session_id,metadata,created_at,updated_at) VALUES($1,$2,'{}'::jsonb,$3,$3) ON CONFLICT DO NOTHING`, [agentId, sid, now]);
+      if (!idleOnly) await client.query(`INSERT INTO conversation_sessions(agent_id,session_id,metadata,created_at,updated_at) VALUES($1,$2,'{}'::jsonb,$3,$3) ON CONFLICT DO NOTHING`, [agentId, sid, now]);
       const session = await client.query('SELECT metadata FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 FOR UPDATE', [agentId, sid]);
       const prior = session.rows[0]?.metadata || {};
+      if (idleOnly) {
+        if (!session.rows.length) return { ok: true, skipped: 'empty' };
+        // Recheck after locking: new input may have arrived during the handoff.
+        if (operationId && prior.resetOperationId === operationId) return { ok: true, skipped: 'reset' };
+        const skipped = await this.idleResetSkip({ agentId, sessionId: sid }, client);
+        if (skipped) return { ok: true, skipped };
+      }
       if (freshExecutionSessionId) {
         if (sid === 'default') throw new Error('context_boundary_named_session_required');
         const execution = await client.query('SELECT metadata FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 FOR UPDATE', [agentId, freshExecutionSessionId]);
@@ -738,7 +756,7 @@ export class PostgresSessionStore {
       // Fence accepted input ownership in the same transaction as archival. A
       // submission racing reset either belongs to this archived generation or
       // the next one; it can never become invisible pending work.
-      if ((await client.query("SELECT to_regclass('chat_inputs') AS relation")).rows[0].relation) {
+      if (!idleOnly && (await client.query("SELECT to_regclass('chat_inputs') AS relation")).rows[0].relation) {
         await fenceChatInputsForReset(client, { agentId, sessionId:sid, generation:Number(prior.resetGeneration || 0), now });
       }
       // Keep the head generation monotonic, but revoke all old ownership and recovery.

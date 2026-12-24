@@ -78,6 +78,35 @@ export function createSessionRoutes({
     sendJson(res, result.ok === false ? (result.status || 500) : success, result);
     return true;
   };
+  const checkpoint = ({ agentId, sessionId }) => sessionWriteHandoff({
+    agentId, sessionId, title: `Boundary checkpoint before session reset: ${sessionId}`,
+    runId: `session-reset-${Date.now()}`, message: `Preserve the useful state from session ${sessionId} before resetting it.`,
+  });
+  const summarize = (target, archiveId) => {
+    void Promise.resolve().then(() => archiveSummaryForReset?.({ ...target, archiveId })).catch(() => {});
+  };
+  async function resetDefault(agentId, operationId) {
+    const target = { agentId, sessionId: 'default' };
+    let barrier;
+    try {
+      barrier = await beginSessionAdmissionsReset({ ...target, idleOnly: true });
+      for (const run of activeChatRuns.values()) {
+        if (run.agentId === agentId && run.sessionId === target.sessionId) return 'busy';
+      }
+      const skip = await conversationStore.idleResetSkip(target);
+      if (skip) return skip;
+      await checkpoint(target);
+      const result = await conversationStore.reset({ ...target, operationId, idleOnly: true });
+      if (result.skipped) return result.skipped;
+      if (!result.ok) return 'failed';
+      summarize(target, result.archiveId);
+      return 'reset';
+    } catch (error) {
+      return ['session_delete_busy', 'session_reset_in_progress'].includes(error?.message) ? 'busy' : 'failed';
+    } finally {
+      if (barrier) finishSessionAdmissionsReset(barrier);
+    }
+  }
   return async function handleSessionRoute({ req, res, url } = {}) {
     let owner;
     try {
@@ -271,6 +300,24 @@ export function createSessionRoutes({
       sendJson(res, 200, { ok: true, sessions: sessions.map(sessionListSummary) });
       return true;
     }
+    if (req.method === 'POST' && url.pathname === '/api/sessions/reset-defaults') {
+      const body = await readJsonBody(req);
+      if (typeof body?.operationId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(body.operationId)) {
+        return resultResponse(res, { ok: false, status: 400, error: 'operation_id_required' });
+      }
+      const results = [];
+      // Don't reset a run that finishes while an earlier archive is being written.
+      const busyAtStart = new Set();
+      for (const run of activeChatRuns.values()) {
+        if (run.sessionId === 'default') busyAtStart.add(run.agentId);
+      }
+      // Hold only one agent's admission barriers at a time.
+      for (const agent of (await agentsStore().list({ includeDisabled: false })).filter(hasActiveAgentOwner)) {
+        const status = busyAtStart.has(agent.id) ? 'busy' : await resetDefault(agent.id, body.operationId);
+        results.push({ agentId: agent.id, status });
+      }
+      return resultResponse(res, { ok: true, results });
+    }
     if (url.pathname.startsWith('/api/sessions/')) {
       const parts = url.pathname.slice('/api/sessions/'.length).split('/').map(decodeURIComponent);
       const sessionId = parts[0]; const action = parts[1] || null; const agentId = url.searchParams.get('agentId');
@@ -304,7 +351,20 @@ export function createSessionRoutes({
           if (barrier) finishSessionAdmissionsReset?.(barrier);
         }
       }
-      if (req.method === 'POST' && action === 'reset') { const body = readJsonBody ? await readJsonBody(req) : {}; const operationId = typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim() : null; const resetBarrier = await beginSessionAdmissionsReset?.({ agentId: resolvedAgentId, sessionId }); try { await sessionWriteHandoff({ agentId: resolvedAgentId, sessionId, title: `Boundary checkpoint before session reset: ${sessionId}`, runId: `session-reset-${Date.now()}`, message: `Preserve the useful state from session ${sessionId} before resetting it.` }); const superseded = await supersedeSessionRuns?.({ agentId: resolvedAgentId, sessionId, reason: 'superseded by session reset' }) || []; const result = await conversationStore.reset({ agentId: resolvedAgentId, sessionId, operationId }); sendJson(res, 200, { ...result, ...(superseded.length ? { supersededRuns: superseded } : {}) }); void Promise.resolve().then(() => archiveSummaryForReset?.({agentId:resolvedAgentId,sessionId,archiveId:result.archiveId})).catch(() => {}); return true; } finally { finishSessionAdmissionsReset?.(resetBarrier); } }
+      if (req.method === 'POST' && action === 'reset') {
+        const body = readJsonBody ? await readJsonBody(req) : {};
+        const operationId = typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim() : null;
+        const target = { agentId: resolvedAgentId, sessionId };
+        const resetBarrier = await beginSessionAdmissionsReset?.(target);
+        try {
+          await checkpoint(target);
+          const superseded = await supersedeSessionRuns?.({ ...target, reason: 'superseded by session reset' }) || [];
+          const result = await conversationStore.reset({ ...target, operationId });
+          sendJson(res, 200, { ...result, ...(superseded.length ? { supersededRuns: superseded } : {}) });
+          summarize(target, result.archiveId);
+          return true;
+        } finally { finishSessionAdmissionsReset?.(resetBarrier); }
+      }
       if (req.method === 'POST' && action === 'rename') { const body = await readJsonBody(req); sendJson(res, 200, await conversationStore.rename({ agentId: resolvedAgentId, sessionId, targetSessionId: body.targetSessionId })); return true; }
       if (req.method === 'POST' && action === 'archive') { const body = await readJsonBody(req); const result = await conversationStore.archive({ agentId: resolvedAgentId, sessionId, archived: body.archived !== false }); if (result.archived) await archiveSummaryForSession?.({agentId:resolvedAgentId,rootDir,sessionId,expectedSessionUuid:result.sessionUuid}); sendJson(res, 200, result); return true; }
       if (req.method === 'POST' && action === 'unarchive') { sendJson(res, 200, await conversationStore.archive({ agentId: resolvedAgentId, sessionId, archived: false })); return true; }
