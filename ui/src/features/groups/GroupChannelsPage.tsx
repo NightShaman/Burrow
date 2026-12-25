@@ -1282,6 +1282,11 @@ export function GroupChannelsPage({
                   ...activityRow?.metadata,
                   ...turn.metadata,
                 };
+                const legacyFailure =
+                  !isOperator &&
+                  turn.metadata?.failed === true &&
+                  turn.metadata.chatResultVersion === undefined &&
+                  turn.content.trim() === 'Request failed.';
                 const activity = (displayMetadata.toolActivity ?? matchingRun?.activity) as
                   | ToolActivity
                   | undefined;
@@ -1298,7 +1303,7 @@ export function GroupChannelsPage({
                       : turn.authorName,
                     avatar,
                     time: timeLabel(turn.createdAt),
-                    text: turn.content,
+                    text: legacyFailure ? '' : turn.content,
                     reference: turn.replyEligible
                       ? {
                           kind: 'group',
@@ -1315,7 +1320,11 @@ export function GroupChannelsPage({
                       : sentReply.entryId
                         ? (sentReply as ChatReplyReference)
                         : undefined,
-                    terminal: chatTerminalMetadata({ chatResultVersion: 2, ...displayMetadata }),
+                    terminal: chatTerminalMetadata({
+                      chatResultVersion: 2,
+                      terminalStatus: legacyFailure ? 'failed' : undefined,
+                      ...displayMetadata,
+                    }),
                     followThroughMinions: projectBackgroundMinions(
                       record(displayMetadata.workflowFollowThrough).subagents as
                         | ActiveSubagent[]

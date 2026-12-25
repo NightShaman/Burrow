@@ -48,16 +48,32 @@ const recoveryStates = [
   'requires_investigation',
   'cancelled',
 ];
-const failoverCodes = new Set([
-  'provider_pool_replay_incomplete_history',
-  'provider_pool_replay_nonportable_history',
-  'provider_pool_replay_unavailable',
-  'provider_pool_alternate_selection_failed',
-  'provider_pool_alternate_resolution_failed',
-  'provider_pool_continuation_owner_missing',
-  'provider_pool_continuation_owner_unavailable',
-  'provider_pool_signed_history_owner_missing',
-]);
+const failoverReasons: Record<string, string> = {
+  provider_pool_replay_incomplete_history:
+    'Burrow could not verify that the tool history was complete.',
+  provider_pool_replay_nonportable_history:
+    'The request history cannot be used on another account.',
+  provider_pool_replay_unavailable: 'Request replay is unavailable.',
+  provider_pool_alternate_selection_failed: 'Burrow could not select another account.',
+  provider_pool_alternate_resolution_failed: 'Burrow could not resolve the alternate account.',
+  provider_pool_continuation_owner_missing: 'The account that owns this continuation is unknown.',
+  provider_pool_continuation_owner_unavailable:
+    'The account that owns this continuation is unavailable.',
+  provider_pool_signed_history_owner_missing:
+    'The account that owns the signed history is unknown.',
+};
+export function terminalDetails(terminal: ChatTerminalMetadata) {
+  const request =
+    terminal.terminalStatus === 'failed' ? terminal.modelRecovery?.requests.at(-1) : undefined;
+  const final = request?.state === 'resumed' ? undefined : request;
+  const failure = terminal.modelFailure ?? final?.lastFailure ?? final?.originalFailure;
+  const switchInfo = final?.failover;
+  const reason =
+    switchInfo && Object.hasOwn(failoverReasons, switchInfo.code)
+      ? `Account switch (${switchInfo.action.replaceAll('_', ' ')}): ${failoverReasons[switchInfo.code]}`
+      : undefined;
+  return { failure, reason };
+}
 const origins: ModelFailure['origin'][] = ['upstream', 'burrow', 'unknown', 'cancelled'];
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -143,7 +159,7 @@ export function chatTerminalMetadata(value: unknown): ChatTerminalMetadata | und
                 ...(originalFailure ? { originalFailure } : {}),
                 ...(lastFailure ? { lastFailure } : {}),
                 ...(typeof failover.code === 'string' &&
-                failoverCodes.has(failover.code) &&
+                Object.hasOwn(failoverReasons, failover.code) &&
                 ['blocked', 'retry', 'requires_investigation', 'cancelled'].includes(
                   failover.action as string,
                 )
@@ -231,7 +247,7 @@ const labels: Record<string, string> = {
   model_request_invalid: 'The model request is invalid.',
   model_response_budget_exhausted: 'The model response budget was exhausted.',
   model_cancelled: 'The run was cancelled.',
-  model_failure_unknown: 'The run could not be completed.',
+  model_failure_unknown: 'No failure reason was recorded for this run.',
 };
 
 export function chatTerminalDiagnostic(metadata: ChatTerminalMetadata): {
@@ -239,7 +255,8 @@ export function chatTerminalDiagnostic(metadata: ChatTerminalMetadata): {
   overloaded: boolean;
   upstream: boolean;
 } {
-  const { terminalStatus: status, modelFailure: failure } = metadata;
+  const { terminalStatus: status } = metadata;
+  const { failure } = terminalDetails(metadata);
   if (status === 'cancelled')
     return { message: 'The run was cancelled.', overloaded: false, upstream: false };
   if (status === 'superseded')
@@ -263,11 +280,11 @@ export function chatTerminalDiagnostic(metadata: ChatTerminalMetadata): {
             : `The model provider returned HTTP ${failure.status}.`
         : failure &&
             (failure.origin === 'upstream' || !failure.code.startsWith('provider_')) &&
-            labels[failure.code]
+            Object.hasOwn(labels, failure.code)
           ? labels[failure.code]
           : failure
             ? `${upstream ? 'The model provider' : failure.origin === 'burrow' ? 'The runtime' : 'The run'} could not complete this response (code: ${failure.code}).`
-            : 'The run could not be completed.';
+            : 'No failure reason was recorded for this run.';
   return { message, overloaded, upstream };
 }
 

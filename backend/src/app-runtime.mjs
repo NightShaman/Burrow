@@ -820,7 +820,6 @@ async function runAskChatUnserialized({
   }
   const { turnContext, conversationContext, prompt, finalPromptInspection, contextCompression } = promptContext;
   if (finalPromptInspection.pressure === 'blocked') {
-    const content = 'I could not safely fit the final prompt inside the configured model context window after compression. I should not call the model with an over-budget prompt.';
     return await commitTerminalResult({
       branch: 'prompt_context_over_budget',
       finalize: () => finalizeBlockedRuntimeResult({
@@ -839,9 +838,10 @@ async function runAskChatUnserialized({
         backgroundWork: trackedBackgroundWork,
         blockedReason: 'prompt_context_over_budget',
         blockers: ['prompt_context_over_budget'],
-        content,
+        promptBudget: finalPromptInspection,
+        content: '',
         userTurn: null,
-        assistantTurn: { role: 'assistant', content, metadata: { decision: 'blocked', blockedReason: 'prompt_context_over_budget', contextCompression } },
+        assistantTurn: { role: 'assistant', content: '', metadata: { decision: 'blocked', blockedReason: 'prompt_context_over_budget', contextCompression } },
         subjectScope: verifiedSubjectScope,
       }),
     });

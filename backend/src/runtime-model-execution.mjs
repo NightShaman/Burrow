@@ -56,7 +56,6 @@ export async function runRuntimeModelExecution({ continuityAuthority = null, run
   });
   if (persistentTurn && !modelTurn.model?.ok && (persistentTurn.expired() || modelTurn.model?.error === 'model_response_reasoning_deadline_exceeded')) {
     modelTurn.budgetExhausted = true;
-    modelTurn.answerText = [modelTurn.answerText, 'Time budget exhausted. Work stopped; check completed tool actions in Proof before continuing.'].filter(Boolean).join('\n\n');
     modelTurn.model = {ok:false,error:'time_budget_exhausted',usage:modelTurn.model?.usage};
   }
   const stillCurrent = await continuityAuthority.current({ rootDir: sessionRoot, sessionId: resolvedSessionId, runId: resolvedRunId, generation: continuity.generation });

@@ -2,7 +2,7 @@ import { assistantHistorySuffix } from './provider-turn-replay.mjs';
 import { requireAgentId } from './config.mjs';
 import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
 import { sanitizeProviderMessage } from './model-failure.mjs';
-import { chatResultMetadata } from './chat-result-metadata.mjs';
+import { chatResultMetadata, TIME_BUDGET_MESSAGE } from './chat-result-metadata.mjs';
 import { toolActivityPresentation } from './tool-activity-labels.mjs';
 import { appendRuntimeActivity, appendRuntimeSessionEntry, appendRuntimeSessionTurn } from './runtime-session-writer.mjs';
 import { appendValidatedRuntimeReceipt, validateRuntimeInvariantsBeforeSideEffects } from './runtime-receipt-finalizer.mjs';
@@ -170,7 +170,7 @@ export function enforcePlainChatTerminalIntegrity({ modelOk = false, answerText 
   const integrityViolation = {
     code: 'empty_answer_after_tool_use',
     severity: 'invalid',
-    message: 'The model used tools but produced no final answer. Runtime will not mark the turn answered silently.',
+    message: 'The model used tools but produced no final answer.',
     details: { toolResultCount, iterationCount },
   };
   return {
@@ -280,9 +280,11 @@ export async function finalizePlainChatRuntimeResult({
   subjectScope = null,
 } = {}) {
   const { model, proposal, answerText, streamedAnswer, streamedThoughts = [], generatedArtifactSources = [], chatToolLoop, contextUsage } = modelTurn || {};
-  const recoveryMetadata = modelTurn?.budgetExhausted ? {} : projectModelRecoveryMetadata(modelTurn);
+  const recoveryMetadata = modelTurn?.budgetExhausted
+    ? { modelFailure: { origin: 'burrow', code: 'time_budget_exhausted', message: TIME_BUDGET_MESSAGE, retryable: false } }
+    : projectModelRecoveryMetadata(modelTurn);
   // Unknown/legacy failures get a fixed safe code, not provider/error prose.
-  if (model && !model.ok && !modelTurn?.budgetExhausted && !recoveryMetadata.modelFailure) recoveryMetadata.modelFailure = projectModelFailure({});
+  if (model && !model.ok && !recoveryMetadata.modelFailure) recoveryMetadata.modelFailure = projectModelFailure({});
   validateRuntimeInvariantsBeforeSideEffects({ runtimeTurn, canonicalTurnEnvelope, chatToolLoop });
   requireAgentId(agentId);
 
@@ -311,6 +313,10 @@ export async function finalizePlainChatRuntimeResult({
       : enforcePlainChatTerminalIntegrity({ modelOk: Boolean(model.ok), answerText, chatToolLoop })
     : { decision: 'routed', answerText: null, integrityViolation: null };
   const decision = modelTurn?.budgetExhausted ? 'incomplete' : terminalIntegrity.decision;
+  if (terminalIntegrity.integrityViolation) {
+    const { code, message } = terminalIntegrity.integrityViolation;
+    recoveryMetadata.modelFailure = { origin: 'burrow', code, message, retryable: false };
+  }
   const completion = completionEvidence({ toolResults: chatToolLoop?.toolResults || [], consequences: chatToolLoop?.consequences, decision });
   // Completion evidence is structured runtime metadata. It must not become
   // assistant transcript content; the transcript is the user-visible answer.

@@ -23663,7 +23663,7 @@
           "message": {
             "type": "string",
             "maxLength": 2048,
-            "description": "Optional actual upstream error explanation, credential-redacted before truncation. Absent for local/unknown/cancelled failures or unusable provider messages; consumers use a generic fallback."
+            "description": "Optional diagnostic for operator display, credential-redacted before truncation. Includes the provider explanation when available. Room-local failures use safe runtime explanations, not raw exception text. When missing, use the available code, status and recovery details."
           }
         },
         "additionalProperties": false

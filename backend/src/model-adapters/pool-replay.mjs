@@ -88,10 +88,13 @@ export function portableReplayMessages(messages, family) {
     const portable = { role: message.role, content, ...(Object.hasOwn(message, 'phase') ? { phase: message.phase } : {}),
       ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}), ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
       ...(Array.isArray(message.responsesOutputOrder) ? { responsesOutputOrder: portableResponsesOutputOrder(message.responsesOutputOrder) } : {}) };
-    // Keep the room slot identifiable for the next refresh on the alternate.
+    // Keep the replaceable slots and insertion anchors identifiable after a
+    // handoff. Otherwise the next refresh appends to stale instructions.
     // Never serialize metadata or copy arbitrary fields from the old account.
-    if (message.metadata?.providerMessageSource === 'group-channel-provider') {
-      Object.defineProperty(portable, 'metadata', { value: { providerMessageSource: 'group-channel-provider' } });
+    const source = message.metadata?.providerMessageSource;
+    if (['group-channel-provider', 'task-board-objective', 'mod-shared-context-provider',
+      'session-suggestions', 'brain-suggestions', 'current-task'].includes(source)) {
+      Object.defineProperty(portable, 'metadata', { value: { providerMessageSource: source } });
     }
     return portable;
   });

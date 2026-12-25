@@ -1,7 +1,8 @@
 import { attributedConversationText } from './conversation-speaker.mjs';
 // Pure transcript projections; core persistence belongs to PostgresSessionStore.
 import { randomUUID } from 'node:crypto';
-import { isStructuredAssistantTurn } from './chat-result-metadata.mjs';
+import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
+import { isChatResultMetadata, isStructuredAssistantTurn } from './chat-result-metadata.mjs';
 import { isResponsesReasoning } from './model-adapters/openai-reasoning.mjs';
 import { redactText, redactStructuredJsonText, boundedRedactedValue, redactAndTruncateText, truncateText } from './redaction.mjs';
 function safeId(value) {
@@ -17,7 +18,18 @@ function defaultVisibility({ type, role }) {
 function defaultEntersPrompt({ type, role, visibility }) {
   return type === 'message' && ['user', 'assistant', 'agent'].includes(String(role || '')) && visibility === 'chat';
 }
-function redactedMetadata(metadata, retainStream = false) {
+function redactedMetadata(metadata, retainStream = false, roomReply = false) {
+  if ((retainStream || roomReply) && isChatResultMetadata(metadata)) {
+    // Recovery already has a bounded wire schema. Applying the general debug
+    // budget in chronological order can discard the terminal request and the
+    // reason failover stopped. Never exempt the raw objects from redaction.
+    const { chatResultVersion, terminalStatus, modelFailure, modelRecovery, ...rest } = metadata;
+    return { ...redactedDiagnostics(rest, retainStream), chatResultVersion, terminalStatus,
+      ...projectModelRecoveryMetadata({ modelFailure, modelRecovery }) };
+  }
+  return redactedDiagnostics(metadata, retainStream);
+}
+function redactedDiagnostics(metadata, retainStream) {
   if (!retainStream) return boundedRedactedValue(metadata || {});
   // Visible conversation is not a diagnostic receipt. Preserve only the typed
   // stream contract outside diagnostic budgets, still applying explicit secret
@@ -60,7 +72,8 @@ export function normalizeTranscriptEntry(entry = {}, { sessionId = null } = {}) 
     sessionId: safeId(entry.sessionId || sessionId), type, role, content: entry.content ?? '',
     contentTruncated: Boolean(entry.contentTruncated), runId: entry.runId ?? null, traceDir: entry.traceDir ?? null,
     visibility, entersPrompt: entry.entersPrompt ?? defaultEntersPrompt({ type, role, visibility }),
-    metadata: redactedMetadata(entry.metadata || {}, type === 'message' && role === 'assistant' && visibility === 'chat'),
+    metadata: redactedMetadata(entry.metadata || {}, type === 'message' && role === 'assistant' && visibility === 'chat',
+      type === 'message' && role === 'agent' && visibility === 'chat' && entry.metadata?.kind === 'group-channel'),
   };
 }
 function isChatMessage(entry) {

@@ -1378,7 +1378,7 @@ it('keeps a genuine partial alongside a structured upstream card and copy button
     parent,
   );
   expect(screen.getByRole('alert').textContent).toContain('HTTP 429');
-  expect(screen.getByRole('alert').textContent).toContain('upstream model');
+  expect(screen.getByRole('alert').textContent).toContain('Model provider error');
   expect(screen.getByText('The true partial answer')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Copy Hatchet message/ })).toBeTruthy();
 });
@@ -2379,4 +2379,57 @@ it('attributes external turns by exact owner, not session, message text or opera
   expect(archiveTurnText(turns[0], 'Agent', new Map(), 'Rob', undefined, false, mods)).toContain(
     'Project Manager',
   );
+});
+it('shows the provider reason and final account handoff failure without replacing partial text', () => {
+  show(
+    [
+      {
+        type: 'message',
+        role: 'assistant',
+        content: 'Partial reply',
+        metadata: {
+          chatResultVersion: 2,
+          terminalStatus: 'failed',
+          modelFailure: {
+            origin: 'upstream',
+            code: 'provider_http_429',
+            status: 429,
+            retryable: true,
+            message: 'Usage limit reached.',
+          },
+          modelRecovery: {
+            version: 1,
+            retryCount: 0,
+            requests: [
+              {
+                state: 'blocked',
+                failover: { code: 'provider_pool_replay_incomplete_history', action: 'blocked' },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    parent,
+  );
+  expect(screen.getByText('Partial reply')).toBeTruthy();
+  const card = screen.getByRole('alert').textContent;
+  expect(card).toContain('HTTP 429');
+  expect(card).toContain('Usage limit reached.');
+  expect(card).toContain('could not verify that the tool history was complete');
+});
+it('does not duplicate an explanation supplied as answer text', () => {
+  show(
+    [
+      {
+        type: 'message',
+        role: 'assistant',
+        content: 'Time budget exhausted.',
+        metadata: { chatResultVersion: 2, terminalStatus: 'failed' },
+      },
+    ],
+    parent,
+  );
+  expect(screen.getByText('Time budget exhausted.')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
 });

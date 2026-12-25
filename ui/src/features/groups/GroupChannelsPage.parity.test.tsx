@@ -541,3 +541,59 @@ it('retains attachment-only messages, activity details, progress and errors befo
   expect(document.querySelector('.model-error-card')).toBeTruthy();
   expect(document.querySelectorAll('.chat-messages .message')).toHaveLength(4);
 });
+
+it('replaces only the marked legacy room failure, not literal dialogue', async () => {
+  const content = 'Request failed.';
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities'
+      ? {}
+      : room('one', {
+          turns: [
+            { id: 'legacy', role: 'agent', content, metadata: { failed: true } },
+            { id: 'literal', role: 'agent', content },
+            { id: 'operator', role: 'operator', content, metadata: { failed: true } },
+          ],
+        }),
+  );
+  render(<GroupChannelsPage channelId="one" agents={[agent('alpha')]} />);
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'No failure reason was recorded',
+  );
+  expect(screen.getAllByText(content)).toHaveLength(2);
+});
+
+it.each(['', 'Request failed.'])('renders v2 room diagnostics with answer %j', async (content) => {
+  const metadata = {
+    chatResultVersion: 2,
+    failed: true,
+    terminalStatus: 'failed',
+    modelFailure: {
+      origin: 'upstream',
+      code: 'provider_http_429',
+      status: 429,
+      retryable: true,
+      message: 'Usage limit reached.',
+    },
+    modelRecovery: {
+      version: 1,
+      retryCount: 0,
+      requests: [
+        {
+          state: 'blocked',
+          failover: { code: 'provider_pool_replay_incomplete_history', action: 'blocked' },
+        },
+      ],
+    },
+  };
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/identities'
+      ? {}
+      : room('one', { turns: [{ id: 'v2', role: 'agent', content, metadata }] }),
+  );
+  render(<GroupChannelsPage channelId="one" agents={[agent('alpha')]} />);
+  const card = (await screen.findByRole('alert')).textContent;
+  expect(card).toContain('Usage limit reached.');
+  expect(card).toContain('HTTP 429');
+  if (content) expect(screen.getByText(content)).toBeTruthy();
+  expect(card).toContain('could not verify that the tool history was complete');
+});

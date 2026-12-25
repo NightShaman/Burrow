@@ -10,6 +10,7 @@ import { readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission, not
 import { assertModAgentAvailable } from './mod-agent-runtime.mjs';
 import { createGroupRunObservers } from './group-run-activity.mjs';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
+import { roomFailureMetadata } from './group-chat-failure.mjs';
 
 const services = new WeakMap();
 const serviceKey = stores => stores?.scheduledJobs || stores?.conversations;
@@ -25,7 +26,7 @@ function wakeRunId(deliveryId, agentId) {
 export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, resolveAgentRuntime, executeTurn,
   groupChannelRuns = new Map(), groupChannelRunKey = (...parts) => parts.join(':'), telemetry = null } = {}) {
   if (typeof runtimeDataRoot !== 'function' || typeof executeTurn !== 'function' || typeof resolveAgentRuntime !== 'function' || !stores?.conversations) throw new Error('group_chat_dependencies_required');
-  const lifecycle = createBackgroundLifecycle({ name: 'group_chat' });
+  const lifecycle = createBackgroundLifecycle({ name: 'group_chat', logger: console });
   const conversationStore = stores.conversations;
   const wakeStore = stores.groupChatWakes;
   const inflight = new Map();
@@ -148,20 +149,21 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
           // Error entries must pass the same room fence as final answers.
           await inRoom(({ appendTurn }) => {
             controller.signal.throwIfAborted();
-            return appendTurn({ conversationStore, role: 'agent', content: 'Request failed.', runId,
+            return appendTurn({ conversationStore, role: 'agent', content: '', runId,
               idempotencyKey: `group-chat-error:${agentId}:${runId}`,
               metadata: { fromAgentId: agentId, recipient: 'group', participantSessionId: sessionId,
-                replyToEntryId: entry.id, terminalStatus: 'failed', decision: null, activity: record.activity, progress: record.progress || [], failed: true, replyEntersPrompt: false } });
+                replyToEntryId: entry.id, decision: null, failed: true, replyEntersPrompt: false,
+                ...roomFailureMetadata(null, record, error), activity: record.activity, progress: record.progress || [] } });
           }).catch(() => {});
         }
         await completeWake(controller.signal.aborted ? 'cancelled' : 'failed');
         throw error;
       }
       const failed = !outcome.ok;
-      const content = result?.answerText || (!outcome.ok ? 'Request failed.' : '');
+      const content = typeof result?.answerText === 'string' ? result.answerText : '';
       // A room persistence error after model success leaves the claimed
       // wake for startup to mark interrupted.
-      const post = job || content || result?.assistantTurn?.metadata?.outputArtifacts?.length;
+      const post = failed || job || content || result?.assistantTurn?.metadata?.outputArtifacts?.length;
       if (post || (outcome.ok && slot.acknowledged().length)) {
         await inRoom(async ({ appendTurn, fresh }) => {
           controller.signal.throwIfAborted();
@@ -172,8 +174,9 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
             metadata: { fromAgentId: agentId, fromAgentName: runtime.agent?.name || agentId,
               recipient: 'group', participantSessionId: sessionId, replyToEntryId: entry.id,
               replyToSpeaker: entry.metadata?.fromAgentId || entry.metadata?.sender || null,
-              activity: record.activity, progress: record.progress || [], replyEntersPrompt: !failed, terminalStatus: outcome.status, decision: result?.decision || null,
-              ...(failed ? { failed: true } : {}), attachmentAgentId: agentId,
+              replyEntersPrompt: !failed, decision: result?.decision || null,
+              ...(failed ? { failed: true, ...roomFailureMetadata(result, record) } : { terminalStatus: outcome.status }),
+              activity: record.activity, progress: record.progress || [], attachmentAgentId: agentId,
               outputArtifacts: result?.assistantTurn?.metadata?.outputArtifacts || [],
               ...(job ? { scheduledJobId: job.id } : {}) } };
           if (!handled.length) return post ? appendTurn({ ...final, conversationStore }) : null;

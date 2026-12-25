@@ -1,3 +1,4 @@
+import { chatResultMetadata, promptBudgetMessage } from './chat-result-metadata.mjs';
 import { appendRuntimeSessionTurn } from './runtime-session-writer.mjs';
 
 export async function finalizeBlockedRuntimeResult({
@@ -17,6 +18,7 @@ export async function finalizeBlockedRuntimeResult({
   backgroundWork = null,
   blockedReason,
   blockers = [],
+  promptBudget = null,
   content,
   question = null,
   userTurn = null,
@@ -35,15 +37,20 @@ export async function finalizeBlockedRuntimeResult({
       metadata: { ...(subjectScope ? { subjectScope } : {}), ...(userTurn.metadata || {}) },
     });
   }
-  if (assistantTurn?.role && assistantTurn?.content) {
+  const diagnostics = promptBudget ? chatResultMetadata({ ok: false, decision: 'blocked', modelFailure: {
+    origin: 'burrow', code: 'context_preparation_prompt_over_budget', retryable: false,
+    message: promptBudgetMessage(promptBudget.estimatedTokens, promptBudget.contextTokens),
+  } }) : {};
+  if (assistantTurn?.role && (assistantTurn.content || promptBudget)) {
     await appendRuntimeSessionTurn({
       stores, agentId, sessionRoot,
       sessionId,
       role: assistantTurn.role,
       content: assistantTurn.content,
+      ...(promptBudget ? { entersPrompt: false } : {}),
       runId: logger?.runId,
       traceDir: logger?.traceDir,
-      metadata: { ...(subjectScope ? { subjectScope } : {}), ...(assistantTurn.metadata || {}) },
+      metadata: { ...(subjectScope ? { subjectScope } : {}), ...(assistantTurn.metadata || {}), ...diagnostics },
     });
   }
   return {
@@ -51,6 +58,7 @@ export async function finalizeBlockedRuntimeResult({
     mode: 'ask',
     command,
     decision: 'blocked',
+    ...diagnostics,
     runId: logger?.runId,
     dataRoot,
     traceDir: logger?.traceDir,

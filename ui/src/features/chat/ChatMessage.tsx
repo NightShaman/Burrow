@@ -17,6 +17,7 @@ import {
 } from './chatInputs';
 import { chatToolIdentity } from './chatToolIdentity';
 import {
+  terminalDetails,
   chatTerminalCopy,
   chatTerminalDiagnostic,
   type ChatTerminalMetadata,
@@ -271,25 +272,8 @@ function avatarSource(value: string) {
     : null;
 }
 
-const MODEL_ERROR_TITLES = [
-  'The model tripped over its own cloak',
-  'The model misplaced its spellbook',
-  'The model got tangled in the curtains',
-  'The model wandered into the wrong dungeon',
-  'The model dropped the plot down an oubliette',
-  'The model summoned smoke but no answer',
-  'The model challenged syntax and lost',
-  'The model stepped on a magical rake',
-  'The model lost its train of thought in the catacombs',
-  'The model accidentally polymorphed its answer',
-] as const;
-
-function randomModelErrorTitle() {
-  return MODEL_ERROR_TITLES[Math.floor(Math.random() * MODEL_ERROR_TITLES.length)];
-}
-
 export function TerminalErrorCard({ terminal }: { terminal: ChatTerminalMetadata }) {
-  const [title] = useState(randomModelErrorTitle);
+  const { failure, reason } = terminalDetails(terminal);
   if (terminal.terminalStatus === 'completed') return null;
   const diagnostic = chatTerminalDiagnostic(terminal);
   return (
@@ -303,27 +287,25 @@ export function TerminalErrorCard({ terminal }: { terminal: ChatTerminalMetadata
             ? 'Run cancelled'
             : terminal.terminalStatus === 'superseded'
               ? 'Run superseded'
-              : diagnostic.overloaded
-                ? 'The model servers are throwing goblets'
-                : diagnostic.upstream
-                  ? title
-                  : terminal.modelFailure?.origin === 'burrow'
-                    ? 'The runtime could not finish this run'
-                    : 'Run failed'}
+              : diagnostic.upstream
+                ? 'Model provider error'
+                : failure?.origin === 'burrow'
+                  ? 'Runtime error'
+                  : 'Run failed'}
         </strong>
         <p>{diagnostic.message}</p>
-        {terminal.terminalStatus === 'failed' && terminal.modelFailure && (
+        {terminal.terminalStatus === 'failed' && failure && (
           <p>
             <small>
-              Code: {terminal.modelFailure.code}
-              {terminal.modelFailure.status ? ` · HTTP ${terminal.modelFailure.status}` : ''}
+              Code: {failure.code}
+              {failure.status ? ` · HTTP ${failure.status}` : ''}
             </small>
           </p>
         )}
         {terminal.terminalStatus === 'superseded' ? (
           <span>The newer run owns this conversation.</span>
-        ) : terminal.terminalStatus === 'failed' && diagnostic.upstream ? (
-          <span>The upstream model is being stupid.</span>
+        ) : reason ? (
+          <p>{reason}</p>
         ) : null}
       </div>
     </div>
@@ -701,7 +683,13 @@ export const ChatMessage = memo(function ChatMessage({
   const hasTerminalError =
     side === 'agent' &&
     terminal?.terminalStatus !== undefined &&
-    terminal.terminalStatus !== 'completed';
+    terminal.terminalStatus !== 'completed' &&
+    !(
+      terminal.terminalStatus === 'failed' &&
+      text.trim() &&
+      !terminal.modelFailure &&
+      !terminal.modelRecovery?.requests.length
+    );
   const copyText = [text, hasTerminalError && terminal ? chatTerminalCopy(terminal) : '']
     .filter(Boolean)
     .join('\n\n');

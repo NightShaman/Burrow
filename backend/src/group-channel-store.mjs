@@ -173,11 +173,13 @@ export async function readGroupChannelTurns({ rootDir, conversationStore = null,
   if (!channel) return null;
   if (!conversationStore) throw new Error('conversation_store_required');
   // Activity is for operator hydration. Shared tool reads and model context
-  // receive transcript content without display-only progress/minion outcomes.
+  // receive transcript content without progress, minion outcomes or diagnostics.
   const project = turns => includeDisplayActivity ? turns : turns.map(turn => {
     const metadata = { ...turn.metadata };
     delete metadata.activity;
     delete metadata.progress;
+    delete metadata.modelFailure;
+    delete metadata.modelRecovery;
     return { ...turn, metadata };
   });
   if (typeof conversationStore.readMessageTail === 'function') {

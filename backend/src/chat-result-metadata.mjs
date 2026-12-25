@@ -2,6 +2,14 @@ import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
 import { projectModelFailure, projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
 
 export const CHAT_RESULT_VERSION = 2;
+
+// Runtime notices belong to the display projection, not assistant dialogue.
+export const TIME_BUDGET_MESSAGE = 'Time budget exhausted. Work stopped; check completed tool actions in Proof before continuing.';
+export function promptBudgetMessage(estimate, limit) {
+  return Number.isSafeInteger(estimate) && estimate >= 0 && Number.isSafeInteger(limit) && limit >= 0
+    ? `The prompt needs an estimated ${estimate} input tokens; the model allows ${limit}.`
+    : 'The prepared request exceeds the model’s input token allowance.';
+}
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'superseded']);
 
 // Terminal state is runtime-owned. Neither answer text nor a transport's HTTP
@@ -41,7 +49,11 @@ export function chatTurnResultProjection(turn = {}) {
   } };
 }
 
+export function isChatResultMetadata(metadata) {
+  return metadata?.chatResultVersion === CHAT_RESULT_VERSION && TERMINAL_STATUSES.has(metadata.terminalStatus);
+}
+
 export function isStructuredAssistantTurn(entry) {
   return entry?.type === 'message' && entry?.role === 'assistant' && entry?.visibility === 'chat'
-    && entry?.metadata?.chatResultVersion === CHAT_RESULT_VERSION && TERMINAL_STATUSES.has(entry.metadata.terminalStatus);
+    && isChatResultMetadata(entry.metadata);
 }
