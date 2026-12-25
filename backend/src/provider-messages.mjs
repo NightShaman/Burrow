@@ -275,8 +275,7 @@ export function pruneProviderToolResults(messages = [], { maxChars, maxToolRound
       // Encrypted Responses rounds can attach visible assistant prose to the
       // call-bearing message. Dropping the protocol pair must not drop that
       // conversation state with it. Build prose, not an empty protocol shell:
-      // even an own responsesReasoning: undefined fails pool replay validation
-      // before serialization and poisons the next round's completeness flag.
+      // no owner state belongs to a displaced tool round.
       const pending = round[0];
       const prose = pending?.role === 'assistant' && Array.isArray(pending.tool_calls) && renderedContent(pending.content)
         ? [{ role: 'assistant', content: pending.content, ...(Object.hasOwn(pending, 'phase') ? { phase: pending.phase } : {}) }]

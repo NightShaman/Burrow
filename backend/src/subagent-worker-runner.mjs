@@ -763,13 +763,6 @@ async function runRegisteredSpawnSubagentChild({
         tools: continuationTools,
         contextThreshold: modelConfig?.contextCompression?.contextThreshold,
       }, { adapter, signal, traceLogger: providerTrace });
-      if (nativeContinuation) {
-        applyFinalProviderDelivery({ toolCalls, toolResults: batch.results, messages: preparedContinuation.messages });
-        for (const result of batch.results) {
-          const retained = toolResults.find(item => item.toolCallId === result.toolCallId);
-          if (retained && result.tool === 'files_read') retained.providerDelivery = result.delivery;
-        }
-      }
       next = nativeContinuation
         ? await callModel('continueWithToolResults', {
             previousModel: current,
@@ -787,6 +780,15 @@ async function runRegisteredSpawnSubagentChild({
             traceLogger: providerTrace,
             signal,
           });
+      // Delivery accounting annotates raw file results. Keep them identical
+      // to the attested source throughout dispatch, including any retries.
+      if (nativeContinuation) {
+        applyFinalProviderDelivery({ toolCalls, toolResults: batch.results, messages: preparedContinuation.messages });
+        for (const result of batch.results) {
+          const retained = toolResults.find(item => item.toolCallId === result.toolCallId);
+          if (retained && result.tool === 'files_read') retained.providerDelivery = result.delivery;
+        }
+      }
     } catch (error) {
       const failure = modelFailureResult(error, { signal });
       return finishModelFailure(failure, 'Minion follow-up model call failed', toolResults, target, 'model_continuation_threw');

@@ -1,3 +1,4 @@
+import { prepareAccountHandoff } from './pool-replay.mjs';
 import { requestWindow } from '../request-window.mjs';
 import { applyPersistent } from './persistent-responses.mjs';
 import { createHash } from 'node:crypto';
@@ -353,6 +354,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     model,
     url,
     supportsVision: Boolean(config.supportsVision || config.vision || config.multimodal || config.capabilities?.vision || config.capabilities?.images),
+    prepareAccountHandoff: (method, args) => prepareAccountHandoff(method, args, 'openai'),
     estimateRequest,
     complete,
     async continueWithToolResults({ previousModel: _previousModel, baseMessages = [], toolCalls = [], toolResults = [], preparedMessages = null, ...options } = {}) {

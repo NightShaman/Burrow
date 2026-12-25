@@ -5,7 +5,7 @@ import { providerIdentity, providerCompletion, configuredProviderId, configuredP
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { classifyModelFailure, markModelInternalError, modelFailureResult, retainModelFailure } from '../model-failure.mjs';
 import { poolAttemptUsage } from '../postgres-provider-pool-metrics.mjs';
-import { portablePoolReplay, portablePoolComplete } from './pool-replay.mjs';
+import { prepareAccountHandoff } from './pool-replay.mjs';
 import { ProviderPoolEngine, poolThreadKey, AFFINITY_CACHE_TTL_MS } from '../provider-pool-engine.mjs';
 
 // Only protocol guard codes may cross the diagnostic boundary; unexpected
@@ -107,48 +107,45 @@ export function createProviderPoolModelAdapter(options, createMemberAdapter) {
   const invokeInner = async (method, args = {}, metric = null) => {
     const previousRoute = args.previousModel?.providerPool;
     const recoveryRoute = args.recoveryContext ? args.recoveryRoute : null;
-    let continuation = method !== 'complete' || Boolean(args.toolContinuation) || Boolean(previousRoute);
-    // Complete() can also be given opaque signed Anthropic history. Without
-    // explicit route provenance it is not portable between OAuth accounts.
-    const history = [...(args.messages || []), ...(args.preparedMessages || []), ...(args.baseMessages || [])];
-    const signedHistory = history.some((message) => Array.isArray(message?.content)
-      && message.content.some((part) => part?.type === 'thinking' || part?.type === 'redacted_thinking'));
-    const nativeHistory = signedHistory || history.some(message => ['function_call', 'function_call_output'].includes(message?.type));
-    if (nativeHistory && !previousRoute?.servingConnectionId) throw new Error('provider_pool_signed_history_owner_missing');
-    if (nativeHistory) continuation = true;
-    // A request may start with historical portable tool rounds. The submitted
-    // request, not the absence of tool history, defines its replay boundary.
-    const freshRequest = method === 'complete' && !continuation && !previousRoute;
-    if (continuation && (!previousRoute?.servingConnectionId || previousRoute.logicalConnectionId !== pool.connection.id)) {
+    // The logical adapter can prepare a transfer without loading a credential.
+    // Routing consumes its decision, never provider messages or native tokens.
+    let handoff;
+    try {
+      handoff = logical.prepareAccountHandoff
+        ? logical.prepareAccountHandoff(method, args)
+        : prepareAccountHandoff(method, args, family); // injected member adapters
+      if (typeof handoff?.requiresOwner !== 'boolean' || (!handoff.error && !handoff.portableArgs)) {
+        throw new Error('provider_pool_replay_unavailable');
+      }
+    } catch (error) {
+      // Unexpected errors cannot establish ownership of a new request. An
+      // existing owner can still serve; only expose a safe diagnostic on failure.
+      handoff = { requiresOwner: true, error };
+    }
+    if (handoff.requiresOwner && !previousRoute?.servingConnectionId && method === 'complete') {
+      throw new Error('provider_pool_signed_history_owner_missing');
+    }
+    if ((previousRoute || handoff.requiresOwner || method !== 'complete') &&
+        (!previousRoute?.servingConnectionId || previousRoute.logicalConnectionId !== pool.connection.id)) {
       throw new Error('provider_pool_continuation_owner_missing');
     }
-    const replay = continuation ? (() => {
-      try {
-        if (method === 'continueWithToolResults') return portablePoolReplay(args, family);
-        if (args.toolContinuation) return { error: new Error('provider_pool_replay_incomplete_history') };
-        return portablePoolComplete(args, family);
-      } catch (error) {
-        // Ordinary owner-pinned continuation remains available. Portability
-        // failures only veto switching; the original account may still serve.
-        return { error };
-      }
-    })() : null;
+    const canReplay = !handoff.error;
+    // A self-contained request may still use account-bound resources. Once
+    // dispatched, its first serving member is the only possible retry target.
+    const owner = previousRoute?.servingConnectionId;
+    const requiredMemberId = canReplay ? null : owner || priorManagedFailure(args)?.providerPool?.servingConnectionId
+      || recoveryRoute?.servingConnectionId || null;
     const threadKey = previousRoute?.threadKey || recoveryRoute?.threadKey || poolThreadKey(args);
     const excluded = [];
     let originalFailure, originalReceipt, originalRoute;
     for (let attempt = 0; attempt < 2; attempt++) {
       args.signal?.throwIfAborted();
-      const canReplay = Boolean(replay && !replay.error);
-      // A failed alternate is not the owner of previousModel. It may only see
-      // the scrubbed portable replay, never the previous owner's native state.
-      const recoveringAlternate = continuation && canReplay && !attempt && recoveryRoute?.servingConnectionId
-        && recoveryRoute.servingConnectionId !== previousRoute.servingConnectionId;
-      const preferredMemberId = continuation && canReplay && !attempt
-        ? (recoveringAlternate ? recoveryRoute.servingConnectionId : previousRoute.servingConnectionId) : null;
-      const requiredMemberId = continuation && !canReplay ? previousRoute.servingConnectionId : null;
+      const preferredMemberId = owner && canReplay && !attempt ? recoveryRoute?.servingConnectionId || owner : null;
       let selection;
-      try { selection = await engine.select({ threadKey, model: config.model, exclude: excluded, requiredMemberId, preferredMemberId }); }
-      catch (error) {
+      try {
+        selection = await engine.select({ threadKey, model: config.model, exclude: excluded, requiredMemberId, preferredMemberId });
+        if (requiredMemberId && selection.memberId !== requiredMemberId) throw new Error('provider_pool_continuation_owner_unavailable');
+      } catch (error) {
         if (!originalFailure) {
           const prior = priorManagedFailure(args);
           if (prior && !args.signal?.aborted) {
@@ -157,8 +154,8 @@ export function createProviderPoolModelAdapter(options, createMemberAdapter) {
             }
             throw retainSecondary(error, prior);
           }
-          if (replay?.error) {
-            try { Object.defineProperty(error, 'providerPool', { value: { ...previousRoute, failover: replayBlockDiagnostic(replay.error) }, enumerable: true }); } catch {}
+          if (handoff.error) {
+            try { Object.defineProperty(error, 'providerPool', { value: { ...previousRoute, failover: replayBlockDiagnostic(handoff.error) }, enumerable: true }); } catch {}
           }
           throw error;
         }
@@ -171,7 +168,9 @@ export function createProviderPoolModelAdapter(options, createMemberAdapter) {
         if (!args.recoveryContext) return preserveOriginalFailure(originalFailure, originalRoute, diagnostic);
         throw retainSecondary(error, routedReceipt(originalReceipt, originalRoute, diagnostic));
       }
-      const useReplay = continuation && canReplay && selection.memberId !== previousRoute.servingConnectionId;
+      // A failed alternate is never the owner of the original native state.
+      const source = owner || originalRoute?.servingConnectionId || recoveryRoute?.servingConnectionId;
+      const useReplay = Boolean(canReplay && source && selection.memberId !== source);
       let adapter, identity;
       try { ({ adapter, identity } = await getAdapter(selection.memberId, threadKey, attempt > 0 || useReplay)); }
       catch (error) {
@@ -188,7 +187,7 @@ export function createProviderPoolModelAdapter(options, createMemberAdapter) {
       let parsedOutput = false;
       let callbackFailed = false;
       let callbackInvoked = false;
-      const callArgs = { ...(useReplay ? replay : args) };
+      const callArgs = { ...(useReplay ? handoff.portableArgs : args) };
       metric.accountNames.set(selection.memberId, identity.accountName);
       const telemetryRoute = { poolId: pool.connection.id, poolName: configuredProviderName(pool.connection.provider), poolRequestId: metric.id, accountId: selection.memberId, accountName: identity.accountName };
       const fetchState = { metric, route: telemetryRoute, dispatches: [], gateError: null };
@@ -327,11 +326,11 @@ export function createProviderPoolModelAdapter(options, createMemberAdapter) {
         }
         const transportFailure = failure.origin === 'upstream' && failure.retryable &&
           ((failure.code === 'provider_transport_failed' && fetchState.fetchError === caughtError) || failure.code === 'provider_read_failed');
-        if (transportFailure && continuation && replay?.error && !callbackFailed && !callbackInvoked && !visible && !args.signal?.aborted && attempt === 0) {
-          if (args.recoveryContext) return routedReceipt(result, route, replayBlockDiagnostic(replay.error));
-          return preserveOriginalFailure(caughtError, route, replayBlockDiagnostic(replay.error));
+        if (transportFailure && !canReplay && !callbackFailed && !callbackInvoked && !visible && !args.signal?.aborted && attempt === 0) {
+          if (args.recoveryContext) return routedReceipt(result, route, replayBlockDiagnostic(handoff.error));
+          return preserveOriginalFailure(caughtError, route, replayBlockDiagnostic(handoff.error));
         }
-        if (callbackFailed || callbackInvoked || visible || (continuation && (!replay || replay.error)) || args.signal?.aborted || !transportFailure || attempt > 0) {
+        if (callbackFailed || callbackInvoked || visible || !canReplay || args.signal?.aborted || !transportFailure || attempt > 0) {
           if (args.recoveryContext) return receipt;
           throw caughtError;
         }
@@ -359,29 +358,33 @@ export function createProviderPoolModelAdapter(options, createMemberAdapter) {
         try {
           const health = await cooldown(selection.memberId, `http_${cooldownStatus}`, args, metric, result.retryNotBefore, selection.diagnostics);
           const until = health?.cooldown_until instanceof Date ? health.cooldown_until.getTime() : Date.parse(health?.cooldown_until);
-          if (continuation && !canReplay && Number.isFinite(until) && until > now()) {
+          if (!canReplay && Number.isFinite(until) && until > now()) {
             result = { ...result, retryNotBefore: Math.max(result.retryNotBefore || 0, until) };
             receipt.retryNotBefore = result.retryNotBefore;
           }
         } catch (error) { throw retainSecondary(error, receipt); }
       }
-      if (retryable && continuation && replay?.error && !callbackInvoked && !visible && !args.signal?.aborted && attempt === 0 && !result.choice?.text && !result.choice?.toolCalls?.length) {
-        return preserveOriginalFailure(result, route, replayBlockDiagnostic(replay.error));
+      if (retryable && !canReplay && !callbackInvoked && !visible && !args.signal?.aborted && attempt === 0 && !result.choice?.text && !result.choice?.toolCalls?.length) {
+        return preserveOriginalFailure(result, route, replayBlockDiagnostic(handoff.error));
       }
-      if (retryable && !callbackInvoked && !visible && (!continuation || canReplay) && !args.signal?.aborted && attempt === 0
+      if (retryable && !callbackInvoked && !visible && canReplay && !args.signal?.aborted && attempt === 0
         && !result.choice?.text && !result.choice?.toolCalls?.length) {
         originalFailure = result; originalReceipt = result; originalRoute = route;
         excluded.push(selection.memberId);
         continue;
       }
+      // A first dispatch establishes affinity even without a previous model.
+      // Promote a successful transfer, not a temporary first-choice substitute.
       if (result.ok && (selection.rebalanceReason || useReplay) && typeof engine.promote === 'function') {
         try {
-          const promoted = await engine.promote({ threadKey, memberId: selection.memberId, previousOwnerId: selection.rebalanceReason ? selection.ownerId : (originalRoute?.ownerConnectionId || previousRoute?.ownerConnectionId) });
+          const previousOwnerId = selection.rebalanceReason ? selection.ownerId
+            : originalRoute?.ownerConnectionId || previousRoute?.ownerConnectionId || recoveryRoute?.ownerConnectionId || selection.ownerId;
+          const promoted = await engine.promote({ threadKey, memberId: selection.memberId, previousOwnerId });
           if (promoted) { route.ownerConnectionId = selection.memberId; route.substitute = false; }
         } catch (error) { throw retainSecondary(error, routedReceipt(result, route)); }
       }
       return { ...result, providerPool: route, nativeTranscriptComplete: result.ok === true &&
-        (continuation ? canReplay : freshRequest) };
+        (canReplay || handoff.transcriptComplete === true) };
     }
     throw new Error('provider_pool_retry_exhausted');
   };

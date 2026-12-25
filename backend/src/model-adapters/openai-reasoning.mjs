@@ -3,22 +3,22 @@
 // this item in its output round, so parallel calls need not be regrouped.
 function hasSupportedReasoningFields(item) {
   return item && typeof item.id === 'string' && item.id &&
-    (!Object.hasOwn(item, 'encrypted_content') || item.encrypted_content === null || typeof item.encrypted_content === 'string');
+    (item.encrypted_content == null || typeof item.encrypted_content === 'string');
 }
 
 export function responseReasoningItem(item) {
   if (item?.type !== 'reasoning' || !hasSupportedReasoningFields(item)) return null;
   return { type: 'reasoning', id: item.id, summary: structuredClone(item.summary ?? []),
-    ...(Object.hasOwn(item, 'encrypted_content') ? { encrypted_content: item.encrypted_content } : {}),
+    ...(item.encrypted_content !== undefined ? { encrypted_content: item.encrypted_content } : {}),
     ...(Object.hasOwn(item, 'content') ? { content: structuredClone(item.content) } : {}),
     ...(Object.hasOwn(item, 'status') ? { status: item.status } : {}) };
 }
 
 export function isResponsesReasoning(value) {
   return value && typeof value.owner === 'string' && value.owner &&
-    Object.keys(value).every(key => ['owner', 'items'].includes(key)) &&
+    Object.keys(value).every(key => value[key] === undefined || ['owner', 'items'].includes(key)) &&
     Array.isArray(value.items) && value.items.length > 0 && value.items.every((item, index, items) =>
-      item && Object.keys(item).every(key => ['position', 'id', 'encrypted_content', 'summary', 'content', 'status'].includes(key)) &&
+      item && Object.keys(item).every(key => item[key] === undefined || ['position', 'id', 'encrypted_content', 'summary', 'content', 'status'].includes(key)) &&
       Number.isSafeInteger(item.position) && item.position >= 0 && (!index || item.position >= items[index - 1].position) &&
       hasSupportedReasoningFields(item));
 }

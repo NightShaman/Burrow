@@ -1,3 +1,4 @@
+import { prepareAccountHandoff } from './pool-replay.mjs';
 import { requestWindow } from '../request-window.mjs';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
 import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
@@ -86,6 +87,7 @@ function anthropicMessages(messages = [], prompt = '') {
   const source = messages?.length ? messages : [{ role: 'user', content: String(prompt || '') }];
   const system = [];
   const converted = [];
+  let resultBlocks = null;
   for (const message of source) {
     if (['system', 'developer'].includes(message?.role)) {
       const text = String(message.content || '').trim();
@@ -99,9 +101,17 @@ function anthropicMessages(messages = [], prompt = '') {
       const resultContent = Array.isArray(message.content)
         ? anthropicContentParts(message.content, { toolResult: true })
         : String(message.content || '');
-      converted.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: String(message.tool_call_id || message.id || 'tool-call'), content: resultContent }] });
+      // Claude merges consecutive user messages and requires every result
+      // before any text or images. Append to the first receipt's wire block,
+      // leaving each attachment beside its receipt in the runtime transcript.
+      if (!resultBlocks) {
+        resultBlocks = [];
+        converted.push({ role: 'user', content: resultBlocks });
+      }
+      resultBlocks.push({ type: 'tool_result', tool_use_id: String(message.tool_call_id || message.id || 'tool-call'), content: resultContent });
       continue;
     }
+    if (role === 'assistant') resultBlocks = null;
     const content = anthropicContentParts(message?.content);
     if (Array.isArray(message?.tool_calls) && message.tool_calls.length) {
       for (const call of message.tool_calls) {
@@ -682,7 +692,9 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
     }, { timing, signal, protectedValues: providerErrorSecrets(config) });
   };
 
-  return { provider: 'anthropic', api: 'anthropic-messages', model, url, supportsVision: true, estimateRequest, complete, async continueWithToolResults({ previousModel = null, baseMessages = [], toolCalls = [], toolResults = [], preparedMessages = null, ...options } = {}) {
+  return { provider: 'anthropic', api: 'anthropic-messages', model, url, supportsVision: true, estimateRequest, complete,
+    prepareAccountHandoff: (method, args) => prepareAccountHandoff(method, args, 'anthropic'),
+    async continueWithToolResults({ previousModel = null, baseMessages = [], toolCalls = [], toolResults = [], preparedMessages = null, ...options } = {}) {
     const preservedBlocks = anthropicContinuationBlocksForToolCalls(previousModel, toolCalls, baseMessages);
     const hasPreparedMessages = Array.isArray(preparedMessages) && preparedMessages.length > 0;
     const transcript = hasPreparedMessages
