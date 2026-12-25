@@ -232,6 +232,15 @@ export function OpenAiResets({
     snapshot?.credits.nearestExpiresAt &&
     Date.parse(snapshot.credits.nearestExpiresAt) <= currentNow;
   const known = snapshot && !fetchError && !stale && !expired;
+  const status =
+    message || uncertain ? (
+      <small className="account-reset-message" role="status">
+        {message ||
+          'Reset outcome unknown. Do not retry; verify account usage and reset history first.'}
+      </small>
+    ) : null;
+  if (known && snapshot.credits.availableCount === 0) return status;
+
   const credit = currentNow === null ? null : soonestReset(snapshot, currentNow);
   return (
     <div className="account-resets" aria-busy={!!busy}>
@@ -270,12 +279,7 @@ export function OpenAiResets({
           {busy === 'checking' ? 'Checking' : busy === 'consuming' ? 'Using' : 'Use reset'}
         </button>
       </div>
-      {(message || uncertain) && (
-        <small className="account-reset-message" role="status">
-          {message ||
-            'Reset outcome unknown. Do not retry; verify account usage and reset history first.'}
-        </small>
-      )}
+      {status}
     </div>
   );
 }

@@ -167,16 +167,32 @@ it('handles explicit rejection without pretending success', async () => {
   expect(posts()).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'Use reset' }).hasAttribute('disabled')).toBe(false);
 });
+const emptyCredits = (): OpenAiResetCredits => ({
+  ...credits(),
+  credits: { availableCount: 0, available: [], nearestExpiresAt: null },
+});
+it('collapses a confirmed zero balance and restores the controls on the next poll', async () => {
+  vi.useFakeTimers();
+  try {
+    apiMock.mockResolvedValueOnce(emptyCredits()).mockResolvedValue(credits());
+    const { container } = setup();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(container.querySelector('.account-resets')).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText('2 banked')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Use reset' }).hasAttribute('disabled')).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('uses refreshed availability rather than stale displayed credits', async () => {
-  apiMock.mockResolvedValueOnce(credits()).mockResolvedValue({
-    ...credits(),
-    credits: { availableCount: 0, available: [], nearestExpiresAt: null },
-  });
+  apiMock.mockResolvedValueOnce(credits()).mockResolvedValue(emptyCredits());
   setup();
   await screen.findByText('2 banked');
   fireEvent.click(screen.getByRole('button', { name: 'Use reset' }));
   await screen.findByText('No available reset. Availability refreshed.');
-  expect(screen.getByText('0 banked')).toBeTruthy();
+  expect(screen.queryByText('0 banked')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Use reset' })).toBeNull();
   expect(posts()).toHaveLength(0);
 });
 it('does not consume a credit that expires while confirming', async () => {
