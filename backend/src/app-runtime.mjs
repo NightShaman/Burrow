@@ -438,6 +438,7 @@ async function runAskChatUnserialized({
     : completionEvent ? 'workflow-event' : chatInput ? 'queue_next'
       : runSource || turnSource || command || 'chat';
   const recoveryTurn = turnSourceName === 'recovery';
+  const { broadcast, ...inputMetadata } = chatInput ?? {};
   const operatorTurn = isOperatorRuntimeTurn({ source: turnSourceName, incomingAgentMessage, externalTurnMetadata, completionEvent, groupChannelContext });
   const continuityAuthority = postgresContinuity({ store: stores.conversations, agentId: runtimeState.agentId });
   const continuity = await continuityAuthority.claim({
@@ -791,7 +792,8 @@ async function runAskChatUnserialized({
         ...(turnSource ? { source: turnSource } : {}),
         ...(completionEvent ? { completionEvent } : {}),
         ...(taskWorkflowWait ? { taskWorkflowWait } : {}),
-        ...(chatInput ? { chatInput } : {}),
+        ...(chatInput ? { chatInput: inputMetadata } : {}),
+        ...(operatorTurn && broadcast ? { broadcast } : {}),
         ...(externalTurnMetadata ? { externalTurn: { ownerModId: externalTurnMetadata.ownerModId, externalTurnId: externalTurnMetadata.externalTurnId } } : {}),
         ...(earlyContinuationPlan ? { continuationPlan: earlyContinuationPlan } : {}),
       },
@@ -807,7 +809,7 @@ async function runAskChatUnserialized({
   const modelTask = message;
   let promptContext;
   try {
-    promptContext = await prepareRuntimePromptContext({ evidenceReplay, shouldCallModel, externalOwner: externalTurnMetadata?.ownerModId, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn: operatorTurn && !decisionTask, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
+    promptContext = await prepareRuntimePromptContext({ evidenceReplay, shouldCallModel, externalOwner: externalTurnMetadata?.ownerModId, rootDir, sessionRoot, resolvedSessionId, preparedContext, runtimeState, runtimeConfig, agentRuntime, stores, route, ambientWorkingContext, structuredSubagents, extraEyesReview, dreamPreload, childEvidence, sessionRecall, runEvidence, albdruckRecall, groupChannelContext, groupConversation, promptAttachments, attachmentManifest, modelTask, logger, modelConfig, executionContext, modAgentContext, sharedModContext: await sharedContinuation.admit(sharedModContext), incomingAgentMessage, operatorTurn: operatorTurn && !decisionTask, broadcast, currentSpeaker: turnSourceName === 'scheduled' ? 'scheduler' : null, chatReply, recoveryManifest: recoveryTurn ? continuity.recoveryManifest : null, signal: normalizedArgs.abort_signal, temporalContext: { turnStartedAt, lastOperatorMessageAt, timezone: await operatorTimezone(stores.metadata) } });
   } catch (error) {
     // Context preparation can reject before returning its final inspection.
     // Route that exact budget failure through the same durable blocked owner,

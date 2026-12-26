@@ -4,7 +4,7 @@ import { memo, useMemo, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { markdownPlugins, MarkdownImage, MarkdownTable } from '../../app/markdownTables';
 import { generatedArtifactPath, textFromChatValue, type SessionTurn } from '../../app/api';
-import { chatInputLabel } from '../chat/chatInputs';
+import { broadcastLabel, chatInputLabel } from '../chat/chatInputs';
 import { ChatMessage, TerminalErrorCard } from '../chat/ChatMessage';
 import { chatTerminalDiagnostic, chatTerminalMetadata } from '../chat/chatTerminal';
 import { archiveTurnId, reconcileArchiveTurns } from './archiveTurns';
@@ -176,6 +176,7 @@ export function archiveTurnText(
   const text = textFromChatValue(turn.content);
   const date = [
     formatTurnDate(turn.ts),
+    turn.metadata?.broadcast ? broadcastLabel(turn.metadata.broadcast) : '',
     turn.metadata?.chatInput ? chatInputLabel(turn.metadata.chatInput) : '',
   ]
     .filter(Boolean)
@@ -362,6 +363,7 @@ export const ArchiveChatTurn = memo(function ArchiveChatTurn({
         </strong>
         <span>
           {formatTurnDate(turn.ts)}
+          {turn.metadata?.broadcast ? ` · ${broadcastLabel(turn.metadata.broadcast)}` : ''}
           {turn.metadata?.chatInput ? ` · ${chatInputLabel(turn.metadata.chatInput)}` : ''}
         </span>
         {reference && <CopyReference target={reference} compact />}

@@ -131,6 +131,9 @@ function runtimeRunForSelection(
   };
   return {
     targetId,
+    ...(run.source === 'queue_next' && run.latestUserMessageMetadata?.broadcast
+      ? { userMessageMetadata: { broadcast: run.latestUserMessageMetadata.broadcast } }
+      : {}),
     ...(run.source === 'a2a' || run.a2a?.inboundEntryId
       ? {
           userMessageMetadata: {

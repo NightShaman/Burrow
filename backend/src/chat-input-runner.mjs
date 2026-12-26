@@ -79,13 +79,14 @@ export function createChatInputRunner({ store, stores, rootDir, resolveAgentRunt
           waitMs: Number.isFinite(enqueuedAt) ? Math.max(0, Date.now() - enqueuedAt) : null });
         registered = registerActiveRun?.({ agentId: job.agentId, sessionId: job.sessionId, runId: job.runId,
           message: job.message, source: job.intent, lane: job.intent === 'side_question' ? 'side_question' : 'main',
-          inputId: job.id, parentSignal: signal });
+          inputId: job.id, broadcast: job.broadcast, parentSignal: signal });
         if (registered?.signal) signal = AbortSignal.any([signal, registered.signal]);
         const observers = { onTraceRecord: registered?.onTraceRecord, onModelTextDelta: registered?.onModelTextDelta,
           onModelThoughtDelta: registered?.onModelThoughtDelta, onModelContextUsage: registered?.onModelContextUsage };
         if (job.intent === 'side_question') return answerSide({ job, stores, rootDir, agentRuntime: runtime, signal, telemetry, ...observers });
         return executeTurn({ body: { message: job.message, attachments: job.attachments, sessionId: job.sessionId, runId: job.runId, abortSignal: signal },
-          chatInput: { ...(job.snapshot?.operatorLinks ? { operatorLinks: true } : {}), id: job.id, intent: 'queue_next', projection: true, generation: job.generation, promotedFrom: job.promotedFrom },
+          chatInput: { ...(job.broadcast ? { broadcast: job.broadcast } : {}),
+            ...(job.snapshot?.operatorLinks ? { operatorLinks: true } : {}), id: job.id, intent: 'queue_next', projection: true, generation: job.generation, promotedFrom: job.promotedFrom },
           stores, rootDir, agentRuntime: runtime, resolveAgentRuntime, telemetry, runSource: 'queue_next', ...observers,
           onSteeringReady: registered?.onSteeringReady,
           cancellationGraceMs: registered?.cancellationGraceMs, onCancellationDeadline: registered?.onCancellationDeadline,

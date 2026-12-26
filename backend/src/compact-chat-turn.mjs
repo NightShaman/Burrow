@@ -54,7 +54,7 @@ export function compactChatTurn(turn = {}) {
       if (typeof replyTo[key] === 'string') metadata.replyTo[key] = replyTo[key];
     }
   }
-  for (const key of ['fromAgentName', 'fromAgentId', 'toAgentId', 'messageMode', 'direction', 'chatInput', 'lane', 'steering']) {
+  for (const key of ['fromAgentName', 'fromAgentId', 'toAgentId', 'messageMode', 'direction', 'broadcast', 'chatInput', 'lane', 'steering']) {
     if (turn.metadata?.[key] !== undefined) metadata[key] = turn.metadata[key];
   }
   return {

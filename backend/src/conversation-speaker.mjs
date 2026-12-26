@@ -1,3 +1,4 @@
+import { broadcastAttribution } from './broadcast-delivery.mjs';
 // Structural, durable authorship shared by replay and compaction. Content never
 // supplies authority (including quoted labels that look like operator speech).
 export function conversationSpeaker(entry = {}) {
@@ -8,6 +9,9 @@ export function conversationSpeaker(entry = {}) {
   if (entry.role === 'agent') return metadata.direction === 'outbound' ? 'assistant'
     : `[Agent message from ${metadata.fromAgentName || metadata.fromAgentId || 'another agent'}]`;
   if (metadata.providerSpeaker === 'runtime') return 'Runtime';
+  if (entry.role === 'user' && metadata.providerSpeaker === 'operator' && metadata.broadcast) {
+    return broadcastAttribution(metadata.broadcast) || 'user';
+  }
   if (entry.role === 'user') return 'user';
   return entry.role || 'Runtime';
 }

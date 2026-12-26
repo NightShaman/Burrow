@@ -452,6 +452,7 @@ export type ActiveChatRun = MinionAncestry & {
   status: string;
   phase?: string;
   latestUserMessage?: string | null;
+  latestUserMessageMetadata?: SessionTurn['metadata'];
   progress?: Array<{
     type?: string;
     runId?: string;
@@ -553,6 +554,7 @@ export type SessionTurn = {
     inboundEntryId?: string;
     completionEvent?: WorkflowCompletionEvent | null;
     lane?: 'main' | 'side_question';
+    broadcast?: import('../features/chat/chatInputs').BroadcastDelivery;
     chatInput?: import('../features/chat/chatInputs').ChatInputMetadata;
     steering?: { id: string; status: string; createdAt?: string };
     toolActivity?: ToolActivity;

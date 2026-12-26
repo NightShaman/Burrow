@@ -1,3 +1,4 @@
+import { operatorBroadcastDelivery } from './broadcast-delivery.mjs';
 import { buildSessionEntry } from './session-entry.mjs';
 import { browserOriginConfig, browserRequestPolicy } from './browser-origin-policy.mjs';
 import { randomUUID } from 'node:crypto';
@@ -24,16 +25,18 @@ export function createOperatorBroadcastRoute({ stores, chatInputs, readJsonBody,
       return reply(400, { ok: false, error: 'invalid_broadcast' });
     }
     const eligible = new Set(recipients.map(a => a.id));
+    const requested = new Set(recipientIds);
+    const broadcast = operatorBroadcastDelivery(mode, recipients, requested);
     const results = [];
-    for (const id of new Set(recipientIds)) {
+    for (const id of requested) {
       if (!eligible.has(id)) { results.push({ id, ok: false, error: 'recipient_unavailable' }); continue; }
       const target = { agentId: id, sessionId: 'default' };
       try {
         if (mode === 'announcement') {
-          await stores.conversations.append({ ...target, entry: buildSessionEntry({ sessionId: target.sessionId, role: 'user', content: message }) });
+          await stores.conversations.append({ ...target, entry: buildSessionEntry({ sessionId: target.sessionId, role: 'user', content: message, metadata: { providerSpeaker: 'operator', broadcast } }) });
         } else {
           // Same durable FIFO and Stop semantics as a private queued operator turn.
-          await chatInputs.submit({ ...target, message, intent: 'queue_next', idempotencyKey: randomUUID() }, sharedLinks(message).length > 0);
+          await chatInputs.submit({ ...target, message, intent: 'queue_next', idempotencyKey: randomUUID() }, sharedLinks(message).length > 0, broadcast);
         }
         results.push({ id, ok: true });
       } catch {

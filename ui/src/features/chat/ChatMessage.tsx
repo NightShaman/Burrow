@@ -10,6 +10,7 @@ import { BackgroundMinionList } from './BackgroundMinionList';
 import type { BackgroundMinion } from './chatActivityProjection';
 import { type ContextReport } from './contextReport';
 import {
+  broadcastLabel,
   chatInputLabel,
   pendingChatInput,
   type ChatInput,
@@ -633,6 +634,7 @@ export const ChatMessage = memo(function ChatMessage({
   attachmentAgentId,
   resolveAttachment,
   chatInput,
+  broadcast,
   input,
   onPromote,
   onInputAction,
@@ -648,6 +650,7 @@ export const ChatMessage = memo(function ChatMessage({
   actions?: ReactNode;
   persistentActivity?: PersistentActivity;
   chatInput?: ChatInputMetadata;
+  broadcast?: ChatInput['broadcast'];
   input?: ChatInput;
   onPromote?: (id: string, text: string) => void;
   onInputAction?: (id: string, action: 'cancel' | 'resume') => void;
@@ -726,7 +729,13 @@ export const ChatMessage = memo(function ChatMessage({
         </small>
         {persistentActivity && <PersistentRunActivity run={persistentActivity} />}
         {!text && !report && sentQuote}
-        {chatInput && <span className="chat-input-label">{chatInputLabel(chatInput)}</span>}
+        {(broadcast || chatInput) && (
+          <span className="chat-input-label">
+            {broadcast && <strong>{broadcastLabel(broadcast)}</strong>}
+            {broadcast && chatInput && ' · '}
+            {chatInput && chatInputLabel(chatInput)}
+          </span>
+        )}
         {attachments.length ? (
           <div
             className="message-attachments"

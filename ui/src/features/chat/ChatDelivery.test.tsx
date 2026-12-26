@@ -429,3 +429,43 @@ it('waits for history before showing completed broadcasts but keeps the live que
   expect(screen.getByText('Welcome!')).toBeTruthy();
   expect(screen.getByText(queued.message)).toBeTruthy();
 });
+
+it('distinguishes queued and silent broadcasts from identical private text', async () => {
+  const delivery = {
+    sender: 'operator',
+    authority: 'operator',
+    mode: 'message',
+    audience: 'All agents',
+  } as const;
+  const queued = {
+    ...input,
+    intent: 'queue_next',
+    status: 'held',
+    message: 'Held broadcast',
+    snapshot: null,
+    broadcast: delivery,
+  };
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.includes('/api/chat/inputs?')
+      ? { generation: 7, inputs: [queued] }
+      : ({ steering: [] } as never),
+  );
+  const turn = { type: 'message', role: 'user', content: 'Via Broadcast System · private text' };
+  fixture({
+    isLoading: false,
+    isSending: false,
+    activeRunId: '',
+    liveAnswer: '',
+    turns: [
+      turn,
+      {
+        ...turn,
+        metadata: { broadcast: { ...delivery, mode: 'announcement', audience: 'Everyone' } },
+      },
+    ],
+  });
+  expect(await screen.findByText('Via Broadcast System · Message · All agents')).toBeTruthy();
+  expect(screen.getByText('Via Broadcast System · Announcement · Everyone')).toBeTruthy();
+  expect(screen.getAllByText(turn.content)).toHaveLength(2);
+  expect(document.querySelectorAll('.chat-input-label strong')).toHaveLength(2);
+});

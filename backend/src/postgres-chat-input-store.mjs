@@ -58,8 +58,14 @@ function jsonClone(value, field) {
   } catch { throw bad(`chat_input_invalid_${field}`); }
 }
 const instant = value => value instanceof Date ? value.toISOString() : value;
+function broadcastFields(row) {
+  const delivery = row.intent === 'queue_next' && row.snapshot?.broadcast;
+  if (!delivery) return {};
+  const { sender, authority, mode, audience } = delivery;
+  return { broadcast: { sender, authority, mode, audience } };
+}
 function snapshotMetadata(snapshot) {
-  if (!snapshot) return null;
+  if (!snapshot || snapshot.broadcast) return null;
   // Never send captured transcript/prompt contents through read/list/events.
   // Missing header fields are explicit nulls, as on the public ChatInput API.
   return Object.fromEntries(['id', 'capturedAt', 'originRunId', 'phase', 'entryCount']
@@ -73,7 +79,7 @@ function publicRow(row, position = null) {
     sessionId: row.session_id, generation: Number(row.generation), targetRunId: row.target_run_id,
     runId: row.run_id, createdAt: instant(row.created_at), startedAt: instant(row.started_at),
     completedAt: instant(row.completed_at), message: row.message, attachments: row.attachments,
-    result: row.result, error: row.error, snapshot: snapshotMetadata(row.snapshot),
+    result: row.result, error: row.error, ...broadcastFields(row), snapshot: snapshotMetadata(row.snapshot),
     cancelRequested: row.cancel_requested === true, promotedFrom: row.promoted_from, position };
 }
 function metadata(row) {
@@ -244,7 +250,7 @@ export class PostgresChatInputStore {
       // of model context through entersPrompt=false; queued requests keep their
       // event type until the normal runtime appends the prompt-bearing turn.
       const question = { id, sessionId: ids[1], runId, ts: now, timestamp: now, type: intent === 'side_question' ? 'message' : 'event', role: 'user', content: message,
-        entersPrompt: false, visibility: 'chat', metadata: { chatInput: metadata(row),
+        entersPrompt: false, visibility: 'chat', metadata: { ...broadcastFields(row), chatInput: metadata(row),
           ...(safeAttachments.length ? { attachments: attachmentSummary(safeAttachments) } : {}),
           ...(intent === 'side_question' ? { lane: 'side_question' } : {}) } };
       await append(client, row, question, now);

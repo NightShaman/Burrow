@@ -157,6 +157,7 @@ export const ChatTranscript = memo(function ChatTranscript({
         hideChatCommands &&
         turn.role === 'user' &&
         !turn.metadata?.chatInput &&
+        !turn.metadata?.broadcast &&
         isHiddenChatCommand(textFromChatValue(turn.content))
       ),
   );
@@ -337,6 +338,7 @@ export const ChatTranscript = memo(function ChatTranscript({
               avatar: runtimeIdentity.avatar,
               time: 'Now',
               text: runtimeUserMessage,
+              broadcast: runtimeUserMessageMetadata?.broadcast,
             },
           },
         ...messages.map<TranscriptRow>((turn, index) => {
@@ -403,6 +405,7 @@ export const ChatTranscript = memo(function ChatTranscript({
             key,
             message: {
               actions: actionsForTurn?.(turn),
+              broadcast: turn.role === 'user' ? turn.metadata?.broadcast : undefined,
               chatInput: turn.metadata?.chatInput,
               input: turn.metadata?.chatInput
                 ? inputById.get(turn.metadata.chatInput.id)

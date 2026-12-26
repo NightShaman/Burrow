@@ -2,7 +2,19 @@ import type { ChatAttachment, SessionTurn } from '../../app/api';
 import { chatTerminalMetadata, type ChatTerminalMetadata } from './chatTerminal';
 
 export type BusyIntent = 'queue_next' | 'steer' | 'side_question';
+export type BroadcastDelivery = {
+  sender: 'operator';
+  authority: 'operator';
+  mode: 'message' | 'announcement';
+  audience: string;
+};
+
+export function broadcastLabel(delivery: BroadcastDelivery) {
+  return `Via Broadcast System · ${delivery.mode === 'announcement' ? 'Announcement' : 'Message'} · ${delivery.audience}`;
+}
+
 export type ChatInput = {
+  broadcast?: BroadcastDelivery;
   id: string;
   intent: 'queue_next' | 'side_question';
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'held';
@@ -104,6 +116,7 @@ export function reconcileChatInputs(turns: SessionTurn[], inputs: ChatInput[]): 
           : {}),
         metadata: {
           ...turn.metadata,
+          ...(input?.broadcast && turn.role === 'user' ? { broadcast: input.broadcast } : {}),
           ...(projectedAttachments.has(metadata.id) && turn.role === 'user'
             ? { attachments: projectedAttachments.get(metadata.id) }
             : {}),
@@ -126,6 +139,7 @@ export function reconcileChatInputs(turns: SessionTurn[], inputs: ChatInput[]): 
   for (const input of inputs) {
     const metadata = {
       chatInput: input,
+      ...(input.broadcast ? { broadcast: input.broadcast } : {}),
       ...(input.intent === 'side_question' ? { lane: 'side_question' as const } : {}),
     };
     if (!userSeen.has(input.id))

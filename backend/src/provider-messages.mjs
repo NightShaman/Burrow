@@ -1,3 +1,4 @@
+import { broadcastAttribution } from './broadcast-delivery.mjs';
 import { conversationSpeaker } from './conversation-speaker.mjs';
 // Canonical request-local message normalization. Persisted transcript records and
 // prompt sections never go straight to a provider adapter without crossing this
@@ -378,9 +379,12 @@ export function conversationProviderMessages({ priorSummary = '', recentMessages
         });
       }
       const projected = historicalProviderMessage(message);
-      if (message.role === 'user' && (message.metadata?.providerMessageSource === 'group-channel-provider' || ['Scheduler', 'Runtime'].includes(conversationSpeaker(message)))) {
+      // Captured turns already contain their runtime header. Announcements
+      // and transcript-only replay have no provider snapshot.
+      const delivery = message.metadata?.providerSpeaker === 'operator' && broadcastAttribution(message.metadata.broadcast);
+      if (message.role === 'user' && (delivery || message.metadata?.providerMessageSource === 'group-channel-provider' || ['Scheduler', 'Runtime'].includes(conversationSpeaker(message)))) {
         const speaker = message.metadata?.providerSpeaker === 'operator' ? 'Operator' : conversationSpeaker(message);
-        const prefix = `[${speaker} message]:`;
+        const prefix = delivery ? `${delivery}:` : `[${speaker} message]:`;
         projected.content = Array.isArray(projected.content) ? [{ type: 'text', text: prefix }, ...projected.content]
           : `${prefix}\n${projected.content}`;
       }

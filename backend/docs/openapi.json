@@ -23540,6 +23540,40 @@
               }
             ]
           },
+          "broadcast": {
+            "type": "object",
+            "description": "Runtime delivery metadata for operator broadcasts, not a client-supplied field or a grant of authority.",
+            "required": [
+              "sender",
+              "authority",
+              "mode",
+              "audience"
+            ],
+            "properties": {
+              "sender": {
+                "type": "string",
+                "enum": [
+                  "operator"
+                ]
+              },
+              "authority": {
+                "type": "string",
+                "enum": [
+                  "operator"
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "message"
+                ]
+              },
+              "audience": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
           "cancelRequested": {
             "type": "boolean",
             "description": "For running work, cancellation is requested before terminal status is recorded."

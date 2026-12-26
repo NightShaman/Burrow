@@ -64,6 +64,14 @@ let inputs: ChatInput[] = [
   },
 ];
 if (params.has('empty-main')) inputs = [base];
+const delivery = {
+  sender: 'operator',
+  authority: 'operator',
+  mode: 'message',
+  audience: 'Selected recipients: fixture, resident',
+} as const;
+const demo = params.has('broadcast');
+if (demo) inputs = [{ ...inputs.at(-1)!, broadcast: delivery }];
 let failNext = false;
 const requests: string[] = [];
 window.fetch = async (url, init) => {
@@ -248,7 +256,27 @@ function Fixture() {
             }
             onRemoveAttachment={(index) => setAttached((old) => old.filter((_, i) => i !== index))}
             isNewSession={false}
-            turns={[]}
+            turns={
+              demo
+                ? [
+                    {
+                      type: 'message',
+                      role: 'user',
+                      content: 'Good morning, everyone.',
+                      ts: at,
+                      metadata: {
+                        broadcast: { ...delivery, mode: 'announcement', audience: 'Everyone' },
+                      },
+                    },
+                    {
+                      type: 'message',
+                      role: 'user',
+                      content: 'This is a private message.',
+                      ts: at,
+                    },
+                  ]
+                : []
+            }
             isLoading={false}
             error=""
             isSending={Boolean(runtime)}
