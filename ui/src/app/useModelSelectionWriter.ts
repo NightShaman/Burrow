@@ -3,7 +3,43 @@ import { useRef } from 'react';
 import { api } from './api';
 import type { Agent, SavedProvider } from './types';
 
-type Entry = { next: Agent; version: number; waiters: ((accepted: boolean) => void)[] };
+type Selection = {
+  agentId: string;
+  model: string;
+  connectionId: string;
+  reasoningEffort: string;
+  autoReasoning?: boolean;
+  thinkingMode?: string | null;
+  temperature?: number;
+};
+
+// An Auto toggle isn't a tuning edit. Core preserves the locked tuning when it is omitted
+// on a saved pair. Only a first save needs to materialize the effective catalog default.
+async function autoSelection(path: string, resourceId: string) {
+  const { selection, defaultSelection } = await api<{
+    selection: Selection;
+    defaultSelection: Selection | null;
+  }>(path);
+  if (
+    !selection ||
+    selection.agentId !== resourceId ||
+    !selection.connectionId ||
+    !selection.model ||
+    defaultSelection === undefined
+  )
+    throw new Error('Could not verify the current agent model.');
+  const { connectionId, model, reasoningEffort, thinkingMode, temperature } = selection;
+  return defaultSelection
+    ? { connectionId, model }
+    : { connectionId, model, reasoningEffort, thinkingMode, temperature };
+}
+
+type Entry = {
+  autoOnly: boolean;
+  next: Agent;
+  version: number;
+  waiters: ((accepted: boolean) => void)[];
+};
 // Overview requests may have started before a successful save. Track only
 // acknowledged writes; failed/pending intents must not mask server snapshots.
 const acknowledgedVersions = new Map<string, number>();
@@ -22,7 +58,8 @@ export function useModelSelectionWriter(
     const resourceId = selected.resourceId ?? selected.id;
     const key = JSON.stringify(['local', resourceId]);
     const pending = entries.current.get(key);
-    const next = { ...(pending?.next ?? selected), ...patch };
+    // Omission preserves Auto in Core. An unrelated tuning write must not replay a stale flag.
+    const next = { ...selected, autoReasoning: undefined, ...pending?.next, ...patch };
     // A deliberate provider change replaces the old connection identity.
     if (
       patch.provider !== undefined &&
@@ -35,7 +72,8 @@ export function useModelSelectionWriter(
       report('Could not save model selection: the selected connection or model is unavailable.');
       return Promise.resolve(false);
     }
-    const entry: Entry = pending ?? { next, version: 0, waiters: [] };
+    const entry: Entry = pending ?? { autoOnly: true, next, version: 0, waiters: [] };
+    entry.autoOnly &&= patch.autoReasoning !== undefined && Object.keys(patch).length === 1;
     entry.next = next;
     entry.version++;
     const completion = new Promise<boolean>((resolve) => entry.waiters.push(resolve));
@@ -51,34 +89,49 @@ export function useModelSelectionWriter(
           const connection = chatProvider(intent, providers);
           if (!connection) break;
           try {
-            const { selection } = await api<{
-              selection: {
-                model: string;
-                reasoningEffort: string;
-                thinkingMode?: string | null;
-                temperature?: number;
-              };
-            }>(`/api/agents/${encodeURIComponent(resourceId)}/model-selection`, {
+            const path = `/api/agents/${encodeURIComponent(resourceId)}/model-selection`;
+            const autoOnly = entry.autoOnly;
+            const settings = autoOnly
+              ? await autoSelection(path, resourceId)
+              : {
+                  connectionId: connection.id,
+                  model: intent.model,
+                  reasoningEffort: intent.effort,
+                  ...(isNativeThinkingProvider(connection)
+                    ? { thinkingMode: intent.thinkingMode ?? null }
+                    : {}),
+                  temperature: intent.temperature,
+                };
+            if (version !== entry.version) continue;
+            if (settings.connectionId !== connection.id || settings.model !== intent.model)
+              throw new Error(
+                'The default model changed. Refresh agent settings before changing Auto.',
+              );
+            const { selection } = await api<{ selection: Selection }>(path, {
               method: 'PUT',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                connectionId: connection.id,
-                model: intent.model,
-                reasoningEffort: intent.effort,
-                ...(isNativeThinkingProvider(connection)
-                  ? { thinkingMode: intent.thinkingMode ?? null }
-                  : {}),
-                temperature: intent.temperature,
-              }),
+              body: JSON.stringify({ ...settings, autoReasoning: intent.autoReasoning }),
             });
             if (
+              intent.autoReasoning !== undefined &&
+              (selection.agentId !== resourceId ||
+                selection.autoReasoning !== intent.autoReasoning ||
+                selection.connectionId !== connection.id ||
+                selection.model !== intent.model ||
+                !selection.reasoningEffort ||
+                !Number.isFinite(selection.temperature) ||
+                (settings.reasoningEffort !== undefined &&
+                  settings.reasoningEffort !== selection.reasoningEffort))
+            )
+              throw new Error('Invalid Auto reasoning acknowledgement.');
+            if (
               isNativeThinkingProvider(connection) &&
+              settings.reasoningEffort !== undefined &&
               (selection.model !== intent.model ||
-                selection.reasoningEffort !== intent.effort ||
-                (selection.thinkingMode ?? null) !== (intent.thinkingMode ?? null))
-            ) {
+                selection.reasoningEffort !== settings.reasoningEffort ||
+                (selection.thinkingMode ?? null) !== (settings.thinkingMode ?? null))
+            )
               throw new Error('Invalid native model selection acknowledgement.');
-            }
             if (version === entry.version) {
               acknowledgedVersions.set(selected.id, modelSelectionWriteVersion(selected.id) + 1);
               commit(selected.id, {
@@ -86,6 +139,7 @@ export function useModelSelectionWriter(
                 modelConnectionId: connection.id,
                 model: selection.model,
                 effort: selection.reasoningEffort,
+                autoReasoning: selection.autoReasoning,
                 thinkingMode: selection.thinkingMode ?? null,
                 temperature:
                   typeof selection.temperature === 'number' &&

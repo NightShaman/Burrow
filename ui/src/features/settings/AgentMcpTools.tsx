@@ -1,3 +1,4 @@
+import { useToolReasoning } from './ToolReasoning';
 import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
@@ -77,7 +78,8 @@ export function AgentMcpTools({
   const navigate = useUnsavedNavigation();
   const [baseline, setBaseline] = useState<string[]>([]);
   const [connections, setConnections] = useState<McpConnection[]>([]);
-  const [selectedConnectionId, setSelectedConnectionId] = useState('');
+  const reasoning = useToolReasoning();
+  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>('');
   const [enabled, setEnabled] = useState<Set<string>>(new Set());
   const [preservedGrants, setPreservedGrants] = useState<McpGrant[]>([]);
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'error'>('loading');
@@ -264,74 +266,99 @@ export function AgentMcpTools({
       setError('');
     },
   });
-  const grantableConnections = connections.filter(
-    (connection) => grantableTools(connection).length > 0,
+  // Null is Core's native identity. No synthetic connection enters the grant catalog.
+  const groups: {
+    id: string | null;
+    name: string;
+    connection: McpConnection | null;
+    tools: McpTool[];
+    summary: string;
+  }[] = connections
+    .filter((c) => c.tools.length)
+    .map((connection) => {
+      const tools = grantableTools(connection);
+      const count = tools.filter((t) => enabled.has(`${connection.id}:${t.name}`)).length;
+      return {
+        id: connection.id,
+        name: connection.name,
+        connection,
+        tools: connection.tools,
+        summary: tools.length ? `${count}/${tools.length} grants` : 'Mod-authorized',
+      };
+    });
+  if (reasoning.nativeTools.length)
+    groups.push({
+      id: null,
+      name: 'Native',
+      connection: null,
+      tools: reasoning.nativeTools.map((name) => ({ name })),
+      summary: `${reasoning.nativeTools.length} tools`,
+    });
+  const selectedConnection = groups.find((c) => c.id === selectedConnectionId) ?? groups[0];
+  const minimumHelp = (
+    <p className="settings-description">
+      Minimum effort applies to all agents using Auto. Grants apply only to this agent.
+    </p>
   );
-  const selectedConnection =
-    grantableConnections.find((connection) => connection.id === selectedConnectionId) ??
-    grantableConnections[0];
-  const toolOptions = (connection: McpConnection) => {
-    const tools = grantableTools(connection);
-    const selectedCount = tools.filter((tool) =>
-      enabled.has(`${connection.id}:${tool.name}`),
-    ).length;
-    const allSelected = tools.length > 0 && selectedCount === tools.length;
-    const managedCount = connection.tools.length - tools.length;
-    if (!tools.length && managedCount)
-      return (
-        <p className="settings-description">
-          All {managedCount} {managedCount === 1 ? 'tool is' : 'tools are'} authorized directly by
-          the mod; no agent grants are needed.
-        </p>
-      );
-    return tools.length ? (
+  const toolOptions = ({ connection, tools, id }: (typeof groups)[number]) => {
+    const grants = connection ? grantableTools(connection) : [];
+    const allSelected =
+      grants.length > 0 && grants.every((tool) => enabled.has(`${id}:${tool.name}`));
+    return (
       <div className="mcp-tool-options">
-        <label className="mcp-tool-select-all">
-          <input
-            type="checkbox"
-            disabled={state !== 'idle'}
-            checked={allSelected}
-            onChange={() => toggleConnection(connection)}
-          />
-          <span>
-            <b>{allSelected ? 'Clear all' : 'Select all'}</b>
-            <small>
-              {tools.length} grantable {tools.length === 1 ? 'tool' : 'tools'}
-            </small>
-          </span>
-        </label>
+        {connection && grants.length > 0 && (
+          <label className="mcp-tool-select-all">
+            <input
+              type="checkbox"
+              disabled={state !== 'idle'}
+              checked={allSelected}
+              onChange={() => toggleConnection(connection)}
+            />
+            <span>
+              <b>{allSelected ? 'Clear all' : 'Select all'}</b>
+              <small>
+                {grants.length} grantable {grants.length === 1 ? 'tool' : 'tools'}
+              </small>
+            </span>
+          </label>
+        )}
         {tools.map((tool) => {
-          const key = `${connection.id}:${tool.name}`;
+          const key = `${id}:${tool.name}`;
+          const info = (
+            <span>
+              <b>{tool.name}</b>
+              {tool.description && <small>{tool.description}</small>}
+            </span>
+          );
           return (
-            <label key={key}>
-              <input
-                type="checkbox"
-                disabled={state !== 'idle'}
-                checked={enabled.has(key)}
-                onChange={() => toggleTool(connection, tool)}
-              />
-              <span>
-                <b>{tool.name}</b>
-                {tool.description && <small>{tool.description}</small>}
-              </span>
-            </label>
+            <div key={key} className="mcp-tool-row">
+              {connection && !isModAuthorizedTool(connection, tool) ? (
+                <label>
+                  <input
+                    type="checkbox"
+                    disabled={state !== 'idle'}
+                    checked={enabled.has(key)}
+                    onChange={() => toggleTool(connection, tool)}
+                  />
+                  {info}
+                </label>
+              ) : (
+                <div className="mcp-tool-info">
+                  {info}
+                  {connection && <small>Mod-authorized</small>}
+                </div>
+              )}
+              {reasoning.control(id, tool.name)}
+            </div>
           );
         })}
-        {managedCount > 0 && (
-          <p className="settings-description">
-            {managedCount} mod-authorized {managedCount === 1 ? 'tool is' : 'tools are'} omitted
-            from agent grants.
-          </p>
-        )}
       </div>
-    ) : (
-      <small>No tools discovered yet.</small>
     );
   };
 
   if (overflowTarget) {
     const serverList = (
-      <SettingSection title="Connected tool servers">
+      <SettingSection title="Tool sources">
         {state === 'error' && (
           <button
             type="button"
@@ -341,19 +368,17 @@ export function AgentMcpTools({
             Retry loading
           </button>
         )}
-        <p className="settings-description">Choose a server to configure its tools.</p>
+        <p className="settings-description">Choose a source to configure its tools.</p>
+        {reasoning.status}
         {state === 'loading' ? (
           <p className="settings-empty">Loading MCP tools…</p>
-        ) : grantableConnections.length === 0 ? (
+        ) : groups.length === 0 ? (
           <p className="settings-empty">
-            No grantable MCP tools available. Add and discover one under Connections.
+            No tools available. Add and discover one under Connections.
           </p>
         ) : (
           <div className="mcp-server-selector">
-            {grantableConnections.map((connection) => {
-              const selectedCount = grantableTools(connection).filter((tool) =>
-                enabled.has(`${connection.id}:${tool.name}`),
-              ).length;
+            {groups.map((connection) => {
               return (
                 <button
                   type="button"
@@ -363,12 +388,10 @@ export function AgentMcpTools({
                     if (selectedConnection?.id !== connection.id)
                       navigate(() => setSelectedConnectionId(connection.id));
                   }}
-                  key={connection.id}
+                  key={JSON.stringify(connection.id)}
                 >
                   <strong>{connection.name}</strong>
-                  <small>
-                    {selectedCount}/{grantableTools(connection).length} grants
-                  </small>
+                  <small>{connection.summary}</small>
                 </button>
               );
             })}
@@ -385,7 +408,7 @@ export function AgentMcpTools({
       <div className="settings-overflow-content mcp-tools-overflow">
         {selectedConnection ? (
           <SettingSection title={`${selectedConnection.name} tools`}>
-            <p className="settings-description">Choose the discovered tools this agent may use.</p>
+            {minimumHelp}
             {toolOptions(selectedConnection)}
             {error && (
               <p className="settings-request-error" role="alert">
@@ -409,7 +432,7 @@ export function AgentMcpTools({
         ) : (
           <>
             <strong>Selectable tools</strong>
-            <p className="settings-empty">Select a connected tool server.</p>
+            <p className="settings-empty">Select a tool source.</p>
           </>
         )}
       </div>
@@ -429,26 +452,22 @@ export function AgentMcpTools({
           Retry loading
         </button>
       )}
-      <p className="settings-description">Choose the discovered MCP tools this agent may use.</p>
+      {minimumHelp}
+      {reasoning.status}
       {state === 'loading' ? (
         <p className="settings-empty">Loading MCP tools…</p>
-      ) : grantableConnections.length === 0 ? (
+      ) : groups.length === 0 ? (
         <p className="settings-empty">
-          No grantable MCP tools available. Add and discover one under Connections.
+          No tools available. Add and discover one under Connections.
         </p>
       ) : (
         <div className="mcp-tool-list">
-          {grantableConnections.map((connection) => {
-            const selectedCount = grantableTools(connection).filter((tool) =>
-              enabled.has(`${connection.id}:${tool.name}`),
-            ).length;
+          {groups.map((connection) => {
             return (
-              <details className="mcp-tool-group" key={connection.id}>
+              <details className="mcp-tool-group" key={JSON.stringify(connection.id)}>
                 <summary>
                   <strong>{connection.name}</strong>
-                  <small>
-                    {selectedCount}/{grantableTools(connection).length} grants
-                  </small>
+                  <small>{connection.summary}</small>
                 </summary>
                 {toolOptions(connection)}
               </details>

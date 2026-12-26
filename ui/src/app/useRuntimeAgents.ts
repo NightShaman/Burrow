@@ -31,6 +31,7 @@ type ModelSelection = {
   connectionId: string;
   model: string;
   reasoningEffort: string;
+  autoReasoning?: boolean;
   thinkingMode?: string | null;
   temperature?: number;
 } | null;
@@ -58,6 +59,7 @@ const modelFields = (agent: Agent) => ({
   modelConnectionId: agent.modelConnectionId,
   model: agent.model,
   effort: agent.effort,
+  autoReasoning: agent.autoReasoning,
   thinkingMode: agent.thinkingMode,
   temperature: agent.temperature,
 });
@@ -79,6 +81,7 @@ const asAgent = (entry: AgentOverviewEntry): Agent => ({
   modelConnectionId: entry.selection?.connectionId,
   model: entry.selection?.model ?? '',
   effort: entry.selection?.reasoningEffort ?? 'medium',
+  autoReasoning: entry.selection?.autoReasoning === true,
   thinkingMode: entry.selection?.thinkingMode ?? null,
   temperature: entry.selection?.temperature ?? 0.2,
   subagents: [],

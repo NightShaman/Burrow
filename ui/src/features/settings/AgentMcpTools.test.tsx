@@ -10,6 +10,7 @@ vi.mock('../../app/api', async (original) => ({
 }));
 const apiMock = vi.mocked(api);
 
+const emptyPolicy = { ok: true, nativeTools: [], efforts: ['off', 'medium'], overrides: [] };
 const connection = {
   id: 'server',
   name: 'Server',
@@ -53,6 +54,7 @@ afterEach(() => {
 
 it('autosaves a tool toggle as the complete accepted grant set without a Save button', async () => {
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT')
       return Promise.resolve({ ok: true, agentId: 'smatchet', ...JSON.parse(init.body as string) });
     if (path === '/api/settings/mcp-connections')
@@ -83,6 +85,7 @@ it('autosaves a tool toggle as the complete accepted grant set without a Save bu
 it('keeps a failed grant draft guarded, saves an unrelated toggle from the accepted set, and retries only the failed change', async () => {
   let writes = 0;
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT')
       return ++writes === 1
         ? Promise.reject(new Error('offline'))
@@ -145,6 +148,7 @@ it('resumes navigation queued behind an acknowledged grant autosave', async () =
     tools: { connectionId: string; toolName: string; enabled: boolean }[];
   }>();
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT') return write.promise;
     if (path === '/api/settings/mcp-connections')
       return Promise.resolve({ connections: [connection] });
@@ -174,6 +178,7 @@ it('resumes navigation queued behind an acknowledged grant autosave', async () =
 it('does not let an old agent autosave completion take ownership of the current agent draft', async () => {
   const oldSave = deferred<object>();
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT') return oldSave.promise;
     if (path === '/api/settings/mcp-connections')
       return Promise.resolve({ connections: [connection] });
@@ -211,6 +216,7 @@ it('preserves enabled and disabled undiscovered grants and historical mod grants
   ];
   let writes = 0;
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT') {
       if (++writes === 1) return Promise.reject(new Error('offline'));
       return Promise.resolve({
@@ -317,6 +323,7 @@ it.each([
   async (_name, response) => {
     let writes = 0;
     apiMock.mockImplementation((path, init) => {
+      if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
       if (init?.method === 'PUT')
         return Promise.resolve(
           ++writes === 1
@@ -357,6 +364,7 @@ it.each([
 it('does not advance the accepted set after a malformed acknowledgement before another toggle', async () => {
   let writes = 0;
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT')
       return Promise.resolve(
         ++writes === 1 ? {} : { ok: true, agentId: 'smatchet', ...JSON.parse(init.body as string) },
@@ -387,6 +395,7 @@ it('accepts the backend resource agent ID for a qualified agent and rejects ackn
   const hidden = { connectionId: 'server', toolName: 'undiscovered', enabled: false };
   let writes = 0;
   apiMock.mockImplementation((path, init) => {
+    if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT') {
       const tools = JSON.parse(init.body as string).tools;
       return Promise.resolve({
@@ -413,4 +422,108 @@ it('accepts the backend resource agent ID for a qualified agent and rejects ackn
   expect(
     apiMock.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([path]) => path),
   ).toEqual(Array(2).fill('/api/agents/smatchet/mcp-tools'));
+});
+
+it('persists exact global minimums independently of agent grants, including Mod and native names and new discoveries', async () => {
+  const connections = [
+    connection,
+    { ...connection, id: 'second', name: 'Second' },
+    {
+      ...connection,
+      id: 'mod.example',
+      name: 'Mod: Example',
+      transport: 'mod',
+      tools: [{ name: 'alpha', availability: 'mod-authorized' }],
+    },
+  ];
+  const writes: unknown[] = [];
+  let overrides: { connectionId: string | null; toolName: string; effort: string }[] = [];
+  apiMock.mockImplementation(async (path, init) => {
+    if (path.endsWith('/mcp-tools')) return { tools: [] };
+    if (path.endsWith('/mcp-connections')) return { connections };
+    if (path !== '/api/settings/tool-reasoning') throw Error(path);
+    if (init?.method === 'POST') {
+      const row = JSON.parse(String(init.body));
+      writes.push(row);
+      overrides = overrides.filter(
+        (o) => o.connectionId !== row.connectionId || o.toolName !== row.toolName,
+      );
+      if (row.effort !== null) overrides.push(row);
+    }
+    return { ok: true, nativeTools: ['alpha'], efforts: ['off', 'medium', 'high'], overrides };
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const element = <AgentMcpTools agentId="agent" overflowTarget={host} />;
+  const view = render(element);
+  const select = () => screen.getByLabelText('Minimum effort for alpha') as HTMLSelectElement;
+  const set = async (effort: string) => {
+    fireEvent.change(select(), { target: { value: effort } });
+    await waitFor(() => expect(select().disabled).toBe(false));
+    expect(select().value).toBe(effort);
+  };
+  await screen.findByLabelText('Minimum effort for alpha');
+  expect(select().selectedOptions[0].text).toBe('Inherit · Medium');
+  await set('high');
+  fireEvent.click(screen.getByText('Second'));
+  expect(select().value).toBe('');
+  await set('medium');
+  fireEvent.click(screen.getByText('Mod: Example'));
+  expect(host.querySelector('input')).toBeNull();
+  await set('off');
+  fireEvent.click(screen.getByText('Native'));
+  expect(select().selectedOptions[0].text).toBe('Inherit · None');
+  await set('high');
+  view.unmount();
+  connection.tools.push({ name: 'fresh' });
+  const second = render(element);
+  try {
+    await screen.findByLabelText('Minimum effort for fresh');
+    expect((screen.getByLabelText('Minimum effort for fresh') as HTMLSelectElement).value).toBe('');
+    expect(select().value).toBe('high');
+    await set('');
+    fireEvent.click(screen.getByText('Second'));
+    expect(select().value).toBe('medium');
+    fireEvent.click(screen.getByText('Mod: Example'));
+    expect(select().value).toBe('off');
+    fireEvent.click(screen.getByText('Native'));
+    expect(select().value).toBe('high');
+    expect(writes).toEqual(
+      [
+        ['server', 'high'],
+        ['second', 'medium'],
+        ['mod.example', 'off'],
+        [null, 'high'],
+        ['server', null],
+      ].map(([connectionId, effort]) => ({ connectionId, toolName: 'alpha', effort })),
+    );
+    expect(putBodies()).toEqual([]);
+  } finally {
+    connection.tools.pop();
+    second.unmount();
+    host.remove();
+  }
+});
+
+it('never presents an unacknowledged policy write as saved or breaks grants on policy failure', async () => {
+  apiMock.mockImplementation(async (path) => {
+    if (path.endsWith('/mcp-connections')) return { connections: [connection] };
+    if (path.endsWith('/mcp-tools')) return { tools: [] };
+    return { ok: true, nativeTools: [], efforts: ['high'], overrides: [] };
+  });
+  render(<AgentMcpTools agentId="agent" />);
+  fireEvent.change(await screen.findByLabelText('Minimum effort for alpha'), {
+    target: { value: 'high' },
+  });
+  await screen.findByText(/Could not verify/);
+  expect((screen.getByLabelText('Minimum effort for alpha') as HTMLSelectElement).value).toBe(
+    'high',
+  );
+  expect((screen.getByRole('checkbox', { name: 'alpha' }) as HTMLInputElement).disabled).toBe(
+    false,
+  );
+  fireEvent.click(screen.getByText('Discard minimum change'));
+  expect(
+    ((await screen.findByLabelText('Minimum effort for alpha')) as HTMLSelectElement).value,
+  ).toBe('');
 });

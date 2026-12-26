@@ -193,3 +193,83 @@ it('commits once on release and isolates failed adjustments until retry or disca
   expect(slider.value).toBe('0.6');
   expect(api).toHaveBeenCalledOnce();
 });
+
+it('toggles Auto without replaying stale tuning and rejects a mismatched owner on acknowledgement', async () => {
+  const selection = {
+    agentId: 'local:echo',
+    connectionId: 'c',
+    model: 'first',
+    reasoningEffort: 'high',
+    temperature: 0.9,
+    autoReasoning: true,
+  };
+  const current = { selection, defaultSelection: selection };
+  vi.mocked(api)
+    .mockReset()
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce({ selection })
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce({ selection: { ...selection, agentId: 'other', autoReasoning: false } })
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce({ selection: { ...selection, autoReasoning: false } });
+  const refresh = setup();
+  const auto = screen.getByLabelText('Auto reasoning') as HTMLInputElement;
+  expect(auto.checked).toBe(false);
+  fireEvent.click(auto);
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(auto.checked).toBe(true);
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toEqual({
+    connectionId: 'c',
+    model: 'first',
+    autoReasoning: true,
+  });
+  expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('high');
+  expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('0.9');
+  fireEvent.click(auto);
+  await screen.findByText(/Invalid Auto reasoning acknowledgement/);
+  expect(refresh).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByText('Retry'));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  expect(auto.checked).toBe(false);
+  expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('high');
+});
+it('materializes the effective unsaved model and mode on first opt-in, rejecting an ignored toggle', async () => {
+  const selection = {
+    agentId: 'local:echo',
+    connectionId: 'c',
+    model: 'first',
+    reasoningEffort: 'medium',
+    thinkingMode: 'adaptive',
+    temperature: 0.2,
+    autoReasoning: false,
+  };
+  vi.mocked(api)
+    .mockReset()
+    .mockResolvedValueOnce({ selection, defaultSelection: null })
+    .mockResolvedValueOnce({ selection });
+  const refresh = setup(vi.fn(), true);
+  fireEvent.click(screen.getByLabelText('Auto reasoning'));
+  await screen.findByText(/Invalid Auto reasoning acknowledgement/);
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toEqual({
+    connectionId: 'c',
+    model: 'first',
+    reasoningEffort: 'medium',
+    thinkingMode: 'adaptive',
+    temperature: 0.2,
+    autoReasoning: true,
+  });
+  expect(refresh).not.toHaveBeenCalled();
+});
+it('does not revert a changed model in another tab on Auto opt-in', async () => {
+  const selection = {
+    agentId: 'local:echo',
+    connectionId: 'c',
+    model: 'second',
+    autoReasoning: false,
+  };
+  vi.mocked(api).mockReset().mockResolvedValueOnce({ selection, defaultSelection: selection });
+  setup();
+  fireEvent.click(screen.getByLabelText('Auto reasoning'));
+  await screen.findByText(/default model changed/);
+  expect(api).toHaveBeenCalledOnce();
+});

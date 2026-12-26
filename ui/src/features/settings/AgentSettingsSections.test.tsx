@@ -16,6 +16,7 @@ const apiMock = vi.mocked(api);
 
 function pendingRequestSignals() {
   return apiMock.mock.calls
+    .filter(([path]) => path !== '/api/settings/tool-reasoning') // Global, not owned by the agent.
     .map(([, init]) => init?.signal)
     .filter((signal): signal is AbortSignal => Boolean(signal));
 }
@@ -641,8 +642,15 @@ describe('agent settings sections', () => {
     });
   });
 
-  it('omits mod-authorized tools while preserving grant-required tools from a mixed mod server', async () => {
+  it('keeps Mod minimums visible without offering grants for mod-authorized tools', async () => {
     apiMock.mockImplementation((path, init) => {
+      if (path.endsWith('/tool-reasoning'))
+        return Promise.resolve({
+          ok: true,
+          nativeTools: [],
+          efforts: ['off', 'medium'],
+          overrides: [],
+        });
       if (path.endsWith('/mcp-tools') && init?.method === 'PUT')
         return Promise.resolve({
           ok: true,
@@ -693,10 +701,11 @@ describe('agent settings sections', () => {
       </ConfirmProvider>,
     );
     expect(await screen.findByText('write')).toBeTruthy();
-    expect(screen.queryByText('search')).toBeNull();
-    expect(screen.queryByText('GSS')).toBeNull();
+    expect(screen.getByLabelText('Minimum effort for search')).toBeTruthy();
+    expect(screen.getByText('GSS')).toBeTruthy();
     expect(screen.queryByText('mod.only')).toBeNull();
-    expect(screen.getByText(/1 mod-authorized tool is omitted/)).toBeTruthy();
+    expect(screen.getByLabelText('Minimum effort for private')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /search|private/ })).toBeNull();
     const write = screen.getByRole('checkbox', { name: /write/ });
     fireEvent.click(write);
     await waitFor(() =>

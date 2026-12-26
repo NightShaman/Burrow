@@ -971,6 +971,7 @@ it.each(['adaptive', null])(
                 model: 'native-model',
                 thinkingMode,
                 reasoningEffort: 'xhigh',
+                autoReasoning: true,
                 temperature: 0.8,
               },
               status: { agents: [] },
@@ -987,6 +988,7 @@ it.each(['adaptive', null])(
       model: 'native-model',
       thinkingMode,
       effort: 'xhigh',
+      autoReasoning: true,
       temperature: 0.8,
     });
     const providers = [
@@ -1006,6 +1008,7 @@ it.each(['adaptive', null])(
       model: 'native-model',
       thinkingMode,
       effort: 'xhigh',
+      autoReasoning: true,
       temperature: 0.8,
     });
     runtimeProviders.current = [];

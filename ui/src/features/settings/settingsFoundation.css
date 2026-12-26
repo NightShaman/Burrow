@@ -2152,7 +2152,7 @@ button:disabled {
   padding: 0 12px 12px;
   border-top: 1px solid var(--line-soft);
 }
-.mcp-tool-options label {
+.mcp-tool-options label:not(.field) {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -2720,4 +2720,36 @@ button:disabled {
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.mcp-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  padding-block: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-tool-row label:not(.field),
+.mcp-tool-info {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding-top: 0;
+  font-size: 12px;
+}
+.mcp-tool-info,
+.mcp-tool-info span {
+  display: grid;
+  gap: 2px;
+}
+.mcp-tool-info small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mcp-tool-row .field {
+  width: 12rem;
+  margin: 0;
+  max-width: 100%;
+  font-size: 12px;
 }

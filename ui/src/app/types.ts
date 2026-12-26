@@ -101,6 +101,7 @@ export type Agent = AgentExecutionConfiguration & {
   modelConnectionId?: string;
   model: string;
   effort: string;
+  autoReasoning?: boolean;
   /** Scoped conversation override, never an agent default. */
   persistent?: { enabled: boolean; hours: number };
   thinkingMode?: string | null;

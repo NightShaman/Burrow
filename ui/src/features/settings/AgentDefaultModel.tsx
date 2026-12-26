@@ -28,8 +28,8 @@ export function AgentDefaultModel({
   const [notice, setNotice] = useState('');
   type Choice = Pick<
     Agent,
-    'modelConnectionId' | 'model' | 'effort' | 'thinkingMode' | 'temperature'
-  >;
+    'modelConnectionId' | 'model' | 'effort' | 'autoReasoning' | 'thinkingMode' | 'temperature'
+  > & { autoOnly?: boolean };
   const [draft, setDraft] = useState<Choice>();
   const [ack, setAck] = useState<Choice>();
   const adjusting = useRef(false);
@@ -47,6 +47,7 @@ export function AgentDefaultModel({
       selected.modelConnectionId === ack.modelConnectionId &&
       selected.model === ack.model &&
       selected.effort === ack.effort &&
+      !!selected.autoReasoning === !!ack.autoReasoning &&
       (selected.thinkingMode ?? null) === (ack.thinkingMode ?? null) &&
       selected.temperature === ack.temperature
     )
@@ -59,6 +60,7 @@ export function AgentDefaultModel({
         modelConnectionId: patch.modelConnectionId,
         model: patch.model!,
         effort: patch.effort!,
+        autoReasoning: patch.autoReasoning,
         thinkingMode: patch.thinkingMode,
         temperature: patch.temperature!,
       });
@@ -94,7 +96,10 @@ export function AgentDefaultModel({
     setBusy(true);
 
     try {
-      if (!(await write(selected, { ...choice, provider: connection.provider }))) return false;
+      // Keep the original edit kind through a failed save or a concurrent overview refresh.
+      const { autoOnly, autoReasoning, ...tuning } = choice;
+      const intent = autoOnly ? { autoReasoning } : { ...tuning, provider: connection.provider };
+      if (!(await write({ ...selected, ...(ack ?? {}) }, intent))) return false;
       setNotice('Default model saved.');
       await onAgentsChanged();
     } catch {
@@ -115,6 +120,7 @@ export function AgentDefaultModel({
       model,
       effort: isNative ? 'off' : defaultReasoningEffort(next, model),
       thinkingMode: isNative ? 'default' : null,
+      autoReasoning: shown.autoReasoning,
       temperature: shown.temperature,
     });
   };
@@ -122,6 +128,7 @@ export function AgentDefaultModel({
     modelConnectionId: shown.modelConnectionId,
     model: shown.model,
     effort: shown.effort,
+    autoReasoning: shown.autoReasoning,
     thinkingMode: shown.thinkingMode,
     temperature: shown.temperature,
     ...patch,
@@ -280,6 +287,22 @@ export function AgentDefaultModel({
             {!native && catalog?.supportsTemperature !== false && temperatureControl}
           </div>
           {native && catalog?.supportsTemperature !== false && temperatureControl}
+          <label className="agent-enabled">
+            <input
+              type="checkbox"
+              checked={shown.autoReasoning === true}
+              disabled={locked || pairInvalid}
+              aria-describedby="auto-reasoning-help"
+              onChange={(event) =>
+                void tune({ autoReasoning: event.target.checked, autoOnly: true })
+              }
+            />
+            <span>Auto reasoning</span>
+          </label>
+          <p className="settings-description" id="auto-reasoning-help">
+            Raise effort before tools run without changing chat effort. Set minimums under MCP
+            tools. If the model or mode cannot meet a minimum, the batch stops.
+          </p>
         </>
       )}
       <div className="setting-actions">
