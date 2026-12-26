@@ -203,7 +203,7 @@ LIMIT $8`;
 // neither OFFSET nor an array of retained transcript bodies is used. A row is
 // emitted only at its *first* occurrence; the correlated winner is the first
 // duplicate within the latest snapshot. Visibility/date apply to that winner.
-function snapshotPageSQL(kind) {
+function snapshotPageSQL(kind, { liveOnly = false } = {}) {
   const live = kind === 'live', terminal = kind !== 'compact';
   const table = live ? 'conversation_entries' : 'conversation_archive_entries';
   const ordinal = live ? 'e.sequence' : 'e.ordinal';
@@ -245,6 +245,14 @@ function snapshotPageSQL(kind) {
      WHERE (${compactWindow} OR (a.agent_id=$1 AND a.session_id=$2 AND a.archive_id=$3 AND a.kind='reset'))
      ${index === 0 ? '' : `AND ${match}`}
      ORDER BY rank DESC,a.generation DESC,n.source_id DESC,n.ordinal LIMIT 1)`);
+  // After priorTerminal excludes earlier duplicates, a live candidate is
+  // necessarily its own winner. Reuse its projection, including legacy rows.
+  const winner = live ? `SELECT 'live'::text AS store,n.source_store,n.source_id,n.ordinal,
+      ${projection('conversation_live_chat_grandfathered',liveFallback,'visible')} AS archive_chat_visible,
+      ${projection('conversation_live_chat_grandfathered',liveFallback,'at')} AS archive_chat_at
+    FROM (SELECT c.*) n WHERE $3::text IS NULL` : `SELECT choices.* FROM (
+        ${[...winnerLive,...winnerArchive].join(' UNION ALL ')}
+      ) choices ORDER BY rank DESC,generation DESC,CASE WHEN rank=1 THEN source_id END DESC,ordinal LIMIT 1`;
   // Keep candidate identity as one scalar per row: inlining this subquery
   // repeats the coercion in every prior/winner branch. Ordered OFFSET 0 is an
   // evaluation barrier, not pagination; it retains the streaming keyset LIMIT.
@@ -252,9 +260,10 @@ function snapshotPageSQL(kind) {
   // their terminal winner. Compacted positions may have a later visible winner.
   return `WITH candidates AS (
     SELECT e.entry,e.entry_id,e.entry_key,e.has_payload_id,${ordinal} AS ordinal,
-      ${live ? "'live'::text AS source_store,e.sequence::text AS source_id" : 'e.source_store,e.source_id'},
+      ${live ? "'live'::text AS source_store,e.sequence::text AS source_id,e.agent_id,e.session_id,e.sequence,e.archive_chat_projected,e.archive_chat_visible,e.archive_chat_at,e.search_projection" : 'e.source_store,e.source_id'},
       ${archivePayloadKeySQL('e')} AS payload_key
     FROM ${table} e WHERE e.agent_id=$1 AND e.session_id=$2 ${whereSource}
+      ${liveOnly ? 'AND $4::bigint IS NOT NULL AND $5::bigint IS NULL' : ''}
       AND $6::text IS NOT DISTINCT FROM $6::text AND $7::bigint IS NOT DISTINCT FROM $7::bigint
       AND ($8::bigint IS NULL OR ${ordinal}<$8::bigint)
       ${live ? 'AND (NOT e.archive_chat_projected OR e.archive_chat_visible)' : ''}
@@ -263,12 +272,8 @@ function snapshotPageSQL(kind) {
       COALESCE('p:' || c.payload_key,'o:' || NULLIF(c.entry_id,''),
         'r:' || json_build_array(c.source_store,c.source_id,c.ordinal::text)::text) AS display_key
     FROM candidates c
-    CROSS JOIN LATERAL (
-      SELECT choices.* FROM (
-        ${[...winnerLive,...winnerArchive].join(' UNION ALL ')}
-      ) choices ORDER BY rank DESC,generation DESC,CASE WHEN rank=1 THEN source_id END DESC,ordinal LIMIT 1
-    ) w
-    WHERE ${priorArchive} AND ${priorTerminal}
+    CROSS JOIN LATERAL (${winner}) w
+    WHERE ${liveOnly ? 'true' : priorArchive} AND ${priorTerminal}
       AND w.archive_chat_visible
       AND (($12::boolean AND w.archive_chat_at IS NULL) OR (
         ($9::text IS NULL OR w.archive_chat_at>=$9::timestamptz)
@@ -277,6 +282,7 @@ function snapshotPageSQL(kind) {
 }
 
 const livePageSQL = snapshotPageSQL('live');
+const liveOnlyPageSQL = snapshotPageSQL('live', { liveOnly: true });
 const resetPageSQL = snapshotPageSQL('reset');
 const compactPageSQL = snapshotPageSQL('compact');
 const nextSourceSQL = `SELECT a.archive_id,a.generation::text FROM conversation_archives a
@@ -370,12 +376,17 @@ export async function readArchiveTranscriptPage(pool, {
     }
     while (snapshot && found.length <= size) {
       signal?.throwIfAborted();
-      const query = snapshot.kind === 'live' ? livePageSQL : snapshot.kind === 'reset' ? resetPageSQL : compactPageSQL;
+      // The revision query already checked the exact generation window in this
+      // snapshot. Older resets cannot supply a prior position or a winner. Omit
+      // both probes entirely rather than relying on the planner to prune them.
+      const liveOnly = snapshot.kind === 'live' && version.has_compact === false;
+      const query = liveOnly ? liveOnlyPageSQL : snapshot.kind === 'live' ? livePageSQL
+        : snapshot.kind === 'reset' ? resetPageSQL : compactPageSQL;
       const result = await client.query(query, [...params, snapshot.source, snapshot.generation, snapshot.before, lower, upper, size + 1 - found.length, Boolean(modScope)]);
       for (const row of result.rows) found.push({ ...row, position: snapshot.kind === 'compact'
         ? { kind: 'archive', source: snapshot.source, generation: snapshot.generation, ordinal: row.ordinal }
         : { kind: 'terminal', ordinal: row.ordinal } });
-      if (found.length > size) break;
+      if (liveOnly || found.length > size) break;
       const previous = snapshot.kind === 'compact' ? snapshot : null;
       const next = (await client.query(nextSourceSQL, [...params, previous?.generation ?? null, previous?.source ?? null])).rows[0];
       snapshot = next ? { kind: 'compact', source: next.archive_id, generation: next.generation, before: null } : null;
