@@ -1,4 +1,5 @@
 import { recordStudderDispatch } from './studder-proof.mjs';
+import { withAutoReasoning } from './auto-reasoning.mjs';
 import { interruptedSegments } from './provider-turn-replay.mjs';
 import { toolsProfileWrites } from './agent-profile-tool.mjs';
 import { finalAnswerAfterToolLoopPrompt } from './runtime-final-synthesis-prompt.mjs';
@@ -283,6 +284,7 @@ export async function runPlainModelTurn({
   onContextUsage = null,
   liveSteering = null,
   beforeModelAttempt = null,
+  reasoningParentRunId = null,
   modelRecoveryOptions = {},
 } = {}) {
   if (!prompt?.text) throw new Error('prompt.text is required');
@@ -349,7 +351,7 @@ export async function runPlainModelTurn({
     // Fail at the conversational admission boundary, before constructing an
     // empty provider adapter. No-call/modelAdapter test paths remain valid.
     if (!modelAdapter && !modelConfig) throw Object.assign(new Error('No conversational model is available. Select a model connection and model for this agent.'), { code: 'model_selection_required' });
-    const adapter = recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: persistentTurn ? {...modelConfig,persistentTurn} : modelConfig }), {
+    recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: persistentTurn ? {...modelConfig,persistentTurn} : modelConfig }), {
       ...modelRecoveryOptions,
       protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,
@@ -358,7 +360,9 @@ export async function runPlainModelTurn({
       beforeDispatchAttempt: () => !outputOnlyArtifact && executionContext?.sharedContextContinuation?.assertContinuityCurrent?.(),
       onAttempt: () => { visibleAnswerText = ''; partialAnswerText = ''; partialAnswerModelCall = null; return ++modelCall; },
     });
-    outputOnlyArtifact = ['image', 'audio'].includes(adapter.outputKind);
+    outputOnlyArtifact = ['image', 'audio'].includes(recoveryAdapter.outputKind);
+    const adapter = outputOnlyArtifact || !enableChatToolLoop ? recoveryAdapter : await withAutoReasoning(recoveryAdapter,
+      { modelConfig, executionContext, traceLogger, contextThreshold, persistentTurn, reasoningParentRunId });
     // Output-only generators are not conversational agents. Their paid request
     // receives only the current user instruction plus adapter-owned generation
     // options: never the assembled SOUL/profile/skill/memory/history prompt,

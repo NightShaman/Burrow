@@ -37,7 +37,7 @@ export function createModelRequestRecovery(adapter, {
   const attach = result => summary() ? copyResult(result, { modelRecovery: summary() }) : result;
   const invoke = async (method, args = {}) => {
     const { signal, traceLogger } = args;
-    const logicalRequestId = randomUUID();
+    const logicalRequestId = args.reasoningRequest?.id ?? randomUUID();
     let originalFailure = null, lastFailure = null, originalResult = null, lastResult = null;
     let failover = null, partialOutput = null, currentRecord = null, recoveryRoute = null;
     let assertPrepared, preparedMessages;
@@ -55,6 +55,7 @@ export function createModelRequestRecovery(adapter, {
     // dispatch budget. Native ownership/replay decisions stay with the adapter.
     const recoveryContext = {
       logicalRequestId,
+      effortOverride: args.reasoningRequest?.override,
       beforeDispatch: async () => {
         await guard();
         await beforeDispatchAttempt?.();

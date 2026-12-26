@@ -40,7 +40,7 @@ export async function effectiveAgentModelSelection({ models, agents = null, agen
       ? (nativeEfforts.includes(model.defaultReasoningEffort) ? model.defaultReasoningEffort : 'off')
       : model.defaultReasoningEffort ?? 'medium';
     return { agentId: id, connectionId: connection.id, model: model.id,
-      reasoningEffort, thinkingMode: nativeThinking ? 'default' : null, temperature: 0.2 };
+      reasoningEffort, autoReasoning: false, thinkingMode: nativeThinking ? 'default' : null, temperature: 0.2 };
   }
   return null;
 }

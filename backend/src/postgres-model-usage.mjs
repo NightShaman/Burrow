@@ -1,3 +1,4 @@
+import { observedEffort } from './openai-usage-evidence.mjs';
 import { withPostgresTransaction } from './postgres-foundation.mjs';
 
 export const POSTGRES_MODEL_USAGE_SQL = `
@@ -48,6 +49,17 @@ CREATE VIEW model_usage_reporting_attempts AS
 
 `;
 
+// Keep only scalar evidence. Never serialize a reasoning context or tool call.
+const identifier = value => typeof value === 'string' ? value : null;
+function triggerEvidence(triggers) {
+  if (!Array.isArray(triggers)) return null;
+  return JSON.stringify(triggers.map(trigger => ({
+    connectionId: identifier(trigger?.connectionId),
+    toolName: identifier(trigger?.toolName),
+    effort: observedEffort(trigger?.effort),
+  })));
+}
+
 // No content, URLs, credentials, trace blobs or provider error prose. No account
 // FK: deleting a connection must not delete accounting history.
 export class PostgresModelUsage {
@@ -65,8 +77,24 @@ export class PostgresModelUsage {
     });
   }
   async start(r) {
-    await this.pool.query(`INSERT INTO model_usage_requests(id,model,agent_id,connection_id,pool_id,workload,unit) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-      [r.id,r.model,r.agentId,r.connectionId,r.poolId,r.workload || 'chat',r.unit || 'physical-call']);
+    const reason = r.reasoning;
+    await this.pool.query(`INSERT INTO model_usage_requests(id,model,agent_id,connection_id,pool_id,workload,unit,
+      run_id,work_id,auto_reasoning,configured_effort,effective_effort,studder_id,proposal_request_id,from_effort,studder_triggers)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [r.id,r.model,r.agentId,r.connectionId,r.poolId,r.workload || 'chat',r.unit || 'physical-call',
+        identifier(reason?.runId),identifier(reason?.workId),typeof reason?.auto === 'boolean' ? reason.auto : null,
+        observedEffort(reason?.configuredEffort),observedEffort(reason?.effectiveEffort),identifier(reason?.studderId),
+        identifier(reason?.proposalRequestId),observedEffort(reason?.fromEffort),triggerEvidence(reason?.triggers)]);
+  }
+  async studderOutcome(id, outcome) {
+    await this.pool.query(`UPDATE model_usage_requests SET studder_outcome=$2
+      WHERE id=$1 AND studder_id IS NOT NULL AND studder_outcome IS NULL`, [id,outcome]);
+  }
+  async reasoningParent(agentId, runId, auto = true) {
+    const { rows } = await this.pool.query(`SELECT work_id AS "workId", effective_effort AS "effectiveEffort"
+      FROM model_usage_requests WHERE agent_id=$1 AND run_id=$2 AND auto_reasoning=$3 AND outcome='success'
+      ORDER BY finished_at DESC, id DESC LIMIT 1`, [agentId,runId,auto]);
+    return rows[0] ?? null;
   }
   async dispatch(id, attempt, r) {
     await this.pool.query(`INSERT INTO model_usage_attempts(request_id,attempt,provider,api,connection_id,account_key,reasoning_effort) VALUES($1,$2,$3,$4,$5,$6,$7)`,

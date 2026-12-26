@@ -3,7 +3,7 @@ import { classifyModelFailure } from '../../src/model-failure.mjs';
 
 import { conversationPrivacy } from '../../src/conversation-privacy.mjs';
 
-export function createSettingsRoutes({ privacyMetadata, globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, agentModelSelection, saveAgentModelSelection, resetAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
+export function createSettingsRoutes({ privacyMetadata, globalProfileDocuments, timezoneSettings, saveTimezoneSettings, antigravityOAuth, readJsonBody, sendJson, modelConnections, claudeCliCredentialStatus, importClaudeCliCredential, startOpenAiOAuthLoginApi, openAiOAuthLoginStatus, submitOpenAiOAuthLoginApi, cancelOpenAiOAuthLoginApi, startClaudeCodeLoginApi, claudeCodeLoginStatus, submitClaudeCodeLoginApi, cancelClaudeCodeLoginApi, importClaudeCodeLoginApi, mcpConnections, discoverMcpConnection, diagnoseMcpConnection, saveMcpConnection, removeMcpConnection, agentMcpTools, saveAgentMcpTools, toolReasoningSettings, saveToolReasoningSettings, agentModelSelection, saveAgentModelSelection, resetAgentModelSelection, agentMinionModelSelection, saveAgentMinionModelSelection, agentMinionSettings, saveAgentMinionSettings, globalMinionSettings, saveGlobalMinionSettings, minionProfiles, createMinionProfile, updateMinionProfile, archiveSummaryModelSelection, saveArchiveSummaryModelSelection, discoverModelConnection, saveModelConnection, removeModelConnection, setupStatus, completeSetup, completeSetupOperation, listSkills, createSkill, getSkill, updateSkill, deleteSkill, agentSkills, saveAgentSkills } = {}) {
   const resultResponse = (res, result, success = 200) => {
     sendJson(res, result.ok ? success : (result.status || 500), result);
     return true;
@@ -17,6 +17,13 @@ export function createSettingsRoutes({ privacyMetadata, globalProfileDocuments, 
     }
   };
   return async function handleSettingsRoute({ req, res, url, internal } = {}) {
+    if (url.pathname === '/api/settings/tool-reasoning' && ['GET', 'POST'].includes(req.method)) {
+      if (!canAdministerCore(req, internal)) {
+        return resultResponse(res, { ok: false, status: 403, error: 'boss_authorization_required' });
+      }
+      return resultResponse(res, await invoke(async () => req.method === 'POST'
+        ? saveToolReasoningSettings(await readJsonBody(req)) : toolReasoningSettings(), 'tool_reasoning_settings_failed'));
+    }
     if (url.pathname === '/api/settings/agent-conversation-privacy' && ['GET','PUT'].includes(req.method)) {
       if (req.method === 'PUT' && (internal || !canAdministerCore(req, internal)))
         return resultResponse(res, { ok: false, status: 403, error: 'operator_required' });

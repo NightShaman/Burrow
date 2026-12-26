@@ -446,6 +446,14 @@ function timelineFor({ execution, receipt, answer, request, workflowEvent, taskW
       summary: `Workflow event ${workflowEvent.id}: ${origin}. Handling request: ${safeDetail(request?.content)}`,
       evidence: 'runtime_receipt' });
   }
+  for (const { ts, reasoning: r } of trace?.timeline ?? []) {
+    if (!r?.auto) continue;
+    const tools = Array.isArray(r.triggers) ? r.triggers.map(t => typeof t === 'string' ? t : `${t?.connectionId ?? 'native'}/${t?.toolName} (${t?.effort})`).join(', ') : '';
+    const label = r.studderId ? `Studder ${r.studderId} · proposal ${r.proposalRequestId} · ${r.fromEffort ?? 'unknown'} → ` : 'Auto · ';
+    const usage = r.requestId ? ` · request ${r.requestId} · ${Math.round(r.durationMs)} ms · ${r.total ?? 'unknown'} tokens (${r.input ?? '?'} in, ${r.output ?? '?'} out)` : '';
+    timeline.push({ kind: 'observation', ts, evidence: 'trace_receipt', status: ['failed','cancelled','unsupported'].includes(r.outcome) ? 'warning' : 'observed',
+      summary: redactAndTruncateText(`${label}${r.minimum ? `${r.minimum} required, unchanged at ` : ''}${r.effectiveEffort ?? 'unavailable'} (configured ${r.configuredEffort}) · ${r.outcome}${usage}${tools ? ` · ${tools}` : ''}`, { maxChars: 4096 }).text });
+  }
   timeline.push(...correlatedToolTimeline(executionEntries, trace, execution));
   // Activity cards are a legacy aggregate. Canonical calls/results or trace
   // activities are more precise and must not be rendered a second time.

@@ -850,7 +850,10 @@ async function runAskChatUnserialized({
   }
 
   if (modAgent) assertOwnerStillCurrent();
-  const modelExecution = await runRuntimeModelExecution({ continuityAuthority, runtimeTurn, prompt, message, shouldCallModel, modelConfig, persistentTurn, logger, resolvedWorkingRoot, rootDir, dataRoot, resolvedSessionId, conversationId, runtimeConfig, executionPolicy, executionContext, normalizedArgs, attachments: turnAttachments, sessionRoot, resolvedRunId, continuity, initialWorkingContext, onTextDelta: onModelTextDelta, onThoughtDelta: onModelThoughtDelta, onContextUsage: onModelContextUsage, command, json, beforeProviderAttempt: modAgent ? assertOwnerStillCurrent : null });
+  // Only runtime-owned continuation records can link effort across turns.
+  const reasoningParentRunId = workflowFollowThrough?.source?.executionRunId ?? workflowFollowThrough?.source?.runId
+    ?? taskWorkflowWait?.source?.runId ?? followThrough?.originRunId ?? (recoveryTurn ? continuity.recoveryManifest?.runId : null);
+  const modelExecution = await runRuntimeModelExecution({ reasoningParentRunId, continuityAuthority, runtimeTurn, prompt, message, shouldCallModel, modelConfig, persistentTurn, logger, resolvedWorkingRoot, rootDir, dataRoot, resolvedSessionId, conversationId, runtimeConfig, executionPolicy, executionContext, normalizedArgs, attachments: turnAttachments, sessionRoot, resolvedRunId, continuity, initialWorkingContext, onTextDelta: onModelTextDelta, onThoughtDelta: onModelThoughtDelta, onContextUsage: onModelContextUsage, command, json, beforeProviderAttempt: modAgent ? assertOwnerStillCurrent : null });
   if (persistentTurn) {
     persistentTurn.close();
     await logger.event('persistent-finished',{...persistentTurn.snapshot(),reason:modelExecution.superseded?'superseded':modelExecution.modelTurn?.budgetExhausted?'time_budget_exhausted':persistentTurn.signal.aborted?'cancelled':modelExecution.modelTurn?.model?.ok?'completed':'failed'});

@@ -24,7 +24,7 @@ export function createModFollowThroughRunner({ stores, rootDir, resolveAgentRunt
       if (agentRuntime?.agentId !== receipt.agentId || agentRuntime.agent?.modAgent) throw new Error('mod_follow_through_origin_changed');
       const result = await execute({ rootDir, stores, agentRuntime, resolveAgentRuntime, telemetry,
         turnSource: 'mod/follow-through', runSource: 'mod/follow-through', recoveryPolicy: 'mod-follow-through',
-        followThrough: { conversationId: receipt.conversationId, resetIdentity: receipt.resetIdentity },
+        followThrough: { originRunId: receipt.originRunId, conversationId: receipt.conversationId, resetIdentity: receipt.resetIdentity },
         body: { sessionId: receipt.sessionId, runId: receipt.deliveryRunId, message: followThroughTask(receipt), abortSignal: lifecycle.signal } });
       delivered = classifyRuntimeOutcome(result, { cancelled: lifecycle.signal.aborted }).ok && Boolean(result.answerText?.trim());
       if (!delivered) error = safeOperationalError(new Error(result.decision || 'mod_follow_through_failed'), 'mod_follow_through_failed').errorCode;

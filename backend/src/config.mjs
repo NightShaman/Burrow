@@ -8,7 +8,8 @@ import path from 'node:path';
 import { normalizeContextCompressionConfig } from './context-compression.mjs';
 import { anthropicSupportsTemperature, isAnthropicMessagesConnection, normalizeAnthropicThinkingMode, validateAnthropicThinkingSelection } from './anthropic-model-capabilities.mjs';
 
-export const MODEL_REASONING_EFFORT_VALUES = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+import { MODEL_REASONING_EFFORTS as MODEL_REASONING_EFFORT_VALUES } from './model-settings-normalization.mjs';
+export { MODEL_REASONING_EFFORT_VALUES };
 const MODEL_REASONING_EFFORTS = new Set(MODEL_REASONING_EFFORT_VALUES);
 export const DEFAULT_RUNTIME_ROOT = '/mnt/local/burrow';
 export const DEFAULT_WORKSPACE_ID = 'workspace';
@@ -159,6 +160,8 @@ export async function resolveModelConfig(args = {}, { resolveCredentials = true 
   const result = {
     [MODEL_USAGE_RECORDER]: (args.modelSettings || args.stores?.models || args.runtimeStores?.models)?.usageRecorder,
     [MODEL_USAGE_AGENT]: text(args.agent_id ?? args.agentId) || null,
+    ...(agentSelection?.autoReasoning === true ? { autoReasoning: true,
+      toolReasoningEfforts: await (args.modelSettings || args.stores?.models || args.runtimeStores?.models).toolReasoningEfforts() } : {}),
     provider: connection.provider,
     providerName: connection.provider,
     api: connection.apiType,

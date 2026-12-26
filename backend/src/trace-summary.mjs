@@ -468,6 +468,7 @@ export async function summarizeProofTrace({ rootDir, runId, signal, deadline, on
       } else projected = { stream: defaultStream, ...record };
       const stream = projected.stream || 'event';
       const card = { ts: projected.ts || null, stream };
+      if (defaultStream === 'event' && projected.type === 'reasoning-request') card.reasoning = projected.payload;
       if (stream === 'tool') {
         card.status = cardStatus(projected);
         card.payload = compactPayload(projected);

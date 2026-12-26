@@ -587,7 +587,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
 
   // Native max_tokens is required. Use model-owned output capacity when known;
   // the legacy workload allowance is an explicitly diagnosed unknown fallback.
-  const buildRequest = ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, tools = null, streaming = false } = {}) => {
+  const buildRequest = ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens ?? config.outputTokens ?? DEFAULT_MODEL_OUTPUT_TOKENS, tools = null, effortOverride, streaming = false } = {}) => {
     const sourceTranscript = normalizeProviderMessages(messages?.length ? messages : [{ role: 'user', content: String(prompt || '') }]);
     const converted = anthropicMessages(sourceTranscript);
     if (!converted.messages.length || !converted.messages.some((message) => Array.isArray(message.content) && message.content.length)) throw new Error('prompt or messages are required');
@@ -595,7 +595,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
     const oauthLike = ['oauth', 'token', 'bearer_token'].includes(String(config.auth?.type || '').toLowerCase());
     const system = [...(oauthLike ? [{ text: CLAUDE_CODE_BILLING_SYSTEM_BLOCK, stable: true }] : []), ...converted.system];
     const promptCaching = anthropicPromptCachingEnabled(config);
-    const thinking = anthropicThinkingConfig({ model, config, maxTokens });
+    const thinking = anthropicThinkingConfig({ model, config: effortOverride ? { ...config, reasoningEffort: effortOverride } : config, maxTokens });
     const body = {
       model,
       messages: converted.messages,
@@ -627,7 +627,7 @@ export function createAnthropicMessagesModelAdapter({ config = {}, fetchImpl = g
     const timing = providerTiming({ identity, traceLogger, requestId, provider: 'anthropic', api: 'anthropic-messages', model, modelCall, contextBudgetTokens: config.contextTokens ?? config.contextWindow, clock });
     return settleProviderDiagnostics(traceLogger, async (recordResult) => {
       const streaming = typeof onTextDelta === 'function' || typeof onThoughtDelta === 'function';
-      const { body, serializedBody, promptChars, imageCount, sourceTranscript, resolvedTools, promptCaching, thinking, providerMessageManifest } = buildRequest({ prompt, messages, temperature, maxTokens, tools, streaming });
+      const { body, serializedBody, promptChars, imageCount, sourceTranscript, resolvedTools, promptCaching, thinking, providerMessageManifest } = buildRequest({ prompt, messages, temperature, maxTokens, tools, streaming, effortOverride: recoveryContext?.effortOverride });
       const headers = anthropicHeaders(config);
       // Keep trace inspection useful without retaining raw operator secrets.
       const diagnosticBody = { ...body, messages: body.messages.map((message) => ({

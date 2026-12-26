@@ -105,7 +105,7 @@ export function providerTiming({ traceLogger, requestId, provider, api, model, m
   const route = routing.getStore();
   const usageState = currentModelUsage();
   let usageAttempt = null, usageCompletion = null, usageDetails = {};
-  const ownership = { runId: traceLogger?.runId || null, requestId, provider, api, model, modelCall, ...identity,
+  const ownership = { runId: traceLogger?.runId || null, requestId, ...(usageState ? { logicalRequestId: usageState.id } : {}), provider, api, model, modelCall, ...identity,
     ...(route ? { poolId: route.poolId, poolName: route.poolName, poolRequestId: route.poolRequestId, accountId: route.accountId, accountName: route.accountName } : {}) };
   let firstUseful = false, dispatchedAt = null, responseStatus = null, receivedAt = null, finished = false;
   let receipts = null, physical = null;

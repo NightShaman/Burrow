@@ -240,9 +240,11 @@ export function normalizeTemperature(value, fallback = 0.2) {
   return temperature;
 }
 
+export const MODEL_REASONING_EFFORTS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+
 export function normalizeReasoningEffort(value) {
   const effort = normalize(value || 'off').toLowerCase();
-  if (!['off', 'minimal', 'low', 'medium', 'high', 'ultra', 'xhigh', 'max'].includes(effort)) throw new Error('model_reasoning_effort_invalid');
+  if (!MODEL_REASONING_EFFORTS.includes(effort)) throw new Error('model_reasoning_effort_invalid');
   return effort;
 }
 

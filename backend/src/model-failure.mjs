@@ -113,7 +113,7 @@ const INVALID_CONFIGURATION_CODES = new Set([
 // These are exact application-owned guard codes, not vendor messages matched
 // by substring. Unknown thrown exceptions remain unknown and non-retryable.
 const BURROW_CODES = new Set([
-  'model_selection_required', 'model_selection_incomplete',
+  'model_selection_required', 'model_selection_incomplete', 'model_reasoning_effort_not_supported',
   'model_connection_not_found', 'model_not_enabled_for_connection', 'model_settings_store_required', 'provider_pool_disabled',
   'model_result_invalid', 'superseded_by_newer_session_run', 'mod_continuity_unavailable',
   'time_budget_exhausted', 'empty_answer_after_tool_use', 'group_chat_agent_unavailable', 'group_chat_run_mismatch',

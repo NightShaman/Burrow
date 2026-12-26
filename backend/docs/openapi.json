@@ -3198,7 +3198,7 @@
           "Status"
         ],
         "summary": "Read agent model selection",
-        "description": "Returns selection including catalog fallback and defaultSelection (saved default or null).",
+        "description": "Returns selection including catalog fallback and defaultSelection (saved default or null). Normal selections include autoReasoning (boolean, false until enabled).",
         "operationId": "getAgentModelSelection",
         "responses": {
           "200": {
@@ -3228,7 +3228,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ModelSelectionWrite"
+                "$ref": "#/components/schemas/AgentModelSelectionWrite"
               }
             }
           }
@@ -6725,6 +6725,73 @@
           }
         },
         "description": "Days across retained records independently of list pagination. Sessions include visible message occurrence days across canonical live/compacted/reset windows plus catalog update/reset-creation dates. Unknown message clocks do not acquire invented dates. Dreams include diary creation and cycle receipt start/creation, including failure-only receipts; workflow-events use event acceptance createdAt. Calendar is not filtered by q."
+      }
+    },
+    "/api/settings/tool-reasoning": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Read global tool reasoning minimums",
+        "operationId": "getToolReasoningSettings",
+        "description": "Requires operator UI or authorized Full Core API access; scoped tokens are not accepted. Unlisted native tools have no minimum. MCP and Mod operations default to medium.",
+        "responses": {
+          "200": {
+            "description": "Current global overrides and available tool and effort choices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolReasoningSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Set or remove one global tool reasoning minimum",
+        "operationId": "saveToolReasoningSetting",
+        "description": "Requires operator UI or authorized Full Core API access; scoped tokens are not accepted. Write one exact key. Null effort restores the default. Tool grants are unchanged.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolReasoningWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current global overrides and available tool and effort choices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolReasoningSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
       }
     },
     "/api/settings/timezone": {
@@ -26139,6 +26206,158 @@
             }
           }
         ]
+      },
+      "AgentModelSelectionWrite": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasoningEffort": {
+            "type": "string"
+          },
+          "thinkingMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "default",
+              "disabled",
+              "adaptive",
+              "enabled",
+              "between_tools",
+              null
+            ],
+            "description": "Anthropic native thinking mode, independent of effort. Null is legacy effort-based selection; default omits thinking. Omitted mode retains an existing same-model selection, or resets to legacy on model change. Supported modes and efforts are advertised on catalogue models."
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "autoReasoning": {
+            "type": "boolean",
+            "description": "Per-agent opt-in independent of reasoningEffort. Defaults to false, retains the prior value if omitted even across model switches."
+          }
+        },
+        "additionalProperties": true
+      },
+      "ToolReasoningEffort": {
+        "type": "string",
+        "enum": [
+          "off",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "ultra",
+          "xhigh",
+          "max"
+        ]
+      },
+      "ToolReasoningOverride": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connectionId",
+          "toolName",
+          "effort"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "Null for a native tool; otherwise the exact MCP or Mod connection ID."
+          },
+          "toolName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A listed native tool or exact external operation, never the native mcp_call wrapper."
+          },
+          "effort": {
+            "$ref": "#/components/schemas/ToolReasoningEffort"
+          }
+        }
+      },
+      "ToolReasoningWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connectionId",
+          "toolName",
+          "effort"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "Null for a native tool; otherwise the exact MCP or Mod connection ID."
+          },
+          "toolName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A listed native tool or exact external operation, never the native mcp_call wrapper."
+          },
+          "effort": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null removes the override."
+          }
+        }
+      },
+      "ToolReasoningSettings": {
+        "type": "object",
+        "required": [
+          "ok",
+          "overrides",
+          "nativeTools",
+          "efforts"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolReasoningOverride"
+            }
+          },
+          "nativeTools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolReasoningEffort"
+            }
+          }
+        }
       },
       "ModelSelectionWrite": {
         "type": "object",

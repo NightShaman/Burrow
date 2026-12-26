@@ -1,5 +1,7 @@
 import { veniceCatalog } from '../../src/model-adapters/venice-catalog.mjs';
 import { projectModelSettings } from '../../src/model-settings-projection.mjs';
+import { NATIVE_REASONING_TOOLS } from '../../src/tool-reasoning-settings.mjs';
+import { MODEL_REASONING_EFFORTS } from '../../src/model-settings-normalization.mjs';
 import { effectiveAgentModelSelection } from '../../src/agent-model-selection.mjs';
 import path from 'node:path';
 import {
@@ -272,6 +274,16 @@ export function createModelConnectionService({
     }
   }
 
+  async function toolReasoningSettings() {
+    const overrides = await modelsStore().toolReasoningEfforts();
+    return { ok: true, overrides, nativeTools: NATIVE_REASONING_TOOLS, efforts: MODEL_REASONING_EFFORTS };
+  }
+
+  async function saveToolReasoningSettings(body) {
+    await modelsStore().saveToolReasoningEffort(body);
+    return toolReasoningSettings();
+  }
+
   async function agentModelSelection(agentId) {
     return selectionForRuntime(await resolveAgentRuntime(agentId));
   }
@@ -292,7 +304,7 @@ export function createModelConnectionService({
   async function saveAgentModelSelection(agentId, body = {}) {
     try {
       const runtime = await resolveAgentRuntime(agentId);
-      return { ok: true, selection: await modelsStore().saveModelSelection({ agentId: runtime.agentId, connectionId: body.connectionId || body.modelConnectionId, model: body.model || body.modelId, reasoningEffort: body.reasoningEffort, thinkingMode: body.thinkingMode, temperature: body.temperature }) };
+      return { ok: true, selection: await modelsStore().saveModelSelection({ agentId: runtime.agentId, connectionId: body.connectionId || body.modelConnectionId, model: body.model || body.modelId, reasoningEffort: body.reasoningEffort, autoReasoning: body.autoReasoning, thinkingMode: body.thinkingMode, temperature: body.temperature }) };
     } catch (error) {
       return { ok: false, status: error?.statusCode || 400, error: String(error?.message || error) };
     }
@@ -489,6 +501,8 @@ export function createModelConnectionService({
     cancelOpenAiOAuthLoginApi,
     claudeCliCredentialStatus,
     importClaudeCliCredential,
+    toolReasoningSettings,
+    saveToolReasoningSettings,
     agentModelSelection,
     saveAgentModelSelection,
     resetAgentModelSelection,

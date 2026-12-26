@@ -32,7 +32,7 @@ export function withModelUsage(adapter, config) {
       let state = recovery && recoveryStates.get(recovery);
       if (!state) {
         state = { store, id: recovery?.logicalRequestId || randomUUID(), attempts: 0, started: performance.now() };
-        await persistModelUsage(() => store.start({ id: state.id, model: config.model, agentId: configuredProviderId(config[MODEL_USAGE_AGENT]),
+        await persistModelUsage(() => store.start({ id: state.id, reasoning: args.reasoningRequest?.reasoning, model: config.model, agentId: configuredProviderId(config[MODEL_USAGE_AGENT]),
           connectionId: configuredProviderId(config.connectionId), poolId: config.providerPool ? configuredProviderId(config.connectionId) : null }), 'start');
         if (recovery) recoveryStates.set(recovery, state);
       }

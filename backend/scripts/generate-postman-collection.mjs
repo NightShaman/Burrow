@@ -103,7 +103,7 @@ const collection = {
       req('Get minion model default', 'GET', '/api/agents/{{agentId}}/minion-model-selection'),
       req('Set minion model default', 'PUT', '/api/agents/{{agentId}}/minion-model-selection', { body: { connectionId: '{{connectionId}}', model: 'gpt-5.6-luna', reasoningEffort: 'off', temperature: 0.2 } }),
       req('Clear minion model default', 'PUT', '/api/agents/{{agentId}}/minion-model-selection', { body: { connectionId: null, model: null } }),
-      req('Set agent model selection', 'PUT', '/api/agents/{{agentId}}/model-selection', { body: { modelConnectionId: '{{connectionId}}', model: 'gpt-5.4', reasoningEffort: 'medium', temperature: 0.4 } }),
+      req('Set agent model selection', 'PUT', '/api/agents/{{agentId}}/model-selection', { body: { modelConnectionId: '{{connectionId}}', model: 'gpt-5.4', reasoningEffort: 'medium', autoReasoning: false, temperature: 0.4 } }),
       req('Get agent MCP tools', 'GET', '/api/agents/{{agentId}}/mcp-tools'),
       req('Set agent MCP tools', 'PUT', '/api/agents/{{agentId}}/mcp-tools', { body: { tools: [{ connectionId: '{{mcpConnectionId}}', name: 'tool_name', enabled: true }] } }),
     ]),
@@ -149,6 +149,8 @@ const collection = {
     folder('Settings / Model Connections', [
       req('Read Anthropic reset inventory (manual dialog only)', 'GET', '/api/models/anthropic/reset-inventory', { query: [['connectionId', '{{connectionId}}', 'OAuth model connection ID']] }),
       req('Activate Anthropic Full reset (after explicit confirmation only)', 'POST', '/api/models/anthropic/reset-activation', { body: { connectionId: '{{connectionId}}', requestId: 'manual-reset-request-1', confirmed: true }, description: 'Manual destructive provider action. Send only after explicit confirmation. Never automatically retry with a new request ID; ambiguous outcomes must not be retried.' }),
+      req('Get tool reasoning settings', 'GET', '/api/settings/tool-reasoning'),
+      req('Set tool reasoning minimum', 'POST', '/api/settings/tool-reasoning', { body: { connectionId: null, toolName: 'shell_exec', effort: 'high' }, description: 'Use null effort to remove this override.' }),
       req('List model connections', 'GET', '/api/settings/model-connections'),
       req('Discover models', 'POST', '/api/settings/model-connections/discover', { body: { id: '{{connectionId}}', provider: 'Anthropic', apiType: 'anthropic-messages', baseUrl: 'https://api.anthropic.com' } }),
       req('Save model connection', 'POST', '/api/settings/model-connections', { body: { provider: 'Anthropic Claude Code', apiType: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', auth: { type: 'oauth', token: 'access-token', refreshToken: 'refresh-token', expiresAt: 1800000000000 }, models: [{ id: 'claude-sonnet-4-6', selected: true }] } }),

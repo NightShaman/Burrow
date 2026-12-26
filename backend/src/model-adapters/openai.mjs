@@ -104,7 +104,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
     return total + contentChars + nativeChars + callChars;
   }, 0);
 
-  const buildRequest = ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens, tools = null, toolChoice = 'auto', toolContinuation = null, streaming = false, estimate = false } = {}) => {
+  const buildRequest = ({ prompt, messages, temperature = config.temperature ?? 0.2, maxTokens = config.maxTokens, tools = null, toolChoice = 'auto', toolContinuation = null, streaming = false, effortOverride, estimate = false } = {}) => {
     const resolvedMessages = messages || [{ role: 'user', content: String(prompt || '') }];
     const isToolContinuation = Boolean(toolContinuation?.toolCalls?.length && toolContinuation?.toolResults?.length);
     if (!isToolContinuation && (!resolvedMessages.length || !resolvedMessages.some((message) => message.content))) throw new Error('prompt or messages are required');
@@ -150,6 +150,10 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
           ...wireExtra,
           ...(streaming ? { stream: true } : {}),
         };
+    if (effortOverride) {
+      if (mode === 'openai-responses') body.reasoning = { ...body.reasoning, effort: effortOverride };
+      else body.reasoning_effort = effortOverride;
+    }
     if (mode === 'openai-responses') {
       // Connection extras must not replace the authoritative replay or re-enable chaining.
       body.input = responseInput;
@@ -208,7 +212,7 @@ export function createOpenAICompatibleModelAdapter({ config = {}, fetchImpl = gl
         if (codexTurnState && !headers['x-codex-turn-state'] && !headers['X-Codex-Turn-State']) headers['x-codex-turn-state'] = codexTurnState;
       }
       const streaming = chatGptBackend || typeof onTextDelta === 'function' || typeof onThoughtDelta === 'function';
-      const { body, providerMessages, providerMessageCount, providerMessageManifest, providerPromptChars, serializedBody, resolvedTools, resolvedToolNames, stablePrefixHash, continuation: isToolContinuation, nativeTranscript } = buildRequest({ prompt, messages, temperature, maxTokens, tools, toolChoice, toolContinuation, streaming });
+      const { body, providerMessages, providerMessageCount, providerMessageManifest, providerPromptChars, serializedBody, resolvedTools, resolvedToolNames, stablePrefixHash, continuation: isToolContinuation, nativeTranscript } = buildRequest({ prompt, messages, temperature, maxTokens, tools, toolChoice, toolContinuation, streaming, effortOverride: recoveryContext?.effortOverride });
       // Keep a bounded, exact copy of the transmitted provider body for the
       // user-facing context debugger. It lives with the trace rather than in
       // the session transcript, so it cannot become model context itself.
