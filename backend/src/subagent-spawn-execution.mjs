@@ -1,3 +1,4 @@
+import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
@@ -309,6 +310,10 @@ export async function executeSpawnSubagentTool({
         blockers.push(native ? (error?.statusCode === 400 ? error.message : `${harness}_model_selection_unavailable`)
           : error?.message || 'burrow_model_selection_unavailable');
       }
+    } else if (antigravityApi(modelConfig || {})) {
+      // The parent is an ACP chat, not an inheritable direct API connection.
+      childModelConfig = null;
+      blockers.push(ANTIGRAVITY_RUNNER_ONLY);
     } else if (requestedModel) {
       try {
         if (!modelConfig?.resolveChildModel) throw new Error('child_model_resolver_unavailable');

@@ -2,7 +2,7 @@ import { createEvidenceReplay } from './retained-tool-evidence.mjs';
 import { groupSessionId } from './group-session-id.mjs';
 import { checkoutRoute, openTaskCheckout } from './task-checkout.mjs';
 import { startPersistent } from './persistent-turn.mjs';
-import { conversationRuntimeArgs } from './conversation-settings.mjs';
+import { conversationRuntimeSelection } from './conversation-settings.mjs';
 import { groupConversationAuthority } from './group-conversation-context.mjs';
 import { restoreSubagentExecutionDestination } from './subagent-session.mjs';
 import { createWorkflowFollowThroughProgress } from './workflow-follow-through-progress.mjs';
@@ -289,9 +289,9 @@ async function runAskChatUnserialized({
   normalizedArgs.abort_signal?.throwIfAborted();
   delete normalizedArgs.conversationPersistent;
   const agentId = requireAgentId(agentRuntime ? agentRuntime.agentId : resolveRuntimeStateConfig({ rootDir, args: normalizedArgs }).agentId);
-  const scopedModelArgs = await conversationRuntimeArgs({ stores, args: { ...normalizedArgs, agent_id: agentId }, agentId,
+  const { args: scopedModelArgs, agentChat } = await conversationRuntimeSelection({ stores, args: { ...normalizedArgs, agent_id: agentId }, agentId,
     sessionId: sessionId || normalizedArgs.session_id || normalizedArgs.run_id || 'default', groupChannelContext });
-  const runtimeConfig = await loadRuntimeConfig({ rootDir, args: scopedModelArgs, stores });
+  const runtimeConfig = await loadRuntimeConfig({ rootDir, args: scopedModelArgs, stores, agentChat });
   const { defaults, modelConfig, executionBoundaries, runtimeState: loadedRuntimeState, skillsConfig } = runtimeConfig
   const agentContextConfig = agentRuntime?.contextConfig || agentRuntime?.agent?.contextConfig || {};
   const runtimeState = agentRuntime ? {

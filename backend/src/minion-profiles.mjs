@@ -1,3 +1,4 @@
+import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { minionOverrideEnabled } from './minion-depth.mjs';
 import { randomUUID } from 'node:crypto';
@@ -70,6 +71,7 @@ export async function validateBurrowProfileModel(models, selection) {
   if (!models?.get) fail('model_settings_store_required');
   const connection = await models.get(selection.connectionId);
   if (!connection) fail('model_connection_not_found');
+  if (antigravityApi(connection)) fail(ANTIGRAVITY_RUNNER_ONLY);
   if (!(connection.models || []).some(row => row.id === selection.model && row.selected !== false)) fail('model_not_enabled_for_connection');
   return selection;
 }

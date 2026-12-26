@@ -5,6 +5,7 @@ import { useConfirm } from '../../app/ConfirmDialog';
 import {
   defaultReasoningEffort,
   isNativeThinkingProvider,
+  isAntigravity,
   selectableChatProviders,
   nativeThinkingOptions,
   reasoningEffortsForModel,
@@ -22,7 +23,7 @@ export function AgentDefaultModel({
   onAgentsChanged,
 }: AgentSettingsProps) {
   const confirm = useConfirm();
-  const providers = selectableChatProviders(savedProviders);
+  const providers = selectableChatProviders(savedProviders, selected);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -237,7 +238,7 @@ export function AgentDefaultModel({
         disabled={locked}
         onChange={changeModel}
       />
-      {provider?.models.includes(shown.model) && (
+      {provider?.models.includes(shown.model) && !isAntigravity(provider) && (
         <>
           <div className="field-pair">
             {native && (

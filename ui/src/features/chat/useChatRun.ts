@@ -1,6 +1,10 @@
 import { beginComposerSend, composerSubmission } from './composerSend';
 import { mcpAppDescriptor } from './mcpApps';
-import { chatProvider, isNativeThinkingProvider } from '../../app/modelSelectionOptions';
+import {
+  chatProvider,
+  isAntigravity,
+  isNativeThinkingProvider,
+} from '../../app/modelSelectionOptions';
 import { contextReportFromResult } from './contextReport';
 import { chatToolIdentity } from './chatToolIdentity';
 import { conversationAuthBlocked, conversationCacheInvalidated } from './chatConversationCache';
@@ -250,11 +254,11 @@ export function useChatRun({
         ? {
             model,
             modelConnectionId: provider.id,
-            reasoningEffort: selected?.effort,
+            reasoningEffort: isAntigravity(provider) ? 'off' : selected?.effort,
             ...(isNativeThinkingProvider(provider)
               ? { thinkingMode: selected?.thinkingMode ?? null }
               : {}),
-            temperature: selected?.temperature,
+            ...(!isAntigravity(provider) ? { temperature: selected?.temperature } : {}),
           }
         : {}),
     };

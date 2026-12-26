@@ -1,3 +1,4 @@
+import { antigravityApi } from './antigravity-api.mjs';
 import { conversationalModel } from './agent-model-selection.mjs';
 import { ANTHROPIC_THINKING_MODES } from './anthropic-model-capabilities.mjs';
 import { resolveModelConfig } from './config.mjs';
@@ -60,11 +61,12 @@ async function validateOverride(stores, agentId, value) {
   if (!connection || connection.enabled === false || connection.disabled === true || connection.pool?.enabled === false) fail('conversation_model_unavailable');
   const model = connection.models?.find(item => item.id === value.model && item.selected !== false);
   if (!model || !(model.acceptedInput ?? model.discoveredInput ?? ['text']).includes('text') || !(model.acceptedOutput ?? model.discoveredOutput ?? ['text']).includes('text')) fail('conversation_model_unavailable');
+  if (persistent && antigravityApi(connection)) fail('conversation_persistent_unsupported');
   if (persistent?.enabled && model.persistentSupported !== true) fail('conversation_persistent_unsupported');
   if (value.effort !== undefined && value.effort !== 'off' && Array.isArray(model.reasoningEfforts) && !model.reasoningEfforts.includes(value.effort)) fail('conversation_effort_invalid');
   if (value.temperature !== undefined && model.supportsTemperature === false) fail('conversation_temperature_unsupported');
   try {
-    const config = await resolveModelConfig({ stores, agentId, modelConnectionId: value.modelConnectionId, model: value.model, model_selection_snapshot: true, thinkingMode: value.thinkingMode ?? null, reasoningEffort: value.effort ?? 'off', temperature: value.temperature ?? 0.2 }, { resolveCredentials: false });
+    const config = await resolveModelConfig({ stores, agentId, modelConnectionId: value.modelConnectionId, model: value.model, model_selection_snapshot: true, thinkingMode: value.thinkingMode ?? null, reasoningEffort: value.effort ?? 'off', temperature: value.temperature }, { resolveCredentials: false, agentChat: true });
     if (!config) fail('conversation_model_unavailable');
     if (value.temperature !== undefined && config.supportsTemperature === false) fail('conversation_temperature_unsupported');
   } catch (error) {
@@ -121,15 +123,17 @@ export async function runtimeConversationScope({ stores, agentId, sessionId, gro
   if (await isRoomSession({ stores, agentId, sessionId, rootDir: stores.scheduledJobs?.rootDir })) return null;
   return { agentId, sessionId, participants: [agentId] };
 }
-export async function conversationRuntimeArgs({ stores, args, agentId, sessionId, groupChannelContext }) {
+export async function conversationRuntimeArgs(options) {
+  return (await conversationRuntimeSelection(options)).args;
+}
+export async function conversationRuntimeSelection({ stores, args, agentId, sessionId, groupChannelContext }) {
   const session = await stores.conversations.getMetadata({ agentId, sessionId });
   if (session?.sessionKind === 'subagent' || session?.parentChild || session?.minionDepth?.depth > 0) {
     const { conversationPersistent, ...childArgs } = args;
-    return childArgs;
+    return { args: childArgs, agentChat: false };
   }
   const scope = await runtimeConversationScope({ stores, agentId, sessionId, groupChannelContext });
-  if (!scope) return args;
-  return applyConversationSelection({ stores, scope, agentId, args });
+  return { args: scope ? await applyConversationSelection({ stores, scope, agentId, args }) : args, agentChat: true };
 }
 async function applyConversationSelection({ stores, scope, agentId, args }) {
   const saved = await stores.metadata.get(key(scope));
@@ -165,12 +169,16 @@ export async function validateRoomWakeOverride({ stores, channel, agentId, wakeO
   const scope = { channelId: channel.id, createdAt: channel.createdAt };
   const args = await applyConversationSelection({ stores, scope, agentId,
     args: { ...(model ? { modelConnectionId, model } : {}), reasoningEffort } });
-  const config = await resolveModelConfig({ stores, agentId, ...args }, { resolveCredentials: false });
+  const config = await resolveModelConfig({ stores, agentId, ...args }, { resolveCredentials: false, agentChat: true });
   if (!config) fail('model_selection_required');
+  // ACP selection has already checked the current connection, account metadata,
+  // model and agent. Only the runner needs the actual OAuth credential.
+  const selection = { ...(model ? { modelConnectionId, model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
+  if (antigravityApi(config)) return selection;
   const connection = await stores.models.get(config.connectionId);
   const item = connection?.models?.find(row => row.id === config.selectedModel);
   if (!item || !conversationalModel(connection, item)) fail('conversation_model_unavailable');
   if (reasoningEffort && reasoningEffort !== 'off' && !item.reasoningEfforts?.includes(reasoningEffort)) fail('conversation_effort_invalid');
   if (!await stores.models.hasAuth(config.connectionId)) fail('model_connection_auth_required');
-  return { ...(model ? { modelConnectionId, model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
+  return selection;
 }

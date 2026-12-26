@@ -12,6 +12,7 @@ import { chatAgents, capabilityAgents, isAgentEnabled } from './app/agentCatalog
 import { UnsavedChangesProvider, useUnsavedNavigation } from './app/UnsavedChanges';
 import { useBrowserTabTitle } from './app/browserTab';
 import { useAppMutations } from './app/useAppMutations';
+import { isAntigravity, selectableConversationProviders } from './app/modelSelectionOptions';
 import { useModelSelectionWriter } from './app/useModelSelectionWriter';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
@@ -478,9 +479,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     const next = { ...settingsAgent, ...patch };
     if (!next.modelConnectionId || !next.model) return false;
     const modelChanged = Boolean(patch.modelConnectionId || patch.model);
-    const catalogModel = savedProviders
-      .find(({ id }) => id === next.modelConnectionId)
-      ?.connectionModels?.find(({ id }) => id === next.model);
+    const provider = savedProviders.find(({ id }) => id === next.modelConnectionId);
+    const catalogModel = provider?.connectionModels?.find(({ id }) => id === next.model);
     const supportsTemperature = catalogModel?.supportsTemperature !== false;
     const persistent =
       allowSettingsPersistent && !modelChanged && catalogModel?.persistentSupported === true
@@ -496,10 +496,14 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
           [settingsAgentId]: {
             modelConnectionId: next.modelConnectionId,
             model: next.model,
-            effort: next.effort,
-            ...(next.thinkingMode !== undefined ? { thinkingMode: next.thinkingMode } : {}),
-            ...(temperature !== undefined ? { temperature } : {}),
-            ...(persistent ? { persistent } : {}),
+            ...(isAntigravity(provider)
+              ? { effort: 'off' }
+              : {
+                  effort: next.effort,
+                  ...(next.thinkingMode !== undefined ? { thinkingMode: next.thinkingMode } : {}),
+                  ...(temperature !== undefined ? { temperature } : {}),
+                  ...(persistent ? { persistent } : {}),
+                }),
           },
         },
       });
@@ -884,7 +888,11 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
                 section="agent"
                 allowPersistent={allowSettingsPersistent}
                 selected={settingsAgent}
-                savedProviders={savedProviders}
+                savedProviders={
+                  !roomId && isChildSession
+                    ? selectableConversationProviders(savedProviders)
+                    : savedProviders
+                }
                 updateAgent={roomId || nativePrivate ? writeScopedModel : updateAgent}
                 locked={
                   ((roomId || nativePrivate) && !settings.data) ||

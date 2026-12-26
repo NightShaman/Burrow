@@ -1,3 +1,4 @@
+import { createAntigravityChat } from './antigravity-chat.mjs';
 import { recordStudderDispatch } from './studder-proof.mjs';
 import { withAutoReasoning } from './auto-reasoning.mjs';
 import { interruptedSegments } from './provider-turn-replay.mjs';
@@ -346,13 +347,18 @@ export async function runPlainModelTurn({
   };
   const promptEvidenceResults = [];
   const completedToolCallHistory = [];
+  let chatHarness;
   let outputOnlyArtifact = false;
   try {
     // Fail at the conversational admission boundary, before constructing an
     // empty provider adapter. No-call/modelAdapter test paths remain valid.
     if (!modelAdapter && !modelConfig) throw Object.assign(new Error('No conversational model is available. Select a model connection and model for this agent.'), { code: 'model_selection_required' });
-    recoveryAdapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: persistentTurn ? {...modelConfig,persistentTurn} : modelConfig }), {
+    if (!modelAdapter && modelConfig?.api === 'antigravity' && modelConfig.runtimeId === 'antigravity-acp') {
+      chatHarness = createAntigravityChat({ config: modelConfig, executionContext, dataRoot });
+    }
+    recoveryAdapter = createModelRequestRecovery(modelAdapter || chatHarness || createModelAdapter({ config: persistentTurn ? {...modelConfig,persistentTurn} : modelConfig }), {
       ...modelRecoveryOptions,
+      ...(chatHarness ? { maxAttempts: 1 } : {}),
       protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,
       prepareAttempt: executionContext?.taskCheckout ? args => executionContext.taskCheckout.prepare(args, modelConfig) : null,
@@ -812,6 +818,8 @@ export async function runPlainModelTurn({
     model = modelFailureResult(error, { signal: abortSignal });
     const modelRecovery = recoveryAdapter?.recoverySummary();
     if (modelRecovery) model.modelRecovery = modelRecovery;
+  } finally {
+    await chatHarness?.close();
   }
 
   // Some adapters return a failed envelope instead of throwing on abort. Do

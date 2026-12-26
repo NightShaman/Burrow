@@ -342,8 +342,9 @@ export class PostgresAgentRegistryStore {
   }
   async assertOwnedModel(c, connectionId, model) {
     if (typeof connectionId !== 'string' || !connectionId.trim() || typeof model !== 'string' || !model.trim()) throw Error('model_selection_required');
-    const connection = await c.query('SELECT id FROM model_connections WHERE id=$1 FOR SHARE', [connectionId]);
+    const connection = await c.query('SELECT id,api_type FROM model_connections WHERE id=$1 FOR SHARE', [connectionId]);
     if (!connection.rows[0]) throw Error('model_connection_not_found');
+    if (connection.rows[0].api_type === 'antigravity') throw Error('antigravity_native_agent_required');
     const result = await c.query('SELECT metadata FROM model_catalog WHERE connection_id=$1 AND model_id=$2 AND available FOR SHARE', [connectionId, model]);
     if (!result.rows[0] || result.rows[0].metadata?.selected === false) throw Error('model_not_enabled_for_connection');
   }

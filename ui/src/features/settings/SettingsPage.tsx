@@ -811,7 +811,7 @@ export function Settings({
                 <AgentSettings
                   onOpenChat={onOpenChat}
                   selected={settingsSelected}
-                  savedProviders={selectableProviders}
+                  savedProviders={agentSection === 'details' ? savedProviders : selectableProviders}
                   onAgentsChanged={onAgentsChanged}
                   section={agentSection}
                   overflowTarget={overflowColumn}

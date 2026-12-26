@@ -36,6 +36,7 @@ export async function runAntigravityAcp({
   cwd,
   env = process.env,
   prompt,
+  beforePrompt,
   preserveTerminalReport = false,
   model,
   sessionId,
@@ -63,7 +64,7 @@ export async function runAntigravityAcp({
   let input = '';
   let exitCode = null;
   let exitSignal = null;
-  let closed = false;
+  let closed = false, stdoutEnded = false;
   let receivedSessionId = typeof sessionId === 'string' ? sessionId : null;
   let text = '';
   let runError;
@@ -89,7 +90,7 @@ export async function runAntigravityAcp({
   const abort = () => failRun('antigravity_acp_cancelled');
   const send = value => {
     if (runError) throw runError;
-    if (closed || !child?.stdin?.writable) throw Object.assign(new Error('antigravity_acp_process_closed'), { code: 'antigravity_acp_process_closed' });
+    if (closed || stdoutEnded || !child?.stdin?.writable) throw Object.assign(new Error('antigravity_acp_process_closed'), { code: 'antigravity_acp_process_closed' });
     child.stdin.write(`${JSON.stringify(value)}\n`);
   };
   const rpc = (method, params) => {
@@ -170,6 +171,13 @@ export async function runAntigravityAcp({
     closePromise = new Promise(resolve => child.once('close', resolve));
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
+    // A worker may lose its response pipe without exiting. A completed
+    // prompt has already removed its pending RPC and may emit normal EOF.
+    child.stdout.once('end', () => {
+      stdoutEnded = true;
+      if (input.trim()) { const last = input; input = ''; line(last); }
+      if (pending.size || selectingModel) failRun('antigravity_acp_process_closed');
+    });
     child.stdout.on('data', chunk => {
       input += chunk;
       let at;
@@ -237,6 +245,8 @@ export async function runAntigravityAcp({
     selectingModel = false;
     clearTimeout(setupTimer);
     text = ''; // session/load can replay previous assistant messages.
+    if (beforePrompt) await beforePrompt();
+    if (signal?.aborted || runError || closed) throw runError || acpError('antigravity_acp_process_failed');
     const promptResponse = await rpc('session/prompt', { sessionId: receivedSessionId, prompt: [{ type: 'text', text: prompt }] });
     if (typeof promptResponse?.stopReason !== 'string') throw Object.assign(new Error('stop_reason_missing'), { code: 'antigravity_acp_result_invalid' });
     // agy 1.5.25 returns this turn's optional aggregate on the matched prompt

@@ -17,7 +17,7 @@ const claudeUsage = usage => counts(ledgerUsageValues(usage, { provider: 'anthro
 // agy 1.5.25 PromptResult.usage has six integer counters. It adds cache
 // reads and writes to uncached input, but output already includes thoughts.
 // This is not a generic ACP guarantee: ignore a different or incomplete shape.
-function antigravityUsage({ inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens }) {
+export function antigravityUsage({ inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens }) {
   if (![inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens]
     .every(value => Number.isSafeInteger(value) && value >= 0)) return;
   const input = inputTokens + cachedReadTokens + cachedWriteTokens;

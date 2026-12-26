@@ -1,3 +1,4 @@
+import { requireAntigravityChatModel } from './antigravity-model-selection.mjs';
 import { effectiveAgentModelSelection } from './agent-model-selection.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { MODEL_USAGE_RECORDER, MODEL_USAGE_AGENT } from './model-usage-recording.mjs';
@@ -99,12 +100,29 @@ function poolUsageService(store, fetchImpl) {
 
 // Internal capability: only a pool resolver may bypass direct-selection flags.
 const POOL_MEMBER_MODEL = Symbol('pool-member-model');
-async function resolveInjectedModel(connectionId, modelId, args = {}, { resolveCredentials = true } = {}) {
+async function resolveInjectedModel(connectionId, modelId, args, { resolveCredentials, agentChat }) {
   const store = args.modelSettings || args.stores?.models || args.runtimeStores?.models;
   if (!store) throw new Error('model_settings_store_required');
   const connection = await store.get(connectionId);
   if (!connection) throw new Error('model_connection_not_found');
-  if (antigravityApi(connection)) throw new Error(ANTIGRAVITY_RUNNER_ONLY);
+  if (antigravityApi(connection)) {
+    // Only the trusted chat caller can opt in. Never put an ACP credential,
+    // refresh callback, or direct-provider transport on the model config.
+    if (agentChat !== true) throw new Error(ANTIGRAVITY_RUNNER_ONLY);
+    const agentId = text(args.agent_id ?? args.agentId);
+    const owner = agentId && await (args.stores || args.runtimeStores)?.agents?.get?.(agentId);
+    if (!owner || owner.id !== agentId || owner.modAgent || owner.enabled === false) throw new Error(ANTIGRAVITY_RUNNER_ONLY);
+    const requestedConnection = args.model_connection_id ?? args.modelConnectionId;
+    const requestedModel = args.model ?? args.model_id ?? args.modelId;
+    if ((requestedConnection != null || requestedModel != null) && (requestedConnection !== connectionId || requestedModel !== modelId)) {
+      throw new Error('antigravity_model_selection_invalid');
+    }
+    const model = requireAntigravityChatModel(connection, { connectionId, model: modelId,
+      reasoningEffort: args.model_reasoning_effort ?? args.reasoning_effort ?? args.reasoningEffort,
+      thinkingMode: args.model_thinking_mode ?? args.thinking_mode ?? args.thinkingMode,
+      temperature: args.temperature ?? args.model_temperature, autoReasoning: args.autoReasoning });
+    return { connection, model };
+  }
   const poolMember = args[POOL_MEMBER_MODEL];
   const catalog = poolMember?.connectionId === connectionId && poolMember?.modelId === modelId && !isProviderPool(connection) ? connection.models || [] : selectedModels(connection);
   const model = catalog.find((item) => item.id === modelId);
@@ -128,7 +146,7 @@ async function resolveModelSelection(args, agentId, allowDefault) {
 }
 
 /** Models are selected only by an enabled authoritative connection/model pair. */
-export async function resolveModelConfig(args = {}, { resolveCredentials = true } = {}) {
+export async function resolveModelConfig(args = {}, { resolveCredentials = true, agentChat = false } = {}) {
   if (!hasInjectedModelStore(args)) throw new Error('model_settings_store_required');
   let connectionId = text(args.model_connection_id ?? args.modelConnectionId);
   let modelId = text(args.model ?? args.model_id ?? args.modelId);
@@ -142,7 +160,17 @@ export async function resolveModelConfig(args = {}, { resolveCredentials = true 
     if (connectionId || modelId) throw Object.assign(new Error('A model connection and model must be selected together.'), { code: 'model_selection_incomplete' });
     return null;
   }
-  const { connection, model, auth } = await resolveInjectedModel(connectionId, modelId, args, { resolveCredentials });
+  const { connection, model, auth } = await resolveInjectedModel(connectionId, modelId, args, { resolveCredentials, agentChat });
+  if (antigravityApi(connection)) {
+    return {
+      api: connection.apiType, runtimeId: 'antigravity-acp', connectionId, model: model.id, selectedModel: model.id,
+      provider: connection.provider, providerName: connection.provider, hasApiKey: connection.authConfigured,
+      selectionSource: agentSelection?.connectionId === connectionId && agentSelection?.model === modelId ? 'agent-default' : 'turn-override',
+      autoReasoning: false, reasoningEffort: 'off', reasoningEfforts: ['off'], supportsTemperature: false,
+      contextWindow: model.contextWindow, contextTokens: resolveEffectiveModelContextTokens(model) ?? undefined,
+      capabilities: { images: false, vision: false, outputs: ['text'] },
+    };
+  }
   const reasoningEffort = normalizeModelReasoningEffort(args.model_reasoning_effort ?? args.reasoning_effort ?? args.reasoningEffort ?? agentSelection?.reasoningEffort ?? 'off');
   const suppliedTemperature = args.temperature ?? args.model_temperature;
   const temperature = suppliedTemperature === undefined || suppliedTemperature === null || suppliedTemperature === '' ? (agentSelection?.temperature ?? 0.2) : Number(suppliedTemperature);
@@ -206,7 +234,7 @@ export async function resolveModelConfig(args = {}, { resolveCredentials = true 
     ...(model.persistentProfile ? {persistentProfile:model.persistentProfile} : {}),
     availableModels: selectedModels(connection),
     selectedModel: model.id,
-    // All model connections use the direct API runtime.
+    // ACP returned above, before direct API settings and credentials.
     runtimeId: 'direct-api',
     selectionSource: agentSelection ? 'agent-default' : 'turn-override',
   };
@@ -238,7 +266,7 @@ export async function resolveModelConfig(args = {}, { resolveCredentials = true 
 }
 export function redactModelConfig(modelConfig) {
   if (!modelConfig) return null;
-  return { capacityDiagnostics: modelConfig.capacityDiagnostics ?? null, provider: modelConfig.provider, providerName: modelConfig.providerName, api: modelConfig.api, baseUrl: modelConfig.baseUrl, model: modelConfig.model, temperature: modelConfig.temperature ?? 0.2, hasApiKey: modelConfig.hasApiKey ?? Boolean(modelConfig.apiKey), contextWindow: modelConfig.contextWindow || null, contextTokens: modelConfig.contextTokens || null, outputTokens: modelConfig.outputTokens || null, maxTokens: modelConfig.maxTokens || null, connectionId: modelConfig.connectionId || null, selectedModel: modelConfig.selectedModel || null };
+  return { capacityDiagnostics: modelConfig.capacityDiagnostics ?? null, provider: modelConfig.provider, providerName: modelConfig.providerName, api: modelConfig.api, baseUrl: modelConfig.baseUrl, model: modelConfig.model, ...(antigravityApi(modelConfig) ? {} : { temperature: modelConfig.temperature ?? 0.2 }), hasApiKey: modelConfig.hasApiKey ?? Boolean(modelConfig.apiKey), contextWindow: modelConfig.contextWindow || null, contextTokens: modelConfig.contextTokens || null, outputTokens: modelConfig.outputTokens || null, maxTokens: modelConfig.maxTokens || null, connectionId: modelConfig.connectionId || null, selectedModel: modelConfig.selectedModel || null };
 }
 
 

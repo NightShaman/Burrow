@@ -1,5 +1,6 @@
 import {
   chatProvider,
+  isAntigravity,
   selectableChatProviders,
   isNativeThinkingProvider,
   nativeThinkingOptions,
@@ -58,12 +59,14 @@ export function ChatModelSelector({
   savingSelection?: boolean;
   onSelectionBlockedChange?: (blocked: boolean) => void;
 }) {
-  const providers = selectableChatProviders(savedProviders);
+  const providers = selectableChatProviders(savedProviders, selected);
   const provider = chatProvider(selected, providers);
+  const acp = isAntigravity(savedProviders.find((item) => item.id === selected.modelConnectionId));
   const models = provider?.models ?? [];
   const catalogModel = provider?.connectionModels?.find(({ id }) => id === selected.model);
   const showTemperature = catalogModel?.supportsTemperature !== false;
   const showPersistent =
+    !acp &&
     allowPersistent &&
     models.includes(selected.model) &&
     catalogModel?.persistentSupported === true;
@@ -339,7 +342,7 @@ export function ChatModelSelector({
               )}
             </>
           )}
-          {!native && (
+          {!native && !acp && (
             <>
               {effortControl}
               {showTemperature && temperatureControl}

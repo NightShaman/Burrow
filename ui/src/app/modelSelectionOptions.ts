@@ -13,18 +13,31 @@ export function antigravitySelectableModels(connection: ModelConnection) {
   );
 }
 
-// The inventory includes native-runner connections; conversational execution does not.
+// Keep auxiliary settings (Dreams, schedules, Curator, etc.) on direct providers.
+export const isAntigravity = (provider?: SavedProvider) => provider?.apiType === 'antigravity';
 export const selectableConversationProviders = (providers: SavedProvider[]) =>
-  providers.filter((provider) => provider.apiType !== 'antigravity');
+  providers.filter((provider) => !isAntigravity(provider));
 
 /** Explicit choices include the OpenAI-compatible generated-artifact adapter.
  * Core alone resolves the unsaved default, which still requires text in/out. */
-export function selectableChatProviders(providers: SavedProvider[]): SavedProvider[] {
-  return selectableConversationProviders(providers).flatMap((provider) => {
+export function selectableChatProviders(
+  providers: SavedProvider[],
+  agent?: Pick<Agent, 'modAgent'>,
+): SavedProvider[] {
+  return providers.flatMap((provider) => {
     if (
       provider.enabled === false ||
       provider.disabled === true ||
       provider.pool?.enabled === false
+    )
+      return [];
+    const acp = isAntigravity(provider);
+    if (
+      acp &&
+      (agent?.modAgent ||
+        provider.authConfigured !== true ||
+        (provider.auth?.provider ?? provider.provider) !== 'google-antigravity' ||
+        provider.auth?.type !== 'oauth')
     )
       return [];
     const metadata = new Map(provider.connectionModels?.map((model) => [model.id, model]));
@@ -39,6 +52,16 @@ export function selectableChatProviders(providers: SavedProvider[]): SavedProvid
     for (const id of provider.models) {
       const model = metadata.get(id);
       if (!id.trim() || model?.selected === false) continue;
+      // ACP accepts exact discovered CLI slugs, never manual or label-only inventory.
+      if (
+        acp &&
+        (model?.selected !== true ||
+          model.manual !== false ||
+          !model.discoveredInput?.includes('text') ||
+          !model.discoveredOutput?.includes('text') ||
+          !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id))
+      )
+        continue;
       // Match Core's googleSupportsChat: omitted metadata is legacy-compatible;
       // a declared method list (including an empty one) is binding.
       const methods = model?.supportedGenerationMethods;
@@ -72,7 +95,9 @@ export const reasoningEffortsForModel = (provider: SavedProvider | undefined, mo
   ...(provider?.modelEfforts?.[model] ?? []).filter((effort) => effort !== 'off'),
 ];
 export const defaultReasoningEffort = (provider: SavedProvider | undefined, model: string) =>
-  provider?.defaultEfforts?.[model] ?? provider?.modelEfforts?.[model]?.[0] ?? 'off';
+  isAntigravity(provider)
+    ? 'off'
+    : (provider?.defaultEfforts?.[model] ?? provider?.modelEfforts?.[model]?.[0] ?? 'off');
 
 export const isNativeThinkingProvider = (provider: SavedProvider | undefined) =>
   provider?.apiType === 'anthropic-messages' || provider?.apiType === 'anthropic-lb';
@@ -141,9 +166,9 @@ export function chatProvider(
   selected: Pick<Agent, 'provider' | 'modelConnectionId' | 'modAgent'> | undefined,
   providers: SavedProvider[],
 ): SavedProvider | undefined {
-  const available = selectableChatProviders(providers);
+  const available = selectableChatProviders(providers, selected);
   if (selected?.modelConnectionId)
     return available.find((item) => item.id === selected.modelConnectionId);
   if (selected?.provider && !selected.modAgent)
-    return available.find((item) => item.provider === selected.provider);
+    return available.find((item) => !isAntigravity(item) && item.provider === selected.provider);
 }

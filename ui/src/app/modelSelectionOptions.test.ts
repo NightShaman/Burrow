@@ -4,6 +4,7 @@ import {
   chatProvider,
   nativeThinkingOptions,
   selectableChatProviders,
+  selectableConversationProviders,
   thinkingModeLabel,
 } from './modelSelectionOptions';
 const provider: SavedProvider = {
@@ -127,3 +128,47 @@ it.each(['google-generative-language', 'google-gemini', 'gemini'])(
     expect(selectableChatProviders([{ ...google, models: ['embed', 'empty'] }])).toEqual([]);
   },
 );
+
+it('exposes only connected, discovered and still text-enabled ACP slugs to regular agents', () => {
+  const valid = {
+    id: 'Exact-v2.1',
+    manual: false,
+    selected: true,
+    discoveredInput: ['text'] as ['text'],
+    discoveredOutput: ['text'] as ['text'],
+  };
+  const connectionModels: NonNullable<SavedProvider['connectionModels']> = [
+    valid,
+    { ...valid, id: 'unselected', selected: false },
+    { ...valid, id: 'manual', manual: true },
+    { ...valid, id: 'label instead of slug' },
+    { ...valid, id: 'missing', discoveredOutput: undefined },
+    { ...valid, id: 'overridden', discoveredInput: ['image'], acceptedInput: ['text'] },
+    { ...valid, id: 'restricted', acceptedOutput: ['image'] },
+  ];
+  const acp: SavedProvider = {
+    id: 'personal',
+    provider: 'Google',
+    apiType: 'antigravity',
+    authConfigured: true,
+    auth: { type: 'oauth', provider: 'google-antigravity' },
+    url: '',
+    apiKey: '',
+    models: [...connectionModels.map((m) => m.id), 'stale'],
+    connectionModels,
+  };
+  const pool = [
+    acp,
+    { ...acp, id: 'offline', authConfigured: false },
+    { ...acp, id: 'disabled', enabled: false },
+    { ...acp, id: 'wrong', auth: { type: 'api_key' } },
+    { ...acp, id: 'empty', connectionModels: [] },
+  ];
+  expect(selectableChatProviders(pool)).toEqual([{ ...acp, models: [valid.id] }]);
+  const modAgent = { ownerModId: 'test', visibility: {}, capabilities: { a2a: true } };
+  expect(selectableChatProviders(pool, { modAgent })).toEqual([]);
+  expect(
+    chatProvider({ modelConnectionId: 'personal', provider: 'Google', modAgent }, pool),
+  ).toBeUndefined();
+  expect(selectableConversationProviders(pool)).toEqual([]);
+});

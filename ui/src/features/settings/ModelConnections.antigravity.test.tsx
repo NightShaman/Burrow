@@ -186,7 +186,7 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   expect(payloads.some(([path]) => path === oauth)).toBe(false);
 });
 
-it('blocks a retained Antigravity chat choice and offers only eligible chat connections', () => {
+it('blocks a retained unavailable Antigravity chat choice and offers only eligible chat connections', () => {
   const shared = account('work', 'Google');
   const models = [
     ...discovered,

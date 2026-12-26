@@ -23,7 +23,7 @@ vi.mock('./app/modPanels', async (original) => ({
 }));
 vi.mock('./app/useRuntimeDashboard', () => ({
   useRuntimeDashboard: () => ({
-    savedProviders: [],
+    savedProviders: chatCatalog,
     operatorProfile: { name: 'Operator', avatar: 'O' },
   }),
 }));
@@ -110,9 +110,11 @@ const repairResult: ActiveSubagent = {
 };
 let unexpectedPaths: string[];
 
+let chatCatalog: import('./app/types').SavedProvider[] = [];
 let overrideChat = false;
 beforeEach(() => {
   overrideChat = false;
+  chatCatalog = [];
   localStorage.clear();
   localStorage.setItem('hc.selectedAgentId', 'hatchet');
   vi.useFakeTimers();
@@ -640,4 +642,43 @@ it('selects Use default model for the current private chat', async () => {
           JSON.parse(String(options.body)).models.hatchet === null,
       ),
   ).toBe(true);
+});
+
+it('writes an exact Antigravity chat override without tuning and keeps it out of child selectors', async () => {
+  overrideChat = true;
+  chatCatalog = [
+    {
+      id: 'ag',
+      provider: 'Google Personal',
+      apiType: 'antigravity',
+      authConfigured: true,
+      auth: { provider: 'google-antigravity', type: 'oauth' },
+      models: ['exact-Slug'],
+      connectionModels: [
+        {
+          id: 'exact-Slug',
+          selected: true,
+          manual: false,
+          discoveredInput: ['text'],
+          discoveredOutput: ['text'],
+        },
+      ],
+      apiKey: '',
+      url: '',
+    },
+  ];
+  await renderApp();
+  fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'ag' } });
+  });
+  const writes = vi.mocked(api).mock.calls.filter(([, opts]) => opts?.method === 'PATCH');
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe('/api/conversation-settings?agentId=hatchet&sessionId=default');
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
+    models: { hatchet: { modelConnectionId: 'ag', model: 'exact-Slug', effort: 'off' } },
+  });
+  await click('Expand Hatchet');
+  await click('Select Nested child');
+  expect(screen.queryByRole('option', { name: 'Google Personal' })).toBeNull();
 });

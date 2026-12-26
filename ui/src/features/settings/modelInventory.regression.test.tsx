@@ -133,14 +133,23 @@ it('preserves pool flags and compatible OAuth accounts with empty catalogs throu
   hook.unmount();
 });
 
-it('keeps Antigravity inventory but excludes it from native runtime defaults and saved chat resolution', async () => {
+it('resolves explicitly saved Antigravity connections without selecting a default or matching by label', async () => {
   const antigravity = {
     id: 'ag',
     provider: 'Google Work',
     apiType: 'antigravity',
     baseUrl: '',
     authConfigured: true,
-    models: [{ id: 'ag-model', selected: true }],
+    auth: { type: 'oauth', provider: 'google-antigravity' },
+    models: [
+      {
+        id: 'ag-model',
+        selected: true,
+        manual: false,
+        discoveredInput: ['text'],
+        discoveredOutput: ['text'],
+      },
+    ],
   };
   const regular = {
     ...antigravity,
@@ -166,13 +175,18 @@ it('keeps Antigravity inventory but excludes it from native runtime defaults and
     models: ['ag-model'],
     connectionModels: antigravity.models,
   });
-  expect(runtimeProviders.current).toEqual([expect.objectContaining({ id: 'regular' })]);
+  expect(runtimeProviders.current).toEqual([
+    expect.objectContaining({ id: 'ag' }),
+    expect.objectContaining({ id: 'regular' }),
+  ]);
   const { chatProvider } = await import('../../app/modelSelectionOptions');
   expect(chatProvider({ modelConnectionId: 'regular', provider: '' }, savedProviders)?.id).toBe(
     'regular',
   );
   expect(
-    chatProvider({ modelConnectionId: 'ag', provider: 'Google Work' }, savedProviders),
-  ).toBeUndefined();
+    chatProvider({ modelConnectionId: 'ag', provider: 'Google Work' }, savedProviders)?.id,
+  ).toBe('ag');
+  expect(chatProvider({ provider: 'Google Work' }, savedProviders)).toBeUndefined();
+  expect(chatProvider({ provider: '' }, savedProviders)).toBeUndefined();
   hook.unmount();
 });

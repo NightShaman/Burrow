@@ -1708,3 +1708,65 @@ it.each(['room access', 'workspace invalidation'])(
     expect(session.refreshConversation).not.toHaveBeenCalled();
   },
 );
+
+it.each([true, false])(
+  'sends no inherited tuning to Antigravity (resolve in Core: %s)',
+  async (resolveModelInCore) => {
+    streamChatMock.mockResolvedValue({ terminalType: 'run.completed', finalResult: {} });
+    const session = createSession();
+    const selected = {
+      id: 'a',
+      provider: 'Google',
+      modelConnectionId: 'personal',
+      model: 'Gemini-Exact',
+      effort: 'high',
+      temperature: 0.9,
+      autoReasoning: true,
+      thinkingMode: 'adaptive',
+    } as import('../../app/types').Agent;
+    const { result } = renderHook(() =>
+      useChatRun({
+        selectedAgentId: 'a',
+        selected,
+        resolveModelInCore,
+        session,
+        setAgentActivity: vi.fn(),
+        savedProviders: [
+          {
+            id: 'personal',
+            provider: 'Google',
+            apiType: 'antigravity',
+            authConfigured: true,
+            auth: { provider: 'google-antigravity', type: 'oauth' },
+            url: '',
+            apiKey: '',
+            models: [selected.model],
+            connectionModels: [
+              {
+                id: selected.model,
+                selected: true,
+                manual: false,
+                discoveredInput: ['text'],
+                discoveredOutput: ['text'],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await act(async () => result.current.sendMessage());
+    expect(streamChatMock).toHaveBeenCalledOnce();
+    const { requestBody } = streamChatMock.mock.calls[0][0];
+    for (const key of ['temperature', 'autoReasoning', 'thinkingMode', 'persistent'])
+      expect(requestBody).not.toHaveProperty(key);
+    if (resolveModelInCore) {
+      for (const key of ['model', 'modelConnectionId', 'reasoningEffort'])
+        expect(requestBody).not.toHaveProperty(key);
+    } else
+      expect(requestBody).toMatchObject({
+        model: selected.model,
+        modelConnectionId: 'personal',
+        reasoningEffort: 'off',
+      });
+  },
+);

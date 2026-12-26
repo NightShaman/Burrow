@@ -27,11 +27,28 @@ export async function validateAntigravityModelSelection(models, selection) {
   const normalized = normalizeAntigravityModelSelection(selection);
   if (!models?.get) fail('antigravity_model_settings_store_required');
   const connection = await models.get(normalized.connectionId);
+  requireAntigravityModel(connection, normalized.model);
+  return normalized;
+}
+
+function requireAntigravityModel(connection, model) {
   if (!connection) fail('antigravity_connection_not_found');
   if (connection.enabled === false || (connection.auth?.provider ?? connection.provider) !== 'google-antigravity' || connection.apiType !== ANTIGRAVITY_API) fail('antigravity_connection_ineligible');
   if (connection.authConfigured !== true) fail('antigravity_auth_required');
-  if (!(connection.models || []).some(item => item.id === normalized.model && item.selected !== false && item.manual !== true
+  const match = (connection.models || []).find(item => item.id === model && item.selected !== false && item.manual !== true
     && (item.acceptedInput ?? item.discoveredInput ?? ['text']).includes('text')
-    && (item.acceptedOutput ?? item.discoveredOutput ?? ['text']).includes('text'))) fail('antigravity_model_not_enabled');
-  return normalized;
+    && (item.acceptedOutput ?? item.discoveredOutput ?? ['text']).includes('text'));
+  if (!match) fail('antigravity_model_not_enabled');
+  return match;
+}
+
+// Chat requires both official CLI discovery facts and effective text access.
+// User-projected capabilities alone must not turn an arbitrary model into a runner.
+export function requireAntigravityChatModel(connection, { connectionId, model, reasoningEffort, autoReasoning, thinkingMode, temperature }) {
+  if (!connection || connection.disabled || connection.id !== connectionId || connection.auth?.type !== 'oauth') fail('antigravity_connection_ineligible');
+  if (typeof model !== 'string' || !antigravityModelSlug.test(model)) fail('antigravity_model_selection_invalid');
+  const match = requireAntigravityModel(connection, model);
+  if (match.selected !== true || match.manual !== false || !match.discoveredInput?.includes('text') || !match.discoveredOutput?.includes('text')) fail('antigravity_model_not_enabled');
+  if (autoReasoning || (reasoningEffort != null && reasoningEffort !== 'off') || thinkingMode != null || temperature != null) fail('antigravity_tuning_unsupported');
+  return match;
 }

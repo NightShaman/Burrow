@@ -1,4 +1,4 @@
-import { chatProvider, isNativeThinkingProvider } from './modelSelectionOptions';
+import { chatProvider, isAntigravity, isNativeThinkingProvider } from './modelSelectionOptions';
 import { useRef } from 'react';
 import { api } from './api';
 import type { Agent, SavedProvider } from './types';
@@ -66,7 +66,9 @@ export function useModelSelectionWriter(
       patch.provider !== (pending?.next ?? selected).provider &&
       patch.modelConnectionId === undefined
     )
-      next.modelConnectionId = providers.find((item) => item.provider === patch.provider)?.id;
+      next.modelConnectionId = providers.find(
+        (item) => !isAntigravity(item) && item.provider === patch.provider,
+      )?.id;
     const connection = chatProvider(next, providers);
     if (!connection || !connection.models.includes(next.model)) {
       report('Could not save model selection: the selected connection or model is unavailable.');
@@ -90,18 +92,20 @@ export function useModelSelectionWriter(
           if (!connection) break;
           try {
             const path = `/api/agents/${encodeURIComponent(resourceId)}/model-selection`;
-            const autoOnly = entry.autoOnly;
-            const settings = autoOnly
-              ? await autoSelection(path, resourceId)
-              : {
-                  connectionId: connection.id,
-                  model: intent.model,
-                  reasoningEffort: intent.effort,
-                  ...(isNativeThinkingProvider(connection)
-                    ? { thinkingMode: intent.thinkingMode ?? null }
-                    : {}),
-                  temperature: intent.temperature,
-                };
+            const acp = isAntigravity(connection);
+            const autoReasoning = acp ? false : intent.autoReasoning;
+            const settings =
+              entry.autoOnly && !acp
+                ? await autoSelection(path, resourceId)
+                : {
+                    connectionId: connection.id,
+                    model: intent.model,
+                    reasoningEffort: acp ? 'off' : intent.effort,
+                    ...(isNativeThinkingProvider(connection)
+                      ? { thinkingMode: intent.thinkingMode ?? null }
+                      : {}),
+                    ...(!acp ? { temperature: intent.temperature } : {}),
+                  };
             if (version !== entry.version) continue;
             if (settings.connectionId !== connection.id || settings.model !== intent.model)
               throw new Error(
@@ -110,20 +114,26 @@ export function useModelSelectionWriter(
             const { selection } = await api<{ selection: Selection }>(path, {
               method: 'PUT',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ ...settings, autoReasoning: intent.autoReasoning }),
+              body: JSON.stringify({ ...settings, autoReasoning }),
             });
             if (
-              intent.autoReasoning !== undefined &&
+              autoReasoning !== undefined &&
               (selection.agentId !== resourceId ||
-                selection.autoReasoning !== intent.autoReasoning ||
+                selection.autoReasoning !== autoReasoning ||
                 selection.connectionId !== connection.id ||
                 selection.model !== intent.model ||
                 !selection.reasoningEffort ||
-                !Number.isFinite(selection.temperature) ||
+                (acp
+                  ? selection.thinkingMode != null || selection.temperature != null
+                  : !Number.isFinite(selection.temperature)) ||
                 (settings.reasoningEffort !== undefined &&
                   settings.reasoningEffort !== selection.reasoningEffort))
             )
-              throw new Error('Invalid Auto reasoning acknowledgement.');
+              throw new Error(
+                acp
+                  ? 'Invalid Antigravity model acknowledgement.'
+                  : 'Invalid Auto reasoning acknowledgement.',
+              );
             if (
               isNativeThinkingProvider(connection) &&
               settings.reasoningEffort !== undefined &&
@@ -145,7 +155,9 @@ export function useModelSelectionWriter(
                   typeof selection.temperature === 'number' &&
                   Number.isFinite(selection.temperature)
                     ? selection.temperature
-                    : intent.temperature,
+                    : acp
+                      ? 0.2
+                      : intent.temperature,
               });
               accepted = true;
             }
