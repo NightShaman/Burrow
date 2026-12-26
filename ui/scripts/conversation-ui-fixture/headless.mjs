@@ -353,7 +353,7 @@ try {
       );
       await wait("document.querySelector('textarea')?.value==='Unsent group draft'");
       await evaluate(
-        "[...document.querySelectorAll('.document-tab-select')].find(e=>e.textContent==='Chat').click()",
+        "[...document.querySelectorAll('.document-tab-select')].find(e=>e.textContent==='Chat · Smatchet').click()",
       );
       await wait("document.querySelector('textarea')?.value==='Unsent private draft'");
     }
@@ -406,6 +406,20 @@ try {
     await screenshot(`narrow-create-${width}`);
     await click('#create-group-room button.secondary');
     await wait("document.activeElement.textContent.trim() === 'New room'");
+    if (width === 390) {
+      await click(close);
+      await click('[aria-label^="Select Quill"]');
+      await wait(
+        `document.querySelector('.document-tab-select[aria-selected=true]')?.textContent === 'Chat · Quill of the International Release and Design Council'`,
+      );
+      assert(
+        await evaluate(`(() => {
+          const tabs = document.querySelector('.document-tabs');
+          return tabs.scrollWidth <= tabs.clientWidth + 1;
+        })()`),
+        'Long chat name overflowed the mobile tab strip',
+      );
+    }
     console.log(`${width}×${height} ${side} rail long room and participant names verified`);
   }
   for (const [width, height, side, active] of [

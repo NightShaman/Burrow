@@ -194,11 +194,11 @@
     flex-wrap: wrap;
     min-width: 0;
   }
-  .document-tab-group {
+  .document-tab {
     min-width: 0;
     max-width: 100%;
   }
-  .document-tab-group .document-tab-select {
+  .document-tab .document-tab-select {
     min-width: 0;
     white-space: normal;
     overflow-wrap: anywhere;

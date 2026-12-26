@@ -123,8 +123,8 @@ try {
     const result = await note(`UI03-legacy-rail-fallback-${size}`, inspectLegacyRails);
     assert.equal(result.leftBottom, 'none');
     assert.equal(result.rightSingle, 'system');
-    assert.deepEqual(result.tabs, ['Chat', 'Fixture group']);
-    assert.equal(result.activeTab, 'Chat');
+    assert.deepEqual(result.tabs, ['Chat · Hatchet', 'Fixture group']);
+    assert.equal(result.activeTab, 'Chat · Hatchet');
     assert.deepEqual(result.workspaceRequests, []);
     assert.deepEqual(result.errors, []);
     await screenshot(`after-ui03-legacy-rail-fallback-${size}`);

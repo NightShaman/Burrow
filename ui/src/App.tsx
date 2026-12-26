@@ -306,7 +306,11 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     () => observeConversationOperator(conversationOperatorId),
     [conversationOperatorId],
   );
-  const visibleTabs = tabs;
+  const visibleTabs = tabs.map((tab) =>
+    tab.kind === 'chat' && selected.name
+      ? { ...tab, label: `${tab.label} · ${selected.name}` }
+      : tab,
+  );
   const activeTab = visibleTabs.find((tab) => tab.id === activeTabId) ?? visibleTabs[0];
   // The NDJSON stream is the authority for a live run. Polling traces here used
   // to race the stream and replace its tool card with stale snapshots.
