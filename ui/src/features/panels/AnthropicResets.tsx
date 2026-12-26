@@ -37,15 +37,20 @@ export function AnthropicResets({
   connectionId,
   name,
   onUsageRefresh,
+  empty,
+  inventoryFetchedAt,
   children,
 }: {
   children?: ReactNode;
+  empty?: boolean;
+  inventoryFetchedAt?: string | null;
   connectionId: string;
   name: string;
   onUsageRefresh: () => void;
 }) {
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
+  const [emptyAt, setEmptyAt] = useState<number | null>(null);
   const [message, setMessage] = useState('');
   const [locked, setLocked] = useState(() => locks.has(connectionId));
   const pending = useRef(false);
@@ -66,6 +71,8 @@ export function AnthropicResets({
       !Number.isFinite(Date.parse(result.fetchedAt))
     )
       throw new Error('Inventory unavailable');
+    if (mounted.current && result.fullResets.availableCount === 0)
+      setEmptyAt(Date.parse(result.fetchedAt));
     return result;
   };
   const activate = async () => {
@@ -138,6 +145,16 @@ export function AnthropicResets({
       }
     }
   };
+  const status =
+    message || locked ? (
+      <small className="account-reset-message" role="status">
+        {message || 'Reset outcome unknown. Do not retry; verify account usage and reset history.'}
+      </small>
+    ) : null;
+  // A manual check can be newer than the usage cache, especially after the last reset.
+  const checkedEmpty =
+    emptyAt !== null && (!inventoryFetchedAt || Date.parse(inventoryFetchedAt) <= emptyAt);
+  if (empty || checkedEmpty) return status;
   return (
     <div className="account-resets" aria-busy={busy}>
       <div className="account-resets-row">
@@ -151,12 +168,7 @@ export function AnthropicResets({
           {busy ? 'Checking / using' : 'Use reset'}
         </button>
       </div>
-      {(message || locked) && (
-        <small className="account-reset-message" role="status">
-          {message ||
-            'Reset outcome unknown. Do not retry; verify account usage and reset history.'}
-        </small>
-      )}
+      {status}
     </div>
   );
 }

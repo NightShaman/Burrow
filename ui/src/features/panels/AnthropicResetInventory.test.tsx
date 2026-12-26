@@ -14,20 +14,13 @@ afterEach(() => {
 it.each([
   null,
   undefined,
+  { availableCount: 0, nearestExpiresAt: null },
   { availableCount: -1, nearestExpiresAt: null },
   { availableCount: 1.5, nearestExpiresAt: null },
   { availableCount: 2, nearestExpiresAt: 'bad' },
-])('hides unavailable or malformed inventory %j', (inventory) => {
+])('hides empty, unavailable or malformed inventory %j', (inventory) => {
   const { container } = render(<AnthropicResetInventory inventory={inventory} now={0} />);
   expect(container.textContent).toBe('');
-});
-it('shows zero without implying unavailable and has no redemption control', () => {
-  render(
-    <AnthropicResetInventory inventory={{ availableCount: 0, nearestExpiresAt: null }} now={0} />,
-  );
-  expect(screen.getByText('0 Full')).toBeTruthy();
-  expect(screen.queryByRole('button')).toBeNull();
-  expect(screen.queryByText('expiry unknown')).toBeNull();
 });
 it('uses supplied server clock for expiry and marks elapsed inventory pending refresh', () => {
   const { rerender } = render(

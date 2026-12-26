@@ -210,3 +210,29 @@ it('retains inventory through successful omission, network failure, HTTP failure
   expect(remount.result.current[0].fullResets).toEqual(inventory.fullResets);
   expect(remount.result.current[0].fullResetsFreshness?.stale).toBe(true);
 });
+
+it('keeps the last reset outcome while hiding stale controls until inventory catches up', async () => {
+  vi.mocked(api)
+    .mockResolvedValueOnce(inventory)
+    .mockResolvedValueOnce({ code: 'reset' })
+    .mockResolvedValueOnce({
+      ...inventory,
+      fullResets: { availableCount: 0, nearestExpiresAt: null },
+    });
+  const panel = (time: string) => (
+    <ConfirmProvider>
+      <AnthropicResets
+        connectionId="last-full"
+        name="Claude"
+        inventoryFetchedAt={time}
+        onUsageRefresh={vi.fn()}
+      />
+    </ConfirmProvider>
+  );
+  const view = render(panel('2029-12-31T23:59:59Z'));
+  await confirm();
+  await screen.findByText(/Full reset used. 0 Full resets now available/);
+  expect(view.container.querySelector('.account-resets')).toBeNull();
+  view.rerender(panel('2030-01-01T00:01:00Z'));
+  expect(screen.getByRole('button', { name: 'Use reset' })).toBeTruthy();
+});

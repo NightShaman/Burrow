@@ -458,14 +458,7 @@ export function AnthropicResetInventory({
   inventory?: AnthropicFullResets | null;
   now: number | null;
 }) {
-  if (
-    !inventory ||
-    !Number.isSafeInteger(inventory.availableCount) ||
-    inventory.availableCount < 0 ||
-    (inventory.nearestExpiresAt !== null &&
-      !Number.isFinite(Date.parse(inventory.nearestExpiresAt)))
-  )
-    return null;
+  if (!validFullResets(inventory) || inventory.availableCount === 0) return null;
   const expiry = inventory.nearestExpiresAt;
   const expired = expiry !== null && now !== null && Date.parse(expiry) <= now;
   return (
@@ -474,7 +467,7 @@ export function AnthropicResetInventory({
       title={expiry ? `Earliest expiry: ${new Date(expiry).toLocaleString()}` : undefined}
     >
       <span>{expired ? 'Full resets awaiting refresh' : `${inventory.availableCount} Full`}</span>
-      {!expired && inventory.availableCount > 0 && (
+      {!expired && (
         <small>
           {expiry ? `expires ${now === null ? '—' : formatResetIn(expiry, now)}` : 'expiry unknown'}
         </small>
@@ -551,7 +544,13 @@ function AccountDetails({
         </div>
       )}
       {card.vendor === 'Anthropic' && (
-        <AnthropicResets connectionId={card.id} name={card.name} onUsageRefresh={refresh}>
+        <AnthropicResets
+          connectionId={card.id}
+          name={card.name}
+          onUsageRefresh={refresh}
+          empty={card.fullResets?.availableCount === 0}
+          inventoryFetchedAt={card.fullResetsFreshness?.fetchedAt}
+        >
           <AnthropicResetInventory inventory={card.fullResets} now={serverNow(card.clock, now)} />
         </AnthropicResets>
       )}

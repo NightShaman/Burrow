@@ -1,5 +1,5 @@
 import { ConfirmProvider } from '../../app/ConfirmDialog';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   AccountStatus,
@@ -210,3 +210,61 @@ it('groups V2 accounts without cards and keeps reset controls with their account
   );
   expect(screen.getByRole('region', { name: 'OpenAI' }).querySelectorAll('button')).toHaveLength(1);
 });
+
+it.each([AccountStatus, AccountStatusV2])(
+  '%s collapses and restores both reset rows as balances change',
+  async (Panel) => {
+    vi.useFakeTimers();
+    try {
+      const providers: SavedProvider[] = ['openai-responses', 'anthropic-messages'].map(
+        (apiType) => ({
+          id: `reset-${Panel.name}-${apiType}`,
+          provider: apiType,
+          apiType: apiType as SavedProvider['apiType'],
+          url: 'https://example.invalid',
+          apiKey: '',
+          models: [],
+          oauthConfigured: true,
+        }),
+      );
+      let availableCount = 0;
+      vi.mocked(api).mockImplementation(async (_path, _init, options) => {
+        const fetchedAt = new Date().toISOString();
+        options?.onResponse?.(new Response(null, { headers: { date: new Date().toUTCString() } }));
+        const resets = { availableCount, nearestExpiresAt: null };
+        return {
+          ok: true,
+          fetchedAt,
+          credits: {
+            ...resets,
+            available: availableCount ? [{ id: 'credit', expiresAt: null }] : [],
+          },
+          usage: {
+            windows: [],
+            fullResets: resets,
+            fullResetsFreshness: { fetchedAt, sampleAgeMs: 0, stale: false },
+          },
+        };
+      });
+      const { container } = render(
+        <ConfirmProvider>
+          <Panel providers={providers} />
+        </ConfirmProvider>,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getAllByText('No usage windows reported.')).toHaveLength(2);
+      expect(container.querySelector('.account-resets')).toBeNull();
+      availableCount = 1;
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      for (const label of ['1 Full', '1 banked']) {
+        const row = screen.getByText(label).closest('.account-resets-row');
+        expect(row?.querySelector('button:enabled')?.textContent).toBe('Use reset');
+      }
+      availableCount = 0;
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(container.querySelector('.account-resets')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
