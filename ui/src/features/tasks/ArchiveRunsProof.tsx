@@ -1,3 +1,4 @@
+import { ProofStudders, studderMarkdown } from './ProofStudders';
 import { CopyReference } from '../../app/references';
 import { RunRevisions, type Comparison } from './RunRevisions';
 import { minionOutcome } from '../../app/minionOutcome';
@@ -308,6 +309,7 @@ function proofMarkdown(run: ArchiveRunDetail) {
         : undefined,
     ),
     '',
+    studderMarkdown(run.context?.studders),
     '## Timeline',
     timeline,
     run.context
@@ -680,6 +682,7 @@ function ProofDetail({
         </section>
       ) : null}
       <RunSummary run={run} />
+      <ProofStudders results={run.context?.studders} />
       {run.request ? (
         <section className="proof-final">
           <h3>Your request</h3>

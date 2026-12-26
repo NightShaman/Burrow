@@ -22,7 +22,7 @@ export class PostgresBrainStore {
  constructor({pool}) { this.pool=pool; }
  record(row) { return record(row); }
  // Internal, one-turn projection only. No prompt options on the native tool.
- async suggest(input) { scope(input.agentId); return this.embeddings?.suggest(input) ?? []; }
+ async suggest(input) { scope(input.agentId); if (!this.embeddings) { input.onSkip?.(); return []; } return this.embeddings.suggest(input); }
  async search(input) { scope(input.agentId); if(typeof input.query !== 'string' && input.query !== undefined) fail('invalid_query'); return this.embeddings ? this.embeddings.search(input,this) : this.list(input); }
  // Default page is 50; callers may request any positive safe integer page size.
  // Immutable IDs provide a stable keyset; concurrent inserts are not a snapshot.

@@ -5,7 +5,7 @@ import { readPostgresAgentActivity, readPostgresAgentActivitySnapshot } from './
 import { text, required, cursorValue, limitValue, rowEntry, proofRunKey } from './postgres-session-values.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
 import { archivePayloadKeySQL } from './postgres-archive-lexical.mjs';
-import { suggestDialogue, searchRecallCandidates, recallNeighbors } from './postgres-session-retrieval.mjs';
+import { privateDialogue, suggestDialogue, searchRecallCandidates, recallNeighbors } from './postgres-session-retrieval.mjs';
 import { projectPendingActions } from './session-entry.mjs';
 import { fenceChatInputsForReset } from './postgres-chat-input-store.mjs';
 import { matchCompactionOccurrences, COMPACTION_COPY_BATCH_SIZE } from './postgres-compaction.mjs';
@@ -372,7 +372,7 @@ export class PostgresSessionStore {
     return rows.map(row => ({ ...rowEntry(row), sessionId }));
   }
 
-  async readActiveEntryById({ agentId, sessionId, entryId, signal, includeResetHistory = false, withOccurrence = false } = {}) {
+  async readActiveEntryById({ agentId, sessionId, entryId, signal, deadline, includeResetHistory = false, withOccurrence = false } = {}) {
     // The logical identity projection is indexed on both stores and includes
     // older rows with only a payload ID. Never parse archived bodies to find a
     // quote: validation runs before the browser receives send acknowledgment.
@@ -394,7 +394,7 @@ export class PostgresSessionStore {
             WHERE r.agent_id=$1 AND r.session_id=$2 AND r.kind='reset'),0)))
         AND burrow_history_key(e.entry_key)=burrow_history_text($3)
         AND (e.entry_id=$3 OR NULLIF(e.entry_id,'') IS NULL)
-    ) matches ORDER BY priority,generation DESC,source DESC,sequence LIMIT 1`, [agentId, sessionId, entryId, includeResetHistory], { signal });
+    ) matches ORDER BY priority,generation DESC,source DESC,sequence LIMIT 1`, [agentId, sessionId, entryId, includeResetHistory], { signal, deadline });
     if (withOccurrence && rows[0]) return { entry: rowEntry(rows[0]), session_id: sessionId, reset_archive: rows[0].reset_archive };
     return rowEntry(rows[0]);
   }
@@ -458,10 +458,34 @@ export class PostgresSessionStore {
   }
 
   async searchRecallCandidates(args = {}) { return searchRecallCandidates(this.pool, args); }
+  // Exact retained sources only. No semantic lookup or re-ranking on Proof reads.
+  async studderTitles({agentId, ids, signal, deadline}) {
+    const { rows } = await sessionReadQuery(this.pool, `SELECT id,title FROM brain_memories
+      WHERE agent_id=$1 AND id=ANY($2::text[]) AND deleted_at IS NULL`, [agentId, ids], {signal, deadline});
+    return new Map(rows.map(row => [row.id,row.title]));
+  }
+
+  async studderEntry({agentId, ref, signal, deadline}) {
+    const room = ref.kind === 'group';
+    const sessionId = room ? ref.channelId : ref.sessionId;
+    if (!room && (agentId !== ref.agentId || (sessionId.startsWith('group-') &&
+        (await this.listLegacyGroupParticipantSessions({agentId,sessionIds:[sessionId],signal,deadline})).length))) return null;
+    const entry = await this.readActiveEntryById({agentId:room ? 'group-channel' : agentId,
+      sessionId, entryId:ref.entryId, includeResetHistory:!room, signal, deadline});
+    if (entry?.id !== ref.entryId) return null;
+    const access = room ? await sessionReadQuery(this.pool, `SELECT 1 FROM group_channels g
+      JOIN conversation_sessions s ON s.agent_id='group-channel' AND s.session_id=g.id
+      WHERE g.id=$1 AND g.deleted_at IS NULL AND $2=ANY(g.participant_agent_ids)
+      AND COALESCE(s.metadata->>'roomGeneration','0')=$3`, [sessionId,agentId,ref.generation], {signal,deadline}) :
+      await sessionReadQuery(this.pool, `SELECT 1 FROM conversation_sessions s
+        WHERE s.agent_id=$1 AND s.session_id=$2 AND ${privateDialogue}`, [agentId,sessionId], {signal,deadline});
+    return access.rowCount === 1 ? entry : null;
+  }
+
   async suggestDialogue(input) {
     const {agentId,sessionId,signal,deadline} = input;
     const lanes = sessionIds => this.listLegacyGroupParticipantSessions({agentId,sessionIds,signal,deadline});
-    if (!input.room && sessionId.startsWith('group-') && (await lanes([sessionId])).length) return [];
+    if (!input.room && sessionId.startsWith('group-') && (await lanes([sessionId])).length) { input.onSkip?.(); return []; }
     const hits = await suggestDialogue(this.pool,this.embeddings,input);
     if (input.room) return hits;
     // A private session name can start with group-. Check durable provenance.

@@ -377,7 +377,8 @@ export class PostgresConversationEmbeddings {
  // Prompt assembly must not run migrations, reconcile configuration, or
  // reindex. Never hold a database connection across a provider request.
  async suggest(input) {
-  if (!this.vectorSchema || input.room) return [];
+  const skip = () => { input.onSkip?.(); return []; };
+  if (!this.vectorSchema || input.room) return skip();
   const {agentId,signal,deadline,query,embed = (provider, request) => provider.embed(request)} = input;
   const snapshot = async client => {
    if (!await privateDestination(client,input)) return null;
@@ -388,15 +389,15 @@ export class PostgresConversationEmbeddings {
    return enabled(s) && s.signature===signature(s) ? s : null;
   };
   const s = await withArchiveRead(this.pool,snapshot,{signal,deadline});
-  if (!s) return [];
+  if (!s) return skip();
   const valid = async () => fingerprint(await this.models.get(s.connection_id)) === s.connection_fingerprint;
-  if (!await valid()) return [];
+  if (!await valid()) return skip();
   signal.throwIfAborted();
   const vector = await embed(this.provider,{connectionId:s.connection_id,model:s.model,text:query,query:true,signal},s.generation);
-  if (!await valid()) return [];
+  if (!await valid()) return skip();
   return withArchiveRead(this.pool, async client => {
    const current = await snapshot(client);
-   if (!same(s,current) || current.epoch!==s.epoch) return [];
+   if (!same(s,current) || current.epoch!==s.epoch) return skip();
    const q = conversationEmbeddingCandidateQuery({agentId,vector,dimensions:s.dimensions,epoch:s.epoch,
     vectorSchema:this.vectorSchema,privateOnly:true});
    return (await client.query(q.sql,q.values)).rows;

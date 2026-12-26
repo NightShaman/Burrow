@@ -26,7 +26,7 @@ function copyResult(result, fields = {}) {
 export function createModelRequestRecovery(adapter, {
   maxAttempts = resolveModelRecoveryConfig().maxAttempts, maxRetriesPerRun = resolveModelRecoveryConfig().maxRetriesPerRun, delays = [1000, 3000],
   clock = Date.now, maxRecoveryWaitMs = resolveModelRecoveryConfig().maxRecoveryWaitMs, protectedValues = [],
-  wait = waitForRecovery, beforeAttempt = null, beforeDispatchAttempt = null, prepareAttempt = null, onAttempt = null,
+  wait = waitForRecovery, beforeAttempt = null, beforeDispatchAttempt = null, prepareAttempt = null, onAttempt = null, onDispatch = null,
 } = {}) {
   maxAttempts = Number.isSafeInteger(maxAttempts) && maxAttempts >= 1 ? maxAttempts : 3;
   maxRetriesPerRun = Number.isSafeInteger(maxRetriesPerRun) && maxRetriesPerRun >= 0 ? maxRetriesPerRun : 4;
@@ -40,7 +40,7 @@ export function createModelRequestRecovery(adapter, {
     const logicalRequestId = randomUUID();
     let originalFailure = null, lastFailure = null, originalResult = null, lastResult = null;
     let failover = null, partialOutput = null, currentRecord = null, recoveryRoute = null;
-    let assertPrepared;
+    let assertPrepared, preparedMessages;
     let physicalAttempts = 0, invocationActive = false, currentModelCall = args.modelCall;
     const guard = async () => { signal?.throwIfAborted(); await beforeAttempt?.({ method, args }); signal?.throwIfAborted(); };
     const publish = async (state, extra = {}) => {
@@ -63,6 +63,7 @@ export function createModelRequestRecovery(adapter, {
         if (exhausted()) throw new Error('model_recovery_attempts_exhausted');
         if (physicalAttempts > 0) retryCount++;
         physicalAttempts++;
+        onDispatch?.(preparedMessages);
         return currentModelCall;
       },
       nextModelCall: async () => {
@@ -129,6 +130,7 @@ export function createModelRequestRecovery(adapter, {
         const outputOnly = ['image', 'audio'].includes(adapter.outputKind);
         const callArgs = { ...args, ...(!outputOnly ? { recoveryContext, ...(recoveryRoute ? { recoveryRoute } : {}) } : {}) };
         if (!outputOnly && prepareAttempt && !args.internalSummary) assertPrepared = await prepareAttempt(callArgs);
+        preparedMessages = callArgs.messages;
         invocationActive = true;
         let thisInvocationActive = true;
         for (const [name, kind] of [['onTextDelta', 'text'], ['onThoughtDelta', 'thought']]) {

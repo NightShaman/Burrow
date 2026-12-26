@@ -792,3 +792,60 @@ it('attributes webhook proof and Markdown without inventing a GitHub conclusion'
     vi.unstubAllGlobals();
   }
 });
+
+it('distinguishes missing historical telemetry from zero matches', async () => {
+  await openProof(run());
+  expect(screen.getAllByText('Telemetry unavailable')).toHaveLength(2);
+  expect(screen.queryByText(/Candidates 0/)).toBeNull();
+});
+
+it('shows dispatched hints as inert text and keeps historical data out of Copy proof', async () => {
+  const value = run();
+  const common = {
+    status: 'surfaced',
+    elapsedMs: 0,
+    candidates: 2,
+    selected: 1,
+    bytes: 270,
+    timedOut: false,
+    failed: false,
+    reason: null,
+  } as const;
+  value.context = {
+    budget: null,
+    compression: null,
+    attachments: 0,
+    studders: {
+      brain: { ...common, suggestions: [{ id: 'one', title: 'Workbench notes' }] },
+      session: {
+        ...common,
+        timedOut: true,
+        suggestions: [
+          {
+            ref: '[message:a:old:two]',
+            speaker: 'operator',
+            excerpt: '![10mm](https://invalid.test/track)',
+          },
+        ],
+      },
+    },
+  };
+  const copy = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
+  try {
+    await openProof(value);
+    expect(screen.getByText('Brain ID: one')).toBeTruthy();
+    expect(screen.getByText('Workbench notes')).toBeTruthy();
+    expect(screen.getByText('Surfaced · Partial timeout')).toBeTruthy();
+    expect(screen.getAllByText('0 ms · Candidates 2 · Selected 1 · Context 270 B')).toHaveLength(2);
+    expect(screen.getByText('[message:a:old:two]')).toBeTruthy();
+    expect(screen.getByText('![10mm](https://invalid.test/track)')).toBeTruthy();
+    expect(document.querySelector('.proof-studders img, .proof-studders a')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy proof as Markdown' }));
+    expect(copy.mock.calls[0][0]).toContain('Session Studder: Surfaced · Partial timeout');
+    expect(copy.mock.calls[0][0]).not.toMatch(/Workbench notes|message:a:old|invalid.test/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

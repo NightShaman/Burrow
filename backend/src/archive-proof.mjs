@@ -1,3 +1,4 @@
+import { studderProof } from './studder-proof.mjs';
 import { correlateArchiveTools, archiveToolHistory, archiveToolResultForEntry as resultForEntry } from './archive-tool-history.mjs';
 import { archiveRunExecution, archiveRunStatus } from './archive-run-state.mjs';
 import { outcomeEvidenceForResult } from './outcome-tools.mjs';
@@ -225,7 +226,7 @@ function contextSummary(context) {
   if (!context) return null;
   return compressionOutcome(context).detail;
 }
-function contextProof(receipt = null) {
+async function contextProof(receipt, scope) {
   const source = receipt?.contextBuildReceipt;
   if (!source) return null;
   const compression = source.compression || null;
@@ -242,6 +243,7 @@ function contextProof(receipt = null) {
     } : null,
   }));
   const result = {
+    studders: await studderProof(receipt, scope),
     budget: source.budget ? {
       estimatedTokens: Number(source.budget.estimatedTokens) || 0,
       contextWindow: Number(source.budget.contextWindow) || null,
@@ -533,7 +535,7 @@ async function proofDetail({ conversationStore, agentId, agentName, sessionId, r
   const status = archiveRunStatus(execution, answer);
   const toolHistory = archiveToolHistory(correlateArchiveTools(executionEntries, null, { terminal: execution.status !== 'running' }));
   delete toolHistory.traceOnly;
-  const context = contextProof(receipt);
+  const context = await contextProof(receipt, { conversationStore, agentId, sessionId, signal, deadline });
   if (context) context.summary = contextSummary(context);
   const subagents = subagentRecords.get(sessionId, runId);
   const recorded = verificationEvidence(evidence);

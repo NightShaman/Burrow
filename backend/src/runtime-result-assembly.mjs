@@ -1,3 +1,4 @@
+import { studderSnapshot } from './studder-proof.mjs';
 import { contextBudgetPressure, contextUsageProjection, requestCapacity } from './context-engine.mjs';
 import { chatResultMetadata } from './chat-result-metadata.mjs';
 import { appendRuntimeSessionContextState } from './runtime-session-writer.mjs';
@@ -208,6 +209,7 @@ export function compactRuntimeReceipt({
       blockers: compactStrings(backgroundWork.blockers),
       delegatedWork: backgroundWork.delegatedWork ? { id: backgroundWork.delegatedWork.id || null, status: backgroundWork.delegatedWork.status || null } : null,
     } : null,
+    studderDispatch: studderSnapshot(prompt),
     prompt: prompt?.stats ? {
       stats: prompt.stats,
       contextBuildReceipt: prompt.contextBuildReceipt ? {
@@ -261,6 +263,7 @@ export function compactPersistedReceipt({ receipt = {}, logger = null } = {}) {
     route: receipt.routeDecision ? { kind: receipt.routeDecision.routeKind || null, action: receipt.routeDecision.action || null } : null,
     outcome: receipt.outcome ? { kind: receipt.outcome.kind || null, changedFiles: compactStrings(receipt.outcome.changedFiles) } : null,
     ...(receipt.acceptanceChecklist ? { acceptance: { status: receipt.acceptanceChecklist.status || null, complete: Boolean(receipt.acceptanceChecklist.complete) } } : {}),
+    ...(receipt.studderDispatch ? { studderDispatch: receipt.studderDispatch } : {}),
     contextBuildReceipt: receipt.prompt?.contextBuildReceipt || null,
   };
 }

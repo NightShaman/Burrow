@@ -229,7 +229,7 @@ export class PostgresBrainEmbeddings {
  }
  // No provider call for empty scopes. Automatic embedding of message text
  // needs both consents; previous messages never leave the local matcher.
- async suggest({agentId,sessionId,query,recent,signal,deadline,embed=(provider,input)=>provider.embed(input)}) {
+ async suggest({agentId,sessionId,query,recent,signal,deadline,onSkip,embed=(provider,input)=>provider.embed(input)}) {
   const read=(sql,args)=>archiveReadQuery(this.pool,sql,args,{signal,deadline});
   const s=(await read(`SELECT s.*, EXISTS(SELECT 1 FROM brain_embedding_vectors v
    WHERE v.agent_id=$1 AND v.generation=s.generation) AS indexed,
@@ -243,11 +243,11 @@ export class PostgresBrainEmbeddings {
    // Avoid triggering index maintenance during prompt construction. A changed
    // connection is reconciled by the ordinary worker/search before reuse.
    const valid=async()=>fingerprint(await this.models.get(s.connection_id))===s.connection_fingerprint;
-   if(!await valid()) return [];
+   if(!await valid()) { onSkip?.(); return []; }
    signal.throwIfAborted();
    vector=embeddingVector(await embed(this.provider,{connectionId:s.connection_id,model:s.model,text:query,query:true,signal},s.generation));
    signal.throwIfAborted();
-   if(!await valid()) return [];
+   if(!await valid()) { onSkip?.(); return []; }
   }
   // Final live snapshot after inference: tombstones, revisions, settings and
   // tenant are checked together. JSON avoids pg's per-element array parser.

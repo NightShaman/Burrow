@@ -1,3 +1,4 @@
+import { recordStudderDispatch } from './studder-proof.mjs';
 import { interruptedSegments } from './provider-turn-replay.mjs';
 import { toolsProfileWrites } from './agent-profile-tool.mjs';
 import { finalAnswerAfterToolLoopPrompt } from './runtime-final-synthesis-prompt.mjs';
@@ -353,6 +354,7 @@ export async function runPlainModelTurn({
       protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,
       prepareAttempt: executionContext?.taskCheckout ? args => executionContext.taskCheckout.prepare(args, modelConfig) : null,
+      onDispatch: messages => recordStudderDispatch(prompt, messages),
       beforeDispatchAttempt: () => !outputOnlyArtifact && executionContext?.sharedContextContinuation?.assertContinuityCurrent?.(),
       onAttempt: () => { visibleAnswerText = ''; partialAnswerText = ''; partialAnswerModelCall = null; return ++modelCall; },
     });

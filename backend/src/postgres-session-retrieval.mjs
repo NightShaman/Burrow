@@ -667,9 +667,10 @@ export async function privateDestination(client, {agentId,sessionId}) {
 
 export async function suggestDialogue(pool, embeddings, input) {
   const {agentId,sessionId,room,pairs,kind,signal,deadline} = input;
-  if (!agentId || !sessionId || agentId === 'group-channel') return [];
-  if (kind === 'semantic') return room ? [] : embeddings?.suggest?.(input) ?? [];
-  if (!pairs.length) return [];
+  const skip = () => { input.onSkip?.(); return []; };
+  if (!agentId || !sessionId || agentId === 'group-channel') return skip();
+  if (kind === 'semantic') return room || !embeddings?.suggest ? skip() : embeddings.suggest(input);
+  if (!pairs.length) return skip();
   return withArchiveRead(pool, async client => {
     if (room) {
       // Shared messages are display-only (entersPrompt=false), so recall rows
@@ -677,13 +678,18 @@ export async function suggestDialogue(pool, embeddings, input) {
       const values = [room.channelId,agentId,room.generation ?? '0',room.channelCreatedAt];
       const probes = pairs.map(pair => '(' + pair.map(word =>
         `strpos(lower(e.entry::text),$${values.push(word)})>0`).join(' AND ') + ')');
-      return (await client.query(`SELECT e.entry FROM conversation_entries e
-        JOIN conversation_sessions s USING(agent_id,session_id) JOIN group_channels g ON g.id=s.session_id
-        WHERE e.agent_id='group-channel' AND g.id=$1 AND g.deleted_at IS NULL
-        AND g.created_at=$4::timestamptz AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3
-        AND (${probes.join(' OR ')}) ORDER BY e.sequence DESC LIMIT 24`,values)).rows;
+      // Keep authorization and hits in one snapshot. An eligible room with no
+      // matches emits a null row; a stale or inaccessible room emits no rows.
+      const { rows } = await client.query(`SELECT hit.entry FROM group_channels g
+        JOIN conversation_sessions s ON s.agent_id='group-channel' AND s.session_id=g.id
+        LEFT JOIN LATERAL (SELECT e.entry FROM conversation_entries e
+          WHERE e.agent_id=s.agent_id AND e.session_id=s.session_id AND (${probes.join(' OR ')})
+          ORDER BY e.sequence DESC LIMIT 24) hit ON true
+        WHERE g.id=$1 AND g.deleted_at IS NULL AND g.created_at=$4::timestamptz
+          AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3`, values);
+      return rows.length ? rows.filter(row => row.entry != null) : skip();
     }
-    if (!await privateDestination(client,input) || !(await sessionRecallReadinessInTransaction(client)).ready) return [];
+    if (!await privateDestination(client,input) || !(await sessionRecallReadinessInTransaction(client)).ready) return skip();
     const values = [agentId];
     const probes = pairs.map(pair => `r.grams @> $${values.push(pair.flatMap(gramsFor))}::text[]`);
     const domain = `r.eligible AND ${privateDialogue} AND ${canonical()}`;

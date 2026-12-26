@@ -273,11 +273,14 @@ export async function buildContextForTurn({
   // Optional recall must not evict history, trigger compression or participate
   // in budget probes. Resolve once, after the final rebuild and task checkout.
   let budget = inspectAssembledPromptBudget({ prompt, modelConfig, tools });
-  let indexBytes = 0;
-  const sessionStats = {};
   const capacity = budget.contextTokens == null ? Infinity : budget.contextTokens * contextConfig.contextThreshold;
-  if (shouldCallModel && (operatorTurn || incomingAgentMessage?.senderAgentId) && !recoveryManifest &&
-      budget.estimatedTokens < capacity && prompt.modelMessages.at(-1)?.metadata?.providerMessageSource === 'current-task') {
+  const skip = !shouldCallModel ? 'no_model'
+    : !(operatorTurn || incomingAgentMessage?.senderAgentId) || recoveryManifest ||
+      prompt.modelMessages.at(-1)?.metadata?.providerMessageSource !== 'current-task' ? 'turn'
+    : !(budget.estimatedTokens < capacity) ? 'budget' : null;
+  const brainStats = { version: 1, skipped: skip, bytes: 0 };
+  const sessionStats = { version: 1, skipped: contextOptions.sessionRecallAllowed ? skip : 'turn', bytes: 0 };
+  if (!skip) {
     // Identical queries share one provider call, never cached beyond this turn.
     const vectors = new Map();
     const embed = (provider, options, generation) => {
@@ -288,11 +291,11 @@ export async function buildContextForTurn({
     const shared = { agentId:contextOptions.agentId, sessionId, task, tools, embed,
       recentMessages:conversationContextFromEngine(turnContext).recentMessages || [], signal:promptPressure?.signal };
     const [brain, history] = await Promise.all([
-      brainSuggestions({ ...shared, store:contextOptions.stores?.brains, inboundId:incomingAgentMessage?.inboundEntryId }),
+      brainSuggestions({ ...shared, stats:brainStats, store:contextOptions.stores?.brains, inboundId:incomingAgentMessage?.inboundEntryId }),
       contextOptions.sessionRecallAllowed && sessionSuggestions({ ...shared, store:contextOptions.stores?.conversations,
         room:supportContext?.groupChannel, messages:prompt.modelMessages, stats:sessionStats }),
     ]);
-    for (const suggestion of [brain,history]) {
+    for (const [suggestion, stats] of [[brain,brainStats],[history,sessionStats]]) {
       if (!suggestion) continue;
       // Prefer the existing memory index when there is room for only one.
       // Current hints follow completed history and scoped working notes, but
@@ -300,17 +303,17 @@ export async function buildContextForTurn({
       const runtimeIndex = prompt.modelMessages.findIndex(item => item.role === 'developer'
         && item.metadata?.providerMessageSource === 'support-context-provider' && item.metadata.providerSpeaker !== 'runtime');
       const offset = (runtimeIndex < 0 ? prompt.modelMessages.length - 1 : runtimeIndex)
-        - (suggestion === history && indexBytes ? 1 : 0);
+        - (suggestion === history && brainStats.bytes ? 1 : 0);
       const candidate = { ...prompt, modelMessages: prompt.modelMessages.toSpliced(offset, 0, suggestion) };
       const cost = inspectAssembledPromptBudget({ prompt: candidate, modelConfig, tools });
       if (cost.estimatedTokens <= capacity) {
         prompt = candidate;
         budget = cost;
-        if (suggestion === brain) indexBytes = Buffer.byteLength(suggestion.content);
-        else sessionStats.bytes = Buffer.byteLength(suggestion.content);
-      } else if (suggestion === history) {
-        sessionStats.omitted = 'budget';
-        delete sessionStats.references;
+        stats.bytes = Buffer.byteLength(suggestion.content);
+      } else {
+        stats.omitted = 'budget';
+        delete stats.references;
+        delete stats.offsets;
       }
     }
   }
@@ -320,8 +323,8 @@ export async function buildContextForTurn({
   }));
   assertPromptFitsProviderBudget({ budget, promptPressureCompression });
   const providers = {
-    ...(sessionStats.elapsedMs != null ? { sessionSuggestions: sessionStats } : {}),
-    ...(indexBytes ? { brainSuggestions: { bytes: indexBytes } } : {}),
+    sessionSuggestions: sessionStats,
+    brainSuggestions: brainStats,
     ...(taskObjective?.length ? { taskCheckout: { included: true, chars: taskObjective[0].content.length } } : {}),
     compression: {
       initial: compactCompressionOutcome(normalizedPreparedContext?.compressionResult, {

@@ -26,13 +26,25 @@ export function anchors(query, recent) {
   return pairs;
 }
 
-function project(row, { agentId, room, pairs, active, task }) {
-  const e = row.entry, meta = e?.metadata ?? {};
+export function eligibleHintEntry(e, room) {
+  const meta = e?.metadata ?? {};
   if (!e?.id || typeof e.content !== 'string' || e.type !== 'message' || e.visibility !== 'chat' ||
       meta.compressionSummary || meta.failed || meta.terminalStatus === 'failed' || meta.replyEntersPrompt === false ||
-      ['scheduler','runtime'].includes(meta.providerSpeaker) || meta.sender === 'scheduler' || active.ids.has(e.id)) return;
-  if (room ? (e.entersPrompt !== false || meta.kind !== 'group-channel' || meta.channelId !== room.channelId) :
-      (!isDisplayChatMessage(e) || meta.kind === 'group-channel')) return;
+      ['scheduler','runtime'].includes(meta.providerSpeaker) || meta.sender === 'scheduler') return false;
+  return room ? e.entersPrompt === false && meta.kind === 'group-channel' && meta.channelId === room.channelId :
+    isDisplayChatMessage(e) && meta.kind !== 'group-channel';
+}
+
+export function sessionHintRow(e, ref, start, text = clean(e.content)) {
+  const meta = e.metadata ?? {};
+  const excerpt = (start ? '…' : '') + text.slice(start,start+160).toWellFormed() + (text.length > start+160 ? '…' : '');
+  const speaker = clean(meta.fromAgentId || meta.sender || meta.providerSpeaker || e.role);
+  return { ref, speaker, at:e.ts, excerpt };
+}
+
+function project(row, { agentId, room, pairs, active, task }) {
+  const e = row.entry;
+  if (!eligibleHintEntry(e, room) || active.ids.has(e.id)) return;
   const text = clean(e.content);
   if (!text || text === task || active.text.some(t => t.includes(text))) return;
   // Both anchors must fit the actual cue, not unrelated paragraphs of a long message.
@@ -49,18 +61,20 @@ function project(row, { agentId, room, pairs, active, task }) {
   // A nearest neighbour exists even for unrelated questions. Prefer silence.
   if (!pair && !(similarity >= 0.8)) return;
   const start = Math.max(0,pos-40);
-  const excerpt = (start ? '…' : '') + text.slice(start,start+160).toWellFormed() + (text.length > start+160 ? '…' : '');
   const ids = room ? [room.channelId,room.generation ?? '0',e.id] : [agentId,row.session_id,e.id];
   const ref = `[${room ? 'group' : 'message'}:${ids.map(encodeURIComponent).join(':')}]`;
   if (!parseReference(ref)) return;
-  const speaker = clean(meta.fromAgentId || meta.sender || meta.providerSpeaker || e.role);
+  const hint = sessionHintRow(e,ref,start,text);
   const score = (pair ? 1 : 0) + (pair && (lower.includes(pair.join(' ')) || lower.includes([...pair].reverse().join(' '))) ? 1 : 0) + similarity;
-  return { ref, score, excerpt, line: JSON.stringify({ ref, speaker, at:e.ts, excerpt }) };
+  return { ref, score, start, excerpt: hint.excerpt, line: JSON.stringify(hint) };
 }
 
 export async function sessionSuggestions({ store, agentId, sessionId, room, task, recentMessages = [], messages = [], tools, embed, signal, stats = {} }) {
   if (!agentId || !store?.suggestDialogue || !['reference_read',room ? 'group_chats_read' : 'session_search']
-      .every(name => tools?.some(t => t.function?.name === name)) || signal?.aborted) return null;
+      .every(name => tools?.some(t => t.function?.name === name)) || signal?.aborted) {
+    stats.skipped = signal?.aborted ? 'cancelled' : 'access';
+    return null;
+  }
   const started = performance.now(), deadline = started + LOOKUP_MS;
   const timer = new AbortController();
   const bound = signal ? AbortSignal.any([signal,timer.signal]) : timer.signal;
@@ -68,8 +82,9 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
   const rows = [];
   try {
     if (room) assertTrustedGroupChannelContext(room);
+    stats.source = room ? 'group' : 'message';
     const query = clean(task).slice(0,768);
-    if (!terms(query).length) return null;
+    if (!terms(query).length) { stats.skipped = 'query'; return null; }
     const pairs = anchors(query,recentSpeech(recentMessages));
     // The fetched room tail includes turns already compacted out of the prompt.
     const ids = new Set(recentMessages.map(m => m.id));
@@ -78,16 +93,26 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
       text:messages.flatMap(m => (Array.isArray(m.content) ? m.content.map(p => p?.text) : [m.content])
         .filter(t => typeof t === 'string').map(clean)) };
     const args = {agentId,sessionId,room,pairs,query,embed,signal:bound,deadline};
+    let completed = 0;
     const collect = async kind => {
       try {
-        const hits = await store.suggestDialogue({...args,kind});
-        if (!bound.aborted) rows.push(...hits);
-      } catch { if (!bound.aborted) stats[kind] = 'unavailable'; }
+        let skipped = false;
+        const hits = await store.suggestDialogue({...args,kind,onSkip: () => { skipped = true; }});
+        if (!bound.aborted && !skipped) { rows.push(...hits); completed++; }
+      } catch (error) {
+        if (bound.aborted) return;
+        if (error?.code === 'archive_query_timeout' || performance.now() >= deadline) stats.timedOut = true;
+        else { stats.failed = true; stats[kind] = 'unavailable'; }
+      }
     };
     await Promise.race([new Promise(resolve => bound.addEventListener('abort',resolve,{once:true})),
       Promise.all([pairs.length && collect('lexical'), !room && collect('semantic')])]);
-    if (signal?.aborted) return null;
-    stats.timedOut = timer.signal.aborted;
+    if (signal?.aborted) { stats.skipped = 'cancelled'; return null; }
+    stats.timedOut = timer.signal.aborted || stats.timedOut === true;
+    if (!completed) {
+      if (!stats.timedOut && !stats.failed) stats.skipped = room && !pairs.length ? 'query' : 'source';
+      return null;
+    }
     stats.candidates = rows.length;
     const ranked = [];
     for (const row of rows) {
@@ -97,14 +122,17 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
     ranked.sort((a,b) => b.score - a.score);
     let content = heading;
     const refs = new Set(), seen = new Set();
-    for (const {ref,excerpt,line} of ranked) {
-      if (refs.has(ref) || seen.has(excerpt) || Buffer.byteLength(content+'\n'+line)>SESSION_BYTES) continue;
-      refs.add(ref); seen.add(excerpt); content += '\n'+line;
+    const offsets = [];
+    for (const {ref,excerpt,line,start} of ranked) {
+      if (refs.has(ref) || seen.has(excerpt)) continue;
+      if (Buffer.byteLength(content+'\n'+line)>SESSION_BYTES) { stats.hintBudget = true; continue; }
+      offsets.push(start); refs.add(ref); seen.add(excerpt); content += '\n'+line;
     }
     stats.selected = refs.size;
     stats.references = [...refs];
+    stats.offsets = offsets;
     return refs.size ? normalizeProviderMessage({role:'user',content,
       metadata:{providerMessageSource:'session-suggestions',providerSpeaker:'runtime'}}) : null;
-  } catch { return null; }
+  } catch { stats.failed = true; return null; }
   finally { clearTimeout(timeout); timer.abort(); stats.elapsedMs = Math.round(performance.now()-started); }
 }

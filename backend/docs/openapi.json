@@ -20113,6 +20113,22 @@
               "additionalProperties": true
             },
             "description": "Prior attachment references retained across context rebuilding."
+          },
+          "studders": {
+            "type": "object",
+            "required": [
+              "brain",
+              "session"
+            ],
+            "properties": {
+              "brain": {
+                "$ref": "#/components/schemas/ArchiveStudderProof"
+              },
+              "session": {
+                "$ref": "#/components/schemas/ArchiveStudderProof"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -32401,6 +32417,121 @@
           }
         },
         "additionalProperties": false
+      },
+      "ArchiveStudderProof": {
+        "type": "object",
+        "required": [
+          "status",
+          "reason",
+          "elapsedMs",
+          "candidates",
+          "selected",
+          "bytes",
+          "timedOut",
+          "failed",
+          "suggestions"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "surfaced",
+              "no_matches",
+              "timed_out",
+              "failed",
+              "skipped",
+              "omitted",
+              "unavailable"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "elapsedMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "candidates": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "selected": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "timedOut": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "boolean"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "title"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "ref",
+                    "excerpt"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "type": "string"
+                    },
+                    "excerpt": {
+                      "type": "string"
+                    },
+                    "speaker": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "description": "Selected counts precede final prompt admission. Bytes include framing in dispatched context, not proof of use. Missing measurements are null. Timeout/failure can coexist with partial results."
       }
     },
     "securitySchemes": {

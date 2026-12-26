@@ -609,3 +609,41 @@
 .proof-section .proof-context-events-heading {
   margin-top: 14px;
 }
+
+.proof-studders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+}
+.proof-studders article {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  overflow-wrap: anywhere;
+}
+.proof-studders h4 {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  color: var(--text-strong);
+  font-size: 13px;
+  margin: 0 0 4px;
+}
+.proof-studders li {
+  flex-direction: column;
+  gap: 3px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.proof-studders code {
+  color: var(--muted);
+  white-space: normal;
+  user-select: all;
+}
+.proof-studders ul,
+.proof-studders + .proof-muted {
+  margin-top: 8px;
+}
