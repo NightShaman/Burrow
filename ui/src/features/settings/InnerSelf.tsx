@@ -149,7 +149,7 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
       <SettingSection title="Inner Self">
         {snapshot && (
           <>
-            <label className="settings-checkbox-row">
+            <label className="settings-checkbox-row inner-self-toggle">
               <input
                 type="checkbox"
                 checked={enabled}
@@ -166,6 +166,7 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
               <div key={i}>
                 <Field label={`Question ${i + 1}`}>
                   <textarea
+                    className="inner-self-question"
                     rows={2}
                     disabled={busy}
                     value={question}
@@ -184,6 +185,7 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
             <div className="card-actions">
               <button
                 type="button"
+                className="secondary inner-self-add"
                 disabled={busy}
                 onClick={() => setQuestions([...questions, ''])}
               >

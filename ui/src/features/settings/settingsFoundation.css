@@ -2187,6 +2187,13 @@ button:disabled {
 .mcp-args-hint {
   margin-top: 8px;
 }
+.inner-self-toggle {
+  margin-bottom: var(--settings-control-gap, 8px);
+}
+.inner-self-add {
+  align-self: stretch;
+}
+textarea.inner-self-question,
 .settings-view textarea {
   width: 100%;
   min-height: 72px;
