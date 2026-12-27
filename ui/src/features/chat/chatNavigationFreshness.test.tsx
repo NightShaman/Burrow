@@ -2,7 +2,6 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { writeConversationCache } from './chatConversationCache';
-import { writeSessionListCache } from './chatSessionRepository';
 import { useChatSession } from './useChatSession';
 vi.mock('../../app/api', async (original) => ({
   ...(await original<typeof import('../../app/api')>()),
@@ -10,7 +9,6 @@ vi.mock('../../app/api', async (original) => ({
 }));
 it('waits for the newest transcript instead of showing stale cached history on agent selection', async () => {
   localStorage.clear();
-  writeSessionListCache('smatchet', [{ id: 'default' }]);
   writeConversationCache(
     {
       'smatchet:default': [
@@ -24,10 +22,12 @@ it('waits for the newest transcript instead of showing stale cached history on a
     resolve = r;
   });
   vi.mocked(api).mockImplementation(async (path) => {
-    if (path === '/api/sessions?agentId=smatchet') return { sessions: [{ id: 'default' }] };
+    if (path === '/api/sessions?agentId=smatchet&summaryOnly=true&sessionId=default')
+      return { sessions: [{ id: 'default' }] };
     if (path === '/api/sessions/default?agentId=smatchet') return pending;
     if (path.includes('/runs/active')) return { runs: [] };
-    if (path === '/api/sessions?agentId=other') return { sessions: [{ id: 'default' }] };
+    if (path === '/api/sessions?agentId=other&summaryOnly=true&sessionId=default')
+      return { sessions: [{ id: 'default' }] };
     if (path === '/api/sessions/default?agentId=other')
       return {
         session: {
@@ -70,7 +70,7 @@ it.each(['named', 'child'])(
       finish = resolve;
     });
     vi.mocked(api).mockImplementation(async (path) => {
-      if (path === '/api/sessions?agentId=smatchet')
+      if (path === '/api/sessions?agentId=smatchet&summaryOnly=true&sessionId=default')
         return { sessions: [{ id: 'default' }, { id: 'named' }] };
       if (path === `/api/sessions/${target}?agentId=smatchet`) return pending;
       if (path === '/api/sessions/default?agentId=smatchet')
@@ -126,7 +126,8 @@ it('reports a failed navigation read instead of falling back to old stored histo
     'smatchet:default',
   );
   vi.mocked(api).mockImplementation(async (path) => {
-    if (path === '/api/sessions?agentId=smatchet') return { sessions: [{ id: 'default' }] };
+    if (path === '/api/sessions?agentId=smatchet&summaryOnly=true&sessionId=default')
+      return { sessions: [{ id: 'default' }] };
     if (path === '/api/sessions/default?agentId=smatchet') throw new Error('offline');
     return { runs: [] };
   });

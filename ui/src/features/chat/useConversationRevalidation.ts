@@ -52,16 +52,21 @@ export function useConversationRevalidation({
           agents.map(async (agentId) => {
             try {
               if (stopped || generation !== conversationCacheGeneration) return;
-              const versions = [...liveSnapshots.current.entries()]
-                .filter(([key, version]) => key.startsWith(`${agentId}:`) && version)
-                .map(([, version]) => version)
-                .sort();
+              const visited = [...liveSnapshots.current.entries()].filter(([key]) =>
+                key.startsWith(`${agentId}:`),
+              );
+              const ids = visited
+                .map(([key]) => `&sessionId=${encodeURIComponent(key.slice(agentId.length + 1))}`)
+                .join('');
+              // Fall back to the unfiltered delta for very long request lines.
+              const filter = ids.length < 7000 ? ids : '';
+              const versions = visited.map(([, version]) => version).sort();
               const oldest = Date.parse(versions[0] ?? '');
               const since = Number.isFinite(oldest)
                 ? new Date(oldest - 1).toISOString()
                 : '1970-01-01T00:00:00.000Z';
               const { sessions: changed } = await api<{ sessions: SessionSummary[] }>(
-                `/api/sessions?agentId=${encodeURIComponent(agentId)}&updatedSince=${encodeURIComponent(since)}`,
+                `/api/sessions?agentId=${encodeURIComponent(agentId)}&updatedSince=${encodeURIComponent(since)}&summaryOnly=true${filter}`,
               );
               if (stopped || generation !== conversationCacheGeneration) return;
               for (const summary of changed) {

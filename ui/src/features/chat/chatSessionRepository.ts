@@ -1,7 +1,7 @@
 import { api, type ChatSession, type SessionSummary } from '../../app/api';
 import { secureUuid } from '../../app/secureUuid';
 import { clientBudgets } from '../../app/clientBudgets';
-import { readStoredValue, removeStorage, writeStoredValue } from '../../app/browserStorage';
+import { removeStorage } from '../../app/browserStorage';
 import { conversationCacheGeneration } from './chatConversationCache';
 import {
   conversationAccessLost,
@@ -11,77 +11,13 @@ import {
 } from './conversationLifecycle';
 
 export const sessionListCacheStorageKey = 'hc.chatSessions.v1';
-const sessionListCacheVersion = 1;
-const sessionListCacheLimit = 16;
-
-type SessionListCacheEntry = { savedAt: number; sessions: SessionSummary[] };
-type SessionListCache = Record<string, SessionListCacheEntry>;
-
-function isSessionListCacheEntry(value: unknown): value is SessionListCacheEntry {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry.savedAt === 'number' &&
-    Number.isFinite(entry.savedAt) &&
-    Array.isArray(entry.sessions)
-  );
-}
-
-function isSessionListCache(value: unknown): value is SessionListCache {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.values(value).every(isSessionListCacheEntry)
-  );
-}
-
-function readSessionListEntries(storage?: Storage | null): SessionListCache {
-  return readStoredValue({
-    key: sessionListCacheStorageKey,
-    version: sessionListCacheVersion,
-    fallback: {},
-    validate: isSessionListCache,
-    decodeLegacy: (_raw, parsed) => (isSessionListCache(parsed) ? parsed : undefined),
-    storage,
-  });
-}
-
+// Retire the old cross-agent inventory without parsing it.
 export function clearSessionListCache() {
   removeStorage(sessionListCacheStorageKey);
 }
 
-export function readSessionListCache(
-  agentId: string,
-  storage?: Storage | null,
-): SessionSummary[] | null {
-  return readSessionListEntries(storage)[agentId]?.sessions ?? null;
-}
-
-export function writeSessionListCache(
-  agentId: string,
-  sessions: SessionSummary[],
-  storage?: Storage | null,
-) {
-  const stored = readSessionListEntries(storage);
-  const newestSavedAt = Object.values(stored).reduce(
-    (latest, entry) => Math.max(latest, entry.savedAt),
-    0,
-  );
-  const savedAt = Math.max(Date.now(), newestSavedAt + 1);
-  const entries = Object.entries({ ...stored, [agentId]: { savedAt, sessions } })
-    .sort(([aKey, a], [bKey, b]) => b.savedAt - a.savedAt || aKey.localeCompare(bKey))
-    .slice(0, sessionListCacheLimit);
-  writeStoredValue(
-    sessionListCacheStorageKey,
-    sessionListCacheVersion,
-    Object.fromEntries(entries),
-    storage,
-  );
-}
-
 export type ChatSessionRepository = {
-  listSessions: (agentId: string) => Promise<SessionSummary[]>;
+  listSessions: (agentId: string, sessionId?: string) => Promise<SessionSummary[]>;
   loadSession: (agentId: string, sessionId: string) => Promise<ChatSession>;
   loadSessionIfCurrent: (
     agentId: string,
@@ -261,13 +197,11 @@ export function createChatSessionRepository(
       epochs.set(cacheKey, (epochs.get(cacheKey) ?? 0) + 1);
       invalidateSession(agentId, sessionId);
     },
-    async listSessions(agentId) {
-      const generation = conversationCacheGeneration;
+    async listSessions(agentId, sessionId) {
+      const filter = sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : '';
       const response = await api<{ sessions: SessionSummary[] }>(
-        `/api/sessions?agentId=${encodeURIComponent(agentId)}`,
+        `/api/sessions?agentId=${encodeURIComponent(agentId)}&summaryOnly=true${filter}`,
       );
-      if (generation === conversationCacheGeneration)
-        writeSessionListCache(agentId, response.sessions);
       return response.sessions;
     },
     loadSession: loadNewest,
@@ -279,10 +213,6 @@ export function createChatSessionRepository(
         if (agent === agentId) sessions.add(id);
       }
       for (const id of sessions) revokeAccess(agentId, id, error);
-      const lists = readSessionListEntries();
-      if (!Object.hasOwn(lists, agentId)) return;
-      delete lists[agentId];
-      writeStoredValue(sessionListCacheStorageKey, sessionListCacheVersion, lists);
     },
     async loadOlder(agentId, sessionId) {
       syncCacheGeneration();

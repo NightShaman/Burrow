@@ -145,7 +145,7 @@ export function Chat({
     if (!parentSessionId) return;
     const controller = new AbortController();
     void api<{ sessions: SessionSummary[] }>(
-      `/api/sessions?agentId=${encodeURIComponent(parentAgentId)}`,
+      `/api/sessions?agentId=${encodeURIComponent(parentAgentId)}&summaryOnly=true&sessionId=${encodeURIComponent(parentSessionId)}`,
       { signal: controller.signal },
     )
       .then((detail) => {

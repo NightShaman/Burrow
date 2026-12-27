@@ -14,8 +14,8 @@ afterEach(cleanup);
 
 const apiMock = vi.mocked(api);
 const agentId = 'luna';
-const sessionId = 'session-1';
-const sessionListPath = `/api/sessions?agentId=${agentId}`;
+const sessionId = 'default';
+const sessionListPath = `/api/sessions?agentId=${agentId}&summaryOnly=true&sessionId=default`;
 const conversationPath = `/api/sessions/${sessionId}?agentId=${agentId}`;
 
 function deferred<T>() {
@@ -98,6 +98,7 @@ describe('useChatSession', () => {
         throw new Error(`Unexpected path: ${path}`);
       });
       const { result } = renderHook(() => useChatSession(agentId));
+      if (destination !== 'default') act(() => result.current.selectSession(destination));
       await waitFor(() => expect(result.current.turns).toHaveLength(1));
       act(() =>
         result.current.appendTurn(agentId, 'default', {
@@ -448,10 +449,10 @@ describe('useChatSession', () => {
     });
   });
 
-  it('stays in a loading state while an agent switch waits for its session list', async () => {
+  it('opens the new agent before its summary returns', async () => {
     const nextAgentId = 'smatchet';
-    const nextSessionId = 'session-2';
-    const nextSessionListPath = `/api/sessions?agentId=${nextAgentId}`;
+    const nextSessionId = 'default';
+    const nextSessionListPath = `/api/sessions?agentId=${nextAgentId}&summaryOnly=true&sessionId=default`;
     const nextConversationPath = `/api/sessions/${nextSessionId}?agentId=${nextAgentId}`;
     const nextSessions = deferred<{ sessions: { id: string }[] }>();
     apiMock.mockImplementation((path) => {
@@ -476,9 +477,9 @@ describe('useChatSession', () => {
 
     rerender({ agent: nextAgentId });
 
-    expect(result.current.sessionId).toBe('');
+    expect(result.current.sessionId).toBe('default');
     expect(result.current.turns).toEqual([]);
-    expect(result.current.isLoadingConversation).toBe(true);
+    await waitFor(() => expect(result.current.isLoadingConversation).toBe(false));
 
     await act(async () => {
       nextSessions.resolve({ sessions: [{ id: nextSessionId }] });
@@ -486,16 +487,18 @@ describe('useChatSession', () => {
     await waitFor(() => expect(result.current.isLoadingConversation).toBe(false));
   });
 
-  it('surfaces session loading failures without pretending a conversation loaded', async () => {
+  it('surfaces summary failures independently of a successful empty conversation', async () => {
     apiMock.mockImplementation((path) => {
       if (path === sessionListPath) return Promise.reject(new Error('offline'));
+      if (path === conversationPath)
+        return Promise.resolve({ session: { id: 'default', turns: [] } });
       throw new Error(`Unexpected path: ${path}`);
     });
 
     const { result } = renderHook(() => useChatSession(agentId));
 
     await waitFor(() => expect(result.current.chatError).toBe('Could not load sessions: offline'));
-    expect(result.current.sessionId).toBe('');
+    expect(result.current.sessionId).toBe('default');
     expect(result.current.turns).toEqual([]);
   });
 });
@@ -1627,7 +1630,10 @@ it('clears unacknowledged final turns on local reset, even without dated turns o
 describe('UI02 conversation-scoped error state', () => {
   it('shows a late A error only when A is selected again, never in B', async () => {
     apiMock.mockImplementation(async (path) => {
-      if (path === sessionListPath || path === '/api/sessions?agentId=other')
+      if (
+        path === sessionListPath ||
+        path === '/api/sessions?agentId=other&summaryOnly=true&sessionId=default'
+      )
         return { sessions: [{ id: sessionId }] };
       if (path === conversationPath || path === `/api/sessions/${sessionId}?agentId=other`)
         return { session: { id: sessionId, turns: [] } };
@@ -1938,6 +1944,7 @@ it.each(['default', 'notes'])('applies a bulk reset while viewing %s', async (id
       : { session: { id, turns: reset ? [] : [{ role: 'user', content: 'history' }] } },
   );
   const { result } = renderHook(() => useChatSession(agentId));
+  if (id !== 'default') act(() => result.current.selectSession(id));
   await waitFor(() => expect(result.current.turns[0]?.content).toBe('history'));
   apiMock.mockClear();
   reset = true;
@@ -1945,4 +1952,52 @@ it.each(['default', 'notes'])('applies a bulk reset while viewing %s', async (id
   expect(result.current.sessionId).toBe(id);
   expect(result.current.turns).toHaveLength(id === 'default' ? 0 : 1);
   if (id === 'notes') expect(apiMock).not.toHaveBeenCalled();
+});
+
+it('discovers an alternative only when the default is absent', async () => {
+  apiMock.mockImplementation(async (path) => {
+    if (path === conversationPath) throw Object.assign(new Error('missing'), { status: 404 });
+    if (path === '/api/sessions/notes?agentId=luna')
+      return { session: { id: 'notes', turns: [{ role: 'user', content: 'notes' }] } };
+    return { sessions: path === sessionListPath ? [] : [{ id: 'notes' }] };
+  });
+  const { result } = renderHook(() => useChatSession(agentId));
+  await waitFor(() => expect(result.current.turns[0]?.content).toBe('notes'));
+  expect(result.current.sessionId).toBe('notes');
+  expect(result.current.chatError).toBe('');
+});
+it('only asks for inventory when opening the picker; late summary cannot replace it', async () => {
+  const pending = deferred<unknown>();
+  const inventory = '/api/sessions?agentId=luna&summaryOnly=true';
+  apiMock.mockImplementation(async (path) => {
+    if (path === conversationPath)
+      return { session: { id: 'default', turns: [{ role: 'user', content: 'ready' }] } };
+    if (path === sessionListPath) return pending.promise;
+    if (path === inventory) return { sessions: [{ id: 'default' }, { id: 'notes' }] };
+    throw Error(path);
+  });
+  const { result, rerender } = renderHook((open: boolean) => useChatSession(agentId, open), {
+    initialProps: false,
+  });
+  await waitFor(() => expect(result.current.turns[0]?.content).toBe('ready'));
+  expect(apiMock).not.toHaveBeenCalledWith(inventory);
+  rerender(true);
+  await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+  await act(async () => pending.resolve({ sessions: [{ id: 'default' }] }));
+  expect(result.current.sessions).toHaveLength(2);
+});
+
+it('retries the initial default after discovery provisions it', async () => {
+  let provisioned = false;
+  apiMock.mockImplementation(async (path) => {
+    if (path === conversationPath) {
+      if (!provisioned) throw Object.assign(new Error('missing'), { status: 404 });
+      return { session: { id: 'default', turns: [{ role: 'assistant', content: 'ready' }] } };
+    }
+    if (path === '/api/sessions?agentId=luna&summaryOnly=true') provisioned = true;
+    return { sessions: provisioned ? [{ id: 'default' }] : [] };
+  });
+  const { result } = renderHook(() => useChatSession(agentId));
+  await waitFor(() => expect(result.current.turns[0]?.content).toBe('ready'));
+  expect(result.current.chatError).toBe('');
 });

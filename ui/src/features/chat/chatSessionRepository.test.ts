@@ -2,12 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientBudgets } from '../../app/clientBudgets';
 import { api } from '../../app/api';
 import { clearConversationCache } from './chatConversationCache';
-import {
-  createChatSessionRepository,
-  readSessionListCache,
-  sessionListCacheStorageKey,
-  writeSessionListCache,
-} from './chatSessionRepository';
+import { createChatSessionRepository, sessionListCacheStorageKey } from './chatSessionRepository';
 vi.mock('../../app/api', async (original) => ({
   ...(await original<typeof import('../../app/api')>()),
   api: vi.fn(),
@@ -18,12 +13,12 @@ beforeEach(() => {
   request.mockReset();
 });
 describe('chatSessionRepository local runtime', () => {
-  it('lists sessions through local API and caches by agent id', async () => {
+  it('lists sessions through local API without persisting inventories', async () => {
     request.mockResolvedValue({ sessions: [{ id: 'default' }] });
     const repository = createChatSessionRepository();
     await expect(repository.listSessions('agent/name')).resolves.toEqual([{ id: 'default' }]);
-    expect(request).toHaveBeenCalledWith('/api/sessions?agentId=agent%2Fname');
-    expect(readSessionListCache('agent/name')).toEqual([{ id: 'default' }]);
+    expect(request).toHaveBeenCalledWith('/api/sessions?agentId=agent%2Fname&summaryOnly=true');
+    expect(localStorage.getItem(sessionListCacheStorageKey)).toBeNull();
   });
   it('loads and resets sessions using encoded path identifiers', async () => {
     request
@@ -155,23 +150,14 @@ describe('chatSessionRepository local runtime', () => {
     );
     expect(request).toHaveBeenCalledTimes(1);
   });
-  it('propagates failures without replacing cached session list', async () => {
-    writeSessionListCache('agent', [{ id: 'cached' }]);
+  it('requests only the selected summary and propagates failures', async () => {
     request.mockRejectedValueOnce(new Error('offline'));
-    await expect(createChatSessionRepository().listSessions('agent')).rejects.toThrow('offline');
-    expect(readSessionListCache('agent')).toEqual([{ id: 'cached' }]);
-  });
-});
-describe('session list cache', () => {
-  it('rejects malformed storage', () => {
-    localStorage.setItem(sessionListCacheStorageKey, '{broken');
-    expect(readSessionListCache('agent')).toBeNull();
-  });
-  it('retains only sixteen most recently written agents', () => {
-    for (let i = 0; i < 17; i++) writeSessionListCache(`agent-${i}`, [{ id: 'default' }]);
-    const stored = JSON.parse(localStorage.getItem(sessionListCacheStorageKey) ?? '{}');
-    expect(Object.keys(stored.value)).toHaveLength(16);
-    expect(stored.value).not.toHaveProperty('agent-0');
+    await expect(createChatSessionRepository().listSessions('agent', 'a/b')).rejects.toThrow(
+      'offline',
+    );
+    expect(request).toHaveBeenCalledWith(
+      '/api/sessions?agentId=agent&summaryOnly=true&sessionId=a%2Fb',
+    );
   });
 });
 

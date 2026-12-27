@@ -181,7 +181,8 @@ describe('Minion owning-session banner', () => {
       async (input: RequestInfo | URL) =>
         new Response(
           JSON.stringify(
-            String(input) === '/api/sessions?agentId=parent-resource'
+            String(input) ===
+              '/api/sessions?agentId=parent-resource&summaryOnly=true&sessionId=a2a-cipher'
               ? { sessions: [{ id: 'a2a-cipher', label: 'A2A - Cipher' }] }
               : { generation: 1, inputs: [] },
           ),
@@ -200,7 +201,9 @@ describe('Minion owning-session banner', () => {
         await screen.findByText('Workspace remains attached to Smatchet · A2A - Cipher'),
       ).toBeTruthy();
       const paths = fetchMock.mock.calls.map(([input]) => String(input));
-      expect(paths).toContain('/api/sessions?agentId=parent-resource');
+      expect(paths).toContain(
+        '/api/sessions?agentId=parent-resource&summaryOnly=true&sessionId=a2a-cipher',
+      );
       expect(paths.some((path) => path.startsWith('/api/sessions/a2a-cipher'))).toBe(false);
     } finally {
       vi.unstubAllGlobals();
@@ -236,7 +239,7 @@ describe('Minion owning-session banner', () => {
       'fetch',
       vi.fn(async (path: string) =>
         Response.json(
-          path === '/api/sessions?agentId=smatchet'
+          path === '/api/sessions?agentId=smatchet&summaryOnly=true&sessionId=external%3Aopaque'
             ? {
                 sessions: [
                   {

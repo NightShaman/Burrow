@@ -207,6 +207,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     rightSinglePanel,
     setRightSinglePanel,
   } = usePersistedLayout();
+  const [railTab, setRailTab] = useState<ChatSettingsTab>('agent');
+  const [openedSettings, setOpenedSettings] = useState(false);
   const {
     composerResetGeneration,
     isAttachmentScopeCurrent,
@@ -250,7 +252,7 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     cancelRuntimeRun,
     retireRuntimeRun,
     observeChatInputs,
-  } = useChatSession(selectedAgentId);
+  } = useChatSession(selectedAgentId, openedSettings && railTab === 'room');
   const confirmDelete = useConfirm();
   const [deleting, setDeleting] = useState(false);
   const [isResettingSession, setIsResettingSession] = useState(false);
@@ -401,8 +403,6 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
   );
   const privateModel = !roomId ? settings.data?.models?.[resourceAgentId] : undefined;
   const effectivePrivate = conversationAgent(selected, privateModel, savedProviders);
-  const [railTab, setRailTab] = useState<ChatSettingsTab>('agent');
-  const [openedSettings, setOpenedSettings] = useState(false);
   const [roomMembers, setRoomMembers] = useState<{ roomId: string; ids: string[] }>();
   const [roomSelection, setRoomSelection] = useState<{ roomId: string; agentId: string }>();
   const reportRoomMembers = useCallback(

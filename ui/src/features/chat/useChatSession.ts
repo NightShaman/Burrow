@@ -20,12 +20,12 @@ import {
 } from './chatConversationCache';
 import { finalizeThoughtProgress } from './chatThoughtProgress';
 import { chatTerminalMetadata } from './chatTerminal';
-import { clearSessionListCache, readSessionListCache } from './chatSessionRepository';
+import { clearSessionListCache } from './chatSessionRepository';
 
 export { conversationCacheKey } from './chatConversationCache';
 
 /** Owns conversation freshness, navigation, and runtime reconciliation. */
-export function useChatSession(selectedAgentId: string) {
+export function useChatSession(selectedAgentId: string, inventoryVisible = false) {
   const [sessionId, setSessionId] = useState('');
   const [ownerGeneration, setOwnerGeneration] = useState(conversationOwnerGeneration);
   const authority = useConversationAuthority(
@@ -224,88 +224,67 @@ export function useChatSession(selectedAgentId: string) {
       setTurns([]);
       return;
     }
-    // Agent changes invalidate the previous agent's session immediately. This
-    // prevents the chat frame from showing the old transcript while the new
-    // agent's session list is hydrating.
-    setSessionId('');
-    // The session effect restores only a live, validated snapshot for this
-    // destination. Persisted snapshots must not masquerade as current history.
     setTurns([]);
-    // The session list must resolve before the new agent's conversation can
-    // load. Mark that whole handoff as loading so an empty-state logo only
-    // represents a deliberate new/reset session, never an agent switch.
-    const rememberedSession = sessionIdByAgentRef.current[selectedAgentId];
-    const cachedSessions =
-      readSessionListCache(selectedAgentId) ??
-      (rememberedSession ? [{ id: rememberedSession }] : null);
-    if (cachedSessions) {
-      setSessions(cachedSessions);
-      setIsLoadingConversation(
-        Boolean(cachedSessions.length || sessionIdByAgentRef.current[selectedAgentId]),
-      );
-      setSessionId((current) => {
-        const remembered = sessionIdByAgentRef.current[selectedAgentId];
-        const availableSessionIds = new Set(cachedSessions.map((session) => session.id));
-        const rememberedSelection = remembered || '';
-        const nextSessionId =
-          rememberedSelection ||
-          ([current, 'default', cachedSessions[0]?.id].find((id): id is string =>
-            Boolean(id && availableSessionIds.has(id)),
-          ) ??
-            '');
-        if (nextSessionId) sessionIdByAgentRef.current[selectedAgentId] = nextSessionId;
-        if (!parentSessionIdByAgentRef.current[selectedAgentId])
-          parentSessionIdByAgentRef.current[selectedAgentId] = availableSessionIds.has('default')
-            ? 'default'
-            : (cachedSessions[0]?.id ?? 'default');
-        return nextSessionId;
-      });
-    } else {
-      setIsLoadingConversation(true);
-    }
-    let cancelled = false;
-    const generation = conversationCacheGeneration;
-    sessionRepository
-      .listSessions(selectedAgentId)
-      .then((nextSessions) => {
-        if (cancelled || generation !== conversationCacheGeneration) return;
-        setSessions(nextSessions);
-        if (!nextSessions.length && !sessionIdByAgentRef.current[selectedAgentId])
-          setIsLoadingConversation(false);
-        setSessionId((current) => {
-          const remembered = sessionIdByAgentRef.current[selectedAgentId];
-          const availableSessionIds = new Set(nextSessions.map((session) => session.id));
-          // `remembered` is the authoritative selection for this agent. A child
-          // session intentionally is not required to appear in the parent's
-          // `/api/sessions` collection, so do not discard it during the list
-          // refresh that follows a rail click.
-          const rememberedSelection = remembered || '';
-          const nextSessionId =
-            rememberedSelection ||
-            ([current, 'default', nextSessions[0]?.id].find((id): id is string =>
-              Boolean(id && availableSessionIds.has(id)),
-            ) ??
-              '');
-          if (nextSessionId) sessionIdByAgentRef.current[selectedAgentId] = nextSessionId;
-          if (!parentSessionIdByAgentRef.current[selectedAgentId]) {
-            // Initialize the return anchor when no explicit parent or root is known.
-            parentSessionIdByAgentRef.current[selectedAgentId] = availableSessionIds.has('default')
-              ? 'default'
-              : (nextSessions[0]?.id ?? 'default');
-          }
-          return nextSessionId;
-        });
-      })
-      .catch((error: Error) => {
-        if (cancelled || generation !== conversationCacheGeneration) return;
-        if (conversationAccessLost(error)) revokeAgentAccess(selectedAgentId, error);
-        setChatError(`Could not load sessions: ${error.message}`);
-        setIsLoadingConversation(false);
-      });
+    setSessions([]);
+    setIsLoadingConversation(true);
+    const target = sessionIdByAgentRef.current[selectedAgentId] || 'default';
+    sessionIdByAgentRef.current[selectedAgentId] = target;
+    parentSessionIdByAgentRef.current[selectedAgentId] ??= 'default';
+    setSessionId(target);
+  }, [selectedAgentId, ownerGeneration]);
+
+  useEffect(() => {
+    clearSessionListCache();
+  }, []);
+
+  // Conversation reads never depend on inventory. Fetch only the selected
+  // summary for Mod ownership unless the session picker needs all rows.
+  const listRequest = useRef(0);
+  const pickerOpen = useRef(inventoryVisible);
+  useLayoutEffect(() => {
+    pickerOpen.current = inventoryVisible;
+  }, [inventoryVisible]);
+  const refreshSessions = useCallback(
+    async (agentId = selectedAgentId) => {
+      const selected = selectedChatRef.current;
+      if (
+        !agentId ||
+        agentId !== selected.agentId ||
+        !selected.sessionId ||
+        ownerGeneration !== conversationOwnerGeneration ||
+        conversationAuthBlocked
+      )
+        return;
+      const generation = conversationCacheGeneration;
+      const request = ++listRequest.current;
+      const current = () =>
+        request === listRequest.current &&
+        generation === conversationCacheGeneration &&
+        selectedChatRef.current.agentId === agentId &&
+        selectedChatRef.current.sessionId === selected.sessionId;
+      try {
+        const rows = await sessionRepository.listSessions(
+          agentId,
+          pickerOpen.current ? undefined : selected.sessionId,
+        );
+        if (current()) setSessions(rows);
+      } catch (error) {
+        if (!current()) return;
+        if (conversationAccessLost(error)) revokeAgentAccess(agentId, error);
+        throw error;
+      }
+    },
+    [selectedAgentId, sessionRepository, ownerGeneration, revokeAgentAccess],
+  );
+  useEffect(() => {
+    if (isSwitchingAgent) return;
+    void refreshSessions().catch((error: Error) =>
+      setChatError(`Could not load sessions: ${error.message}`, selectedAgentId, sessionId),
+    );
     return () => {
-      cancelled = true;
+      listRequest.current++;
     };
-  }, [selectedAgentId, sessionRepository, clearActivity, ownerGeneration]);
+  }, [refreshSessions, selectedAgentId, inventoryVisible, sessionId, isSwitchingAgent]);
 
   useEffect(() => {
     // A blank composer belongs to the agent that requested it, not whichever
@@ -321,6 +300,11 @@ export function useChatSession(selectedAgentId: string) {
       setIsLoadingConversation(false);
       return;
     }
+    if (
+      isSwitchingAgent &&
+      sessionId !== (sessionIdByAgentRef.current[selectedAgentId] || 'default')
+    )
+      return;
     if (!sessionId || ownerGeneration !== conversationOwnerGeneration || conversationAuthBlocked)
       return;
     const skipLoad = skipNextConversationLoadRef.current === attachmentKey;
@@ -339,7 +323,46 @@ export function useChatSession(selectedAgentId: string) {
     if (restored !== undefined) restoreOlderState(cacheKey);
     // Background/session hydration must not erase a reported failure.
     void revalidateConversation(
-      () => loadNavigationSession(selectedAgentId, sessionId),
+      async () => {
+        try {
+          return await loadNavigationSession(selectedAgentId, sessionId);
+        } catch (error) {
+          // Only a missing destination warrants discovery. Never redirect on
+          // auth failure, transport error or a late response after navigation.
+          if (
+            childSessionsRef.current.has(cacheKey) ||
+            (error as { status?: number })?.status !== 404 ||
+            cancelled ||
+            generationAtRequestStart !== conversationCacheGeneration
+          )
+            throw error;
+          const rows = await sessionRepository.listSessions(selectedAgentId);
+          if (
+            cancelled ||
+            generationAtRequestStart !== conversationCacheGeneration ||
+            sessionIdByAgentRef.current[selectedAgentId] !== sessionId
+          )
+            throw error;
+          const fallback = rows.find((row) => row.id === 'default')?.id ?? rows[0]?.id;
+          if (!fallback) throw error;
+          if (fallback !== sessionId) {
+            sessionIdByAgentRef.current[selectedAgentId] = fallback;
+            parentSessionIdByAgentRef.current[selectedAgentId] = fallback;
+            setSessionId(fallback);
+            cancelled = true;
+            throw error;
+          }
+          // Unfiltered discovery may have provisioned the initial default.
+          const session = await loadNavigationSession(selectedAgentId, sessionId);
+          if (!cancelled && generationAtRequestStart === conversationCacheGeneration)
+            setErrorsByConversation((errors) =>
+              errors[cacheKey]?.startsWith('Could not access conversation:')
+                ? { ...errors, [cacheKey]: '' }
+                : errors,
+            );
+          return session;
+        }
+      },
       () =>
         !cancelled &&
         conversationCacheGeneration === generationAtRequestStart &&
@@ -364,26 +387,6 @@ export function useChatSession(selectedAgentId: string) {
     };
   }, [isNewSession, selectedAgentId, sessionId, sessionRepository, ownerGeneration]);
 
-  const refreshSessions = useCallback(
-    async (agentId = selectedAgentId) => {
-      if (!agentId || ownerGeneration !== conversationOwnerGeneration || conversationAuthBlocked)
-        return;
-      const generation = conversationCacheGeneration;
-      try {
-        const nextSessions = await sessionRepository.listSessions(agentId);
-        if (
-          generation === conversationCacheGeneration &&
-          selectedChatRef.current.agentId === agentId
-        )
-          setSessions(nextSessions);
-      } catch (error) {
-        if (generation === conversationCacheGeneration && conversationAccessLost(error))
-          revokeAgentAccess(agentId, error);
-        throw error;
-      }
-    },
-    [selectedAgentId, sessionRepository, ownerGeneration, revokeAgentAccess],
-  );
   const refreshConversation = useCallback(
     async (agentId = selectedAgentId, targetSessionId = sessionId) => {
       if (

@@ -90,6 +90,15 @@ it('keeps offscreen completed work current before returning, without a loading s
   await settle();
   changed = true;
   await tick();
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.some(
+        ([p]) =>
+          p.includes('agentId=a&updatedSince=') &&
+          p.endsWith('&summaryOnly=true&sessionId=default'),
+      ),
+  ).toBe(true);
   delayed = deferred();
   rerender({ agent: 'a' });
   expect(result.current.turns[0]?.content).toBe('a NEW');

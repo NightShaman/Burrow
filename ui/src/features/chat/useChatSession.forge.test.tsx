@@ -41,7 +41,7 @@ beforeEach(() => {
   };
   apiMock.mockReset();
   apiMock.mockImplementation(async (path) => {
-    if (path === '/api/sessions?agentId=gerald')
+    if (path === '/api/sessions?agentId=gerald&summaryOnly=true&sessionId=default')
       return { sessions: [{ id: 'default' }, { id: 'other' }] };
     if (path === conversationPath)
       return { session: { id: 'default', turns: structuredClone(turns) } };
