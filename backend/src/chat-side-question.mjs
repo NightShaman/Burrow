@@ -453,6 +453,14 @@ export async function answerSideQuestion({ job, stores, rootDir, agentRuntime, s
       onAttempt: () => ++modelCall,
     });
     if (['image', 'audio'].includes(adapter.outputKind)) throw errorWithStatus('side_question_conversational_model_required', 400);
+    // Never persist the private document in a queued side-question snapshot.
+    // Re-check its current owner and activation at dispatch.
+    const privateFile = !owner && await stores?.innerSelf?.file(agentId);
+    if (privateFile) {
+      const files = [...snapshot.profileFiles.files];
+      files.splice(1, 0, privateFile);
+      snapshot = { ...snapshot, profileFiles: { ...snapshot.profileFiles, files } };
+    }
     const baseMessages = buildMessages(snapshot, job.message, job.attachments || []);
     const prepared = modelInputForPlainTurn({ promptMessages: baseMessages, attachments: job.attachments || [], modelConfig: config, modelAdapter: adapter });
     const messages = prepared.messages || baseMessages;

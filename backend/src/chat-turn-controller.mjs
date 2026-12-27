@@ -207,7 +207,23 @@ export function chatTurnSummary(result) {
   };
 }
 
+export function hasPrivateIdentity(result) {
+  return result?.prompt?.stats?.profileFiles?.includes('INNER_SELF.md') ||
+      [result?.contextEngine, result?.debug?.contextCompression?.preCompressionInspection]
+        .some(context => context?.support?.profileFiles?.files?.some(file => file.id === 'inner_self'));
+}
+
+export function cliChatJson(result) {
+  return hasPrivateIdentity(result) ? chatTurnProgressResponse(result) : result;
+}
+
 export function chatTurnResponse(result, { ok = result?.ok } = {}) {
+  // The legacy non-streaming envelope includes the prompt and pre-compression
+  // context. Use the existing public envelope for private-profile turns;
+  // deliberate operator inspection of the actual dispatch remains available.
+  if (hasPrivateIdentity(result)) {
+    return chatTurnProgressResponse(result, { ok });
+  }
   return { ok, summary: chatTurnSummary(result), result: { ...result, ...chatResultMetadata(result) } };
 }
 

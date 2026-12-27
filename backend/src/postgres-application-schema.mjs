@@ -1,3 +1,4 @@
+import { POSTGRES_INNER_SELF_SQL } from './inner-self-schema.mjs';
 import { AGENT_HISTORY_RUNS_SQL } from './agent-history-runs.mjs';
 import { POSTGRES_AGENT_HISTORY_SQL } from './agent-history-sql.mjs';
 import { POSTGRES_WORKFLOW_WEBHOOK_SQL } from './workflow-webhook.mjs';
@@ -665,4 +666,5 @@ ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destin
   { version: 157, name: 'image-usage-subsets', sql: POSTGRES_IMAGE_USAGE_SQL },
   { version: 158, name: 'quota-observations', sql: POSTGRES_QUOTA_SQL },
   { version: 159, name: 'auto-reasoning', sql: POSTGRES_AUTO_REASONING_SQL },
+  { version: 160, name: 'inner-self', sql: POSTGRES_INNER_SELF_SQL },
 ]);

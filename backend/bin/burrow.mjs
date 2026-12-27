@@ -16,6 +16,7 @@ import { createOpenAICompatibleModelAdapter } from '../src/model-adapter.mjs';
 import { withCliPostgres } from '../src/cli-postgres.mjs';
 import { agentRuntimeContext } from '../src/agent-registry.mjs';
 import { runAskChat } from '../src/app-runtime.mjs';
+import { cliChatJson } from '../src/chat-turn-controller.mjs';
 import { runCliSessionSearch } from '../src/cli-session-search.mjs';
 import { translateBlockers } from '../src/workbench-status.mjs';
 import { ensureDefaultGlobalWorkspace } from '../src/runtime-workspace-defaults.mjs';
@@ -426,7 +427,7 @@ async function runAgentCommand({ rootDir, args, command, message, stores, runtim
       callModel: Boolean(args.call_model),
       args: turnArgs,
     });
-    if (args.json) console.log(JSON.stringify(result, null, 2));
+    if (args.json) console.log(JSON.stringify(cliChatJson(result), null, 2));
     else console.log(compactAskChatText(result));
     return;
   }

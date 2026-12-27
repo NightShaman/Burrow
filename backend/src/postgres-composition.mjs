@@ -1,3 +1,4 @@
+import { createInnerSelf } from './inner-self.mjs';
 import { threadAssignmentReader } from './calling-thread-grants.mjs';
 import { PostgresOperatorDecisionStore } from './postgres-operator-decision-store.mjs';
 import { PostgresModConversationStore } from './postgres-mod-conversation-store.mjs';
@@ -144,6 +145,7 @@ export async function createPostgresApplication({
     completionEventSettings: new PostgresCompletionEventSettingsStore({ ...common, key: encryptionKey, ...(clock ? { clock } : {}) }),
     conversations: new PostgresSessionStore({ ...common, ...(clock ? { clock } : {}) }),
     };
+    stores.innerSelf = createInnerSelf({pool:sharedPool, stores, runtimeRoot});
     stores.brainEmbeddings = new PostgresBrainEmbeddings({ pool: sharedPool, models: stores.models, provider: new BrainEmbeddingProvider({models:stores.models,workload:'brain-embedding'}), logger });
     stores.completionEvents.workflowFollowThroughWake = () => stores.workflowFollowThrough.publish();
     stores.operatorDecisions = new PostgresOperatorDecisionStore({ ...common, workflowFollowThrough: stores.workflowFollowThrough });
@@ -176,6 +178,7 @@ export async function createPostgresApplication({
         () => groupChatServiceForStores(stores)?.close(),
         () => archiveChatBackfill.close(),
         () => operatorBackfill.close(),
+        () => stores.innerSelf.close(),
         () => stores.sessionRecallBackfill.close(),
         () => stores.conversationEmbeddings.close(),
         () => stores.brainEmbeddings.close(),
