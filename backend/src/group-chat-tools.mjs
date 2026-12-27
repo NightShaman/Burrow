@@ -68,7 +68,8 @@ export async function executeGroupChatTool({ action, groupChannelContext, agentI
     if (tool === 'group_chats_read') {
       return await withGroupChannelAdmission({ rootDir: dataRoot, channelId: args.channelId }, async () => {
         await memberRoom(args.channelId);
-        const detail = await readGroupChannelTurns({ rootDir: dataRoot, conversationStore: stores.conversations, channelId: args.channelId, limit: args.limit ?? 200, before: args.before });
+        const detail = await readGroupChannelTurns({ rootDir: dataRoot, conversationStore: stores.conversations,
+          viewerAgentId: actor.agentId, signal: abortSignal, channelId: args.channelId, limit: args.limit ?? 200, before: args.before });
         if (!detail) throw new Error('group_channel_not_found');
         return { tool, ok: true, ...detail, resultCount: detail.turns.length };
       });

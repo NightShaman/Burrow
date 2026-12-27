@@ -487,13 +487,25 @@ export function tiddleStatus(options = {}) { return runAsync(tiddleStatusOperati
 
 export function listDueTiddlePasses(options = {}) { return runAsync(listDueTiddlePassesOperation(options)); }
 
-export function runTiddlePass(options = {}) {
+export function runTiddlePass(input = {}) {
+  const eras = input.stores?.memoryEras;
+  const run = () => runTiddlePassInEra(input);
+  return eras ? eras.during(text(input.agentId), run) : run();
+}
+
+function runTiddlePassInEra(options = {}) {
   const at = options.at || iso();
   return withTiddleOccurrence({ stores: options.stores, agentId: text(options.agentId), kind: 'pass', at, scheduled: options.scheduled === true,
     signal: options.signal, operation: (assertOwner, ownerClient) => runTiddlePassOwned({ ...options, at, assertOwner, ownerClient }) });
 }
 
-export function runTiddleSynthesis(options = {}) {
+export function runTiddleSynthesis(input = {}) {
+  const eras = input.stores?.memoryEras;
+  const run = () => runTiddleSynthesisInEra(input);
+  return eras ? eras.during(text(input.agentId), run) : run();
+}
+
+function runTiddleSynthesisInEra(options = {}) {
   const at = options.at || iso();
   return withTiddleOccurrence({ stores: options.stores, agentId: text(options.agentId), kind: 'synthesis', at, scheduled: options.scheduled === true,
     signal: options.signal, operation: (assertOwner, ownerClient) => runTiddleSynthesisOwned({ ...options, at, assertOwner, ownerClient }) });

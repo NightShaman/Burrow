@@ -251,6 +251,11 @@ export async function executeReviewedProposalActions({ conversationStore = null,
             return entries.flatMap(entry => entry?.metadata?.attachments || []).find(item => item?.artifactPath === attachmentId) || {};
           };
         }
+        // Legacy metadata need not exist on disk. After an era switch a
+        // path alone cannot prove a private upload belongs to the active era.
+        if (loadLegacyMetadata && !executionContext?.groupAttachments &&
+            await attachmentConversationStore.eraRanges?.(agentId) != null &&
+            (await loadLegacyMetadata()).artifactPath !== attachmentId) throw new Error('attachment_not_found');
         const attachment = forgeReference ? forgeReference.attachment
           : attachmentId?.startsWith(OPERATOR_REFERENCE_IMAGE_ATTACHMENT_PREFIX)
           ? await executionContext?.stores?.referenceImages?.viewOperator(attachmentId)

@@ -1,3 +1,4 @@
+import { groupEntryVisible, groupEraRanges } from './group-era-visibility.mjs';
 import { createGroupSteering } from './group-steering.mjs';
 import { validateRoomWakeOverride } from './conversation-settings.mjs';
 import { assertRoomGeneration } from './group-channel-store.mjs';
@@ -109,7 +110,12 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
         runtime = await participant(agentId);
         const senderRuntime = senderAgentId ? await participant(senderAgentId) : null;
         const context = await inRoom(async ({ fresh }) => {
-          const room = await readGroupChannelTurns({ rootDir, conversationStore, channelId: channel.id, limit: 500 });
+          // A recovered or queued wake may predate this participant's era.
+          // Do not forward its body/uploads or write a failure to the room.
+          const ranges = await groupEraRanges(conversationStore, agentId);
+          if (!groupEntryVisible(entry, ranges)) return null;
+          const room = await readGroupChannelTurns({ rootDir, conversationStore, channelId: channel.id, limit: 500,
+            roomRanges: ranges, signal: controller.signal });
           const peerMessage = senderRuntime ? { senderAgentId,
             senderAgentName: senderRuntime.agent?.name || senderAgentId, sourceSessionId: sessionId,
             messageMode: 'group', roomEntryId: entry.id } : null;
@@ -123,6 +129,7 @@ export function createGroupChatService({ runtimeDataRoot, projectRoot, stores, r
             operatorUploads: entry.metadata?.sender === 'operator' ? entry.metadata.attachments : null, ...(job ? { scheduledJobId: job.id } : {}) });
         });
         controller.signal.throwIfAborted();
+        if (!context) return completeWake('cancelled');
         record.phase = 'thinking';
         notify();
         let selection = {};

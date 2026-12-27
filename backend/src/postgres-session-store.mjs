@@ -11,6 +11,7 @@ import { fenceChatInputsForReset } from './postgres-chat-input-store.mjs';
 import { matchCompactionOccurrences, COMPACTION_COPY_BATCH_SIZE } from './postgres-compaction.mjs';
 import { readArchiveTranscriptPage } from './postgres-archive-page.mjs';
 import { listGroupChannelArchiveCatalog, listGroupChannelArchiveCalendarDates, readGroupChannelArchivePage } from './postgres-group-channel-read.mjs';
+import { groupEntryVisible, groupEraRanges, groupEraSQL } from './group-era-visibility.mjs';
 import { groupParticipantRunProvenanceSQL } from './postgres-group-participant.mjs';
 import { retentionSessionCandidate } from './retention.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
@@ -78,10 +79,11 @@ export function assertConversationDeletionAllowed(sessionId, metadata = {}) {
 
 /** Staged PostgreSQL authority boundary; callers explicitly own the pool. */
 export class PostgresSessionStore {
-  constructor({ pool, ownsPool = false, clock = stamp } = {}) {
+  constructor({ pool, ownsPool = false, clock = stamp, memoryEras = null } = {}) {
     if (!pool?.query || !pool?.connect) throw new Error('session_postgres_pool_required');
-    this.pool = normalizePostgresPool(pool); this.ownsPool = ownsPool; this.clock = clock; this.proofProjection = null;
+    this.pool = normalizePostgresPool(pool); this.ownsPool = ownsPool; this.clock = clock; this.proofProjection = null; this.memoryEras = memoryEras;
   }
+  eraRanges(agentId) { return this.memoryEras?.ranges(agentId) ?? null; }
   // A separate read owner, never given the facade or its mutation callbacks.
   // Lazy creation also preserves lightweight prototype-based read adapters.
   get archiveReads() { return this.archiveReadStore ||= new PostgresSessionReadStore({ pool: this.pool }); }
@@ -297,7 +299,7 @@ export class PostgresSessionStore {
     return withPostgresTransaction(this.pool, async client => {
       await client.query('SELECT 1 FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 FOR UPDATE', [agentId, sessionId]);
       const transaction = postgresTransactionContext(client);
-      return work(new PostgresSessionStore({ pool: transaction, clock: this.clock }), transaction);
+      return work(new PostgresSessionStore({ pool: transaction, clock: this.clock, memoryEras: this.memoryEras }), transaction);
     }, { signal });
   }
 
@@ -399,14 +401,16 @@ export class PostgresSessionStore {
     return rowEntry(rows[0]);
   }
 
-  async readMessageTail({ agentId: rawAgentId, sessionId: rawSessionId, limit = 200, before = null } = {}) {
+  async readMessageTail({ agentId: rawAgentId, sessionId: rawSessionId, limit = 200, before = null, roomRanges = null } = {}) {
     const agentId = required(rawAgentId, 'agentId'); const sessionId = required(rawSessionId, 'sessionId');
     const size = limitValue(limit); let cursor = before == null ? null : cursorValue(before).toString();
     const matches = [];
     while (matches.length <= size) {
-      const { rows } = await this.pool.query(`SELECT sequence,entry FROM conversation_entries
-        WHERE agent_id=$1 AND session_id=$2 AND ($3::bigint IS NULL OR sequence<$3::bigint)
-        ORDER BY sequence DESC LIMIT $4`, [agentId, sessionId, cursor, 256]);
+      const values = [agentId, sessionId, cursor, 256];
+      const scope = agentId === 'group-channel' ? groupEraSQL(values, roomRanges) : '';
+      const { rows } = await this.pool.query(`SELECT sequence,entry FROM conversation_entries e
+        WHERE agent_id=$1 AND session_id=$2 AND ($3::bigint IS NULL OR sequence<$3::bigint) ${scope}
+        ORDER BY sequence DESC LIMIT $4`, values);
       for (const row of rows) {
         if (row.entry.type === 'message') matches.push(rowEntry(row));
         if (matches.length > size) break;
@@ -473,6 +477,7 @@ export class PostgresSessionStore {
     const entry = await this.readActiveEntryById({agentId:room ? 'group-channel' : agentId,
       sessionId, entryId:ref.entryId, includeResetHistory:!room, signal, deadline});
     if (entry?.id !== ref.entryId) return null;
+    if (room && !groupEntryVisible(entry, await groupEraRanges(this, agentId))) return null;
     const access = room ? await sessionReadQuery(this.pool, `SELECT 1 FROM group_channels g
       JOIN conversation_sessions s ON s.agent_id='group-channel' AND s.session_id=g.id
       WHERE g.id=$1 AND g.deleted_at IS NULL AND $2=ANY(g.participant_agent_ids)
@@ -486,7 +491,8 @@ export class PostgresSessionStore {
     const {agentId,sessionId,signal,deadline} = input;
     const lanes = sessionIds => this.listLegacyGroupParticipantSessions({agentId,sessionIds,signal,deadline});
     if (!input.room && sessionId.startsWith('group-') && (await lanes([sessionId])).length) { input.onSkip?.(); return []; }
-    const hits = await suggestDialogue(this.pool,this.embeddings,input);
+    const roomRanges = input.room && input.roomRanges === undefined ? await groupEraRanges(this, agentId) : input.roomRanges;
+    const hits = await suggestDialogue(this.pool,this.embeddings,{...input, roomRanges});
     if (input.room) return hits;
     // A private session name can start with group-. Check durable provenance.
     const possible = [...new Set(hits.map(r=>r.session_id).filter(id=>id.startsWith('group-')))];

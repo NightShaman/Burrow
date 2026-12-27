@@ -34,7 +34,7 @@ export async function forgeReferencePreview(store, id, index, room) {
             (await room.conversationStore.listLegacyGroupParticipantSessions({agentId, sessionIds:[sessionId]})).length)) return null;
         if (channel) {
           if (!(Date.parse(channel.createdAt) <= Date.parse(job.createdAt))) return null;
-          group = groupAttachments({ ...room, agentId, context: createGroupChannelContext({
+          group = groupAttachments({ ...room, agentId, operatorPreview: true, context: createGroupChannelContext({
             channelId, generation: channel.generation, rootDir: room.rootDir, channelCreatedAt: channel.createdAt,
             participantAgentIds: channel.participantAgentIds }) });
         }

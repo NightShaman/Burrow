@@ -1,3 +1,4 @@
+import { groupEntryVisible, groupEraRanges } from './group-era-visibility.mjs';
 import { assertRoomGeneration, readGroupChannel, readGroupChannelTurns, withGroupChannelAdmission } from './group-channel-store.mjs';
 
 // Only runtime ingress mints these capabilities. Tool arguments, transcript text,
@@ -11,13 +12,20 @@ export function createGroupChannelContext(context) {
 export function assertTrustedGroupChannelContext(context) {
   if (!contexts.has(context)) throw new Error('agent_message_room_context_untrusted');
 }
-export async function refreshGroupChannelContext(context, { conversationStore, sender, recipient }) {
+export async function refreshGroupChannelContext(context, { conversationStore, sender, recipient, triggerEntryId = context.triggerEntryId }) {
   assertTrustedGroupChannelContext(context);
-  const room = await readGroupChannelTurns({ ...context, conversationStore, limit: 500 });
+  const ranges = await groupEraRanges(conversationStore, recipient);
+  const room = await readGroupChannelTurns({ ...context, conversationStore, limit: 500, roomRanges: ranges });
   assertMembers(room?.channel, sender, recipient);
   assertRoomGeneration(room.channel, context.generation ?? '0');
   if (context.channelCreatedAt && context.channelCreatedAt !== room.channel.createdAt) throw new Error('group_channel_replaced');
-  return createGroupChannelContext({ ...context, channelName: room.channel.name,
+  // Recheck at actual runtime admission, including continuations. A trigger
+  // outside the bounded tail is not necessarily hidden.
+  if (ranges !== null && triggerEntryId && !room.turns.some(turn => turn.id === triggerEntryId)) {
+    const trigger = await conversationStore.readActiveEntryById({ agentId: 'group-channel', sessionId: context.channelId, entryId: triggerEntryId });
+    if (trigger?.id !== triggerEntryId || !groupEntryVisible(trigger, ranges)) throw new Error('group_trigger_unavailable');
+  }
+  return createGroupChannelContext({ ...context, triggerEntryId, channelName: room.channel.name,
     participantAgentIds: room.channel.participantAgentIds, turns: room.turns.filter(turn => turn.metadata?.replyEntersPrompt !== false && turn.metadata?.failed !== true && turn.metadata?.terminalStatus !== 'failed') });
 }
 function assertMembers(channel, sender, recipient) {

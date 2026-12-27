@@ -399,7 +399,13 @@ export class PostgresSessionReadStore {
             ORDER BY CASE WHEN source_store='live' THEN 0 ELSE 1 END,
               CASE WHEN source_store='live' THEN ordinal END DESC,generation DESC NULLS LAST,source_id DESC,ordinal LIMIT 1) winner`,
         [agentId, sessionId, ids.slice(offset, offset + 256).map(id => JSON.stringify(id))]);
-        for (const row of rows) entries.push({ entry: row.entry, ordinal: BigInt(row.ordinal), createdAt: row.created_at, store: row.source_store, sourceId: row.source_id });
+        for (const row of rows) {
+          // Room recaps need the live storage sequence, not a payload field or
+          // an ordinal from a different partition, for participant visibility.
+          const entry = agentId === 'group-channel' ? { ...row.entry,
+            sequence: row.source_store === 'live' ? String(row.ordinal) : null } : row.entry;
+          entries.push({ entry, ordinal: BigInt(row.ordinal), createdAt: row.created_at, store: row.source_store, sourceId: row.source_id });
+        }
       }
       signal?.throwIfAborted();
       return entries.sort((a,b) => String(a.entry.timestamp ?? a.entry.ts ?? a.createdAt).localeCompare(String(b.entry.timestamp ?? b.entry.ts ?? b.createdAt)) || (a.store === b.store ? (a.ordinal < b.ordinal ? -1 : a.ordinal > b.ordinal ? 1 : (a.sourceId < b.sourceId ? 1 : a.sourceId > b.sourceId ? -1 : 0)) : a.store === 'archive' ? -1 : 1)).map(row => row.entry);

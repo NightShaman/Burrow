@@ -1,3 +1,4 @@
+import { groupEntryVisible, groupEraRanges } from './group-era-visibility.mjs';
 import { isRoomUploadFor } from './group-attachments.mjs';
 import { dialogueSnippet, dialogueTurn } from './dialogue-projection.mjs';
 import { groupSessionId } from './group-session-id.mjs';
@@ -17,19 +18,20 @@ export function bindReferenceCatalog(conversations, getCatalog) {
   catalogs.set(conversations, getCatalog);
 }
 
-async function groupEntry(ref, { conversations, rootDir, signal, agentId, groupChannelContext }) {
+async function groupEntry(ref, { conversations, rootDir, signal, agentId, shared, groupChannelContext }) {
   const { channelId, generation, entryId } = ref;
   if (groupChannelContext?.channelId === channelId && (groupChannelContext.generation ?? '0') !== generation) return null;
   const room = async () => {
     const channel = await readGroupChannel({ rootDir, id: channelId, signal });
     return channel?.id === channelId && (channel.generation ?? '0') === generation &&
-      (!agentId || channel.participantAgentIds.includes(agentId)) ? channel : null;
+      (!agentId || shared || channel.participantAgentIds.includes(agentId)) ? channel : null;
   };
   const before = await room();
   if (!before) return null;
   const entry = await conversations.readActiveEntryById({ agentId: 'group-channel', sessionId: channelId, entryId, signal });
   if (entry?.id !== entryId || entry.type !== 'message' || entry.visibility !== 'chat' || entry.entersPrompt !== false ||
       entry.metadata?.kind !== 'group-channel' || entry.metadata.channelId !== channelId) return null;
+  if (!groupEntryVisible(entry, await groupEraRanges(conversations, agentId))) return null;
   const after = await room();
   return after && after.createdAt === before.createdAt ? { entry, channel: after } : null;
 }
@@ -51,13 +53,13 @@ async function privateSource(conversations, { agentId, sessionId }, signal) {
 }
 
 // Operator Archive and native agents have different authority and projections.
-export async function operatorReference(ref, { conversations, forge, rootDir, resolveAgentRuntime, signal }) {
+export async function operatorReference(ref, { conversations, forge, rootDir, resolveAgentRuntime, signal, viewerAgentId }) {
   if (ref.kind === 'forge') {
     const artifact = await savedArtifact(ref, forge);
     return artifact && { artifact };
   }
   if (ref.kind === 'group') {
-    const record = await groupEntry(ref, { conversations, rootDir, signal });
+    const record = await groupEntry(ref, { conversations, rootDir, signal, agentId:viewerAgentId, shared:true });
     return record && { turn: compactGroupArchiveTurn(record.entry, compactChatTurn) };
   }
   if (ref.kind !== 'message') return null;
@@ -96,7 +98,7 @@ async function agentRecord(ref, context, signal, shared) {
     case 'group': {
       const service = groupChatServiceForStores(stores);
       if (!service || (await service.participant(agentId)).agentId !== agentId) return null;
-      const record = await groupEntry(ref, { conversations, rootDir: await service.rootDir(), agentId: shared ? null : agentId, groupChannelContext, signal });
+      const record = await groupEntry(ref, { conversations, rootDir: await service.rootDir(), agentId, shared, groupChannelContext, signal });
       if (!record) return null;
       const { entry, channel } = record;
       const m = entry.metadata;

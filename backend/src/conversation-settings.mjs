@@ -11,7 +11,7 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 const identity = value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 240;
 const key = scope => `conversation-settings:${JSON.stringify(scope.channelId ? ['group', scope.channelId, scope.createdAt] : ['private', scope.agentId, scope.sessionId])}`;
 const empty = () => ({ models: {} });
-async function isRoomSession({ stores, agentId, sessionId, rootDir }) {
+export async function isRoomSession({ stores, agentId, sessionId, rootDir }) {
   const metadata = await stores.conversations.getMetadata({ agentId, sessionId });
   if (metadata?.groupChannelId || metadata?.sessionKind === 'group-channel') return true;
   if (rootDir && isRotatedLaneCandidate(sessionId)) {

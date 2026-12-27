@@ -1,3 +1,4 @@
+import { PostgresMemoryEraStore } from './postgres-memory-era-store.mjs';
 import { createInnerSelf } from './inner-self.mjs';
 import { threadAssignmentReader } from './calling-thread-grants.mjs';
 import { PostgresOperatorDecisionStore } from './postgres-operator-decision-store.mjs';
@@ -101,7 +102,9 @@ export async function createPostgresApplication({
     const workingMemoryRetention = new PostgresWorkingMemoryRetentionSettingsStore({ ...common, ...(clock ? { clock } : {}) });
     const referenceImages = new PostgresAgentReferenceImageStore({ pool: sharedPool, runtimeRoot, logger });
     const modStoreFactory = postgresModStoreFactory({ pool: sharedPool, key: encryptionKey });
+    const memoryEras = new PostgresMemoryEraStore(common);
     const stores = {
+    memoryEras,
     referenceImages,
     reporting: createModReporting(sharedPool),
     agentRuns: new PostgresAgentRunFeed(common),
@@ -143,7 +146,7 @@ export async function createPostgresApplication({
     taskWorkflowWaits: new PostgresTaskWorkflowWaitStore(common),
     workflowFollowThrough: new PostgresWorkflowFollowThroughStore(common),
     completionEventSettings: new PostgresCompletionEventSettingsStore({ ...common, key: encryptionKey, ...(clock ? { clock } : {}) }),
-    conversations: new PostgresSessionStore({ ...common, ...(clock ? { clock } : {}) }),
+    conversations: new PostgresSessionStore({ ...common, memoryEras, ...(clock ? { clock } : {}) }),
     };
     stores.innerSelf = createInnerSelf({pool:sharedPool, stores, runtimeRoot});
     stores.brainEmbeddings = new PostgresBrainEmbeddings({ pool: sharedPool, models: stores.models, provider: new BrainEmbeddingProvider({models:stores.models,workload:'brain-embedding'}), logger });
@@ -152,6 +155,7 @@ export async function createPostgresApplication({
     stores.followThrough.workflowFollowThrough = stores.workflowFollowThrough;
     stores.brains.embeddings = stores.brainEmbeddings;
     stores.conversationEmbeddings = new PostgresConversationEmbeddings({ pool: sharedPool, models: stores.models, settings: stores.brainEmbeddings, provider: new BrainEmbeddingProvider({models:stores.models,workload:'conversation-embedding'}), logger });
+    stores.brainEmbeddings.memoryEras = stores.conversationEmbeddings.memoryEras = memoryEras;
     stores.brainEmbeddings.conversations = stores.conversationEmbeddings;
     stores.conversations.embeddings = stores.conversationEmbeddings;
     stores.sessionRecallBackfill = createSessionRecallBackfillWorker({pool:sharedPool,onError:({code})=>logger?.warn?.('session_recall_backfill_unavailable',{code})});

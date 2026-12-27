@@ -86,11 +86,11 @@ export function createModBoardAndGroups({ stores, ownerModId, groupChannelRoot, 
       input(value, []);
       return bounded({ rooms: (await listGroupChannels({ rootDir: await root(), signal })).map(({ id, name, participantAgentIds }) => ({ id, name, participantAgentIds })) });
     },
-    async readGroupRoom(value) {
+    async readGroupRoom(value, {caller} = {}) {
       input(value, ['roomId', 'limit', 'before']); id(value.roomId);
       if (value.limit !== undefined && (!Number.isInteger(value.limit) || value.limit < 1 || value.limit > 100)) invalid();
       if (value.before !== undefined && (typeof value.before !== 'string' || !/^\d{1,30}$/.test(value.before))) invalid();
-      return bounded(await readGroupChannelTurns({ rootDir: await root(), conversationStore: stores.conversations, channelId: value.roomId, limit: value.limit ?? 50, before: value.before ?? null }));
+      return bounded(await readGroupChannelTurns({ rootDir: await root(), conversationStore: stores.conversations, channelId: value.roomId, viewerAgentId:caller?.agentId, limit: value.limit ?? 50, before: value.before ?? null }));
     },
     async sendGroupMessage(value, options = {}) {
       input(value, ['roomId', 'message', 'agentIds', 'noWake', 'wakeOverride', 'directiveScope', 'projectId', 'taskId']); id(value.roomId);

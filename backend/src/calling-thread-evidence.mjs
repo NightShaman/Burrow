@@ -1,3 +1,4 @@
+import { groupEntryVisible, groupEraRanges } from './group-era-visibility.mjs';
 import { groupSessionId } from './group-session-id.mjs';
 import { providerErrorSecrets } from './model-failure.mjs';
 import { randomBytes } from 'node:crypto';
@@ -33,7 +34,9 @@ async function captureRoom({ context, action, modelConfig, agentId, sessionId, c
     const protectedValues = [...new Set([...providerErrorSecrets(modelConfig || {}), ...mcpConnectionValues(null, context.protectedValues),
       ...[...context.mcpConnections.values()].flatMap(c => mcpConnectionValues(c))])];
     const clean = text => redactThreadRefs(redactProtectedText(text, protectedValues).replace(/protected:\/\/[\w-]+/gi, '[protected reference]'), '[protected reference]');
+    const ranges = await groupEraRanges(context.stores.conversations, agentId);
     const gaps = [], pages = [], seen = new Set();
+    let eraGap = false;
     const cursorSecret = randomBytes(32);
     let before = null, bytes = 0, trigger = false;
     for (let pageNumber = 0; pageNumber < 20; pageNumber++) {
@@ -43,6 +46,7 @@ async function captureRoom({ context, action, modelConfig, agentId, sessionId, c
       const speech = [];
       for (const e of page.entries) {
         signal.throwIfAborted();
+        if (!groupEntryVisible(e, ranges)) { eraGap = true; continue; }
         if (seen.has(e.id) || e.sessionId !== room.channelId || e.metadata?.channelId !== room.channelId || e.metadata?.kind !== 'group-channel') deny();
         seen.add(e.id);
         const at = Date.parse(e.ts);
@@ -79,6 +83,7 @@ async function captureRoom({ context, action, modelConfig, agentId, sessionId, c
     // The originating room message must actually be in the authorized source.
     // A stale prompt or unavailable history cannot attest a different room.
     if (!trigger) return;
+    if (eraGap) gaps.push('room_history_limited_to_agent_era');
     await authorized();
     return context.stores.minions.saveThreadView({ ...scope, agentId, sessionId,
       conversationId: conversationId || sessionId, runId: context.parentRunId, resetGeneration: origin.resetGeneration,

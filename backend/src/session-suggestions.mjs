@@ -1,3 +1,4 @@
+import { groupEntryVisible, groupEraRanges } from './group-era-visibility.mjs';
 import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { normalizeProviderMessage } from './provider-messages.mjs';
 import { isDisplayChatMessage } from './session-entry.mjs';
@@ -128,12 +129,17 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
       text:messages.flatMap(m => (Array.isArray(m.content) ? m.content.map(p => p?.text) : [m.content])
         .filter(t => typeof t === 'string').map(clean)) };
     const args = {agentId,sessionId,room,pairs,query,embed,signal:bound,deadline};
+    const scope = room && pairs.length ? groupEraRanges(store, agentId) : null;
     let completed = 0;
     const collect = async kind => {
       try {
         let skipped = false;
-        const hits = await store.suggestDialogue({...args,kind,onSkip: () => { skipped = true; }});
+        const roomRanges = await scope;
+        if (bound.aborted) return;
+        const candidates = await store.suggestDialogue({...args,kind,roomRanges,onSkip: () => { skipped = true; }});
         if (!bound.aborted && !skipped) {
+          const hits = roomRanges === null ? candidates : candidates.filter(row => groupEntryVisible(
+            row.sequence == null ? row.entry : row, roomRanges));
           if (kind === 'baseline') baseline.push(...hits);
           else { rows.push(...hits); completed++; }
          }

@@ -133,7 +133,13 @@ async function admitGroupRuntimeTurn(options) {
   return { ...options, groupChannelContext };
 }
 
-export async function runAskChat(options = {}) {
+export async function runAskChat(input = {}) {
+  const eras = input.stores?.memoryEras;
+  const run = () => runAskChatInEra(input);
+  return eras ? eras.during(input.agentRuntime?.agentId || resolveRuntimeStateConfig(input).agentId, run) : run();
+}
+
+async function runAskChatInEra(options = {}) {
   if (options.groupChannelContext) assertTrustedGroupChannelContext(options.groupChannelContext);
   if (options.agentRuntime) requireAgentId(options.agentRuntime.agentId);
   const feed = options.stores?.agentRuns;

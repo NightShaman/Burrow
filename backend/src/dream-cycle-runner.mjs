@@ -244,7 +244,12 @@ Existing: ${JSON.stringify(records)}`;
   return { ...result, diagnostics, action: reconciliation.action };
 }
 
-export async function runDreamExtractionDiagnostic({ agentId, rootDir = null, generatedAt = now(), phase = null, modelAdapter = null, modelConfig = null, traceLogger = null, echoAllowedSourceRefs = false, conversationStore = null, conversationSessionIds = null, stores = null } = {}) {
+export async function runDreamExtractionDiagnostic(input = {}) {
+  const run = () => diagnosticInEra(input);
+  return input.stores?.memoryEras ? input.stores.memoryEras.during(text(input.agentId), run) : run();
+}
+
+async function diagnosticInEra({ agentId, rootDir = null, generatedAt = now(), phase = null, modelAdapter = null, modelConfig = null, traceLogger = null, echoAllowedSourceRefs = false, conversationStore = null, conversationSessionIds = null, stores = null } = {}) {
   const id = text(agentId);
   if (!id) throw new Error('dream_cycle_agent_required');
   const phases = phase ? [text(phase).toLowerCase()] : [...PHASES];
@@ -283,7 +288,13 @@ export async function runDreamExtractionDiagnostic({ agentId, rootDir = null, ge
 }
 
 
-export async function runDreamCycle({ agentId, rootDir = null, generatedAt = now(), runId: requestedRunId = null, scheduledFor = null, trigger = null, modelAdapter = null, modelConfig = null, traceLogger = null, signal = null, stores } = {}) {
+export function runDreamCycle(input = {}) {
+  const eras = input.stores?.memoryEras;
+  const run = () => runDreamCycleInEra(input);
+  return eras ? eras.during(text(input.agentId), run) : run();
+}
+
+async function runDreamCycleInEra({ agentId, rootDir = null, generatedAt = now(), runId: requestedRunId = null, scheduledFor = null, trigger = null, modelAdapter = null, modelConfig = null, traceLogger = null, signal = null, stores } = {}) {
   const id = text(agentId); if (!id) throw new Error('dream_cycle_agent_required');
   if (!stores) throw new Error('dream_cycle_stores_required');
   const { dreamSettings, profiles: profileStore, dreamDiary: diaryStore, dreamCycles: cycleStore, metadata: metadataStore, brains: brainStore } = stores || {};

@@ -285,7 +285,7 @@ export class PostgresConversationEmbeddings {
     page.length===this.batchSize?JSON.stringify([page.at(-1).agent_id,page.at(-1).hash]):null]);
   });
  }
- async indexOne(s,signal) {
+ async indexOne(s,signal,owner) {
   const st=await this.state();
   const row=(await this.pool.query(`SELECT d.* FROM conversation_embedding_documents d WHERE d.indexed_epoch=0 AND d.next_attempt_at<=now()
    AND EXISTS(SELECT 1 FROM conversation_embedding_refs f JOIN conversation_recall_rows r USING(${key}) JOIN conversation_sessions s USING(agent_id,session_id)
@@ -294,7 +294,13 @@ export class PostgresConversationEmbeddings {
   if(!row)return false;
   let phase='provider';
   try{
-   const vector=checkedVector(await abortable(()=>this.provider.embed({connectionId:s.connection_id,model:s.model,text:row.text,signal}),signal),st.dimensions);
+   const embed=()=>abortable(()=>this.provider.embed({connectionId:s.connection_id,model:s.model,text:row.text,signal}),signal);
+   const result=this.memoryEras ? await this.memoryEras.during(row.agent_id,async()=>{
+    const active=await this.pool.query('SELECT 1 FROM conversation_embedding_documents WHERE agent_id=$1 AND hash=$2 AND text=$3',[row.agent_id,row.hash,row.text]);
+    return active.rowCount ? embed() : null;
+   },owner) : await embed();
+   if(result===null && this.memoryEras)return false;
+   const vector=checkedVector(result,st.dimensions);
    signal.throwIfAborted();
    const current=await this.reconcile();if(!same(s,current)||signal.aborted)return false;
    phase='storage';
@@ -347,7 +353,7 @@ export class PostgresConversationEmbeddings {
    await this.backfillPage();await this.projectDirty();await this.cleanup();
    for(let i=0;i<this.embeddingBatchSize&&!controller.signal.aborted;i++){
     const current=await this.reconcile();if(!same(s,current))return;
-    if(!await this.indexOne(s,controller.signal))break;
+    if(!await this.indexOne(s,controller.signal,owner))break;
    }
   }finally{
    if(locked)await owner.query("SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':conversation-embedding-worker',0))").catch(error=>{if(!this.stopped)this.reportFailure(error, 'unlock');});

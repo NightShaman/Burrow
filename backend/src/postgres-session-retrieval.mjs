@@ -1,3 +1,4 @@
+import { groupEraSQL } from './group-era-visibility.mjs';
 import { recallLexicalQuery } from './session-recall-query.mjs';
 // Unicode 17.0 / ECMAScript default lower mappings, generated from Node.
 // PostgreSQL collation-dependent lower() is NOT the search authority. Originals
@@ -682,23 +683,24 @@ export async function suggestDialogue(pool, embeddings, input) {
       // Shared messages are display-only (entersPrompt=false), so recall rows
       // intentionally lack grams. Read only this live generation, never lanes.
       const values = [room.channelId,agentId,room.generation ?? '0',room.channelCreatedAt];
+      const scope = groupEraSQL(values, input.roomRanges ?? null);
       if (kind === 'baseline') {
         const source = `SELECT e.agent_id,e.session_id,e.sequence FROM group_channels g
           JOIN conversation_sessions s ON s.agent_id='group-channel' AND s.session_id=g.id
           JOIN conversation_entries e ON e.agent_id=s.agent_id AND e.session_id=s.session_id
           WHERE g.id=$1 AND g.deleted_at IS NULL AND g.created_at=$4::timestamptz
-          AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3`;
+          AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3 ${scope}`;
         return (await client.query(`${sample(source,'sequence::text')}
-          SELECT e.entry FROM selected JOIN conversation_entries e USING(agent_id,session_id,sequence)`,values)).rows;
+          SELECT e.sequence::text, e.entry FROM selected JOIN conversation_entries e USING(agent_id,session_id,sequence)`,values)).rows;
       }
       const probes = pairs.map(pair => '(' + pair.map(word =>
         `strpos(lower(e.entry::text),$${values.push(word)})>0`).join(' AND ') + ')');
       // Keep authorization and hits in one snapshot. An eligible room with no
       // matches emits a null row; a stale or inaccessible room emits no rows.
-      const { rows } = await client.query(`SELECT hit.entry FROM group_channels g
+      const { rows } = await client.query(`SELECT hit.sequence, hit.entry FROM group_channels g
         JOIN conversation_sessions s ON s.agent_id='group-channel' AND s.session_id=g.id
-        LEFT JOIN LATERAL (SELECT e.entry FROM conversation_entries e
-          WHERE e.agent_id=s.agent_id AND e.session_id=s.session_id AND (${probes.join(' OR ')})
+        LEFT JOIN LATERAL (SELECT e.sequence::text AS sequence, e.entry FROM conversation_entries e
+          WHERE e.agent_id=s.agent_id AND e.session_id=s.session_id ${scope} AND (${probes.join(' OR ')})
           ORDER BY e.sequence DESC LIMIT 24) hit ON true
         WHERE g.id=$1 AND g.deleted_at IS NULL AND g.created_at=$4::timestamptz
           AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3`, values);

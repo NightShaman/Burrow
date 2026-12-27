@@ -14276,6 +14276,359 @@
           }
         }
       }
+    },
+    "/api/memory/eras": {
+      "get": {
+        "operationId": "getMemoryEras",
+        "summary": "List active and dormant eras",
+        "description": "Operator only. Not available to agent calls or API tokens.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "activeId": {
+                      "type": "string"
+                    },
+                    "eras": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "active": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "createdAt",
+                          "active"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "activeId",
+                    "eras"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Operator required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Stale revision, unsafe legacy data or work in progress"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeMemoryEra",
+        "summary": "Create and activate, switch, or copy one archived Brain",
+        "description": "Operator only. Not available to agent calls or API tokens.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "activeId": {
+                      "type": "string"
+                    },
+                    "memoryId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Operator required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Stale revision, unsafe legacy data or work in progress"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "create"
+                        ]
+                      },
+                      "agentId": {
+                        "type": "string"
+                      },
+                      "expectedActiveId": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "agentId",
+                      "expectedActiveId",
+                      "name"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "switch"
+                        ]
+                      },
+                      "agentId": {
+                        "type": "string"
+                      },
+                      "expectedActiveId": {
+                        "type": "string"
+                      },
+                      "eraId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "agentId",
+                      "expectedActiveId",
+                      "eraId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "restore"
+                        ]
+                      },
+                      "agentId": {
+                        "type": "string"
+                      },
+                      "expectedActiveId": {
+                        "type": "string"
+                      },
+                      "eraId": {
+                        "type": "string"
+                      },
+                      "memoryId": {
+                        "type": "string"
+                      },
+                      "expectedRevision": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "agentId",
+                      "expectedActiveId",
+                      "eraId",
+                      "memoryId",
+                      "expectedRevision"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memory/eras/archive": {
+      "get": {
+        "operationId": "inspectMemoryEra",
+        "summary": "Inspect a section of dormant history",
+        "description": "Operator only. Not available to agent calls or API tokens.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "eraId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "brains",
+                "sessions",
+                "dreams",
+                "tiddle",
+                "working",
+                "handoffs",
+                "evidence"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "sourceRefs": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "content"
+                        ]
+                      }
+                    },
+                    "nextOffset": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "items",
+                    "nextOffset"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Operator required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Stale revision, unsafe legacy data or work in progress"
+          }
+        }
+      }
     }
   },
   "components": {

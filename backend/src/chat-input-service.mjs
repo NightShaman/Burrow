@@ -11,6 +11,12 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
   }
   async function submit(body, operatorLinks = false, broadcast = null) {
     const runtime = await resolveAgentRuntime(body.agentId);
+    // Cover snapshot capture through durable admission. Once queued the
+    // pending input itself prevents switching until execution finishes.
+    const admit = () => submitForAgent(runtime, body, operatorLinks, broadcast);
+    return stores.memoryEras ? stores.memoryEras.during(runtime.agentId, admit) : admit();
+  }
+  async function submitForAgent(runtime, body, operatorLinks, broadcast) {
     const normalized = chatTurnInputFromBody({ body });
     const identity = { agentId: runtime.agentId, sessionId: normalized.sessionId };
     const input = { ...identity, intent: body.intent, generation: body.generation, idempotencyKey: body.idempotencyKey,

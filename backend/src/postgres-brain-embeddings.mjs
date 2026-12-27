@@ -180,14 +180,14 @@ export class PostgresBrainEmbeddings {
    locked=(await client.query("SELECT pg_try_advisory_lock(hashtextextended(current_schema() || ':brain-embedding-worker',0)) AS locked")).rows[0].locked;
    if(sessionLost && !this.stopped)throw new Error('brain_embedding_worker_session_lost');
    if(!locked || controller.signal.aborted) return;
-   await this.drainOwned(controller.signal);
+   await this.drainOwned(controller.signal,client);
    if(sessionLost && !this.stopped)throw new Error('brain_embedding_worker_session_lost');
   } finally {
    if(locked) await client.query("SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':brain-embedding-worker',0))").then(()=>this.operationalState('unlock',null),error=>{if(!this.stopped)this.operationalState('unlock',error);});
    await client.end().then(()=>this.operationalState('session_close',null),error=>{if(!this.stopped)this.operationalState('session_close',error);});this.active.delete(controller);
   }
  }
- async drainOwned(signal) {
+ async drainOwned(signal,owner) {
   // Persistent jobs are authoritative. No total batch cap; next-attempt time
   // supplies durable retry/backoff and process restart recovery.
   while(!signal.aborted) {
@@ -197,7 +197,13 @@ export class PostgresBrainEmbeddings {
    if(!row) return;
    let phase='provider';
    try {
-    const vector=embeddingVector(await this.provider.embed({connectionId:s.connection_id,model:s.model,text:row.title+'\n'+row.content,signal}));
+    const embed=()=>this.provider.embed({connectionId:s.connection_id,model:s.model,text:row.title+'\n'+row.content,signal});
+    const result=this.memoryEras ? await this.memoryEras.during(row.agent_id,async()=>{
+     const active=await this.pool.query('SELECT 1 FROM brain_memories WHERE agent_id=$1 AND id=$2 AND revision=$3 AND title=$4 AND content=$5 AND deleted_at IS NULL',[row.agent_id,row.id,row.revision,row.title,row.content]);
+     return active.rowCount ? embed() : null;
+    },owner) : await embed();
+    if(result===null && this.memoryEras)continue;
+    const vector=embeddingVector(result);
     if(signal.aborted) return;
     this.operationalState('provider',null,{operation:'index'});
     phase='persistence';

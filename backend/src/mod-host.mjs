@@ -387,7 +387,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       });
       const result = await Promise.race([cancelled, Promise.resolve().then(() => {
         if (controller.signal.aborted) throw controller.signal.reason;
-        let caller = null;
+        let caller = ['readGroupRoom','readConversation'].includes(message.method) ? (invocation?.trustedCaller || invocation?.contextRecipient || null) : null;
         const management = message.method.startsWith('management');
         const coreApi = message.method === 'requestCoreApi';
         let parent = null;

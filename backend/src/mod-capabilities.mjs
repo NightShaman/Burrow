@@ -680,10 +680,11 @@ export function createModCapabilities({ reportingViews, callingThreadEnabled = f
       return { conversations, hasMore, nextCursor };
 
     },
-    async readConversation(input, { signal } = {}) {
+    async readConversation(input, { signal, caller } = {}) {
       const { agentId, sessionId, archiveId = null, limit, before = null, from = null, to = null, oversizedTurn } = plain(input);
       const isRoom = agentId === GROUP_CHANNEL_AGENT_ID;
       if (isRoom && archiveId !== null) invalid();
+      if (isRoom && caller?.agentId && await conversationStore.eraRanges?.(caller.agentId) != null) throw new Error('use_scoped_room_reader');
       if (oversizedTurn !== undefined && oversizedTurn !== 'json-v1') invalid();
       bounded(sessionId, isRoom ? 128 : MOD_CAPABILITY_RESULT_MAX_BYTES);
       if (archiveId !== null) bounded(archiveId, 256);

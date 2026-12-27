@@ -1,3 +1,4 @@
+import { groupEraRanges, readGroupMessageTail } from './group-era-visibility.mjs';
 import { groupSessionId } from './group-session-id.mjs';
 import { assertTrustedGroupChannelContext } from './group-channel-a2a.mjs';
 import { readGroupChannel } from './group-channel-store.mjs';
@@ -15,7 +16,7 @@ export function isRoomUploadFor(entry, room, agentId) {
 
 // A room upload has one canonical ID. Only the persisted operator entry can
 // name its byte owner; a participant cannot supply another workspace or path.
-export function groupAttachments({ context, agentId, conversationStore, resolveAgentRuntime, signal }) {
+export function groupAttachments({ context, agentId, conversationStore, resolveAgentRuntime, signal, operatorPreview = false }) {
   if (!context) return null;
   assertTrustedGroupChannelContext(context);
   const { rootDir, channelId, channelCreatedAt } = context;
@@ -29,13 +30,14 @@ export function groupAttachments({ context, agentId, conversationStore, resolveA
   }
   async function sources(id) {
     const room = await current();
+    const ranges = operatorPreview ? null : await groupEraRanges(conversationStore, agentId);
     const roots = new Map();
     const items = new Map();
     // Room originals outlive participant compaction. Page past the prompt tail.
     let before = null;
     do {
       signal?.throwIfAborted();
-      const page = await conversationStore.readMessageTail({ agentId: 'group-channel', sessionId: channelId, before });
+      const page = await readGroupMessageTail(conversationStore, { channelId, ranges, before, signal });
       for (const entry of page.entries) {
         const m = entry.metadata;
         if (!isRoomUploadFor(entry, room, agentId)) continue;

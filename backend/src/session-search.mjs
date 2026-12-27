@@ -214,12 +214,15 @@ function matchesTime(entry, { since = null, until = null } = {}) {
   return true;
 }
 
-async function sessionMatchesForAgent({ conversationStore = null, agent = {}, role = 'any', query = '', limit = 50, includeSummaries = true, since = null, until = null, includeArchived = true } = {}) {
+async function sessionMatchesForAgent({ excludeSession = null, conversationStore = null, agent = {}, role = 'any', query = '', limit = 50, includeSummaries = true, since = null, until = null, includeArchived = true } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
   const records = await evidenceSessions({ conversationStore, agentId: agent.agentId, rootDir: agent.rootDir, includeArchived });
   const matches = [];
   let totalMatches = 0;
+  let searchedSessionCount = 0;
   for (const record of records) {
+    if (excludeSession && await excludeSession(agent.agentId, record.id)) continue;
+    searchedSessionCount++;
     const result = await searchSessionEvidence({ conversationStore, agentId: agent.agentId, rootDir: agent.rootDir, sessionId: record.id, query, role, includeSummaries, limit: 200, since, until, preserveOperatorRelevance: true });
     totalMatches += result.totalMatches || 0;
     for (const entry of result.results) {
@@ -240,7 +243,7 @@ async function sessionMatchesForAgent({ conversationStore = null, agent = {}, ro
     }
   }
   matches.sort((left, right) => operatorRank(left, right, query));
-  return { matches: matches.slice(0, parseLimit(limit)), searchedSessionCount: records.length, totalMatches };
+  return { matches: matches.slice(0, parseLimit(limit)), searchedSessionCount, totalMatches };
 }
 
 async function indexedEvidenceTranscript({ conversationStore, agentId, sessionId, query, includeResetHistory = false, signal, deadline }) {
@@ -514,13 +517,13 @@ async function indexedAgentSessionEvidence({ conversationStore, continuityStore,
     results: selected.map(({ recallScore: _score, _occurrence: _row, _relevanceTier: _tier, ...entry }) => entry) };
 }
 
-export async function searchBurrowSessionEvidence({ conversationStore = null, agents = [], query = '', role = 'any', limit = 50, includeSummaries = true, since = null, until = null, includeArchived = true } = {}) {
+export async function searchBurrowSessionEvidence({ excludeSession = null, conversationStore = null, agents = [], query = '', role = 'any', limit = 50, includeSummaries = true, since = null, until = null, includeArchived = true } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
   const max = parseLimit(limit);
   const normalizedAgents = (Array.isArray(agents) ? agents : [])
     .filter((agent) => agent && (conversationStore || agent.rootDir))
     .map((agent) => ({ ...agent, agentId: String(agent.agentId || agent.id || '').trim() || null }));
-  const perAgent = await Promise.all(normalizedAgents.map((agent) => sessionMatchesForAgent({ conversationStore, agent, query, role, limit: max, includeSummaries, since, until, includeArchived })));
+  const perAgent = await Promise.all(normalizedAgents.map((agent) => sessionMatchesForAgent({ excludeSession, conversationStore, agent, query, role, limit: max, includeSummaries, since, until, includeArchived })));
   const matches = perAgent.flatMap((result) => result.matches);
   matches.sort((left, right) => operatorRank(left, right, query));
   const results = matches.slice(0, max).map((match) => {

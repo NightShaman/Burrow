@@ -17,7 +17,7 @@ function fields(input) {
   if (typeof input.content !== 'string' || !input.content.trim()) fail('content_required');
   if (input.sourceRefs !== undefined && (!Array.isArray(input.sourceRefs) || input.sourceRefs.some(x => typeof x !== 'string'))) fail('invalid_source_refs');
 }
-function record(r) { return r ? { id:r.id, agentId:r.agent_id, title:r.title, content:r.content, sourceRefs:r.source_refs, revision:r.revision, operatorOwned:r.operator_owned, createdAt:r.created_at, updatedAt:r.updated_at, deletedAt:r.deleted_at, origin:r.origin || 'explicit_saved_memory', legacyStatus:r.legacy_status || null, legacySnapshot:r.legacy_snapshot || null, provenance:r.origin || 'explicit_saved_memory', evidenceDisclosure:'Saved memory is not verification of current runtime truth; referenced evidence may no longer be retained.' } : null; }
+function record(r) { return r ? { id:r.id, agentId:r.agent_id, title:r.title, content:r.content, sourceRefs:r.source_refs, ...(r.restoration ? {restoration:r.restoration} : {}), revision:r.revision, operatorOwned:r.operator_owned, createdAt:r.created_at, updatedAt:r.updated_at, deletedAt:r.deleted_at, origin:r.origin || 'explicit_saved_memory', legacyStatus:r.legacy_status || null, legacySnapshot:r.legacy_snapshot || null, provenance:r.origin || 'explicit_saved_memory', evidenceDisclosure:'Saved memory is not verification of current runtime truth; referenced evidence may no longer be retained.' } : null; }
 export class PostgresBrainStore {
  constructor({pool}) { this.pool=pool; }
  record(row) { return record(row); }

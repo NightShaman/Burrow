@@ -1,3 +1,4 @@
+import { groupEntryVisible, groupEraRanges, readGroupMessageTail } from './group-era-visibility.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { conversationAuthority } from './conversation-authority.mjs';
@@ -168,10 +169,12 @@ async function appendTurnUnlocked({ rootDir, conversationStore = null, channelId
   }
 }
 
-export async function readGroupChannelTurns({ rootDir, conversationStore = null, channelId, limit = 200, before = null, includeDisplayActivity = false } = {}) {
+export async function readGroupChannelTurns({ rootDir, conversationStore = null, channelId, limit = 200, before = null,
+  includeDisplayActivity = false, viewerAgentId, roomRanges, signal } = {}) {
   const channel = await readGroupChannel({ rootDir, id: channelId });
   if (!channel) return null;
   if (!conversationStore) throw new Error('conversation_store_required');
+  const ranges = roomRanges === undefined ? await groupEraRanges(conversationStore, viewerAgentId) : roomRanges;
   // Activity is for operator hydration. Shared tool reads and model context
   // receive transcript content without progress, minion outcomes or diagnostics.
   const project = turns => includeDisplayActivity ? turns : turns.map(turn => {
@@ -183,14 +186,14 @@ export async function readGroupChannelTurns({ rootDir, conversationStore = null,
     return { ...turn, metadata };
   });
   if (typeof conversationStore.readMessageTail === 'function') {
-    const page = await conversationStore.readMessageTail({ agentId: 'group-channel', sessionId: channelId, limit, before });
+    const page = await readGroupMessageTail(conversationStore, { channelId, ranges, limit, before, signal });
     return { channel, turns: project(page.entries), olderCursor: page.olderCursor };
   }
   // Compatibility for injected stores: page the authority rather than silently returning an old prefix.
   const authority = conversationAuthority({ store: conversationStore, agentId: 'group-channel' });
   const initial = await authority.entries(channelId, { limit: 256 });
   const entries = (initial.some(entry => entry.sequence != null) ? await authority.entriesAll(channelId) : initial)
-    .filter(entry => entry.type === 'message' && (before == null || BigInt(entry.sequence) < BigInt(before)));
+    .filter(entry => entry.type === 'message' && groupEntryVisible(entry, ranges) && (before == null || BigInt(entry.sequence) < BigInt(before)));
   const size = Math.max(1, Math.min(1000, Math.floor(Number(limit) || 200)));
   const turns = entries.slice(-size);
   return { channel, turns: project(turns), olderCursor: entries.length > size ? String(turns[0].sequence) : null };

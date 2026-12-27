@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { memoryEraRoute } from './ui/memory-era-routes.mjs';
 import { innerSelfRoute } from './ui/inner-self-routes.mjs';
 import { agentHistoryRoute } from "./ui/agent-history-routes.mjs";
 import { createConversationSettingsRoutes } from './ui/conversation-settings-routes.mjs';
@@ -579,7 +580,10 @@ async function archiveSummaryModelConfig(agentId) {
   if (!selection?.connectionId || !selection?.model) return null;
   return resolveModelConfig({ stores: postgresApplication.stores, agentId: null, modelConnectionId: selection.connectionId, model: selection.model, reasoningEffort: selection.reasoningEffort || 'off', temperature: selection.temperature ?? 0 });
 }
-async function archiveSummaryForSession({ agentId, rootDir, sessionId, expectedSessionUuid } = {}) {
+async function archiveSummaryForSession(input = {}) {
+  return postgresApplication.stores.memoryEras.during(input.agentId, () => archiveSummaryForSessionInEra(input));
+}
+async function archiveSummaryForSessionInEra({ agentId, rootDir, sessionId, expectedSessionUuid } = {}) {
   if (!expectedSessionUuid) return null;
   const modelConfig = await archiveSummaryModelConfig(agentId);
   if (!modelConfig) return null;
@@ -593,7 +597,10 @@ async function archiveSummaryForSession({ agentId, rootDir, sessionId, expectedS
   return store.patchMetadata({agentId,sessionId,expectedSessionUuid,metadata:{archiveSummary:summary,archiveSummaryStatus:'ready',archiveSummarizedAt:new Date().toISOString()}});
 }
 
-async function archiveSummaryForReset({ agentId, rootDir, sessionId, archiveId = null, archivedPath = null } = {}) {
+async function archiveSummaryForReset(input = {}) {
+  return postgresApplication.stores.memoryEras.during(input.agentId, () => archiveSummaryForResetInEra(input));
+}
+async function archiveSummaryForResetInEra({ agentId, rootDir, sessionId, archiveId = null, archivedPath = null } = {}) {
   if (!archiveId) return null;
   const store = postgresApplication.stores.conversations;
   const transcript = await store.exportArchiveTranscript({agentId,sessionId,archiveId});
@@ -1973,7 +1980,8 @@ async function handleRequest(req, res) {
     diagnosticsAuthorized = true;
     const dispatch = async () => {
       if (await agentHistoryRoute({req,res,url,internal,pool:postgresApplication.pool,sendJson,readJsonBody})) return;
-    if (await innerSelfRoute({ req, res, url, internal, service: postgresApplication.stores.innerSelf, sendJson, readJsonBody })) return;
+      if (await memoryEraRoute({ req, res, url, internal, service: postgresApplication.stores.memoryEras, sendJson, readJsonBody })) return;
+      if (await innerSelfRoute({ req, res, url, internal, service: postgresApplication.stores.innerSelf, sendJson, readJsonBody })) return;
     if (await mcpAppRoute({ req, res, url, authority, internal })) return;
     if (url.pathname.startsWith('/api/models/anthropic/reset-') && !canAdministerCore(req, internal)) return sendJson(res, 403, {ok:false,error:'boss_authorization_required'});
     if (await completionEventRoute({ req, res, url, internal })) return;
