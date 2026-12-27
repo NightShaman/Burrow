@@ -47,7 +47,30 @@ export function sessionHintRow(e, ref, start, text = clean(e.content)) {
   return { ref, speaker, at:e.ts, excerpt };
 }
 
-function project(row, { agentId, room, pairs, direct, active, task }) {
+// Local document frequency: count each eligible source once even if both
+// retrieval paths nominated it. Never expand the authorized search scope.
+function contextualEvidence(rows, room, active, task, anchor, pairs) {
+  const context = new Set(pairs.flat().filter(w => w !== anchor));
+  const seen = new Set(), df = new Map();
+  for (const {entry:e,session_id} of rows) {
+    if (!eligibleHintEntry(e,room) || active.ids.has(e.id)) continue;
+    const key = JSON.stringify([session_id,e.id]);
+    if (seen.has(key)) continue;
+    const text = clean(e.content);
+    if (!text || text === task || active.text.some(t => t.includes(text))) continue;
+    seen.add(key);
+    for (const word of terms(text)) df.set(word,(df.get(word) || 0)+1);
+  }
+  // Compare the current cue with the borrowed words. If it is more
+  // widespread, one incidental overlap cannot establish the topic.
+  const idf = w => Math.log((seen.size+1)/((df.get(w) || 0)+1));
+  return window => {
+    const support = [...new Set(window.filter(w => context.has(w)))];
+    return support.length > 1 || support.some(w => idf(anchor) >= idf(w));
+  };
+}
+
+function project(row, { supports, agentId, room, pairs, direct, active, task }) {
   const e = row.entry;
   if (!eligibleHintEntry(e, room) || active.ids.has(e.id)) return;
   const text = clean(e.content);
@@ -64,7 +87,7 @@ function project(row, { agentId, room, pairs, direct, active, task }) {
     // with any two distinct nearby query terms, even in a different order.
     const hit = pairs.find(p => p.includes(match[0]) && p.every(w => window.includes(w)))
       ?? (similarity > 0 && shared.size >= 2 ? [...shared].slice(0,2) : null);
-    if (!hit) continue;
+    if (!hit || (supports && !supports(window))) continue;
     const adjacent = hit.includes(window[0]) && hit.includes(window[1]) && window[0] !== window[1];
     const weight = shared.size + Number(adjacent);
     if (weight > evidence) { pair = hit; pos = match.index; evidence = weight; }
@@ -126,9 +149,11 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
     }
     stats.candidates = rows.length;
     const direct = new Set(terms(query));
+    const supports = direct.size === 1 && pairs.length
+      ? contextualEvidence(rows,room,active,query,[...direct][0],pairs) : null;
     const ranked = [];
     for (const row of rows) {
-      const projected = project(row,{agentId,room,pairs,direct,active,task:query});
+      const projected = project(row,{supports,agentId,room,pairs,direct,active,task:query});
       if (projected) ranked.push(projected);
     }
     ranked.sort((a,b) => b.score - a.score);
