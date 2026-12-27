@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { promises as fs } from 'node:fs';
 import { redactAndTruncateText } from './redaction.mjs';
 import { validTraceRunId } from './trace-summary.mjs';
@@ -88,9 +89,10 @@ export async function runtimeDiagnosticTraces({ traceRoot, agentId, sessionId, l
   // the same descending run-id ordering as the UI list. Not a snapshot cursor.
   const ids = [];
   try {
-    const directory = await fs.opendir(traceRoot);
+    const db = traceDatabase(traceRoot);
+    const directory = db ? await db.directory(traceRoot,after,limit+1) : await fs.opendir(traceRoot);
     for await (const entry of directory) {
-      if (!entry.isDirectory() || !validTraceRunId(entry.name) || (after !== null && entry.name >= after)) continue;
+      if ((!db && !entry.isDirectory()) || !validTraceRunId(entry.name) || (after !== null && entry.name >= after)) continue;
       const at = ids.findIndex(id => id < entry.name);
       ids.splice(at < 0 ? ids.length : at, 0, entry.name);
       if (ids.length > limit + 1) ids.pop();

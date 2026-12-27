@@ -1,3 +1,4 @@
+import { persistResult } from './persist-result.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -479,8 +480,7 @@ export function validatePatchWorkspace({ patch, workspaceRoot = null, baseRoot =
 async function writeResult(logger, prefix, result) {
   const resultPath = path.join(logger.traceDir, 'artifacts', `${prefix}-result.json`);
   result.artifacts.resultPath = resultPath;
-  await fs.mkdir(path.dirname(resultPath), { recursive: true });
-  await fs.writeFile(resultPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
+  await persistResult(logger, resultPath, result);
   return resultPath;
 }
 

@@ -15,6 +15,7 @@ export async function withCliPostgres({ rootDir, args = {}, env = process.env,
   const application = await compose({ poolConfig: postgresConfig(resolvedEnv),
     encryptionKey: settingsKeyFromEnvironment(env),
     runtimeRoot: env.BURROW_RUNTIME_ROOT || env.BURROW_DATA_ROOT });
+  let releaseEvidence;
   try {
     const agent = agentId ? await application.stores.agents.get(agentId) : null;
     if (agentId && !agent) throw new Error('agent_not_found');
@@ -23,8 +24,13 @@ export async function withCliPostgres({ rootDir, args = {}, env = process.env,
     if (execution && agent.executionEnvironment?.kind === 'remote') throw new Error('remote_agent_runtime_required');
     const runtime = await loadConfig({ rootDir, args: { ...args, agent_id: agentId || '' }, stores: application.stores,
       tolerateModelResolutionError: !resolveModelCredentials, resolveModelCredentials });
+    if (application.pool && runtime.runtimeState) {
+      const { mountEvidence } = await import('./postgres-evidence.mjs');
+      releaseEvidence = await mountEvidence({pool: application.pool, state: runtime.runtimeState, bindOnly: true});
+    }
     return await operation({ application, runtime, agent });
   } finally {
+    releaseEvidence?.();
     await application.close();
   }
 }

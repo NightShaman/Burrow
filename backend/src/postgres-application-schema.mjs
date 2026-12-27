@@ -1,3 +1,4 @@
+import { traceSchema, subagentSchema } from './postgres-evidence-schema.mjs';
 import { POSTGRES_MEMORY_ERAS_SCHEMA_SQL } from './postgres-memory-era-store.mjs';
 import { POSTGRES_INNER_SELF_SQL } from './inner-self-schema.mjs';
 import { AGENT_HISTORY_RUNS_SQL } from './agent-history-runs.mjs';
@@ -669,4 +670,5 @@ ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destin
   { version: 159, name: 'auto-reasoning', sql: POSTGRES_AUTO_REASONING_SQL },
   { version: 160, name: 'inner-self', sql: POSTGRES_INNER_SELF_SQL },
   { version: 161, name: 'memory-eras', sql: POSTGRES_MEMORY_ERAS_SCHEMA_SQL },
+  { version: 162, name: 'execution-evidence', sql: traceSchema + subagentSchema },
 ]);

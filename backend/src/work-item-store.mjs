@@ -1,3 +1,4 @@
+import { subagentDatabase } from './postgres-subagent-store.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +19,9 @@ function nowIso() {
 
 const writeLocks = new Map();
 
-async function withRecordLock(key, fn) {
+async function withRecordLock(dataRoot, key, fn) {
+  const db = subagentDatabase(dataRoot)?.workItems;
+  if (db) return db.lock(safeId(key),fn);
   const normalizedKey = String(key || 'global');
   const previous = writeLocks.get(normalizedKey) || Promise.resolve();
   let release;
@@ -60,6 +63,13 @@ async function readJson(filePath) {
     if (error?.code === 'ENOENT') return null;
     throw error;
   }
+}
+
+async function save(dataRoot, item) {
+  const db = subagentDatabase(dataRoot)?.workItems;
+  if (db) return db.put(safeId(item.id),item);
+  await fs.mkdir(workItemDir(dataRoot,item.id),{recursive:true});
+  await atomicWriteJson(workItemFile(dataRoot,item.id),item);
 }
 
 function deriveStatus(item) {
@@ -151,18 +161,18 @@ export async function createWorkItem({ dataRoot, message, workspaceRoot = null, 
     allowedNextSteps: ['inspect'],
     steps: [],
   };
-  await fs.mkdir(workItemDir(dataRoot, workItemId), { recursive: true });
-  await atomicWriteJson(workItemFile(dataRoot, workItemId), redactValue(item));
+  await withRecordLock(dataRoot, workItemId, () => save(dataRoot, redactValue(item)));
   return item;
 }
 
 export async function readWorkItem({ dataRoot, id, legacyDataRoot = null, compatibilityObserver = null, sessionId = null, runId = null } = {}) {
   if (!dataRoot) throw new Error('dataRoot is required');
   if (!id) throw new Error('id is required');
-  const current = await readJson(workItemFile(dataRoot, id));
+  const db = subagentDatabase(dataRoot)?.workItems;
+  const current = db ? await db.get(safeId(id)) : await readJson(workItemFile(dataRoot, id));
   if (current || !legacyDataRoot) return current;
   const legacyPath = workItemFile(legacyDataRoot, id);
-  const legacy = await readJson(legacyPath);
+  const legacy = await readWorkItem({dataRoot:legacyDataRoot,id});
   if (legacy) observeCompatibilityRead(compatibilityObserver, { operation: 'read-work-item', legacyPath, replacementPath: workItemFile(dataRoot, id), sessionId, runId });
   return legacy;
 }
@@ -170,34 +180,39 @@ export async function readWorkItem({ dataRoot, id, legacyDataRoot = null, compat
 export async function writeWorkItem({ dataRoot, item } = {}) {
   if (!dataRoot) throw new Error('dataRoot is required');
   if (!item?.id) throw new Error('item.id is required');
-  return withRecordLock(item.id, async () => {
-    const derivedStatus = item.status === 'archived' || item.status === 'done' ? item.status : deriveStatus(item);
-    const normalized = redactValue({ ...item, status: derivedStatus, allowedNextSteps: allowedNextSteps({ ...item, status: derivedStatus }), updatedAt: item.updatedAt || nowIso() });
-    await fs.mkdir(workItemDir(dataRoot, normalized.id), { recursive: true });
-    await atomicWriteJson(workItemFile(dataRoot, normalized.id), normalized);
-    return normalized;
-  });
+  return withRecordLock(dataRoot, item.id, () => writeNormalized(dataRoot,item));
+}
+
+// The step sequence is durable history, not an array preview. Keep the
+// existing redaction bounds for each individual payload.
+function redactItem(item) {
+  if (!Array.isArray(item.steps)) return redactValue(item);
+  return { ...redactValue({...item,steps:[]}), steps:item.steps.map(step => redactValue(step)) };
+}
+
+async function writeNormalized(dataRoot,item) {
+  const derivedStatus = item.status === 'archived' || item.status === 'done' ? item.status : deriveStatus(item);
+  const normalized = redactItem({ ...item, status: derivedStatus, allowedNextSteps: allowedNextSteps({ ...item, status: derivedStatus }), updatedAt: item.updatedAt || nowIso() });
+  await save(dataRoot, normalized);
+  return normalized;
 }
 
 export async function listWorkItems({ dataRoot, legacyDataRoot = null, compatibilityObserver = null, sessionId = null, runId = null, includeDone = true, limit = 100 } = {}) {
   if (!dataRoot) throw new Error('dataRoot is required');
-  let entries = [];
-  try {
-    entries = await fs.readdir(workItemsDir(dataRoot), { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    throw error;
+  const db = subagentDatabase(dataRoot)?.workItems;
+  const all = db ? await db.list() : [];
+  if (!db) {
+    let entries = [];
+    try { entries = await fs.readdir(workItemsDir(dataRoot), { withFileTypes: true }); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    for (const entry of entries) {
+      if (entry.isDirectory()) all.push(await readWorkItem({dataRoot,id:entry.name}));
+    }
   }
-  const items = [];
-  for (const entry of entries.filter((item) => item.isDirectory())) {
-    const item = await readWorkItem({ dataRoot, legacyDataRoot, compatibilityObserver, sessionId, runId, id: entry.name });
-    if (!item) continue;
-    if (!includeDone && ['done', 'archived'].includes(item.status)) continue;
-    items.push(item);
-  }
+  const items = all.filter(item => item && (includeDone || !['done','archived'].includes(item.status)));
   if (legacyDataRoot) {
     const legacyItems = await listWorkItems({ dataRoot: legacyDataRoot, includeDone, limit, sessionId, runId });
-    const seen = new Set(items.map((item) => item.id));
+    const seen = new Set(all.filter(Boolean).map((item) => item.id));
     for (const item of legacyItems) {
       if (seen.has(item.id)) continue;
       observeCompatibilityRead(compatibilityObserver, { operation: 'list-work-items', legacyPath: workItemFile(legacyDataRoot, item.id), replacementPath: workItemFile(dataRoot, item.id), sessionId, runId });
@@ -213,22 +228,21 @@ export async function findActiveWorkItem({ dataRoot, sessionId = null, workspace
 }
 
 export async function archiveWorkItem({ dataRoot, id, archived = true, clock = nowIso } = {}) {
-  const item = await readWorkItem({ dataRoot, id });
-  if (!item) return null;
-  return writeWorkItem({
-    dataRoot,
-    item: {
+  return withRecordLock(dataRoot, id, async () => {
+    const item = await readWorkItem({ dataRoot, id });
+    if (!item) return null;
+    return writeNormalized(dataRoot, {
       ...item,
-      status: archived ? 'archived' : deriveStatus({ ...item, status: item.status }),
+      status: archived ? 'archived' : deriveStatus(item),
       archivedAt: archived ? clock() : null,
       updatedAt: clock(),
-    },
+    });
   });
 }
 
 export async function appendWorkItemStep({ dataRoot, id, step, result, clock = nowIso } = {}) {
   if (!step) throw new Error('step is required');
-  return withRecordLock(id, async () => {
+  return withRecordLock(dataRoot, id, async () => {
     const item = await readWorkItem({ dataRoot, id });
     if (!item) throw new Error(`work item not found: ${safeId(id)}`);
     const entry = redactValue({
@@ -252,8 +266,8 @@ export async function appendWorkItemStep({ dataRoot, id, step, result, clock = n
       steps: [...(item.steps || []), entry],
     };
     const derivedStatus = deriveStatus(updated);
-    const normalized = redactValue({ ...updated, status: derivedStatus, allowedNextSteps: allowedNextSteps({ ...updated, status: derivedStatus }) });
-    await atomicWriteJson(workItemFile(dataRoot, normalized.id), normalized);
+    const normalized = redactItem({ ...updated, status: derivedStatus, allowedNextSteps: allowedNextSteps({ ...updated, status: derivedStatus }) });
+    await save(dataRoot, normalized);
     return normalized;
   });
 }

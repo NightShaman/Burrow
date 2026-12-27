@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { createReadStream } from 'node:fs';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { archiveReadCheckpoint } from './archive-read-scope.mjs';
@@ -11,6 +12,8 @@ import { archiveReadCheckpoint } from './archive-read-scope.mjs';
 export async function readProofTraceJsonl(filePath, visit, { signal, deadline, onBytes } = {}) {
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
+  const db = traceDatabase(filePath);
+  if (db) return db.visit(filePath,visit,()=>archiveReadCheckpoint(options),onBytes,options);
   let input;
   let first = true;
   let pending = null;

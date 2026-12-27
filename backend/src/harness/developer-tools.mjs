@@ -1,3 +1,4 @@
+import { persistResult } from './persist-result.mjs';
 import { resolveRemotePath } from '../remote-execution-path.mjs';
 import { promises as fs, createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -48,9 +49,8 @@ async function toolContext({ tool, rootDir, runId, traceLogger, artifactPrefix, 
 
 async function finish({ logger, tool, activityId, result }) {
   const resultPath = path.join(logger.traceDir, 'artifacts', `${safeName(`${tool}-${hash(JSON.stringify(result))}`)}-result.json`);
-  await fs.mkdir(path.dirname(resultPath), { recursive: true });
   result.artifacts = { ...(result.artifacts || {}), resultPath };
-  await fs.writeFile(resultPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
+  await persistResult(logger, resultPath, result);
   await (logger.toolEnd || logger.tool)?.({ tool, ...(activityId ? { activityId } : {}), ok: result.ok, error: result.error || null, ...result.trace });
   delete result.trace;
   return result;

@@ -1,3 +1,4 @@
+import { subagentDatabase, childTraceKey } from './postgres-subagent-store.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
@@ -43,11 +44,12 @@ function compactSalvagedEvidence(result = {}) {
   return { ...compactSubagentEvidence(result, { textLimit: SALVAGED_EVIDENCE_SINGLE_TEXT, listLimit: 120, findLimit: 160 }), salvagedFromTrace: true };
 }
 
-async function salvageEvidenceFromTrace(traceDir) {
+async function salvageEvidenceFromTrace(traceDir,db,id) {
   if (!traceDir) return [];
   const artifactsDir = path.join(traceDir, 'artifacts');
   let entries;
-  try { entries = await fs.readdir(artifactsDir, { withFileTypes: true }); } catch { return []; }
+  if (db) entries = (await db.results(id)).map(name=>({name,isFile:()=>true}));
+  else try { entries = await fs.readdir(artifactsDir, { withFileTypes: true }); } catch { return []; }
   const evidence = [];
   let used = 0;
   let originalCount = 0;
@@ -56,7 +58,8 @@ async function salvageEvidenceFromTrace(traceDir) {
   for (const entry of entries.filter((item) => item.isFile() && item.name.endsWith('-result.json')).sort((a, b) => a.name.localeCompare(b.name))) {
     let parsed;
     const traceArtifact = path.join(artifactsDir, entry.name);
-    try { parsed = JSON.parse(await fs.readFile(traceArtifact, 'utf8')); } catch { continue; }
+    if (db) parsed = await db.get(id,`artifact:${entry.name}`);
+    else try { parsed = JSON.parse(await fs.readFile(traceArtifact, 'utf8')); } catch { continue; }
     if (!parsed || typeof parsed !== 'object' || !parsed.tool) continue;
     originalCount++;
     // Continue counting after the budget is exhausted, without retaining more
@@ -480,6 +483,8 @@ export async function executeSpawnSubagentTool({
   const childId = admittedId;
   const childSession = admittedSessionId;
   const childTrace = admittedTraceDir;
+  const traceKey = childTraceKey(childId, childTrace);
+  const persistence = subagentDatabase(dataRoot);
   let childModelSelection = queued.model || modelSelection;
   const childTarget = queued.scope?.target || target;
   // Prefer the durable snapshot taken at admission: a retry (including after a
@@ -523,7 +528,7 @@ export async function executeSpawnSubagentTool({
       ? { ok: true, spawned: true, exitCode: 0, durationMs: null, result: await runCodexChild({ harness, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, parentExecutionContext: childParentExecutionContext, signal: abortSignal }) }
       : remoteExecution || childRunner
       ? { ok: true, spawned: true, exitCode: 0, durationMs: null, result: await childRunner({ id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, parentExecutionContext: childParentExecutionContext, signal: abortSignal }) }
-      : await runSubagentProcess({ args: { id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, executionBoundaries: executionContext?.executionBoundaries || null, traceContext: parentTraceContext, otelConfiguration: executionContext?.telemetry?.remoteConfiguration?.(parentRunId) || null }, signal: abortSignal });
+      : await runSubagentProcess({ args: { subagentScope:persistence?.scope, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, executionBoundaries: executionContext?.executionBoundaries || null, traceContext: parentTraceContext, otelConfiguration: executionContext?.telemetry?.remoteConfiguration?.(parentRunId) || null }, signal: abortSignal });
   } catch (error) {
     const code = compactString(error?.code || error?.message || 'subagent_child_dispatch_failed').split(':')[0];
     childRun = {
@@ -547,15 +552,19 @@ export async function executeSpawnSubagentTool({
   // Dispatch/process cancellation can lose the IPC terminal payload. Recover
   // only persisted tool outcomes, and disclose every delivery budget omission.
   if (!childResult.evidence?.length && (!childRun.ok || !childResult.ok || abortSignal?.aborted)) {
-    const evidence = await salvageEvidenceFromTrace(childTrace);
+    const evidence = await salvageEvidenceFromTrace(childTrace, persistence, traceKey);
     childResult = { ...childResult, evidence, evidenceDelivery: evidence.evidenceDelivery,
       evidenceTraceDir: childTrace, warnings: [...(childResult.warnings || []), ...(evidence.length ? ['subagent_evidence_salvaged_from_trace'] : [])] };
   }
   const status = abortSignal?.aborted || childRun.cancelled ? 'cancelled' : childRun.ok && childResult.ok ? 'succeeded' : 'failed';
   const receiptRef = childTrace ? path.join(childTrace, 'receipt.json') : null;
   if (receiptRef) {
-    await fs.mkdir(path.dirname(receiptRef), { recursive: true });
-    await fs.writeFile(receiptRef, `${JSON.stringify({ id: childId, harness, parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, status, target: childTarget, model: childModelSelection, spawned: Boolean(childRun.spawned), exitCode: childRun.exitCode ?? null, ...minionOmissions(childResult), evidenceCount: childResult.evidence?.length || 0 }, null, 2)}\n`, 'utf8');
+    const receipt = { id: childId, harness, parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, status, target: childTarget, model: childModelSelection, spawned: Boolean(childRun.spawned), exitCode: childRun.exitCode ?? null, ...minionOmissions(childResult), evidenceCount: childResult.evidence?.length || 0 };
+    if (persistence) await persistence.put(traceKey, 'receipt', receipt);
+    else {
+      await fs.mkdir(path.dirname(receiptRef), { recursive: true });
+      await fs.writeFile(receiptRef, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    }
   }
   const child = childFrom({ parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, receiptRefs: receiptRef ? [receiptRef] : [], dataRoot });
   const result = {

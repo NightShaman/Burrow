@@ -1,3 +1,4 @@
+import { subagentDatabase } from './postgres-subagent-store.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -22,6 +23,8 @@ function insert(rows, item, compare = order) {
   rows.splice(lo, 0, item);
 }
 async function revision(dir) {
+  const db = subagentDatabase(path.dirname(dir));
+  if (db) return db.generation();
   try {
     const s = await fs.lstat(dir, { bigint:true });
     if (!s.isDirectory()) throw new Error('archive_child_root_invalid');
@@ -30,6 +33,13 @@ async function revision(dir) {
 }
 async function load(root, id, options) {
   archiveReadCheckpoint(options);
+  const db = subagentDatabase(path.dirname(root));
+  if (db) {
+    const record = await db.record(id, FILE_LIMIT);
+    archiveReadCheckpoint(options);
+    if (record?.id !== id) return null;
+    return {record, digest:createHash('sha256').update(JSON.stringify(record)).digest('hex')};
+  }
   const dir = path.join(root, id);
   const file = path.join(dir, 'subagent.json');
   try {
@@ -108,7 +118,7 @@ export async function proofIndex(dataRoot, agentId, options, verify, budget = { 
   index.busy = true;
   try {
     if (!index.done && budget.left > 0) {
-      index.reader ??= await fs.opendir(root, { bufferSize: 8 });
+      index.reader ??= subagentDatabase(dataRoot)?.reader() ?? await fs.opendir(root, { bufferSize: 8 });
       while (budget.left > 0) {
         archiveReadCheckpoint(options);
         const entry = await index.reader.read();

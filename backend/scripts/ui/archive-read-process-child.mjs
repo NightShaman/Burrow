@@ -58,6 +58,9 @@ process.on('message', async message => {
       }
       pool = createPostgresPool({ config, onIdleError: () => {} });
       if (message.groupChannelRoot) await configureGroupChannelStore({ rootDir: message.groupChannelRoot, store: new PostgresGroupChannelStore({ pool }), importLegacy: false });
+      const { mountEvidence } = await import('../../src/postgres-evidence.mjs');
+      const { resolveRuntimeStateConfig } = await import('../../src/config.mjs');
+      await mountEvidence({pool, state: resolveRuntimeStateConfig({rootDir: message.rootDir, args:{agent_id:''}}), bindOnly:true});
       const conversations = new PostgresSessionStore({ pool });
       const agents = new PostgresAgentRegistryStore({ pool, bootstrapSampleIdentities: false });
       const context = createArchiveAgentContext({ agentsStore: () => agents, rootDir: message.rootDir });

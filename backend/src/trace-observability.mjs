@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -27,6 +28,8 @@ async function directoryUsage(root) {
 }
 
 async function listTraceRuns(traceRoot) {
+  const db = traceDatabase(traceRoot);
+  if (db) return db.inventory(traceRoot);
   const runs = [];
   async function walk(dir) {
     let entries = [];
@@ -49,6 +52,8 @@ export function retentionStatePath(traceRoot) {
 }
 
 export async function readTraceRetentionState(traceRoot) {
+  const db = traceDatabase(traceRoot);
+  if (db) return db.retention(traceRoot);
   try { return JSON.parse(await fs.readFile(retentionStatePath(traceRoot), 'utf8')); }
   catch (error) { if (error?.code === 'ENOENT') return null; return { ok: false, error: String(error?.message || error) }; }
 }
@@ -61,6 +66,8 @@ export async function writeTraceRetentionState(traceRoot, result, now = new Date
     deletedAllocatedBytes: result?.counts?.deleteTraceBytes || 0,
     retention: result?.retention || null,
   };
+  const db = traceDatabase(traceRoot);
+  if (db) return db.retention(traceRoot,state);
   const filePath = retentionStatePath(traceRoot);
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');

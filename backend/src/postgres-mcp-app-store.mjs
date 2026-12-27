@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { constants } from 'node:fs';
@@ -118,6 +119,8 @@ export class PostgresMcpAppStore {
 // under the trace tree. No request-supplied paths are interpreted.
 export async function hasMcpAppSource({ appId, traceDir, runId }) {
   if (!validMcpAppId(appId) || !traceDir || path.basename(traceDir) !== runId || !path.isAbsolute(traceDir)) return false;
+  const db = traceDatabase(traceDir);
+  if (db) return await db.has(traceDir,'tool-calls.jsonl') && (await db.artifact(traceDir,mcpAppSourceName(appId)))?.bytes.toString('utf8') === appId;
   let handle;
   try {
     if (!(await lstat(path.join(traceDir, 'tool-calls.jsonl'))).isFile()) return false;

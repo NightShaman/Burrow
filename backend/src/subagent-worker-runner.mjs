@@ -1,3 +1,4 @@
+import { subagentDatabase, childTraceKey } from './postgres-subagent-store.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { runCodexMinion } from './codex-minion-runner.mjs';
 import { runClaudeMinion } from './claude-minion-runner.mjs';
@@ -573,17 +574,23 @@ async function runRegisteredSpawnSubagentChild({
   const prompt = childPrompt({ task, target });
   await authority.append({ sessionId: childSessionId, type: 'event', content: prompt, visibility: 'debug', entersPrompt: false, runId: id, traceDir, metadata: { kind: 'subagent-runtime-context', parentSessionId: owner.sessionId || null, parentConversationId: owner.conversationId || null, parentRunId: owner.parentRunId || null } });
 
+  const persistence = subagentDatabase(dataRoot);
   const childTraceDir = traceDir || path.join(dataRoot, 'subagents', id, 'trace');
   const emitTelemetry = (type, payload) => parentExecutionContext?.telemetry?.observe?.({ runId: id, sessionId: childSessionId, type, payload, ts: nowIso() });
+  const traceKey = childTraceKey(id, childTraceDir);
+  async function appendHistory(stream,event) {
+    if (persistence) return persistence.append(traceKey,stream,event);
+    await fs.mkdir(childTraceDir,{recursive:true});
+    await fs.appendFile(path.join(childTraceDir,stream),`${JSON.stringify(event)}\n`,'utf8');
+  }
   const modelTrace = {
+    persistResult: persistence ? (file, result) => persistence.put(traceKey, `artifact:${path.basename(file)}`, result) : undefined,
     providerTiming: true,
     observeOptional(type,payload) { try { emitTelemetry(type,payload); } catch {} },
     runId: id,
     traceDir: childTraceDir,
     model: async (payload) => {
-      const file = path.join(childTraceDir, 'model-events.jsonl');
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.appendFile(file, `${JSON.stringify(payload)}\n`, 'utf8');
+      await appendHistory('model-events.jsonl',payload);
       emitTelemetry('model', payload);
     },
     event: async (type, payload) => {
@@ -598,9 +605,7 @@ async function runRegisteredSpawnSubagentChild({
       if (!record) return;
       // Do not create an aggregate events.jsonl: that marks a standalone
       // retained trace root and this child does not own its terminal marker.
-      const file = path.join(childTraceDir, 'model-recovery.jsonl');
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.appendFile(file, `${JSON.stringify({ ts: nowIso(), runId: id, sessionId: childSessionId, type, payload: record })}\n`, 'utf8');
+      await appendHistory('model-recovery.jsonl',{ ts: nowIso(), runId: id, sessionId: childSessionId, type, payload: record });
       emitTelemetry(type, record);
       const phase = record.state === 'recovering' ? 'recovering' : record.state === 'resumed' ? 'model-request' : record.state === 'cancelled' ? 'cancelling' : 'model-response';
       const code = record.lastFailure?.code || record.originalFailure?.code || 'model_failure_unknown';
@@ -622,6 +627,10 @@ async function runRegisteredSpawnSubagentChild({
     toolEnd: async (payload = {}) => { emitTelemetry('tool', { ...payload, phase: 'result' }); },
     artifact: async (name, content) => {
       const file = path.join(childTraceDir, 'artifacts', String(name || 'artifact').replace(/[^a-zA-Z0-9._-]+/g, '-'));
+      if (persistence && file.endsWith('.json')) {
+        await persistence.put(traceKey,`artifact:${path.basename(file)}`,JSON.parse(content));
+        return file;
+      }
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(file, String(content || ''), 'utf8');
       return file;

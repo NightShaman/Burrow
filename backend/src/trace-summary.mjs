@@ -1,3 +1,5 @@
+import { subagentDatabase } from './postgres-subagent-store.mjs';
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { validTraceRunId } from './trace-run-id.mjs';
 export { validTraceRunId };
 import { mcpAppDescriptor } from './mcp-app-protocol.mjs';
@@ -9,6 +11,8 @@ import { evidenceTranscript } from './session-search.mjs';
 import { readProofTraceJsonl } from './archive-proof-trace-reader.mjs';
 
 async function readJsonl(filePath, options = {}) {
+  const db = traceDatabase(filePath);
+  if (db) return db.read(filePath,()=>archiveReadCheckpoint(options),options);
   archiveReadCheckpoint(options);
   try {
     const text = await fs.readFile(filePath, { encoding: 'utf8', signal: options.signal });
@@ -21,11 +25,14 @@ async function readJsonl(filePath, options = {}) {
   }
 }
 
-async function readPreview(filePath, maxChars = 1000, options = {}) {
+async function readPreview(traceDir, filePath, maxChars = 1000, options = {}) {
   archiveReadCheckpoint(options);
   if (!filePath) return null;
   try {
-    const text = await fs.readFile(filePath, { encoding: 'utf8', signal: options.signal });
+    const db = traceDatabase(traceDir);
+    const text = db ? (await db.artifact(traceDir,path.basename(filePath),options))?.bytes.toString('utf8')
+      : await fs.readFile(filePath, { encoding: 'utf8', signal: options.signal });
+    if (text === undefined) return {path:filePath,missing:true};
     archiveReadCheckpoint(options);
     const envelope = redactAndTruncateText(text, { maxChars });
     return { path: filePath, chars: envelope.originalChars, text: envelope.text, truncated: envelope.truncated };
@@ -49,6 +56,7 @@ function byType(records) {
 async function containedTraceDirectory(traceRoot, runId, options = {}) {
   archiveReadCheckpoint(options);
   const traceDir = path.join(traceRoot, runId);
+  if (traceDatabase(traceDir)) return traceDir;
   try {
     const [root, directory] = await archiveReadTasks([() => fs.realpath(traceRoot), () => fs.realpath(traceDir)], options);
     const relative = path.relative(root, directory);
@@ -65,7 +73,9 @@ async function containedTraceDirectory(traceRoot, runId, options = {}) {
 async function traceBaseRoot(rootDir, runId = null, options = {}) {
   archiveReadCheckpoint(options);
   const resolved = path.resolve(rootDir);
-  if (!runId) return resolved;
+  if (!runId || traceDatabase(resolved)) return resolved;
+  const cache = path.join(resolved,'cache','traces');
+  if (traceDatabase(cache)) return cache;
   try {
     await fs.access(path.join(resolved, runId));
     archiveReadCheckpoint(options);
@@ -93,6 +103,11 @@ async function dirMtimeMs(dirPath) {
 export async function latestTraceRun({ rootDir } = {}) {
 
   const tracesDir = await traceBaseRoot(rootDir, null);
+  const db = traceDatabase(tracesDir);
+  if (db) {
+    const row = (await db.directory(tracesDir)).sort((a,b)=>b.mtimeMs-a.mtimeMs || b.name.localeCompare(a.name))[0];
+    return row ? {runId:row.name,traceDir:row.runDir,mtimeMs:row.mtimeMs} : null;
+  }
   let entries = [];
   try {
     entries = await fs.readdir(tracesDir, { withFileTypes: true });
@@ -315,8 +330,9 @@ async function linkedWorkItems({ rootDir, runId, sessionId, agentId, requestedSe
   const dataRoot = path.resolve(rootDir);
   const candidateDirs = [path.join(dataRoot, 'sessions', '_work-items'), path.join(dataRoot, 'work-items')];
   let workItemsDir = candidateDirs[0];
-  let entries = [];
-  for (const candidate of candidateDirs) {
+  const db = subagentDatabase(dataRoot)?.workItems;
+  let entries = db ? await db.names() : [];
+  if (!db) for (const candidate of candidateDirs) {
     archiveReadCheckpoint(options);
     try {
       entries = await fs.readdir(candidate, { withFileTypes: true });
@@ -330,18 +346,20 @@ async function linkedWorkItems({ rootDir, runId, sessionId, agentId, requestedSe
   const linked = [];
   let last = null;
   // Directory names provide a unique stable key, including for legacy duplicate item IDs.
-  const dirs = entries.filter(item => item.isDirectory() && (after === null || item.name > after));
-  for (const entry of dirs.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+  const dirs = entries.filter(item => (db || item.isDirectory()) && (after === null || (item.key ?? item.name) > after));
+  const key = entry => entry.key ?? entry.name;
+  for (const entry of dirs.sort((a,b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)) {
     archiveReadCheckpoint(options);
     let item = null;
     try {
-      item = JSON.parse(await fs.readFile(path.join(workItemsDir, entry.name, 'work-item.json'), { encoding: 'utf8', signal }));
+      item = db ? await db.get(entry.name,entry.historical) : JSON.parse(await fs.readFile(path.join(workItemsDir, entry.name, 'work-item.json'), { encoding: 'utf8', signal }));
       archiveReadCheckpoint(options);
     } catch (error) {
       archiveReadCheckpoint(options);
       if (error?.code === 'ENOENT' || error instanceof SyntaxError) continue;
       throw error;
     }
+    if (!item) continue;
     if (item.agentId && item.agentId !== agentId) continue;
     if (item.sessionId && (sessionId || requestedSessionId) && item.sessionId !== (sessionId || requestedSessionId)) continue;
     const matchingSteps = (item.steps || []).filter((step) => {
@@ -352,7 +370,7 @@ async function linkedWorkItems({ rootDir, runId, sessionId, agentId, requestedSe
     const sessionMatch = sessionId && item.sessionId === sessionId;
     if (!sessionMatch && matchingSteps.length === 0) continue;
     if (linked.length === 20) return { workItems: linked, workItemsNextCursor: cursorFor(last) };
-    last = entry.name;
+    last = key(entry);
     linked.push({
       id: item.id || entry.name,
       title: item.title || null,
@@ -478,7 +496,7 @@ export async function summarizeProofTrace({ rootDir, runId, signal, deadline, on
     return { cards, count };
   }), options);
   let artifactCount = 0;
-  try { artifactCount = (await fs.readdir(path.join(traceDir, 'artifacts'))).length; }
+  try { artifactCount = (await (traceDatabase(traceDir)?.names(traceDir,options) ?? fs.readdir(path.join(traceDir, 'artifacts')))).length; }
   catch (error) { if (error?.code !== 'ENOENT') throw error; }
   archiveReadCheckpoint(options);
   const counts = new Map(specs.map(([file], index) => [file, results[index].count]));
@@ -565,7 +583,7 @@ export async function summarizeTrace({ rootDir, agentDataRoot = null, conversati
 
   let artifactCount = 0;
   try {
-    artifactCount = (await fs.readdir(path.join(traceDir, 'artifacts'))).length;
+    artifactCount = (await (traceDatabase(traceDir)?.names(traceDir,options) ?? fs.readdir(path.join(traceDir, 'artifacts')))).length;
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
   }
@@ -590,9 +608,9 @@ export async function summarizeTrace({ rootDir, agentDataRoot = null, conversati
           ok: record.payload?.ok ?? null,
           command: record.payload?.command ? redactText(record.payload.command) : null,
           filePath: record.payload?.filePath || null,
-          stdout: await readPreview(artifacts.stdoutPath, maxOutputChars, readOptions),
-          stderr: await readPreview(artifacts.stderrPath, maxOutputChars, readOptions),
-          result: await readPreview(artifacts.resultPath, maxOutputChars, readOptions),
+          stdout: await readPreview(traceDir, artifacts.stdoutPath, maxOutputChars, readOptions),
+          stderr: await readPreview(traceDir, artifacts.stderrPath, maxOutputChars, readOptions),
+          result: await readPreview(traceDir, artifacts.resultPath, maxOutputChars, readOptions),
         };
       }), options)
     : undefined;

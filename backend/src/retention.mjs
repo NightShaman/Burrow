@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { withTraceGuard as withRetentionLeaseGuard } from './trace-guard.mjs';
@@ -49,6 +50,8 @@ async function directoryUsage(root, providerCutoff) {
 }
 
 async function listTraceRuns(traceRoot, providerCutoff = -Infinity) {
+  const db = traceDatabase(traceRoot);
+  if (db) return db.inventory(traceRoot,providerCutoff);
   const runs = [];
   async function walk(dir) {
     let entries = [];
@@ -245,7 +248,8 @@ export async function acquireRetentionCleanupLease(traceRoot) {
 export async function runRetentionCleanup({ dataRoot, conversationStore, mcpAppStore, taskStore, agentId, traceRoot = null, retention = {}, confirm = false, now = new Date() } = {}) {
   const resolvedTraceRoot = traceRoot || path.join(dataRoot, 'traces');
   if (!confirm) return planRetentionCleanup({ dataRoot, conversationStore, taskStore, agentId, traceRoot: resolvedTraceRoot, retention, now });
-  const lease = await acquireRetentionCleanupLease(resolvedTraceRoot);
+  const db = traceDatabase(resolvedTraceRoot);
+  const lease = db ? await db.lease(resolvedTraceRoot) : await acquireRetentionCleanupLease(resolvedTraceRoot);
   if (!lease.acquired) {
     return {
       ok: true,
@@ -268,6 +272,15 @@ export async function runRetentionCleanup({ dataRoot, conversationStore, mcpAppS
       if (!eligible) continue;
       const result = await conversationStore.deleteSession({agentId,sessionId:entry.id, retentionPolicy: { sessionPolicies: plan.retention.sessionPolicies, nowMs: new Date(now).getTime() }});
       if (result?.deleted !== false) deletedSessions.push(entry.id);
+    }
+    if (db) {
+      const nowMs = new Date(now).getTime();
+      const deleted = await db.prune(plan.traceRoot,plan.delete,nowMs - PROVIDER_REQUEST_RETENTION_MS,
+        runs=>traceCandidates(runs,{maxAgeDays:plan.retention.traceMaxAgeDays,maxBytes:plan.retention.traceMaxBytes,nowMs}));
+      for (const dir of deleted.traces) await mcpAppStore?.removeForTrace(dir);
+      const result = {...plan,dryRun:false,deleted:{sessions:deletedSessions,...deleted}};
+      await writeTraceRetentionState(plan.traceRoot,result,now);
+      return result;
     }
     const deletedTraces = [];
     const nowMs = new Date(now).getTime();

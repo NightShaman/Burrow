@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactStructuredJsonText } from './redaction.mjs';
@@ -8,6 +9,8 @@ export const PROVIDER_REQUEST_RETENTION_MS = PROVIDER_REQUEST_RETENTION_DAYS * 8
 export const providerRequestArtifactName = /^provider-request-[A-Za-z0-9_.-]+\.json$/;
 
 async function readJsonLines(filePath) {
+  const db = traceDatabase(filePath);
+  if (db) return db.read(filePath);
   try {
     if (!(await fs.lstat(filePath)).isFile()) return [];
     return (await fs.readFile(filePath, 'utf8')).split('\n').filter(Boolean).flatMap((line) => {
@@ -49,18 +52,26 @@ async function captureForRecord(runDir, record, { includeBody, nowMs, history = 
   const cutoff = nowMs - PROVIDER_REQUEST_RETENTION_MS;
   if (Number.isFinite(capturedAt) && capturedAt <= cutoff) return { state: 'expired' };
   try {
-    const directory = await fs.open(path.dirname(artifactPath), fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+    const db = traceDatabase(runDir);
     let raw;
-    try {
-      const target = `/proc/self/fd/${directory.fd}/${path.basename(artifactPath)}`;
-      const file = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    if (db) {
+      const artifact = await db.artifact(runDir,path.basename(artifactPath));
+      if (!artifact) return {state:'unavailable'};
+      if (!Number.isFinite(capturedAt) && Date.parse(artifact.modified)<=cutoff) return {state:'expired'};
+      raw = artifact.bytes.toString('utf8');
+    } else {
+      const directory = await fs.open(path.dirname(artifactPath), fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
       try {
-        const stat = await file.stat();
-        if (!stat.isFile()) return { state: 'unavailable' };
-        if (!Number.isFinite(capturedAt) && stat.mtimeMs <= cutoff) return { state: 'expired' };
-        raw = await file.readFile('utf8');
-      } finally { await file.close(); }
-    } finally { await directory.close(); }
+        const target = `/proc/self/fd/${directory.fd}/${path.basename(artifactPath)}`;
+        const file = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile()) return { state: 'unavailable' };
+          if (!Number.isFinite(capturedAt) && stat.mtimeMs <= cutoff) return { state: 'expired' };
+          raw = await file.readFile('utf8');
+        } finally { await file.close(); }
+      } finally { await directory.close(); }
+    }
     // Reapply today's structured redaction to historical captures. Parse first
     // so blank/partial/corrupt artifacts never appear as captured requests.
     const body = JSON.parse(raw);
@@ -77,7 +88,9 @@ async function captureForRecord(runDir, record, { includeBody, nowMs, history = 
 export async function providerRequestHistory({ traceSessionRoot, sessionId, runId, requestId = null, nowMs = Date.now() }) {
   if (!validTraceRunId(runId)) return null;
   const runDir = path.join(traceSessionRoot, runId);
-  try {
+  const db = traceDatabase(runDir);
+  if (db) { if (!await db.has(runDir)) return null; }
+  else try {
     if (!(await fs.lstat(runDir)).isDirectory() || !(await fs.lstat(path.join(runDir, 'events.jsonl'))).isFile()) return null;
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
@@ -112,16 +125,16 @@ export async function providerRequestHistory({ traceSessionRoot, sessionId, runI
  * from the context meter: a later internal curation/planner request is not the
  * agent's running chat context and must not win `/context full` selection.
  */
-export async function latestProviderRequest({ traceSessionRoot, sessionId = 'default', runId = null, requestId = null } = {}) {
+export async function latestProviderRequest({ traceSessionRoot, sessionId = 'default', runId = null, requestId = null, nowMs = Date.now() } = {}) {
   if (!traceSessionRoot) throw new Error('trace_session_root_required');
+  const db = traceDatabase(traceSessionRoot);
   let entries;
-  try { entries = await fs.readdir(traceSessionRoot, { withFileTypes: true }); }
+  if (!db) try { entries = await fs.readdir(traceSessionRoot, { withFileTypes: true }); }
   catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
-  const runs = (await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
+  const runs = (db ? await db.directory(traceSessionRoot) : await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
     const runDir = path.join(traceSessionRoot, entry.name);
     try { return { runDir, name: entry.name, mtimeMs: (await fs.stat(runDir)).mtimeMs }; } catch { return null; }
   }))).filter(Boolean).sort((left, right) => (left.name === runId ? -1 : right.name === runId ? 1 : right.mtimeMs - left.mtimeMs));
-  const nowMs = Date.now();
   for (const run of runs) {
     if (runId && run.name !== runId) continue;
     const requests = (await readJsonLines(path.join(run.runDir, 'model.jsonl')))

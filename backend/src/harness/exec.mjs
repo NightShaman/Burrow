@@ -1,8 +1,8 @@
+import { persistResult } from './persist-result.mjs';
 import { DEFAULT_PROCESS_TIMEOUT_MS, processTimeout } from '../process-execution-timeout.mjs';
 import { captureRedactedOutput } from './redacted-output.mjs';
 import { terminateProcessGroup } from '../process-execution-router.mjs';
 import { spawn } from 'node:child_process';
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createTraceLogger } from '../trace-logger.mjs';
@@ -93,7 +93,7 @@ export async function runExec({
 
   let outputError = null;
   const captures = [[child.stdout, stdoutPath, stdoutState], [child.stderr, stderrPath, stderrState]].map(([source, filePath, state]) =>
-    captureRedactedOutput(source, filePath, { protectedValues, maxOutputChars, state }).catch(error => {
+    captureRedactedOutput(source, filePath, { destination: logger.outputStream?.(filePath), protectedValues, maxOutputChars, state }).catch(error => {
       outputError ||= error; terminateProcessGroup(child, 'SIGKILL');
     }));
   const exit = await new Promise((resolve) => {
@@ -185,7 +185,7 @@ export async function runExec({
 
   const resultPath = path.join(logger.traceDir, 'artifacts', `${prefix}-result.json`);
   result.artifacts.resultPath = resultPath;
-  await fs.writeFile(resultPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
+  await persistResult(logger, resultPath, result);
 
   if (emitToolEvents) await (logger.toolEnd || logger.tool)?.({
     tool: 'shell_exec',

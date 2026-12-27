@@ -75,7 +75,7 @@ async function* protectedText(source, protectedValues) {
   const output = consume(true); if (output) yield output;
 }
 
-export async function captureRedactedOutput(source, filePath, { protectedValues, maxOutputChars, state }) {
+export async function captureRedactedOutput(source, filePath, { protectedValues, maxOutputChars, state, destination }) {
   async function* capture(input) {
     for await (const text of input) {
       state.redactedBytes += Buffer.byteLength(text);
@@ -90,7 +90,7 @@ export async function captureRedactedOutput(source, filePath, { protectedValues,
       yield text;
     }
   }
-  const destination = createWriteStream(filePath, { mode: 0o600 });
+  destination ??= createWriteStream(filePath, { mode: 0o600 });
   try {
     await pipeline(capture(protectedText(secretBlocks(decode(source, state)), protectedValues)), destination);
     state.complete = true;

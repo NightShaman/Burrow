@@ -1,3 +1,4 @@
+import { subagentDatabase } from './postgres-subagent-store.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { randomUUID } from 'node:crypto';
 import { archiveReadCheckpoint } from './archive-read-scope.mjs';
@@ -21,7 +22,9 @@ function nowIso() {
 
 const writeLocks = new Map();
 
-async function withRecordLock(key, fn) {
+async function withRecordLock(dataRoot, key, fn) {
+  const db = subagentDatabase(dataRoot);
+  if (db) return db.lock(safeId(key), fn);
   const normalizedKey = String(key || 'global');
   const previous = writeLocks.get(normalizedKey) || Promise.resolve();
   let release;
@@ -82,8 +85,13 @@ async function readJson(filePath, options = {}) {
 }
 
 async function writeSubagentFile({ dataRoot, record }) {
-  await fs.mkdir(subagentDir(dataRoot, record.id), { recursive: true });
   const redacted = redactValue(record);
+  const db = subagentDatabase(dataRoot);
+  if (db) {
+    await db.put(safeId(record.id),'state',redacted);
+    return redacted;
+  }
+  await fs.mkdir(subagentDir(dataRoot, record.id), { recursive: true });
   await atomicWriteJson(subagentFile(dataRoot, record.id), redacted, subagentRoot(dataRoot));
   return redacted;
 }
@@ -104,14 +112,18 @@ export async function readSubagentRecord({ dataRoot, id, legacyDataRoot = null, 
   if (!dataRoot) throw new Error('dataRoot is required');
   if (!id) throw new Error('id is required');
   const options = { signal, deadline };
-  const current = await readJson(subagentFile(dataRoot, id), options);
+  archiveReadCheckpoint(options);
+  const db = subagentDatabase(dataRoot);
+  const current = db ? await db.record(safeId(id)) : await readJson(subagentFile(dataRoot, id), options);
+  archiveReadCheckpoint(options);
   if (current && includeProgress) {
-    const progress = await readJson(subagentProgressFile(dataRoot, id), options);
+    const progress = db ? await db.get(safeId(id),'progress') : await readJson(subagentProgressFile(dataRoot, id), options);
+    archiveReadCheckpoint(options);
     return Array.isArray(progress) ? { ...current, progress } : current;
   }
   if (current || !legacyDataRoot) return current;
   const legacyPath = historicalDelegatedFile(legacyDataRoot, id);
-  const legacy = await readJson(legacyPath, options);
+  const legacy = subagentDatabase(legacyDataRoot) ? await readSubagentRecord({dataRoot:legacyDataRoot,id,includeProgress,...options}) : await readJson(legacyPath, options);
   if (legacy) observeCompatibilityRead(compatibilityObserver, { operation: 'read-historical-delegated-run', legacyPath, replacementPath: subagentFile(dataRoot, id), sessionId, runId });
   return legacy;
 }
@@ -129,26 +141,37 @@ export async function listSubagentRecords({ dataRoot, legacyDataRoot = null, com
   if (!dataRoot) throw new Error('dataRoot is required');
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
-  let entries = [];
-  try {
-    entries = await fs.readdir(subagentRoot(dataRoot), { withFileTypes: true });
-  } catch (error) {
-    archiveReadCheckpoint(options);
-    if (error?.code === 'ENOENT') return [];
-    throw error;
-  }
-  archiveReadCheckpoint(options);
+  const db = subagentDatabase(dataRoot);
   const records = [];
-  for (const entry of entries.filter((item) => item.isDirectory())) {
-    archiveReadCheckpoint(options);
-    const record = await readSubagentRecord({ dataRoot, legacyDataRoot, compatibilityObserver, sessionId, runId, id: entry.name, ...options });
-    if (!record) continue;
-    if (!includeFinal && isFinalSubagentStatus(record.status)) continue;
-    if (includeProgress && !isFinalSubagentStatus(record.status)) {
-      const progress = await readJson(subagentProgressFile(dataRoot, record.id), options);
-      if (Array.isArray(progress)) record.progress = progress;
+  if (db) {
+    for (const {record,progress} of await db.list(includeProgress)) {
+      archiveReadCheckpoint(options);
+      const final = isFinalSubagentStatus(record.status);
+      if (!includeFinal && final) continue;
+      if (!final && Array.isArray(progress)) record.progress = progress;
+      records.push(record);
     }
-    records.push(record);
+  } else {
+    let entries = [];
+    try {
+      entries = await fs.readdir(subagentRoot(dataRoot), { withFileTypes: true });
+    } catch (error) {
+      archiveReadCheckpoint(options);
+      if (error?.code === 'ENOENT') return [];
+      throw error;
+    }
+    archiveReadCheckpoint(options);
+    for (const entry of entries.filter((item) => item.isDirectory())) {
+      archiveReadCheckpoint(options);
+      const record = await readSubagentRecord({ dataRoot, legacyDataRoot, compatibilityObserver, sessionId, runId, id: entry.name, ...options });
+      if (!record) continue;
+      if (!includeFinal && isFinalSubagentStatus(record.status)) continue;
+      if (includeProgress && !isFinalSubagentStatus(record.status)) {
+        const progress = await readJson(subagentProgressFile(dataRoot, record.id), options);
+        if (Array.isArray(progress)) record.progress = progress;
+      }
+      records.push(record);
+    }
   }
   if (legacyDataRoot) {
     const legacyRecords = await listSubagentRecords({ dataRoot: legacyDataRoot, includeFinal, limit, sessionId, runId, ...options });
@@ -169,7 +192,7 @@ export async function updateSubagentStatus({ dataRoot, id, status, phase = null,
   if (!dataRoot) throw new Error('dataRoot is required');
   if (!id) throw new Error('id is required');
   if (!status) throw new Error('status is required');
-  return withRecordLock(id, async () => {
+  return withRecordLock(dataRoot, id, async () => {
     const current = await readSubagentRecord({ dataRoot, id });
     if (!current) throw new Error(`delegated work not found: ${safeId(id)}`);
     const transition = subagentTransition({ current: current.status, next: status });
@@ -200,10 +223,11 @@ export async function appendSubagentToolProgress({ dataRoot, id, event } = {}) {
   // The child worker can be a separate OS process. Never rewrite the status
   // file from an activity observer: it could resurrect a parent cancellation.
   const file = subagentProgressFile(dataRoot, id);
-  return withRecordLock(file, async () => {
+  return withRecordLock(dataRoot, id, async () => {
     const record = await readSubagentRecord({ dataRoot, id });
     if (!record || isFinalSubagentStatus(record.status)) return;
-    const existing = await readJson(file);
+    const db = subagentDatabase(dataRoot);
+    const existing = db ? await db.get(safeId(id),'progress') : await readJson(file);
     const progress = Array.isArray(existing) ? existing : [];
     const previous = progress.findIndex(item => item.data.activityId === activityId);
     if (previous >= 0 && (type === 'tool.started' || progress[previous].type === 'tool.completed')) return;
@@ -216,6 +240,7 @@ export async function appendSubagentToolProgress({ dataRoot, id, event } = {}) {
     } };
     if (previous < 0) progress.push(row);
     else progress[previous] = row;
+    if (db) return db.put(safeId(id),'progress',redactValue(progress));
     await atomicWriteJson(file, redactValue(progress));
   });
 }
@@ -239,7 +264,7 @@ export async function updateSubagentRecord({ dataRoot, id, patch = {}, clock = n
       clock,
     });
   }
-  return withRecordLock(id, async () => {
+  return withRecordLock(dataRoot, id, async () => {
     const current = await readSubagentRecord({ dataRoot, id });
     if (!current) throw new Error(`delegated work not found: ${safeId(id)}`);
     const updated = createSubagentContract({

@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import http from 'node:http';
+import { bindTraceReader, traceDatabase } from '../src/postgres-trace-store.mjs';
+import { createPostgresPool,postgresConfig } from '../src/postgres-foundation.mjs';
+import { resolvePostgresRuntimeEnv } from '../src/postgres-startup.mjs';
 import { loadBurrowConfig, resolveRuntimeStateConfig } from '../src/config.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -156,8 +159,10 @@ async function findRunDir(rootDir, runId) {
 }
 
 export async function summarizeTraceRun(rootDir, runId) {
-  const runDir = await findRunDir(rootDir, runId);
-  const stat = await fs.stat(runDir);
+  const db = traceDatabase(rootDir);
+  const runDir = db ? path.join(rootDir,runId) : await findRunDir(rootDir, runId);
+  const row = db && (await db.directory(rootDir)).find(entry=>entry.name===runId);
+  const stat = db ? {birthtime:new Date(row.createdAt),mtime:new Date(row.mtimeMs)} : await fs.stat(runDir);
   const summary = {
     runId,
     path: runDir,
@@ -170,6 +175,17 @@ export async function summarizeTraceRun(rootDir, runId) {
     commitStatus: null,
   };
 
+  if (db) {
+    await db.visit(path.join(runDir,'events.jsonl'),record=>collectFromValue(record,summary));
+    for (const name of await db.names(runDir)) {
+      if (!name.endsWith('.json') && !/summary|answer|result|final/u.test(name)) continue;
+      const raw = (await db.artifact(runDir,name))?.bytes.toString('utf8');
+      if (!raw) continue;
+      if (name.endsWith('.json')) collectFromValue(JSON.parse(raw),summary);
+      else if (/\.(md|txt)$/u.test(name)) summary.latestSummary=raw.trim();
+    }
+    return summary;
+  }
   const files = await walkFiles(runDir);
   files.sort();
 
@@ -209,7 +225,10 @@ export async function listTraceRuns(rootDir) {
     }
     for (const entry of entries) if (entry.isDirectory()) await scan(path.join(dir, entry.name), depth + 1);
   }
-  await scan(rootDir, 0);
+  const db = traceDatabase(rootDir);
+  if (db) {
+    for (const run of await db.inventory(rootDir)) runs.push(await summarizeTraceRun(path.dirname(run.path),path.basename(run.path)));
+  } else await scan(rootDir, 0);
 
   runs.sort((a, b) => {
     const byUpdated = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
@@ -341,7 +360,15 @@ if (isCli) {
   const loaded = await loadBurrowConfig({ rootDir: applicationRoot });
   const runtime = resolveRuntimeStateConfig({ rootDir: applicationRoot, loadedConfig: loaded.config });
   const rootDir = path.join(runtime.cacheRoot, 'traces');
+  const env = resolvePostgresRuntimeEnv({ runtimeRoot:runtime.runtimeRoot });
+  let pool, unbind;
+  if (env.BURROW_POSTGRES_URL || env.DATABASE_URL || (env.BURROW_POSTGRES_HOST &&
+      (!path.isAbsolute(env.BURROW_POSTGRES_HOST) || await exists(env.BURROW_POSTGRES_HOST)))) {
+    pool = createPostgresPool({config:postgresConfig(env)});
+    unbind = bindTraceReader({pool,root:rootDir});
+  }
   const server = await serveTraceUi({ rootDir, port });
+  server.once('close',()=>{ unbind?.(); void pool?.end(); });
   const address = server.address();
   const actualPort = typeof address === 'object' && address ? address.port : port;
   console.log(`Trace UI listening on http://127.0.0.1:${actualPort}`);

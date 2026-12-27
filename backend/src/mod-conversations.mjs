@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { observeMod, recordMod } from './mod-observability.mjs';
 import { assertRequestBytes } from './request-resource-budgets.mjs';
 import { imageReference } from './mod-conversation-images.mjs';
@@ -350,6 +351,7 @@ export function createModConversationService({ store, conversations, models, fet
             await Promise.all(draining); // Trace finalizers can recreate the workspace.
             const workspace=attachmentWorkspace(owner,conversationId);
             if (!workspace || !await validateArtifactRoot(runtimeRoot,workspace,{missing:true})) throw new Error('mod_conversation_cleanup_unavailable');
+            await traceDatabase(workspace)?.erase(workspace);
             await rm(workspace,{recursive:true,force:true});
             await store.finishCleanup(owner,conversationId);
             value={deleted:true};

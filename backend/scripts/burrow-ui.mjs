@@ -254,6 +254,7 @@ let runtimeOwnership;
 try { runtimeOwnership = await acquirePostgresRuntimeOwnership({ config: runtimePostgresConfig }); }
 catch (error) { await serverLogger.event('startup_ownership_failed', { reason: String(error?.message || '').startsWith('runtime_database_already_owned:') ? 'runtime_database_already_owned' : 'runtime_database_ownership_failed', error }, { level: 'fatal', component: 'postgres' }); await serverLogger.flush(); process.exit(1); }
 const postgresApplication = await createPostgresApplication({
+  evidenceState: resolveRuntimeStateConfig({ rootDir: projectRoot, args: { runtime_root: runtimeRoot, agent_id: '' } }),
   poolConfig: runtimePostgresConfig,
   logger: serverLogger,
   encryptionKey: settingsEncryptionKey,

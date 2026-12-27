@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { validTraceRunId } from './trace-run-id.mjs';
@@ -74,6 +75,7 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
     throw new Error('trace_run_path_conflict');
   }
   const traceDir = path.join(rootDir, resolvedRunId);
+  const db = traceDatabase(traceDir);
   let toolSequence = 0;
   const diagnostics = new Set();
   let diagnosticFailed = false;
@@ -103,11 +105,7 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
     await fs.mkdir(path.join(traceDir, 'artifacts'), { recursive: true });
   }
 
-  async function append(fileName, event) {
-    await fs.mkdir(rootDir, { recursive: true });
-    return withWriter(async () => {
-    await ensureDir();
-    await fs.rm(path.join(traceDir, 'terminal.json'), { force: true });
+  async function append(fileName, event, artifact = null) {
     const record = {
       ts: clock(),
       runId: resolvedRunId,
@@ -115,9 +113,16 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
       ...event,
       ...(event.payload === undefined ? {} : { payload: compactTracePayload(event.payload) }),
     };
-    const filePath = path.join(traceDir, fileName);
-    await fs.appendFile(filePath, jsonLine(record), 'utf8');
-    await fs.appendFile(path.join(traceDir, 'events.jsonl'), jsonLine({ ...record, stream: fileName }), 'utf8');
+    if (db) await db.write(traceDir, { stream:fileName, record, artifact });
+    else {
+      await fs.mkdir(rootDir, { recursive: true });
+      await withWriter(async () => {
+        await ensureDir();
+        await fs.rm(path.join(traceDir, 'terminal.json'), { force: true });
+        await fs.appendFile(path.join(traceDir,fileName), jsonLine(record), 'utf8');
+        await fs.appendFile(path.join(traceDir,'events.jsonl'), jsonLine({ ...record, stream:fileName }), 'utf8');
+      });
+    }
     // Observers are transport-only. Trace persistence remains authoritative.
     // Never await an observer here: a stalled UI/A2A progress projection must
     // not strand the run between a persisted plan and its tool dispatch.
@@ -126,7 +131,6 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
       if (notification && typeof notification.then === 'function') void notification.catch(() => {});
     } catch {}
     return record;
-    });
   }
 
   // New optional telemetry observations use the existing best-effort observer
@@ -172,9 +176,15 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
   }
 
   async function artifact(name, content, { encoding = 'utf8' } = {}) {
-    await fs.mkdir(rootDir, { recursive: true });
     const cleanName = safeId(name);
+    if (cleanName === '.' || cleanName === '..') throw new Error('trace_artifact_invalid');
     const filePath = path.join(traceDir, 'artifacts', cleanName);
+    if (db) {
+      await append('events-stream.jsonl', { type:'artifact', payload:{name:cleanName,path:filePath} },
+        { name:cleanName,bytes:Buffer.from(content,encoding) });
+      return filePath;
+    }
+    await fs.mkdir(rootDir, { recursive: true });
     await withWriter(async () => {
       await ensureDir();
       await fs.rm(path.join(traceDir, 'terminal.json'), { force: true });
@@ -202,8 +212,17 @@ export function createTraceLogger({ rootDir, runId, sessionId, conversationId = 
     toolEnd,
     verifier,
     artifact,
+    outputStream: db ? file => db.outputStream(file) : undefined,
+    async persistResult(resultPath,result) {
+      if (path.dirname(path.resolve(resultPath)) !== path.resolve(traceDir,'artifacts')) throw new Error('trace_artifact_invalid');
+      const bytes = Buffer.from(JSON.stringify(result,null,2)+'\n');
+      if (db) return db.write(traceDir,{artifact:{name:path.basename(resultPath),bytes}});
+      await ensureDir();
+      await fs.writeFile(resultPath,bytes);
+    },
     async terminal() {
       await flushDiagnostics();
+      if (db) return db.write(traceDir,{terminal:{terminal:true,ts:clock()}});
       await fs.mkdir(rootDir, { recursive: true });
       await withWriter(async () => {
         await ensureDir();

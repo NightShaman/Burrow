@@ -1,3 +1,4 @@
+import { persistResult } from './persist-result.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -61,8 +62,7 @@ export async function writeFileEnvelope({
     };
     const resultPath = path.join(logger.traceDir, 'artifacts', `${prefix}-result.json`);
     result.artifacts.resultPath = resultPath;
-    await fs.mkdir(path.dirname(resultPath), { recursive: true });
-    await fs.writeFile(resultPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
+    await persistResult(logger, resultPath, result);
     await (logger.toolEnd || logger.tool)({ tool: 'files_write', ...(activityId ? { activityId } : {}), ok: false, filePath: resolvedPath, error, artifacts: result.artifacts });
     return result;
   }
@@ -107,7 +107,7 @@ export async function writeFileEnvelope({
     };
     const resultPath = path.join(logger.traceDir, 'artifacts', `${prefix}-result.json`);
     result.artifacts.resultPath = resultPath;
-    await fs.writeFile(resultPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
+    await persistResult(logger, resultPath, result);
     await (logger.toolEnd || logger.tool)({
       tool: 'files_write',
       ...(activityId ? { activityId } : {}),

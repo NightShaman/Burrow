@@ -72,6 +72,7 @@ export async function createPostgresApplication({
   encryptionKey,
   retention,
   runtimeRoot,
+  evidenceState,
   groupChannelRoot = null,
   resolveAgent,
   resolveOperator,
@@ -84,6 +85,7 @@ export async function createPostgresApplication({
   operatorBackfillOptions,
   logger = console,
 } = {}) {
+  let releaseEvidence;
   const ownedPool = !pool;
   const sharedPool = pool || createPostgresPool({ config: poolConfig, ...(PoolClass ? { PoolClass } : {}) });
   const common = { pool: sharedPool, ownsPool: false };
@@ -162,6 +164,10 @@ export async function createPostgresApplication({
     stores.brainEmbeddings.lexical = stores.sessionRecallBackfill;
     stores.albdruck = new PostgresAlbdruckStore({ pool: sharedPool, resolveOriginal: (ref, client) => stores.conversations.resolveOriginal(ref, client), searchHistory: input => stores.conversations.history(input) });
     await stores.agents.bootstrap();
+    if (evidenceState) {
+      const { mountEvidence } = await import('./postgres-evidence.mjs');
+      releaseEvidence = await mountEvidence({pool: sharedPool, state: evidenceState, agents: stores.agents});
+    }
     await stores.forge.init();
     stores.brainEmbeddings.start();
     stores.sessionRecallBackfill.start();
@@ -191,12 +197,14 @@ export async function createPostgresApplication({
         () => stores.chatInputs.close(),
         () => stores.conversations.close(),
         () => stores.completionEvents.close(),
+        () => releaseEvidence?.(),
         ...(ownedPool ? [() => closePostgresPool(sharedPool)] : []),
       ]);
       return closePromise;
     },
     });
   } catch (error) {
+    releaseEvidence?.();
     if (ownedPool) await closePostgresPool(sharedPool);
     throw error;
   }
