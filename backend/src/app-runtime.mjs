@@ -739,6 +739,8 @@ async function runAskChatUnserialized({
   }
   const preparedContext = await prepareContextForTurn({
     evidenceReplay,
+    // Initial room preparation only; continuation refreshes share the cached prefix.
+    workingHistoryCheckpoint: Boolean(groupConversation),
     conversation: groupConversation,
     rootDir: sessionRoot,
     dataRoot: sessionRoot,

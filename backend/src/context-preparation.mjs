@@ -105,6 +105,7 @@ export async function prepareSessionTurnContext({
   agentWorkspaceRoot = null,
   agentDataRoot = null,
   cacheRoot = null,
+  workingHistoryCheckpoint = false,
   compressionRunner = runSessionCompression,
   stores = null,
   agentId = agentRuntime?.agentId,
@@ -146,7 +147,11 @@ export async function prepareSessionTurnContext({
   // boundary actionable even when the old receipt says below threshold.
   const uncoveredEntryIds = (turnContext.conversation?.priorMessages || []).map(entry => entry.id).filter(Boolean);
   const selectedBudget = budgetForSelection(preCompressionInspection.contextBudget, requestWindow(modelConfig, modelConfig?.maxTokens));
-  const compressionBudget = uncoveredEntryIds.length ? { ...selectedBudget, uncoveredEntryIds } : selectedBudget;
+  const compressionBudget = {
+    ...selectedBudget,
+    ...(uncoveredEntryIds.length ? { uncoveredEntryIds } : {}),
+    ...(workingHistoryCheckpoint ? { workingHistoryCheckpoint: true } : {}),
+  };
   let compressionResult = null;
   try {
     compressionResult = await compressionRunner({ evidenceReplay, rootDir: dataRoot, sessionId, config: contextConfig, conversation, contextBudget: compressionBudget, transcriptSnapshot: resolvedTranscript, logger, stores, agentId, signal });

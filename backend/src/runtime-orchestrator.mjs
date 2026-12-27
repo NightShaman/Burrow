@@ -1,3 +1,4 @@
+import { finishGroupReplyTool, groupReplySchemas } from './group-reply-control.mjs';
 import { createAntigravityChat } from './antigravity-chat.mjs';
 import { recordStudderDispatch } from './studder-proof.mjs';
 import { withAutoReasoning } from './auto-reasoning.mjs';
@@ -42,15 +43,6 @@ export async function runRuntimeTurn({
 }
 
 
-const finishGroupReplyTool = {
-  type: 'function',
-  function: {
-    name: 'finish_group_reply',
-    description: 'Finish this turn without another room message. A message or addressed agent’s answer has already been posted in this room. Use this when you have nothing substantive to add; do not duplicate the delivered message. A group send confirms admission, not that recipients have answered.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-  },
-};
-
 function hasNativeToolCalls(model = null) {
   return Boolean(model?.ok && Array.isArray(model.choice?.toolCalls) && model.choice.toolCalls.length);
 }
@@ -89,6 +81,13 @@ function ownershipMetrics(value) {
 async function executeChatToolCalls({ model, workspaceRoot = null, rootDir = null, dataRoot = null, sessionId = null, conversationId = null, iteration = 0, traceLogger = null, executionPolicy = null, modelConfig = null, executionContext = null, abortSignal = null } = {}) {
   const toolCalls = normalizeNativeToolCalls(model?.choice?.toolCalls || []);
   const proposal = proposalFromNativeToolCalls(toolCalls, model?.choice?.text ?? '', executionContext);
+  // A valid finish is consumed by the loop. Reject every other use before
+  // action execution, including sibling actions in a mixed control batch.
+  if (toolCalls.some(call => call.name === finishGroupReplyTool.function.name)) {
+    return { proposal, proposalReview: { ok: false, reviews: [] },
+      proposalExecution: { executed: 0, skipped: [], toolResults: [] }, toolCalls,
+      callResults: toolCalls.map(call => ({ tool: call.name, callId: call.id, ok: false, error: 'finish_group_reply_not_eligible_or_not_alone' })) };
+  }
   // A wait is a suspension boundary. Do not execute side-by-side actions
   // before yielding; return paired errors so the model can retry the wait alone.
   const suspension = toolCalls.find(call => ['operator_decision_wait','mod_wait'].includes(call.name));
@@ -326,8 +325,7 @@ export async function runPlainModelTurn({
   let groupReplyContinuationTranscript = null;
   let groupReplyFinishMethod = null;
   let finishedByWorkflowWait = false;
-  const continuationToolSchemas = () => canFinishGroupReply
-    ? [...executionToolSchemas, finishGroupReplyTool] : executionToolSchemas;
+  const continuationTools = groupReplySchemas(executionContext, executionToolSchemas);
   // Execution is not capped by history. These are bounded receipts only; raw
   // tool output lives in artifacts and the current evidence window, so a model
   // that keeps selecting tools cannot retain an ever-growing heap.
@@ -402,7 +400,7 @@ export async function runPlainModelTurn({
     };
     const initialSteering = await steeringMessages();
     if (initialSteering.length) modelInput = { ...modelInput, prompt: null, messages: [...(modelInput.messages || [{ role: 'user', content: modelInput.prompt || prompt.text }]), ...initialSteering] };
-    const toolArgs = enableChatToolLoop && !outputOnlyArtifact ? { tools: continuationToolSchemas(), toolChoice: 'auto' } : {};
+    const toolArgs = enableChatToolLoop && !outputOnlyArtifact ? { tools: continuationTools, toolChoice: 'auto' } : {};
     if (abortSignal?.aborted) throw abortSignal.reason || new Error('agent_stopped');
     await logChatToolLoopHeapStage(traceLogger, 'chat-tool-loop-before-model-call', {
       iteration: 0,
@@ -460,7 +458,7 @@ export async function runPlainModelTurn({
     const semanticInspectionHistory = new Map();
     while (true) {
     while (!finishedByGroupReply && enableChatToolLoop && !outputOnlyArtifact && hasNativeToolCalls(model) && (!stopOnNoProgress || !toolLoopNoProgress)) {
-      // This control call is offered only after a durable room reply. Consume it
+      // This control call is accepted only after a durable room reply. Consume it
       // here so it cannot become an ordinary action or require another model call.
       const [finishCall] = model.choice.toolCalls;
       if (canFinishGroupReply && model.choice.toolCalls.length === 1
@@ -664,7 +662,7 @@ export async function runPlainModelTurn({
             toolCalls: nativeToolCalls,
             toolResults: rawToolResults,
             modelConfig,
-            tools: continuationToolSchemas(),
+            tools: continuationTools,
             contextThreshold,
             pendingSteering,
             groupMessages, sharedContextMessages: sharedMessages, taskObjective,
@@ -676,7 +674,7 @@ export async function runPlainModelTurn({
           followupInput.prompt = null;
         }
         if (followupInput.messages) {
-          const prepared = await prepareNativeToolContinuationAsync({ baseMessages: followupInput.messages, modelConfig, tools: toolLoopNoProgress ? [] : continuationToolSchemas(), contextThreshold }, { adapter, signal: abortSignal, traceLogger });
+          const prepared = await prepareNativeToolContinuationAsync({ baseMessages: followupInput.messages, modelConfig, tools: toolLoopNoProgress ? [] : continuationTools, contextThreshold }, { adapter, signal: abortSignal, traceLogger });
           followupInput.messages = prepared.messages;
         }
       }
@@ -698,7 +696,7 @@ export async function runPlainModelTurn({
             toolCalls: nativeToolCalls,
             toolResults: rawToolResults,
             preparedMessages: nativeContinuation.messages,
-            tools: continuationToolSchemas(),
+            tools: continuationTools,
             toolChoice: 'auto',
             ...(canFinishGroupReply ? { allowEmptyResponse: true } : {}),
             traceLogger,
@@ -710,7 +708,7 @@ export async function runPlainModelTurn({
         : await adapter.complete({ sessionId, conversationId, previousModel: model,
             prompt: followupInput.prompt || undefined,
             messages: followupInput.messages || undefined,
-            ...(toolLoopNoProgress ? {} : { tools: continuationToolSchemas(), toolChoice: 'auto' }),
+            ...(toolLoopNoProgress ? {} : { tools: continuationTools, toolChoice: 'auto' }),
             ...(canFinishGroupReply ? { allowEmptyResponse: true } : {}),
             traceLogger,
             signal: abortSignal || undefined,

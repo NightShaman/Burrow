@@ -338,27 +338,9 @@ export function createEvidenceReplay(context, { ownedSnapshot = false } = {}) {
         output.push(assistant);
         continue;
       }
-      if (pairs.some((pair) => pair.permission === 'unsupported')) {
-        // Preserve unsupported siblings and the native batch grammar, not
-        // arguments or output of a now-inaccessible operation.
-        const safe = pairs.some((pair) => pair.permission === 'access_denied')
-          ? {
-              ...assistant,
-              tool_calls: pairs.map(({ permission, call }) =>
-                permission === 'access_denied' ? { ...call, function: { ...call.function, arguments: '{}' } } : call,
-              ),
-            }
-          : assistant;
-        output.push(
-          safe,
-          ...pairs.map((pair) =>
-            pair.permission === 'access_denied'
-              ? { ...pair.output, content: JSON.stringify(unavailable('access_denied')) }
-              : pair.output,
-          ),
-        );
-        continue;
-      }
+      // A parallel batch is one protocol unit, but recovery is per invocation.
+      // Preserve unsupported calls and bodies verbatim, including their order.
+      const mixed = pairs.some((pair) => pair.permission === 'unsupported');
       // Keep the real call/result envelope, not a fabricated user message,
       // developer instruction or synthetic invocation. Project away historical
       // arguments, reasoning and result bodies, retaining commentary and IDs.
@@ -368,7 +350,10 @@ export function createEvidenceReplay(context, { ownedSnapshot = false } = {}) {
         function: { name: call.function.name, arguments: '{}' },
       }));
       const order = assistant.responsesOutputOrder?.filter((item) => ['text', 'call'].includes(item.kind));
-      output.push({
+      output.push(mixed ? {
+        ...assistant,
+        tool_calls: pairs.map(({ permission, call }, i) => permission === 'unsupported' ? call : calls[i]),
+      } : {
         role: 'assistant',
         content: assistant.content,
         tool_calls: calls,
@@ -378,6 +363,10 @@ export function createEvidenceReplay(context, { ownedSnapshot = false } = {}) {
           : {}),
       });
       for (const pair of pairs) {
+        if (pair.permission === 'unsupported') {
+          output.push(pair.output);
+          continue;
+        }
         const locator = {
           role: 'tool',
           tool_call_id: pair.id,

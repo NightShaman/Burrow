@@ -162,23 +162,24 @@ export function planContextCompression({ transcript = [], evidenceReplay = null,
   const eligibleMessages = chatMessages.slice(0, Math.max(0, chatMessages.length - keptMessages.length));
   const eligibleChars = eligibleMessages.reduce((total, message, index) => total + messageChars(message) + (index ? 2 : 0), 0);
   const estimatedEligibleTokens = estimateTokensFromChars(eligibleChars);
-  // The fresh-tail boundary is a post-compression survivor target. Do not let it
-  // trigger compression by itself; known-capacity models first get a full active
-  // conversation budget, then compression runs only when the assembled prompt is
-  // actually under pressure. Unknown-capacity sessions still use the bounded
-  // safety trigger because they cannot prove the larger window exists.
+  // Batch older room speech until it can pay for a full recap. The fresh
+  // tail was already reserved above (both turn and token limits); this is
+  // not provider pressure and must never shrink that tail to force a sweep.
+  const workingHistoryDue = contextBudget?.workingHistoryCheckpoint === true
+    && estimatedEligibleTokens > compression.summaryTargetTokens;
   const retentionBoundary = eligibleMessages.length > 0;
   const unknownCapacitySafety = usageRatio === null
     && estimatedEligibleTokens >= Math.min(compression.leafChunkTokens, Math.max(1, compression.summaryTargetTokens));
-  const shouldCompress = eligibleMessages.length > 0 && (pressureTriggers || unknownCapacitySafety || coverageTriggers);
+  const shouldCompress = eligibleMessages.length > 0 && (pressureTriggers || unknownCapacitySafety || coverageTriggers || workingHistoryDue);
 
   return {
     shouldCompress,
     reason: !eligibleMessages.length ? 'no_eligible_messages'
       : coverageTriggers ? 'uncovered_history'
       : pressureTriggers ? 'context_pressure'
-        : unknownCapacitySafety ? 'unknown_capacity_safety'
-          : 'below_threshold',
+        : workingHistoryDue ? 'working_history'
+          : unknownCapacitySafety ? 'unknown_capacity_safety'
+            : 'below_threshold',
     config: compression,
     pressure,
     usageRatio,

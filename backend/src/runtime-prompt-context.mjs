@@ -1,3 +1,4 @@
+import { groupReplySchemas } from './group-reply-control.mjs';
 import { groupConversationAuthority } from './group-conversation-context.mjs';
 import { appendRuntimeProviderTurn } from './runtime-session-writer.mjs';
 import { buildContextForTurn, prepareContextForTurn } from './context-builder.mjs';
@@ -112,8 +113,8 @@ export async function prepareRuntimePromptContext({ evidenceReplay = null, shoul
     traceLogger: logger,
     limits: { rawRecentChars: preparedContext.turnContext?.limits?.rawRecentChars, recentDialogueChars: preparedContext.turnContext?.limits?.rawRecentChars, priorSummaryChars: preparedContext.turnContext?.limits?.priorSummaryChars },
     modelConfig,
-    tools: executionContext.toolSchemas,
-    promptPressure: { signal, evidenceReplay, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: executionContext.toolSchemas },
+    tools: groupReplySchemas(executionContext, executionContext.toolSchemas),
+    promptPressure: { signal, evidenceReplay, stores, agentId: runtimeState.agentId, rootDir: sessionRoot, dataRoot: sessionRoot, agentRuntime, contextConfig: runtimeConfig.contextConfig, conversation: groupConversation, support: { selectedSkills: promptSkills.map((skill) => skill.id), sessionRecall, runEvidence }, logger, agentWorkspaceRoot: runtimeState.agentWorkspaceRoot, agentDataRoot: runtimeState.agentDataRoot, cacheRoot: runtimeState.cacheRoot, tools: groupReplySchemas(executionContext, executionContext.toolSchemas) },
   });
   signal?.throwIfAborted();
   executionContext?.groupChatContinuation?.configure(async (fresh) => {

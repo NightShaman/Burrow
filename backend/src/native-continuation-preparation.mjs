@@ -137,14 +137,47 @@ function compactContinuationDialogue(messages, { maxChars, recapText, sources = 
 // Core refreshes room history and shared guidance between tool rounds. Keep
 // the original base intact for provider-pool replay proof, and attest the
 // replacement through the same projector as compaction and steering.
+// Only compare Core-attributed room projections. A changed summary, shorter
+// window, edited post or different identity requires the canonical rebuild.
+// Never infer room membership or steering authority from model-visible text.
+function roomDelta(base, fresh) {
+  const prior = normalizeProviderMessages(base.filter(m => m.metadata?.providerMessageSource === 'group-channel-provider'));
+  const state = m => m.role === 'developer' && m.content?.startsWith?.('# group-steer\n');
+  const boundary = '[Runtime: end of shared room update. Continue the current task.]';
+  const history = m => !state(m) && !(m.metadata?.providerSpeaker === 'runtime' && m.content === boundary);
+  const before = prior.filter(history);
+  const after = fresh.filter(history);
+  if (!before.length || before.length > after.length || before.some((m, i) =>
+    m.metadata?.providerSpeaker !== after[i].metadata?.providerSpeaker || JSON.stringify(m) !== JSON.stringify(after[i]))) return null;
+  const delta = after.slice(before.length);
+  if (delta.some(m => m.role === 'developer')) return null; // new recap, not room speech
+  // Avoid an assistant prefill on providers that lift developer instructions.
+  if (delta.at(-1)?.role === 'assistant') delta.push({ role: 'user', content: boundary,
+    metadata: { providerMessageSource: 'group-channel-provider', providerSpeaker: 'runtime' } });
+  const previous = prior.findLast(state);
+  const next = fresh.findLast(state);
+  const cleared = '# group-steer\nThis replaces earlier group-steer lists. No outstanding offered IDs: [].';
+  if (next ? next.content !== previous?.content : previous && previous.content !== cleared) {
+    delta.push(next || { role: 'developer', content: cleared, metadata: { providerMessageSource: 'group-channel-provider' } });
+  }
+  return normalizeProviderMessages(delta);
+}
+
 function continuationMessages(options) {
   let baseMessages = options.baseMessages || [];
-  if (Array.isArray(options.groupMessages)) baseMessages = replaceGroupChannelMessages(baseMessages, options.groupMessages);
+  let updates = [];
+  if (Array.isArray(options.groupMessages)) {
+    updates = roomDelta(baseMessages, normalizeProviderMessages(options.groupMessages));
+    if (!updates) {
+      baseMessages = replaceGroupChannelMessages(baseMessages, options.groupMessages);
+      updates = [];
+    }
+  }
   if (Array.isArray(options.sharedContextMessages)) {
     baseMessages = replaceSharedContextMessages(baseMessages, options.sharedContextMessages);
   }
   if (options.taskObjective?.length) baseMessages = replaceTaskObjective(baseMessages, options.taskObjective);
-  return [...chatToolContinuationMessages({ ...options, baseMessages }), ...(options.pendingSteering || [])];
+  return [...chatToolContinuationMessages({ ...options, baseMessages }), ...updates, ...(options.pendingSteering || [])];
 }
 
 function continuationTarget(inspection, options) {
