@@ -665,6 +665,12 @@ export async function privateDestination(client, {agentId,sessionId}) {
     AND ${privateDialogue}`, [agentId,sessionId])).rowCount === 1;
 }
 
+// Query-independent document sample. Stable hash order spans the entire
+// authorized history; square-root growth keeps hydration sublinear.
+const sample = (source, key) => `WITH corpus AS MATERIALIZED (${source}),
+  selected AS (SELECT * FROM corpus ORDER BY hashtextextended(${key},0)
+    LIMIT (SELECT ceil(sqrt(count(*)::float8))::bigint FROM corpus))`;
+
 export async function suggestDialogue(pool, embeddings, input) {
   const {agentId,sessionId,room,pairs,kind,signal,deadline} = input;
   const skip = () => { input.onSkip?.(); return []; };
@@ -676,6 +682,15 @@ export async function suggestDialogue(pool, embeddings, input) {
       // Shared messages are display-only (entersPrompt=false), so recall rows
       // intentionally lack grams. Read only this live generation, never lanes.
       const values = [room.channelId,agentId,room.generation ?? '0',room.channelCreatedAt];
+      if (kind === 'baseline') {
+        const source = `SELECT e.agent_id,e.session_id,e.sequence FROM group_channels g
+          JOIN conversation_sessions s ON s.agent_id='group-channel' AND s.session_id=g.id
+          JOIN conversation_entries e ON e.agent_id=s.agent_id AND e.session_id=s.session_id
+          WHERE g.id=$1 AND g.deleted_at IS NULL AND g.created_at=$4::timestamptz
+          AND $2=ANY(g.participant_agent_ids) AND COALESCE(s.metadata->>'roomGeneration','0')=$3`;
+        return (await client.query(`${sample(source,'sequence::text')}
+          SELECT e.entry FROM selected JOIN conversation_entries e USING(agent_id,session_id,sequence)`,values)).rows;
+      }
       const probes = pairs.map(pair => '(' + pair.map(word =>
         `strpos(lower(e.entry::text),$${values.push(word)})>0`).join(' AND ') + ')');
       // Keep authorization and hits in one snapshot. An eligible room with no
@@ -693,6 +708,13 @@ export async function suggestDialogue(pool, embeddings, input) {
     const values = [agentId];
     const probes = pairs.map(pair => `r.grams @> $${values.push(pair.flatMap(gramsFor))}::text[]`);
     const domain = `r.eligible AND ${privateDialogue} AND ${canonical()}`;
+    if (kind === 'baseline') {
+      const source = `SELECT r.agent_id,r.session_id,r.source_store,r.source_id,r.ordinal
+        FROM conversation_recall_rows r JOIN conversation_sessions s USING(agent_id,session_id)
+        WHERE r.agent_id=$1 AND NOT r.summary AND ${domain}`;
+      const key = 'ROW(session_id,source_store,source_id,ordinal)::text';
+      return (await client.query(`${sample(source,key)} ${hydrate}`,[agentId])).rows;
+    }
     // Filter via GIN before hydrating originals. Bound repeat occurrences (the
     // prompt can only hold a few); verify exact tokens after trigram lookup.
     const result = await client.query(`WITH selected AS MATERIALIZED (

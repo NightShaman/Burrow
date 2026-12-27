@@ -47,26 +47,25 @@ export function sessionHintRow(e, ref, start, text = clean(e.content)) {
   return { ref, speaker, at:e.ts, excerpt };
 }
 
-// Local document frequency: count each eligible source once even if both
-// retrieval paths nominated it. Never expand the authorized search scope.
-function contextualEvidence(rows, room, active, task, anchor, pairs) {
+// Never infer rarity from the matches themselves. A lone cue must have
+// independent topical use, not predominantly appear as a reply on its own.
+function contextualEvidence(baseline, room, anchor, pairs) {
   const context = new Set(pairs.flat().filter(w => w !== anchor));
-  const seen = new Set(), df = new Map();
-  for (const {entry:e,session_id} of rows) {
-    if (!eligibleHintEntry(e,room) || active.ids.has(e.id)) continue;
-    const key = JSON.stringify([session_id,e.id]);
-    if (seen.has(key)) continue;
-    const text = clean(e.content);
-    if (!text || text === task || active.text.some(t => t.includes(text))) continue;
-    seen.add(key);
-    for (const word of terms(text)) df.set(word,(df.get(word) || 0)+1);
+  const df = new Map();
+  let standalone = 0;
+  for (const {entry} of baseline) {
+    if (!eligibleHintEntry(entry,room)) continue;
+    const tokens = terms(clean(entry.content));
+    if (tokens.length === 1 && tokens[0] === anchor) standalone++;
+    for (const w of tokens) df.set(w,(df.get(w) || 0)+1);
   }
-  // Compare the current cue with the borrowed words. If it is more
-  // widespread, one incidental overlap cannot establish the topic.
-  const idf = w => Math.log((seen.size+1)/((df.get(w) || 0)+1));
+  const count = df.get(anchor) || 0;
+  const mean = [...df.values()].reduce((sum,n) => sum+n,0) / (df.size || 1);
   return window => {
-    const support = [...new Set(window.filter(w => context.has(w)))];
-    return support.length > 1 || support.some(w => idf(anchor) >= idf(w));
+    if (count - standalone <= standalone) return false;
+    const support = new Set(window.filter(w => context.has(w)));
+    return (count < mean && [...support].some(w => df.get(w) > count)) ||
+      (support.size > 1 && [...support].some(w => df.get(w) >= count));
   };
 }
 
@@ -113,13 +112,15 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
   const timer = new AbortController();
   const bound = signal ? AbortSignal.any([signal,timer.signal]) : timer.signal;
   const timeout = setTimeout(() => timer.abort(),LOOKUP_MS);
-  const rows = [];
+  const rows = [], baseline = [];
   try {
     if (room) assertTrustedGroupChannelContext(room);
     stats.source = room ? 'group' : 'message';
     const query = clean(task).slice(0,768);
     if (!terms(query).length) { stats.skipped = 'query'; return null; }
     const pairs = anchors(query,recentSpeech(recentMessages));
+    const direct = new Set(terms(query));
+    const contextual = direct.size === 1 && pairs.length > 0;
     // The fetched room tail includes turns already compacted out of the prompt.
     const ids = new Set(recentMessages.map(m => m.id));
     if (room?.triggerEntryId) ids.add(room.triggerEntryId);
@@ -132,7 +133,10 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
       try {
         let skipped = false;
         const hits = await store.suggestDialogue({...args,kind,onSkip: () => { skipped = true; }});
-        if (!bound.aborted && !skipped) { rows.push(...hits); completed++; }
+        if (!bound.aborted && !skipped) {
+          if (kind === 'baseline') baseline.push(...hits);
+          else { rows.push(...hits); completed++; }
+         }
       } catch (error) {
         if (bound.aborted) return;
         if (error?.code === 'archive_query_timeout' || performance.now() >= deadline) stats.timedOut = true;
@@ -140,7 +144,7 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
       }
     };
     await Promise.race([new Promise(resolve => bound.addEventListener('abort',resolve,{once:true})),
-      Promise.all([pairs.length && collect('lexical'), !room && collect('semantic')])]);
+      Promise.all([pairs.length && collect('lexical'), !room && collect('semantic'), contextual && collect('baseline')])]);
     if (signal?.aborted) { stats.skipped = 'cancelled'; return null; }
     stats.timedOut = timer.signal.aborted || stats.timedOut === true;
     if (!completed) {
@@ -148,9 +152,8 @@ export async function sessionSuggestions({ store, agentId, sessionId, room, task
       return null;
     }
     stats.candidates = rows.length;
-    const direct = new Set(terms(query));
-    const supports = direct.size === 1 && pairs.length
-      ? contextualEvidence(rows,room,active,query,[...direct][0],pairs) : null;
+    const supports = contextual
+      ? contextualEvidence(baseline,room,[...direct][0],pairs) : null;
     const ranked = [];
     for (const row of rows) {
       const projected = project(row,{supports,agentId,room,pairs,direct,active,task:query});
