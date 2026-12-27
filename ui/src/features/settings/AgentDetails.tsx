@@ -570,23 +570,28 @@ export function AgentDetails({
       </SettingSection>
       {!selected.modAgent && (
         <SettingSection title="Memory and identity">
-          <div>
-            <button
-              type="button"
-              data-agent-immediate
-              aria-haspopup="dialog"
-              disabled={busy}
-              onClick={() => setManageEras(true)}
-            >
-              Agent Amnesia
-            </button>
-            <p className="hint">Start a new memory era or switch back. Inner Self stays intact.</p>
-          </div>
-          <div>
-            <ResetInnerSelf agentId={resourceId} disabled={busy} />
-            <p className="hint">
-              Clear this agent’s private answers without changing any memory era.
-            </p>
+          <div className="settings-stack">
+            <div>
+              <button
+                type="button"
+                className="secondary"
+                data-agent-immediate
+                aria-haspopup="dialog"
+                disabled={busy}
+                onClick={() => setManageEras(true)}
+              >
+                Agent Amnesia
+              </button>
+              <p className="hint">
+                Start a new memory era or switch back. Inner Self stays intact.
+              </p>
+            </div>
+            <div>
+              <ResetInnerSelf agentId={resourceId} disabled={busy} />
+              <p className="hint">
+                Clear this agent’s private answers without changing any memory era.
+              </p>
+            </div>
           </div>
           {manageEras && (
             <AgentAmnesia
