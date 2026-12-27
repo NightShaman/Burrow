@@ -1049,7 +1049,7 @@ function boundedInteger(value, { fallback = 100, min = 1, max = 500 } = {}) {
   return Math.max(min, Math.min(max, Math.floor(number)));
 }
 
-async function listSessions({ rootDir, rootDirs = null, agentId = null, includeArchived = false, query = '', updatedSince = null, summaryFields = null, limit = null } = {}) {
+async function listSessions({ rootDir, rootDirs = null, agentId = null, includeArchived = false, query = '', updatedSince = null, summaryFields = null, sessionIds = null, omitCounts = false, limit = null } = {}) {
   const resolvedLimit = limit == null ? null : Number(limit);
   if (resolvedLimit !== null && (!Number.isSafeInteger(resolvedLimit) || resolvedLimit < 1)) throw new RangeError('session_list_limit_invalid');
   if (!agentId) throw Object.assign(new Error('agent_id_required'), { statusCode: 400 });
@@ -1059,15 +1059,28 @@ async function listSessions({ rootDir, rootDirs = null, agentId = null, includeA
   // final comparison for legacy cursors and sub-millisecond database values.
   const cursor = since && /^\d{4}-/.test(since) && !since.startsWith('0000-') && new Date(since).toISOString() === since ? since : null;
   const store = postgresApplication.stores.conversations;
-  const options = { agentId, includeArchived, updatedSince: cursor, summaryFields };
+  const options = { agentId, includeArchived, updatedSince: cursor, summaryFields, sessionIds, omitCounts, candidateLimit: resolvedLimit };
+  const needle = String(query || '').toLowerCase();
   let rows = await store.listSessions(options);
-  // No changes is not an empty agent. Avoid the provisioning lock on idle polls.
-  if (!rows.length && (!cursor || !(await store.hasSessions({ agentId })))) {
+  // Filtered misses are not evidence that the default session needs repair.
+  if (!rows.length && !sessionIds && (!cursor || !(await store.hasSessions({ agentId })))) {
     await agentsStore().ensureInitialSession(agentId);
-    // A concurrent request may have repaired the scope first.
     rows = await store.listSessions(options);
   }
-  return rows.filter((item) => !isInternalContextSession(item)).filter((item) => !query || JSON.stringify(item).toLowerCase().includes(String(query).toLowerCase())).filter((item) => !since || String(item.updatedAt || "") > since).slice(0, resolvedLimit ?? undefined).map((item) => ({ ...item, agentId, id: item.sessionId }));
+  // Never truncate before visibility, legacy cursor and full-record search checks.
+  // Re-read a wider prefix rather than splicing pages from different snapshots.
+  for (;;) {
+    const visible = [];
+    for (const item of rows) {
+      if (isInternalContextSession(item) || (since && !(String(item.updatedAt || '') > since))) continue;
+      if (needle && !JSON.stringify(item).toLowerCase().includes(needle)) continue;
+      visible.push({ ...item, agentId, id: item.sessionId });
+      if (visible.length === resolvedLimit) return visible;
+    }
+    if (options.candidateLimit == null || rows.length < options.candidateLimit) return visible;
+    options.candidateLimit = Math.min(Number.MAX_SAFE_INTEGER, options.candidateLimit * 2);
+    rows = await store.listSessions(options);
+  }
 }
 
 function runtimeTraceRoot(runtime, sessionId = 'default', agentId = runtime.runtimeState.agentId) {

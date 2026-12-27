@@ -506,7 +506,7 @@ export class PostgresSessionStore {
     return result.rows.length > 0;
   }
 
-  async listSessions({ agentId: rawAgentId, includeArchived = true, updatedSince = null, summaryFields = null, signal, deadline } = {}) {
+  async listSessions({ agentId: rawAgentId, includeArchived = true, updatedSince = null, summaryFields = null, sessionIds = null, omitCounts = false, candidateLimit = null, signal, deadline } = {}) {
     const values = [required(rawAgentId, 'agentId')];
     const since = updatedSince ? `AND s.updated_at > $${values.push(updatedSince)}` : '';
     // Keep both forms of the internal-session markers until the UI reader
@@ -526,10 +526,16 @@ export class PostgresSessionStore {
         WHERE f.key=ANY($${top}::text[])), '{}'::jsonb)`;
       continuity = 'NULL';
     }
+    const ids = sessionIds ? `AND s.session_id = ANY($${values.push(sessionIds)}::text[])` : '';
+    const bound = candidateLimit == null ? '' : `LIMIT $${values.push(candidateLimit)}`;
+    const counts = omitCounts && summaryFields ? '' : ` || (${liveCountProjection()})`;
+    // Bound candidates before projecting metadata or inspecting live transcripts.
     const result = await sessionReadQuery(this.pool, `SELECT session_id,
-      ${metadata} || (${liveCountProjection()}) AS metadata, created_at, updated_at, ${continuity} AS continuity_head
-      FROM conversation_sessions s WHERE s.agent_id=$1 ${since}
-      ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"}
+      ${metadata}${counts} AS metadata, created_at, updated_at, ${continuity} AS continuity_head
+      FROM (SELECT agent_id, session_id, metadata, created_at, updated_at FROM conversation_sessions s
+        WHERE s.agent_id=$1 ${since} ${ids}
+        ${includeArchived ? '' : "AND COALESCE((metadata->>'archived')::boolean,false)=false"}
+        ORDER BY updated_at DESC ${bound}) s
       ORDER BY updated_at DESC`, values, { signal, deadline });
     return result.rows.map(row => {
       const record = { ...row.metadata, ...(row.continuity_head ? { continuityHead: row.continuity_head } : {}),

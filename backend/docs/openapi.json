@@ -599,6 +599,27 @@
           },
           {
             "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "summaryOnly",
+            "in": "query",
+            "description": "Omit turn counts. Without q, skips live entry counts entirely.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "query",
+            "description": "Repeat to select exact session IDs within the other filters.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -20316,7 +20337,6 @@
           "sessionId",
           "agentId",
           "updatedAt",
-          "turnCount",
           "archived"
         ],
         "properties": {
@@ -20339,7 +20359,8 @@
           },
           "turnCount": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Returned by default; omitted with summaryOnly=true."
           },
           "archived": {
             "type": "boolean"
@@ -20366,6 +20387,11 @@
           },
           "summary": {
             "type": "string"
+          },
+          "chatTurnCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Returned by default; omitted with summaryOnly=true."
           }
         },
         "additionalProperties": true

@@ -10,10 +10,11 @@ const sessionListFields = [
   'createdAt', 'updatedAt', 'archived', 'turnCount', 'chatTurnCount',
   'parentSessionId', 'ownerTaskId', 'completedAt', 'kind', 'retentionDays', 'archivedAt',
 ];
+const inventoryFields = sessionListFields.filter(key => key !== 'turnCount' && key !== 'chatTurnCount');
 const nestedListFields = ['kind', 'retentionDays', 'archivedAt'];
-function sessionListSummary(session) {
+function sessionListSummary(session, fields) {
   const summary = {};
-  for (const field of sessionListFields) {
+  for (const field of fields) {
     if (Object.hasOwn(session, field)) summary[field] = session[field];
   }
   if (session.metadata && typeof session.metadata === 'object') {
@@ -271,13 +272,19 @@ export function createSessionRoutes({
     if (req.method === 'GET' && url.pathname === '/api/sessions') {
       const agentId = url.searchParams.get('agentId');
       const options = { includeArchived: url.searchParams.get('archived') === 'true', query: url.searchParams.get('q') || '', updatedSince: url.searchParams.get('updatedSince'), limit: url.searchParams.get('limit') };
+      const ids = url.searchParams.getAll('sessionId');
+      if (ids.length) options.sessionIds = ids;
+      const inventory = url.searchParams.get('summaryOnly') === 'true';
+      const fields = inventory ? inventoryFields : sessionListFields;
+      const summarize = session => sessionListSummary(session, fields);
+      if (inventory && !options.query) options.omitCounts = true;
       // Free-text search still needs the complete record, including continuity.
-      if (!options.query) options.summaryFields = { top: sessionListFields, nested: nestedListFields };
+      if (!options.query) options.summaryFields = { top: fields, nested: nestedListFields };
       if (agentId) {
         const agent = await resolveAgentRuntime(agentId);
         const sessions = await listSessions({ rootDir: agent.agentWorkspaceRoot, agentId: agent.agentId, ...options });
         assertModAgentAvailable(agent.agent);
-        sendJson(res, 200, { ok: true, sessions: sessions.map(sessionListSummary) });
+        sendJson(res, 200, { ok: true, sessions: sessions.map(summarize) });
         return true;
       }
       const agents = (await agentsStore().list({ includeDisabled: false })).filter(hasActiveAgentOwner);
@@ -297,7 +304,7 @@ export function createSessionRoutes({
       const sessions = batches.flatMap(batch =>
         batch && (!batch.owner || activeModAgentProvider(batch.agent) === batch.owner) ? batch.rows : []
       ).sort((left, right) => String(right.updatedAt || '').localeCompare(String(left.updatedAt || ''))).slice(0, options.limit == null ? undefined : Number(options.limit));
-      sendJson(res, 200, { ok: true, sessions: sessions.map(sessionListSummary) });
+      sendJson(res, 200, { ok: true, sessions: sessions.map(summarize) });
       return true;
     }
     if (req.method === 'POST' && url.pathname === '/api/sessions/reset-defaults') {
