@@ -143,7 +143,7 @@ it('uses the same successful status label for both vendors and preserves unknown
   );
 });
 
-it('keeps only the Anthropic subtitle while retaining OpenAI reset controls', async () => {
+it('keeps only the Anthropic subtitle and hides unknown reset balances', async () => {
   vi.mocked(api).mockResolvedValue({ usage: { windows: [] } });
   const providers: SavedProvider[] = [
     {
@@ -173,12 +173,22 @@ it('keeps only the Anthropic subtitle while retaining OpenAI reset controls', as
   await waitFor(() => expect(screen.getAllByText('Unknown')).toHaveLength(2));
   expect(container.querySelectorAll('.account-top small')).toHaveLength(1);
   expect(container.querySelector('.account-top small')?.textContent).toBe('Anthropic');
-  expect(screen.getAllByRole('button', { name: 'Use reset' })).toHaveLength(2);
+  expect(container.querySelector('.account-resets')).toBeNull();
   expect(container.querySelectorAll('.account-stack > .account-card')).toHaveLength(2);
 });
 
 it('groups V2 accounts without cards and keeps reset controls with their accounts', async () => {
-  vi.mocked(api).mockResolvedValue({ ok: true, usage: { windows: [] } });
+  vi.mocked(api).mockImplementation(async (_path, _init, options) => {
+    const fetchedAt = new Date().toISOString();
+    options?.onResponse?.(new Response(null, { headers: { date: new Date().toUTCString() } }));
+    const fullResets = { availableCount: 1, nearestExpiresAt: null };
+    return {
+      ok: true,
+      fetchedAt,
+      credits: { ...fullResets, available: [{ id: 'credit', expiresAt: null }] },
+      usage: { windows: [], fullResets },
+    };
+  });
   const providers: SavedProvider[] = [
     'anthropic-messages',
     'openai-responses',
@@ -251,6 +261,7 @@ it.each([AccountStatus, AccountStatusV2])(
           <Panel providers={providers} />
         </ConfirmProvider>,
       );
+      expect(container.querySelector('.account-resets')).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(0));
       expect(screen.getAllByText('No usage windows reported.')).toHaveLength(2);
       expect(container.querySelector('.account-resets')).toBeNull();

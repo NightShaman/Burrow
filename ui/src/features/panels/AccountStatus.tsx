@@ -548,7 +548,7 @@ function AccountDetails({
           connectionId={card.id}
           name={card.name}
           onUsageRefresh={refresh}
-          empty={card.fullResets?.availableCount === 0}
+          empty={(card.fullResets?.availableCount ?? 0) <= 0}
           inventoryFetchedAt={card.fullResetsFreshness?.fetchedAt}
         >
           <AnthropicResetInventory inventory={card.fullResets} now={serverNow(card.clock, now)} />

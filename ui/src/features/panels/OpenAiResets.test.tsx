@@ -114,17 +114,17 @@ it('reports successful redemption separately from failed refreshes', async () =>
   await screen.findByText(
     'Nothing to reset. Usage refresh failed. Reset availability refresh failed.',
   );
-  expect(screen.getByText('Resets unavailable')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Use reset' })).toBeNull();
   expect(refresh).toHaveBeenCalledOnce();
   expect(posts()).toHaveLength(1);
 });
 it('unknown is not zero; a GET failure never sends a POST', async () => {
   apiMock.mockRejectedValue(new Error('offline'));
-  setup();
-  await screen.findByText('Resets unavailable');
-  expect(screen.queryByText('0 banked')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Use reset' }));
-  await screen.findByText('Could not check reset availability. No reset sent.');
+  await act(async () => {
+    setup();
+  });
+  expect(apiMock).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button', { name: 'Use reset' })).toBeNull();
   expect(posts()).toHaveLength(0);
 });
 it('locks ambiguous operations across remount and never automatically retries', async () => {
@@ -137,7 +137,7 @@ it('locks ambiguous operations across remount and never automatically retries', 
   await openConfirm();
   fireEvent.click(screen.getByRole('button', { name: 'Consume one reset' }));
   await screen.findByText(/Reset outcome unknown/);
-  expect(screen.getByRole('button', { name: 'Use reset' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Use reset' })).toBeNull();
   expect(posts()).toHaveLength(1);
   unmount();
   render(
@@ -165,7 +165,7 @@ it('handles explicit rejection without pretending success', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Consume one reset' }));
   await screen.findByText('Reset no longer available. Availability will refresh.');
   expect(posts()).toHaveLength(1);
-  expect(screen.getByRole('button', { name: 'Use reset' }).hasAttribute('disabled')).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Use reset' })).toBeNull();
 });
 const emptyCredits = (): OpenAiResetCredits => ({
   ...credits(),

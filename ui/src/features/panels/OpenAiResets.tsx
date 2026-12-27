@@ -239,7 +239,7 @@ export function OpenAiResets({
           'Reset outcome unknown. Do not retry; verify account usage and reset history first.'}
       </small>
     ) : null;
-  if (known && snapshot.credits.availableCount === 0) return status;
+  if (!known || snapshot.credits.availableCount <= 0) return status;
 
   const credit = currentNow === null ? null : soonestReset(snapshot, currentNow);
   return (
@@ -248,32 +248,22 @@ export function OpenAiResets({
         <span
           className="account-resets-summary"
           title={
-            known && snapshot.credits.nearestExpiresAt
+            snapshot.credits.nearestExpiresAt
               ? `Earliest expiry: ${new Date(snapshot.credits.nearestExpiresAt).toLocaleString()}`
               : undefined
           }
         >
-          <span>
-            {known
-              ? `${snapshot.credits.availableCount} banked`
-              : fetchError
-                ? 'Resets unavailable'
-                : snapshot
-                  ? 'Resets stale'
-                  : 'Resets checking'}
-          </span>
-          {known && snapshot.credits.availableCount > 0 && (
-            <small>
-              {snapshot.credits.nearestExpiresAt
-                ? `expires ${formatResetIn(snapshot.credits.nearestExpiresAt, currentNow!)}`
-                : 'expiry unknown'}
-            </small>
-          )}
+          <span>{snapshot.credits.availableCount} banked</span>
+          <small>
+            {snapshot.credits.nearestExpiresAt
+              ? `expires ${formatResetIn(snapshot.credits.nearestExpiresAt, currentNow!)}`
+              : 'expiry unknown'}
+          </small>
         </span>
         <button
           type="button"
           className="secondary"
-          disabled={!!busy || uncertain || (!!known && !credit)}
+          disabled={!!busy || uncertain || !credit}
           onClick={() => void useReset()}
         >
           {busy === 'checking' ? 'Checking' : busy === 'consuming' ? 'Using' : 'Use reset'}
