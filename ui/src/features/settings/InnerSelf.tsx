@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
@@ -67,33 +67,19 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
       });
     return () => controller.abort();
   }, [attempt]);
-  async function write(agent?: AgentStatus) {
+  async function write() {
     if (!snapshot || busy || duplicate) return false;
-    if (
-      agent &&
-      !(await confirm({
-        title: `Reset ${agent.name}’s Inner Self?`,
-        message: `Remove all of ${agent.name} (${agent.id})’s answers, including retired questions. They will answer again when enabled. No other agent or memory is affected.`,
-        tone: 'danger',
-        confirmLabel: 'Reset Inner Self',
-      }))
-    )
-      return false;
     setBusy(true);
     setNotice('');
     setError('');
     try {
       const revision = snapshot.revision;
-      const saved = await api<Settings>(agent ? `${path}/reset` : path, {
-        method: agent ? 'POST' : 'PUT',
-        body: JSON.stringify(
-          agent
-            ? { revision, agentId: agent.id, generation: agent.generation }
-            : { revision, enabled, questions: cleaned },
-        ),
+      const saved = await api<Settings>(path, {
+        method: 'PUT',
+        body: JSON.stringify({ revision, enabled, questions: cleaned }),
       });
       restore(saved);
-      setNotice(agent ? `Reset ${agent.name}’s Inner Self.` : 'Saved.');
+      setNotice('Saved.');
       return true;
     } catch {
       setError('Could not confirm the change. Reload the saved settings before trying again.');
@@ -148,18 +134,8 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
           <button type="button" disabled={busy || dirty} onClick={() => void reload()}>
             Refresh status
           </button>
-          <button
-            type="button"
-            className="danger"
-            disabled={busy || dirty || !agent?.hasAnswers}
-            onClick={() => agent && void write(agent)}
-          >
-            Reset Inner Self
-          </button>
         </div>
-        <p className="hint">
-          Reset clears every answer for the selected agent only. It leaves memories intact.
-        </p>
+        <p className="hint">To reset one agent’s answers, open Agent details.</p>
         {retry && (
           <p className="hint">
             Check the agent’s model connection, then retry unanswered questions.
@@ -236,6 +212,71 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
         )}
       </SettingSection>
       {overflowTarget ? createPortal(supporting, overflowTarget) : supporting}
+    </>
+  );
+}
+
+export function ResetInnerSelf({ agentId, disabled }: { agentId: string; disabled: boolean }) {
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const lifetime = useRef(false);
+  useEffect(() => {
+    lifetime.current = true;
+    return () => {
+      lifetime.current = false;
+    };
+  }, [lifetime]);
+  async function reset() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const { agents, revision } = await api<Settings>(path, { cache: 'no-store' });
+      if (!lifetime.current) return;
+      const agent = agents.find((a) => a.id === agentId);
+      if (!agent) throw Error();
+      if (!agent.hasAnswers) {
+        setNotice('No Inner Self answers to reset.');
+        return;
+      }
+      if (
+        !(await confirm({
+          title: `Reset ${agent.name}’s Inner Self?`,
+          message: `Remove all of ${agent.name} (${agent.id})’s answers, including retired questions. They will answer again when enabled. No other agent or memory is affected.`,
+          tone: 'danger',
+          confirmLabel: 'Reset Inner Self',
+        }))
+      )
+        return false;
+
+      if (!lifetime.current) return;
+      const saved = await api<Settings>(`${path}/reset`, {
+        method: 'POST',
+        body: JSON.stringify({ revision, agentId, generation: agent.generation }),
+      });
+      if (!saved.agents.some((a) => a.id === agentId)) throw Error();
+      setNotice(`Reset ${agent.name}’s Inner Self.`);
+    } catch {
+      setError('Could not confirm the reset. Try again to check the latest answers.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        data-agent-immediate
+        className="danger"
+        disabled={disabled || busy}
+        onClick={() => void reset()}
+      >
+        Reset Inner Self
+      </button>
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
     </>
   );
 }

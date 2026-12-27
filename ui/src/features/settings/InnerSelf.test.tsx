@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
-import { InnerSelf } from './InnerSelf';
+import { InnerSelf, ResetInnerSelf } from './InnerSelf';
 vi.mock('../../app/api', () => ({ api: vi.fn() }));
 const mock = vi.mocked(api);
 const saved = {
@@ -66,17 +66,23 @@ it('only saves questionnaire fields, checks duplicates and refreshes the revisio
 });
 it('resets only the selected generation after confirmation, never renders answers', async () => {
   mock.mockResolvedValue(saved);
-  mount();
-  fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'B' } });
-  expect(document.body.textContent).not.toContain('secret');
+  render(
+    <ConfirmProvider>
+      <ResetInnerSelf agentId="B" disabled={false} />
+    </ConfirmProvider>,
+  );
   fireEvent.click(screen.getByText('Reset Inner Self'));
   fireEvent.click(await screen.findByText('Cancel'));
   expect(mock).toHaveBeenCalledTimes(1);
+  await waitFor(() =>
+    expect(screen.getByText('Reset Inner Self')).toHaveProperty('disabled', false),
+  );
   fireEvent.click(screen.getByText('Reset Inner Self'));
   fireEvent.click((await screen.findByRole('alertdialog')).querySelector('button.danger')!);
-  await waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
-  expect(mock.mock.calls[1][0]).toBe('/api/settings/inner-self/reset');
-  expect(JSON.parse(String(mock.mock.calls[1][1]?.body))).toEqual({
+  await screen.findByText('Reset B’s Inner Self.');
+  expect(document.body.textContent).not.toContain('secret');
+  expect(mock.mock.calls[2][0]).toBe('/api/settings/inner-self/reset');
+  expect(JSON.parse(String(mock.mock.calls[2][1]?.body))).toEqual({
     revision: 'rev',
     agentId: 'B',
     generation: 'B-1',

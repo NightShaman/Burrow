@@ -34,13 +34,14 @@ const button = (name: string) => screen.getByRole('button', { name });
 const select = (name: string, value: string) =>
   fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
 
-async function openDialog() {
+async function openDialog(mode: 'archive' | 'manage' = 'manage') {
   const request = vi.fn().mockResolvedValueOnce(Response.json(catalog));
   vi.stubGlobal('fetch', request);
   const reload = vi.fn();
   render(
     <ConfirmProvider>
       <AgentAmnesia
+        mode={mode}
         agentId={owner.agentId}
         agentName="Agent A"
         onClose={vi.fn()}
@@ -78,10 +79,12 @@ describe('Agent Amnesia', () => {
     const view = render(page([a, b]));
     await screen.findByText('No saved memories for this agent.');
     expect(request).toHaveBeenCalledTimes(1);
-    fireEvent.click(button('Agent Amnesia'));
+    expect(screen.queryByText('Agent Amnesia')).toBeNull();
+    fireEvent.click(button('Memory archives'));
     await screen.findByText('Active era: Today');
     expect(request.mock.calls[1][0]).toBe('/api/memory/eras?agentId=owner%2Fa');
-    expect(screen.getByText(/keeps its identity and configuration/)).toBeTruthy();
+    expect(screen.queryByText('Switch to this era')).toBeNull();
+    expect(screen.queryByLabelText('New era name')).toBeNull();
     expect(screen.queryByRole('option', { name: /Today/ })).toBeNull();
     expect(button('Inspect archive')).toHaveProperty('disabled', true);
     select('Dormant era', 'older');
@@ -159,7 +162,7 @@ describe('Agent Amnesia', () => {
   });
 
   it('loads each dormant page explicitly, clears stale results, and offers no restore outside Brains', async () => {
-    const { request } = await openDialog();
+    const { request } = await openDialog('archive');
     select('Dormant era', 'older');
     for (const section of ['dreams', 'tiddle', 'working', 'handoffs', 'evidence', 'sessions']) {
       select('Archive section', section);
@@ -199,7 +202,7 @@ describe('Agent Amnesia', () => {
   });
 
   it('restores only the selected Brain by ID, leaving source references to the server', async () => {
-    const { request, reload } = await openDialog();
+    const { request, reload } = await openDialog('archive');
     request
       .mockResolvedValueOnce(Response.json(archive))
       .mockResolvedValueOnce(Response.json({ ok: true }));

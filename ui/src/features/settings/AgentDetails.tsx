@@ -1,3 +1,5 @@
+import { AgentAmnesia } from '../brains/AgentAmnesia';
+import { ResetInnerSelf } from './InnerSelf';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Agent } from '../../app/types';
 import { api } from '../../app/api';
@@ -69,6 +71,7 @@ export function AgentDetails({
     avatar: selected.avatar.startsWith('data:image/') ? selected.avatar : '',
     enabled: isAgentEnabled(selected),
   };
+  const [manageEras, setManageEras] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [draft, setDraft] = useState<Details>(initial);
   const [baseline, setBaseline] = useState<Details>(initial);
@@ -384,182 +387,218 @@ export function AgentDetails({
     },
   });
   return (
-    <SettingSection title="Agent details">
-      <div className="operator-profile agent-profile">
-        <div className="agent-avatar-preview" aria-label={`${draft.name || selected.name} avatar`}>
-          {draft.avatar ? (
-            <img src={draft.avatar} alt="" />
-          ) : (
-            (draft.name || selected.name).slice(0, 1).toUpperCase()
-          )}
-        </div>
-        <div className="operator-profile-details">
+    <>
+      <SettingSection title="Agent details">
+        <div className="operator-profile agent-profile">
           <div
-            className="avatar-file-control"
-            onPaste={(event) => {
-              const file = Array.from(event.clipboardData.items)
-                .find((item) => item.type.startsWith('image/'))
-                ?.getAsFile();
-              if (file) {
-                event.preventDefault();
-                void chooseAvatar(file);
-              }
-            }}
+            className="agent-avatar-preview"
+            aria-label={`${draft.name || selected.name} avatar`}
           >
-            <label className="avatar-file-name">
-              Paste or choose image
+            {draft.avatar ? (
+              <img src={draft.avatar} alt="" />
+            ) : (
+              (draft.name || selected.name).slice(0, 1).toUpperCase()
+            )}
+          </div>
+          <div className="operator-profile-details">
+            <div
+              className="avatar-file-control"
+              onPaste={(event) => {
+                const file = Array.from(event.clipboardData.items)
+                  .find((item) => item.type.startsWith('image/'))
+                  ?.getAsFile();
+                if (file) {
+                  event.preventDefault();
+                  void chooseAvatar(file);
+                }
+              }}
+            >
+              <label className="avatar-file-name">
+                Paste or choose image
+                <input
+                  value={avatarFileName}
+                  placeholder="Paste an image or choose a file"
+                  readOnly
+                  aria-label="Agent avatar image"
+                  disabled={busy}
+                  data-agent-immediate
+                />
+              </label>
+              <button
+                className="secondary"
+                type="button"
+                data-agent-immediate
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => avatarInput.current?.click()}
+                disabled={busy}
+              >
+                Change
+              </button>
               <input
-                value={avatarFileName}
-                placeholder="Paste an image or choose a file"
-                readOnly
-                aria-label="Agent avatar image"
+                ref={avatarInput}
+                className="avatar-file-input"
+                type="file"
+                accept="image/*"
                 disabled={busy}
                 data-agent-immediate
+                onChange={(event) => {
+                  void chooseAvatar(event.target.files?.[0]);
+                  event.currentTarget.value = '';
+                }}
               />
-            </label>
-            <button
-              className="secondary"
-              type="button"
-              data-agent-immediate
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => avatarInput.current?.click()}
-              disabled={busy}
-            >
-              Change
-            </button>
+            </div>
+            {draft.avatar && (
+              <button
+                className="avatar-remove"
+                type="button"
+                data-agent-immediate
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={removeAvatar}
+                disabled={busy}
+              >
+                Remove image
+              </button>
+            )}
+          </div>
+        </div>
+        <AgentReferenceSheets
+          agentId={resourceId}
+          name={selected.name}
+          disabled={state !== 'idle'}
+          onBusyChange={setPhotoBusy}
+        />
+        <div className="operator-profile-actions agent-profile-actions">
+          <Field label="Displayed name">
             <input
-              ref={avatarInput}
-              className="avatar-file-input"
-              type="file"
-              accept="image/*"
+              value={draft.name}
+              maxLength={64}
               disabled={busy}
-              data-agent-immediate
               onChange={(event) => {
-                void chooseAvatar(event.target.files?.[0]);
-                event.currentTarget.value = '';
+                setDraft({ ...draft, name: event.target.value });
+                setError('');
+                setNotice('');
+              }}
+              onBlur={(event) => {
+                // Immediate actions and the unsaved guard modal must not commit the
+                // unrelated, unfinished name merely because they receive focus.
+                if (
+                  isUnsavedChangesModalTarget(event.relatedTarget) ||
+                  (event.relatedTarget instanceof Element &&
+                    event.relatedTarget.closest('[data-agent-immediate]'))
+                )
+                  return;
+                if (event.currentTarget.value !== latest.current.baseline.name)
+                  void save('name', { ...latest.current.draft, name: event.currentTarget.value });
               }}
             />
-          </div>
-          {draft.avatar && (
-            <button
-              className="avatar-remove"
-              type="button"
-              data-agent-immediate
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={removeAvatar}
-              disabled={busy}
-            >
-              Remove image
-            </button>
-          )}
-        </div>
-      </div>
-      <AgentReferenceSheets
-        agentId={resourceId}
-        name={selected.name}
-        disabled={state !== 'idle'}
-        onBusyChange={setPhotoBusy}
-      />
-      <div className="operator-profile-actions agent-profile-actions">
-        <Field label="Displayed name">
-          <input
-            value={draft.name}
-            maxLength={64}
-            disabled={busy}
-            onChange={(event) => {
-              setDraft({ ...draft, name: event.target.value });
-              setError('');
-              setNotice('');
-            }}
-            onBlur={(event) => {
-              // Immediate actions and the unsaved guard modal must not commit the
-              // unrelated, unfinished name merely because they receive focus.
-              if (
-                isUnsavedChangesModalTarget(event.relatedTarget) ||
-                (event.relatedTarget instanceof Element &&
-                  event.relatedTarget.closest('[data-agent-immediate]'))
-              )
-                return;
-              if (event.currentTarget.value !== latest.current.baseline.name)
-                void save('name', { ...latest.current.draft, name: event.currentTarget.value });
-            }}
-          />
-        </Field>
-        <label
-          className="agent-enabled"
-          data-agent-immediate
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            disabled={busy}
+          </Field>
+          <label
+            className="agent-enabled"
             data-agent-immediate
             onMouseDown={(event) => event.preventDefault()}
-            onChange={(event) => {
-              const next = { ...draft, enabled: event.target.checked };
-              setDraft(next);
-              void save('enabled', next);
-            }}
-          />
-          <span>Enabled</span>
-        </label>
-      </div>
-      {Object.keys(failed).length > 0 && !busy && (
-        <button
-          className="secondary"
-          data-agent-immediate
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => void save('failed')}
-        >
-          Retry saving agent
-        </button>
-      )}
-      {state !== 'idle' && (
-        <p role="status">
-          {state === 'processing'
-            ? 'Processing agent avatar…'
-            : state === 'deleting'
-              ? 'Deleting agent…'
-              : state === 'refreshing'
-                ? 'Refreshing agents…'
-                : 'Saving agent details…'}
-        </p>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {refreshError && (
-        <>
-          <p className="settings-request-error" role="alert">
-            {refreshError}
-          </p>
+          >
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              disabled={busy}
+              data-agent-immediate
+              onMouseDown={(event) => event.preventDefault()}
+              onChange={(event) => {
+                const next = { ...draft, enabled: event.target.checked };
+                setDraft(next);
+                void save('enabled', next);
+              }}
+            />
+            <span>Enabled</span>
+          </label>
+        </div>
+        {Object.keys(failed).length > 0 && !busy && (
           <button
             className="secondary"
             data-agent-immediate
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void retryRefresh()}
+            onClick={() => void save('failed')}
+          >
+            Retry saving agent
+          </button>
+        )}
+        {state !== 'idle' && (
+          <p role="status">
+            {state === 'processing'
+              ? 'Processing agent avatar…'
+              : state === 'deleting'
+                ? 'Deleting agent…'
+                : state === 'refreshing'
+                  ? 'Refreshing agents…'
+                  : 'Saving agent details…'}
+          </p>
+        )}
+        {notice && <p role="status">{notice}</p>}
+        {refreshError && (
+          <>
+            <p className="settings-request-error" role="alert">
+              {refreshError}
+            </p>
+            <button
+              className="secondary"
+              data-agent-immediate
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void retryRefresh()}
+              disabled={busy}
+            >
+              Retry refreshing agents
+            </button>
+          </>
+        )}
+        {error && (
+          <p className="settings-request-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="agent-detail-footer">
+          <span>{selected.id}</span>
+          <button
+            className="danger"
+            data-agent-immediate
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void remove()}
             disabled={busy}
           >
-            Retry refreshing agents
+            Delete agent
           </button>
-        </>
+        </div>
+      </SettingSection>
+      {!selected.modAgent && (
+        <SettingSection title="Memory and identity">
+          <div>
+            <button
+              type="button"
+              data-agent-immediate
+              aria-haspopup="dialog"
+              disabled={busy}
+              onClick={() => setManageEras(true)}
+            >
+              Agent Amnesia
+            </button>
+            <p className="hint">Start a new memory era or switch back. Inner Self stays intact.</p>
+          </div>
+          <div>
+            <ResetInnerSelf agentId={resourceId} disabled={busy} />
+            <p className="hint">
+              Clear this agent’s private answers without changing any memory era.
+            </p>
+          </div>
+          {manageEras && (
+            <AgentAmnesia
+              mode="manage"
+              agentId={resourceId}
+              agentName={selected.name}
+              onClose={() => setManageEras(false)}
+              onSuccess={() => window.location.reload()}
+            />
+          )}
+        </SettingSection>
       )}
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="agent-detail-footer">
-        <span>{selected.id}</span>
-        <button
-          className="danger"
-          data-agent-immediate
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => void remove()}
-          disabled={busy}
-        >
-          Delete agent
-        </button>
-      </div>
-    </SettingSection>
+    </>
   );
 }

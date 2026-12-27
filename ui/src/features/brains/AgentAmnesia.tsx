@@ -1,3 +1,4 @@
+import './brains.css';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibleModal } from '../../app/AccessibleModal';
 import { api, jsonMutation } from '../../app/api';
@@ -34,8 +35,7 @@ const errorText = (cause: unknown) => {
   const message = cause instanceof Error ? cause.message : 'Request failed.';
   if (message.includes('memory_era_busy'))
     return 'This agent has work in progress. Retry when it finishes.';
-  if (message.includes('memory_era_changed'))
-    return 'This history changed. Reopen Agent Amnesia to review it.';
+  if (message.includes('memory_era_changed')) return 'This history changed.';
   if (message.includes('memory_era_legacy_constraint'))
     return 'Legacy records cannot be safely restored. No changes made.';
   return message;
@@ -45,14 +45,18 @@ const errorText = (cause: unknown) => {
 export function AgentAmnesia({
   agentId,
   agentName,
+  mode,
   onClose,
   onSuccess,
 }: {
   agentId: string;
   agentName: string;
+  mode: 'archive' | 'manage';
   onClose: () => void;
   onSuccess: () => void;
 }) {
+  const managing = mode === 'manage';
+  const title = managing ? 'Agent Amnesia' : 'Memory archives';
   const confirm = useConfirm();
   const [catalog, setCatalog] = useState<Catalog>();
   const [name, setName] = useState('');
@@ -148,46 +152,49 @@ export function AgentAmnesia({
       }}
     >
       <header className="brains-section-heading">
-        <h2 id="brain-eras-title">Agent Amnesia · {agentName}</h2>
+        <h2 id="brain-eras-title">
+          {title} · {agentName}
+        </h2>
         <button type="button" disabled={saving} onClick={onClose}>
           Close
         </button>
       </header>
       <p>
-        A new era starts without past memories, Important Notes or conversation history, including
-        earlier room messages. The agent keeps its identity and configuration. Only the active era
-        is used for recall. Switching makes the previous era dormant without deleting it, so you can
-        switch back.
+        {managing
+          ? 'A new era starts without previous memories, Important Notes or conversations, including earlier room messages. The agent keeps its identity and configuration, including Inner Self. You can switch back without losing either history.'
+          : 'Inspect a dormant era without switching to it. Restore one Brain at a time with its source references. To start or switch eras, open Agent details.'}
       </p>
       {!catalog && !error && <p role="status">Loading eras…</p>}
       {active && (
         <>
           <h2>Active era: {active.name}</h2>
-          <form
-            className="brain-era-row"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (name.trim())
-                void applyChange(
-                  { action: 'create', name: name.trim() },
-                  'Create and activate a new era?',
-                  `Start fresh in “${name.trim()}”. “${active.name}” will become dormant.`,
-                );
-            }}
-          >
-            <label>
-              New era name
-              <input
-                required
-                disabled={busy}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <button className="brains-primary" disabled={busy || !name.trim()}>
-              Create and activate
-            </button>
-          </form>
+          {managing && (
+            <form
+              className="brain-era-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (name.trim())
+                  void applyChange(
+                    { action: 'create', name: name.trim() },
+                    'Create and activate a new era?',
+                    `Start fresh in “${name.trim()}”. “${active.name}” will become dormant.`,
+                  );
+              }}
+            >
+              <label>
+                New era name
+                <input
+                  required
+                  disabled={busy}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <button className="brains-primary" disabled={busy || !name.trim()}>
+                Create and activate
+              </button>
+            </form>
+          )}
           {!dormant.length ? (
             <p>No dormant eras yet.</p>
           ) : (
@@ -212,99 +219,107 @@ export function AgentAmnesia({
                     ))}
                   </select>
                 </label>
-                <button
-                  type="button"
-                  disabled={!target || busy}
-                  onClick={() =>
-                    target &&
-                    void applyChange(
-                      { action: 'switch', eraId },
-                      'Switch eras?',
-                      `Resume “${target.name}”. “${active.name}” will become dormant. You can switch back.`,
-                    )
-                  }
-                >
-                  Switch to this era
-                </button>
-              </div>
-              <p>
-                Inspecting an archive does not switch eras. You can copy one Brain at a time into
-                the active era, with its source references.
-              </p>
-              <div className="brain-era-row">
-                <label>
-                  Archive section
-                  <select
+                {managing && (
+                  <button
+                    type="button"
                     disabled={!target || busy}
-                    value={section}
-                    onChange={(event) => {
-                      setPage(undefined);
-                      setError('');
-                      setSection(event.target.value);
-                    }}
+                    onClick={() =>
+                      target &&
+                      void applyChange(
+                        { action: 'switch', eraId },
+                        'Switch eras?',
+                        `Resume “${target.name}”. “${active.name}” will become dormant. You can switch back.`,
+                      )
+                    }
                   >
-                    {Object.entries(sections).map(([id, label]) => (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button type="button" disabled={!target || busy} onClick={() => void inspect(0)}>
-                  Inspect archive
-                </button>
+                    Switch to this era
+                  </button>
+                )}
               </div>
-              {reading && <p role="status">Loading archive…</p>}
-              {target && page && (
-                <section aria-label={`Archive of ${target.name}`}>
-                  <h2>Archive · {target.name}</h2>
-                  {!page.items.length && <p>No archived items in this section.</p>}
-                  {page.items.map((item) => (
-                    <article className="brain-era-item" key={item.id}>
-                      <strong>{item.title}</strong>
-                      {item.at && <small> · {new Date(item.at).toLocaleString()}</small>}
-                      <pre>{item.content}</pre>
-                      {!!item.sourceRefs?.length && <p>Sources: {item.sourceRefs.join(' · ')}</p>}
-                      {section === 'brains' && (
+              {!managing && (
+                <>
+                  <div className="brain-era-row">
+                    <label>
+                      Archive section
+                      <select
+                        disabled={!target || busy}
+                        value={section}
+                        onChange={(event) => {
+                          setPage(undefined);
+                          setError('');
+                          setSection(event.target.value);
+                        }}
+                      >
+                        {Object.entries(sections).map(([id, label]) => (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!target || busy}
+                      onClick={() => void inspect(0)}
+                    >
+                      Inspect archive
+                    </button>
+                  </div>
+                  {reading && <p role="status">Loading archive…</p>}
+                  {target && page && (
+                    <section aria-label={`Archive of ${target.name}`}>
+                      <h2>Archive · {target.name}</h2>
+                      {!page.items.length && <p>No archived items in this section.</p>}
+                      {page.items.map((item) => (
+                        <article className="brain-era-item" key={item.id}>
+                          <strong>{item.title}</strong>
+                          {item.at && <small> · {new Date(item.at).toLocaleString()}</small>}
+                          <pre>{item.content}</pre>
+                          {!!item.sourceRefs?.length && (
+                            <p>Sources: {item.sourceRefs.join(' · ')}</p>
+                          )}
+                          {section === 'brains' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={`Restore this Brain: ${item.title}`}
+                              onClick={() =>
+                                void applyChange(
+                                  {
+                                    action: 'restore',
+                                    eraId,
+                                    memoryId: item.id,
+                                    expectedRevision: item.revision,
+                                  },
+                                  'Restore this Brain?',
+                                  `Copy only “${item.title}” from “${target.name}” into “${active.name}” with its source references. The archive stays unchanged.`,
+                                )
+                              }
+                            >
+                              Restore this Brain
+                            </button>
+                          )}
+                        </article>
+                      ))}
+                      {page.nextOffset !== null && (
                         <button
                           type="button"
                           disabled={busy}
-                          aria-label={`Restore this Brain: ${item.title}`}
-                          onClick={() =>
-                            void applyChange(
-                              {
-                                action: 'restore',
-                                eraId,
-                                memoryId: item.id,
-                                expectedRevision: item.revision,
-                              },
-                              'Restore this Brain?',
-                              `Copy only “${item.title}” from “${target.name}” into “${active.name}” with its source references. The archive stays unchanged.`,
-                            )
-                          }
+                          onClick={() => void inspect(page.nextOffset!)}
                         >
-                          Restore this Brain
+                          Next archive page
                         </button>
                       )}
-                    </article>
-                  ))}
-                  {page.nextOffset !== null && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void inspect(page.nextOffset!)}
-                    >
-                      Next archive page
-                    </button>
+                    </section>
                   )}
-                </section>
+                </>
               )}
             </>
           )}
         </>
       )}
       {saving && <p role="status">Applying change…</p>}
-      {error && <p role="alert">{error} Close and reopen Agent Amnesia to refresh eras.</p>}
+      {error && <p role="alert">{error} Close and reopen this dialog to refresh eras.</p>}
     </AccessibleModal>
   );
 }

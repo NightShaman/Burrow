@@ -761,3 +761,34 @@ for (const malformedMethod of ['PATCH', 'PUT']) {
     ]);
   });
 }
+
+it('manages eras only for the selected Core resource and keeps archive reads in Brains', async () => {
+  vi.mocked(api).mockResolvedValueOnce({
+    activeId: 'now',
+    eras: [
+      { id: 'now', name: 'Present' },
+      { id: 'then', name: 'Before' },
+    ],
+  });
+  const view = render(<Form />);
+  expect(api).not.toHaveBeenCalled();
+  expect(screen.getByText('Reset Inner Self')).toBeTruthy();
+  fireEvent.click(screen.getByText('Agent Amnesia'));
+  await screen.findByText('Active era: Present');
+  expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/memory/eras?agentId=node%3A%3Aa');
+  expect(screen.getByLabelText('New era name')).toBeTruthy();
+  expect(screen.getByText('Switch to this era')).toBeTruthy();
+  expect(screen.queryByText('Inspect archive')).toBeNull();
+  view.rerender(
+    <Form
+      selected={{
+        ...agent,
+        id: 'resident',
+        modAgent: { ownerModId: 'example', capabilities: { brains: true }, visibility: {} },
+      }}
+    />,
+  );
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('Agent Amnesia')).toBeNull();
+  expect(screen.queryByText('Reset Inner Self')).toBeNull();
+});

@@ -51,7 +51,7 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
       ? urlOwner
       : ownerId(agents[0] ?? ({ id: '' } as Agent)),
   );
-  const [manageEras, setManageEras] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [cursor, setCursor] = useState<string | null>(null);
@@ -87,7 +87,7 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
     const next = owners.includes(urlOwner) ? urlOwner : (owners[0] ?? '');
     invalidateEditor();
     setWriteBusy(false);
-    setManageEras(false);
+    setShowArchive(false);
     setAgentId(next);
     setCursor(null);
     setQuery('');
@@ -145,7 +145,7 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
   const changeOwner = (next: string) => {
     if (writeBusy) return;
     invalidateEditor();
-    setManageEras(false);
+    setShowArchive(false);
     setAgentId(next);
     setCursor(null);
     setQuery('');
@@ -358,9 +358,9 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
               type="button"
               aria-haspopup="dialog"
               disabled={!owner || writeBusy}
-              onClick={() => setManageEras(true)}
+              onClick={() => setShowArchive(true)}
             >
-              Agent Amnesia
+              Memory archives
             </button>
           )}
           <button
@@ -373,12 +373,13 @@ export function Brains({ agents: catalog }: { agents: Agent[] }) {
           </button>
         </div>
       </header>
-      {manageEras && owner && !owner.modAgent && (
+      {showArchive && owner && !owner.modAgent && (
         <AgentAmnesia
+          mode="archive"
           key={agentId}
           agentId={agentId}
           agentName={owner.name}
-          onClose={() => setManageEras(false)}
+          onClose={() => setShowArchive(false)}
           onSuccess={() => window.location.reload()}
         />
       )}
