@@ -295,6 +295,8 @@ function memoryApi(preview: (init?: RequestInit) => unknown = () => sample) {
 const previewCalls = () =>
   vi.mocked(api).mock.calls.filter(([path]) => path.includes('/dream-memory/preview'));
 async function readyMemory() {
+  // Flush the mocked settings load and its preview invalidation effect before interacting.
+  await act(async () => {});
   const slider = screen.getByRole('slider', { name: 'Memory emphasis' }) as HTMLInputElement;
   await waitFor(() => expect(slider.disabled).toBe(false));
   return slider;
@@ -778,8 +780,11 @@ it('keeps memory controls inline without a third-column target and styles previe
   expect(screen.getAllByRole('heading', { name: 'Dream memory' })).toHaveLength(1);
   const preview = screen.getByRole('button', { name: 'Preview memories' });
   expect(preview.classList.contains('secondary')).toBe(true);
-  fireEvent.click(preview);
-  await screen.findByText('Grounded memory');
+  await act(async () => {
+    fireEvent.click(preview);
+  });
+  expect(previewCalls()).toHaveLength(1);
+  expect(view.container.contains(screen.getByText('Grounded memory'))).toBe(true);
   expect(
     screen.getByRole('button', { name: 'Preview new sample' }).classList.contains('secondary'),
   ).toBe(true);
