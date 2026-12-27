@@ -421,6 +421,8 @@ window.fetch = (async (input, init) => {
     if (method === 'PUT') browserTabSuffix = body.suffix.trim();
     data = { suffix: browserTabSuffix };
   } else if (path === '/api/settings/ui-auth') data = { auth: { mode: 'none' } };
+  else if (path === '/api/settings/tool-reasoning' && method === 'GET')
+    data = { ok: true, nativeTools: [], efforts: ['off', 'medium'], overrides: [] };
   else if (path === '/api/settings/mcp-apps') {
     const scenario = new URLSearchParams(location.search).get('mcp-apps');
     if (method === 'PUT') {
