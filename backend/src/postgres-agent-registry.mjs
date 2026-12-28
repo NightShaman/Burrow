@@ -1,3 +1,4 @@
+import { checkAgentRoot } from './evidence-workspaces.mjs';
 import { withPostgresChangeTransaction } from './postgres-change-actor.mjs';
 import { archiveCursor, archiveCursorBoundary } from './archive-pagination.mjs';
 import { withArchiveRead } from './postgres-archive-read.mjs';
@@ -163,6 +164,7 @@ export class PostgresAgentRegistryStore {
   }
   async create(input = {}, { activeAgentRuns = null } = {}) {
     const a = assertAgent(input);
+    checkAgentRoot(this.pool,a.id);
     return withPostgresChangeTransaction(this.pool, async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);
       if (
@@ -286,6 +288,7 @@ export class PostgresAgentRegistryStore {
   // neither regular identities nor another mod's identities can be adopted.
   async createOwned(input, { ownerModId, modelConnectionId, model } = {}) {
     const a = assertAgent(input);
+    checkAgentRoot(this.pool,a.id);
     const metadata = normalizeModAgent(input.modAgent, { ownerModId });
     return withPostgresChangeTransaction(this.pool, async c => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 109))', [a.id]);

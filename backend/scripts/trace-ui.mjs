@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { childTracePrefix } from '../src/postgres-child-retention.mjs';
 import http from 'node:http';
 import { bindTraceReader, traceDatabase } from '../src/postgres-trace-store.mjs';
 import { createPostgresPool,postgresConfig } from '../src/postgres-foundation.mjs';
@@ -158,16 +159,104 @@ async function findRunDir(rootDir, runId) {
   return direct;
 }
 
+function* artifactValues(name, raw) {
+  if (/\.(md|txt)$/iu.test(name)) {
+    if (raw.trim()) yield {answer:raw.trim()};
+    return;
+  }
+  for (const line of /\.json$/iu.test(name) ? [raw] : raw.split('\n')) {
+    let value;
+    try { value = JSON.parse(line); } catch { continue; }
+    yield value;
+  }
+}
+
+// Child-only imports have no parent timestamps. Discover their encoded
+// owners once per listing, without treating individual children as runs.
+async function viewerRuns(db, rootDir, runId = null) {
+  const root = db.key(rootDir);
+  const matches = locator => (locator.startsWith(root+'/') || (runId && locator===root))
+    && (!runId || path.posix.basename(locator)===runId);
+  const {rows} = await db.pool.query(`SELECT locator,created_at,updated_at FROM trace_runs
+    WHERE (starts_with(locator,$1 || '/') OR ($2::text IS NOT NULL AND locator=$1))
+      AND ($2 IS NULL OR run_id=$2)`,[root,runId]);
+  const runs = new Map(rows.map(row=>[row.locator,row]));
+  const prefix = childTracePrefix(root).slice(0,-2);
+  const children = await db.pool.query(`SELECT child_id FROM subagent_documents
+      WHERE starts_with(child_id,$1) AND (kind='receipt' OR kind LIKE 'artifact:%')
+    UNION SELECT child_id FROM subagent_history WHERE starts_with(child_id,$1)
+    UNION SELECT child_id FROM subagent_chunks WHERE starts_with(child_id,$1)`,[prefix]);
+  for (const {child_id} of children.rows) {
+    const encoded = /^child:("(?:[^"\\]|\\.)*"):\[/u.exec(child_id);
+    if (!encoded) continue;
+    const locator = JSON.parse(encoded[1]);
+    if (matches(locator) && !runs.has(locator)) runs.set(locator,{locator});
+  }
+  return runs;
+}
+
+async function childFiles(db,runDir) {
+  const prefix = childTracePrefix(db.key(runDir));
+  const files = new Map();
+  const add = (id,name,value) => {
+    const lineage = JSON.parse(id.slice(prefix.length));
+    const file = [...lineage.flatMap(child=>['subagents',child]),name].join('/');
+    if (file.split('/').length-1 > MAX_SCAN_DEPTH) return;
+    if (!files.has(file)) files.set(file,[]);
+    files.get(file).push(value);
+  };
+  const {rows} = await db.pool.query(`SELECT child_id,kind,body,NULL::bigint AS seq FROM subagent_documents
+    WHERE starts_with(child_id,$1) AND (kind='receipt' OR kind LIKE 'artifact:%.json')
+    UNION ALL SELECT child_id,stream,body,seq FROM subagent_history WHERE starts_with(child_id,$1)
+    ORDER BY seq`,[prefix]);
+  for (const {child_id,kind,body} of rows) {
+    const name = kind==='receipt' ? 'receipt.json' : kind.replace(/^artifact:/u,'artifacts/');
+    add(child_id,name,body);
+  }
+  const chunks = await db.pool.query(`SELECT child_id,name,string_agg(content,''::bytea ORDER BY seq) AS bytes
+    FROM subagent_chunks WHERE starts_with(child_id,$1) AND name ~* '(summary|answer|result|final).*[.](md|txt)$|[.](jsonl?|ndjson)$'
+    GROUP BY child_id,name`,[prefix]);
+  for (const {child_id,name,bytes} of chunks.rows) {
+    for (const value of artifactValues(name,bytes.toString('utf8'))) add(child_id,`artifacts/${name}`,value);
+  }
+  return files;
+}
+
 export async function summarizeTraceRun(rootDir, runId) {
   const db = traceDatabase(rootDir);
-  const runDir = db ? path.join(rootDir,runId) : await findRunDir(rootDir, runId);
-  const row = db && (await db.directory(rootDir)).find(entry=>entry.name===runId);
-  const stat = db ? {birthtime:new Date(row.createdAt),mtime:new Date(row.mtimeMs)} : await fs.stat(runDir);
+  if (!runId || path.basename(runId)!==runId || runId==='.' || runId==='..') return null;
+  let runDir, stat;
+  if (db) {
+    // Prefer the exact path. A bare ID below a container is usable only
+    // when it names one occurrence, never the first of several sessions.
+    const root = db.key(rootDir);
+    const direct = db.key(path.join(rootDir,runId));
+    const runs = await viewerRuns(db,rootDir,runId);
+    const row = runs.get(direct) ?? runs.get(root) ?? (runs.size===1 ? runs.values().next().value : null);
+    return row ? summarizeRow(db,row) : null;
+  } else {
+    runDir = await findRunDir(rootDir,runId);
+    try { stat = await fs.stat(runDir); }
+    catch (error) { if (error.code==='ENOENT') return null; throw error; }
+  }
+  return summarizeFiles(null,runDir,runId,stat);
+}
+
+function summarizeRow(db,row) {
+  const dir = path.join(db.root,row.locator.slice(db.scope.length+1));
+  if (db.key(dir)!==row.locator) throw new Error('invalid_trace_locator');
+  return summarizeFiles(db,dir,path.basename(dir),{
+    birthtime:row.created_at && new Date(row.created_at),
+    mtime:row.updated_at && new Date(row.updated_at),
+  });
+}
+
+async function summarizeFiles(db,runDir,runId,stat) {
   const summary = {
     runId,
     path: runDir,
-    createdAt: stat.birthtime.toISOString(),
-    updatedAt: stat.mtime.toISOString(),
+    createdAt: stat.birthtime?.toISOString() ?? null,
+    updatedAt: stat.mtime?.toISOString() ?? null,
     latestSummary: null,
     verificationStatus: null,
     proposedActionCount: 0,
@@ -176,13 +265,24 @@ export async function summarizeTraceRun(rootDir, runId) {
   };
 
   if (db) {
-    await db.visit(path.join(runDir,'events.jsonl'),record=>collectFromValue(record,summary));
-    for (const name of await db.names(runDir)) {
-      if (!name.endsWith('.json') && !/summary|answer|result|final/u.test(name)) continue;
+    // Sort by the historical relative path, not the storage key.
+    const files = new Map((await db.names(runDir)).map(name=>[
+      name.startsWith('./') ? name.slice(2) : `artifacts/${name}`, name]));
+    const streams=['events.jsonl','events-stream.jsonl','model.jsonl','memory.jsonl','router.jsonl','tool-calls.jsonl','verifier.jsonl'];
+    const children = await childFiles(db,runDir);
+    for (const file of [...files.keys(),...streams,...children.keys()].sort()) {
+      if (children.has(file)) {
+        collectFromValue(children.get(file),summary);
+        continue;
+      }
+      if (streams.includes(file)) {
+        await db.visit(path.join(runDir,file),record=>collectFromValue(record,summary));
+        continue;
+      }
+      const name=files.get(file);
+      if (!/\.(jsonl?|ndjson)$/iu.test(name) && !/(summary|answer|result|final).*\.(md|txt)$/iu.test(path.basename(name))) continue;
       const raw = (await db.artifact(runDir,name))?.bytes.toString('utf8');
-      if (!raw) continue;
-      if (name.endsWith('.json')) collectFromValue(JSON.parse(raw),summary);
-      else if (/\.(md|txt)$/u.test(name)) summary.latestSummary=raw.trim();
+      if (raw) for (const value of artifactValues(name,raw)) collectFromValue(value,summary);
     }
     return summary;
   }
@@ -220,17 +320,18 @@ export async function listTraceRuns(rootDir) {
     try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
     // A run owns evidence files; container directories must never aggregate children.
     if (depth > 0 && entries.some((entry) => entry.isFile() && /\.(jsonl?|ndjson|md|txt)$/u.test(entry.name))) {
-      try { runs.push(await summarizeTraceRun(path.dirname(dir), path.basename(dir))); } catch {}
+      try { const summary = await summarizeTraceRun(path.dirname(dir), path.basename(dir)); if (summary) runs.push(summary); } catch {}
       return;
     }
     for (const entry of entries) if (entry.isDirectory()) await scan(path.join(dir, entry.name), depth + 1);
   }
   const db = traceDatabase(rootDir);
   if (db) {
-    for (const run of await db.inventory(rootDir)) runs.push(await summarizeTraceRun(path.dirname(run.path),path.basename(run.path)));
+    for (const row of (await viewerRuns(db,rootDir)).values()) runs.push(await summarizeRow(db,row));
   } else await scan(rootDir, 0);
 
   runs.sort((a, b) => {
+    if (!a.updatedAt || !b.updatedAt) return Number(!!b.updatedAt)-Number(!!a.updatedAt) || b.runId.localeCompare(a.runId);
     const byUpdated = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
     if (byUpdated !== 0) return byUpdated;
     return b.runId.localeCompare(a.runId);
@@ -257,7 +358,7 @@ function renderPage(runs) {
   const rows = runs.map((run) => `
     <tr>
       <td><code>${escapeHtml(run.runId)}</code></td>
-      <td>${escapeHtml(new Date(run.updatedAt).toLocaleString())}</td>
+      <td>${run.updatedAt ? escapeHtml(new Date(run.updatedAt).toLocaleString()) : '—'}</td>
       <td>${renderValue(run.verificationStatus)}</td>
       <td>${escapeHtml(run.proposedActionCount)}</td>
       <td>${escapeHtml(run.executedActionCount)}</td>
@@ -365,7 +466,10 @@ if (isCli) {
   if (env.BURROW_POSTGRES_URL || env.DATABASE_URL || (env.BURROW_POSTGRES_HOST &&
       (!path.isAbsolute(env.BURROW_POSTGRES_HOST) || await exists(env.BURROW_POSTGRES_HOST)))) {
     pool = createPostgresPool({config:postgresConfig(env)});
-    unbind = bindTraceReader({pool,root:rootDir});
+    // An empty database is not a trace authority. Never hide connection or permissions errors.
+    const {rows} = await pool.query("SELECT to_regclass('trace_runs') IS NOT NULL AS installed");
+    if (rows[0].installed) unbind = bindTraceReader({pool,root:rootDir});
+    else { await pool.end(); pool = null; }
   }
   const server = await serveTraceUi({ rootDir, port });
   server.once('close',()=>{ unbind?.(); void pool?.end(); });

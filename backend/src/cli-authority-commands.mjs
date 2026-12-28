@@ -1,3 +1,5 @@
+import { occurrenceTraceRoot } from './restored-trace-path.mjs';
+import { traceDatabase } from './postgres-trace-store.mjs';
 import path from 'node:path';
 import { withCliPostgres } from './cli-postgres.mjs';
 import { latestTraceRun, summarizeTrace } from './trace-summary.mjs';
@@ -7,11 +9,48 @@ import { runRetentionCleanup } from './retention.mjs';
 export async function runCliTrace({ rootDir, args = {}, latest = latestTraceRun, summarize = summarizeTrace, ...options } = {}) {
   return withCliPostgres({ rootDir, args, ...options }, async ({ application, runtime, agent }) => {
     const dataRoot = runtime.runtimeState.dataRoot;
-    const traceRoot = resolveRuntimeTracePath({ ...runtime.runtimeState, agentId: agent.id, sessionId: args.session_id || 'default' });
-    const latestRun = args.latest ? await latest({ rootDir: traceRoot }) : null;
-    const runId = args.run_id || latestRun?.runId;
+    const state = runtime.runtimeState;
+    const sessionId = args.session_id || 'default';
+    const agentId = agent.id;
+    const current = resolveRuntimeTracePath({ ...state, agentId, sessionId });
+    const conversations = application.stores.conversations;
+    const rootFor = (runId,source) => occurrenceTraceRoot({traceRoot:current,state,agentId,sessionId,runId,source});
+    let runId = args.run_id;
+    let traceRoot;
+    if (!runId && args.latest) {
+      const newest = await latest({rootDir:current});
+      runId = newest?.runId;
+      // Flat legacy directories can contain several sessions. A directory
+      // hit alone never authorizes selecting a retained run for this session.
+      if (traceDatabase(current) && conversations.readArchiveRunSources) {
+        const candidates = [];
+        for (const layout of ['traces','cache/traces']) {
+          const base = path.join(state.workspaceRoot,agentId,layout);
+          for (const dir of [base,path.join(base,path.basename(current))]) {
+            const db = traceDatabase(dir);
+            if (!db) continue;
+            for (const row of await db.directory(dir)) {
+              if (!newest || row.mtimeMs>=newest.mtimeMs) candidates.push(row);
+            }
+          }
+        }
+        candidates.sort((a,b)=>b.mtimeMs-a.mtimeMs || b.name.localeCompare(a.name));
+        for (let i=0; i<candidates.length; i+=16) {
+          const page = candidates.slice(i,i+16);
+          const runs = page.map(({name})=>({sessionId,runId:name}));
+          const sources = await conversations.readArchiveRunSources({agentId,runs});
+          const hit = page.find((row,index)=>rootFor(row.name,sources[index])===path.dirname(row.runDir));
+          if (hit) {
+            runId = hit.name;
+            traceRoot = path.dirname(hit.runDir);
+            break;
+          }
+        }
+      }
+    }
     if (!runId) throw new Error('--run-id is required unless --latest finds a trace');
-    const summary = await summarize({ rootDir: traceRoot, agentDataRoot: dataRoot, runId, requestedSessionId: args.session_id || 'default',
+    traceRoot ??= rootFor(runId,await conversations.readArchiveRunSource?.({agentId,sessionId,runId}));
+    const summary = await summarize({ rootDir: traceRoot, agentDataRoot: dataRoot, runId, requestedSessionId: sessionId,
       taskStore: application.stores.tasks, conversationStore: application.stores.conversations, agentId: agent.id,
       includeToolOutput: Boolean(args.tool_output) });
     return { ...summary, latest: Boolean(args.latest), dataRoot, traceRoot };

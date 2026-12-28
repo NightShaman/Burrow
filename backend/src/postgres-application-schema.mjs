@@ -1,3 +1,6 @@
+import { chunkProvenance, previewSchema } from './postgres-evidence-upgrade.mjs';
+import { childSchema } from './postgres-child-schema.mjs';
+import { traceTypedSchema } from './postgres-trace-typed-schema.mjs';
 import { traceSchema, subagentSchema } from './postgres-evidence-schema.mjs';
 import { POSTGRES_MEMORY_ERAS_SCHEMA_SQL } from './postgres-memory-era-store.mjs';
 import { POSTGRES_INNER_SELF_SQL } from './inner-self-schema.mjs';
@@ -671,4 +674,6 @@ ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destin
   { version: 160, name: 'inner-self', sql: POSTGRES_INNER_SELF_SQL },
   { version: 161, name: 'memory-eras', sql: POSTGRES_MEMORY_ERAS_SCHEMA_SQL },
   { version: 162, name: 'execution-evidence', sql: traceSchema + subagentSchema },
+  { version: 163, name: 'evidence-integrity', sql: childSchema + traceTypedSchema },
+  { version: 164, name: 'execution-output-metadata', sql: chunkProvenance + previewSchema },
 ]);

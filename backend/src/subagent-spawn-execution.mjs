@@ -1,3 +1,4 @@
+import { traceDatabase } from './postgres-trace-store.mjs';
 import { subagentDatabase, childTraceKey } from './postgres-subagent-store.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
@@ -484,6 +485,8 @@ export async function executeSpawnSubagentTool({
   const childSession = admittedSessionId;
   const childTrace = admittedTraceDir;
   const traceKey = childTraceKey(childId, childTrace);
+  const mount = traceDatabase(childTrace);
+  const traceMount = mount ? {root:mount.root,scope:mount.scope} : null;
   const persistence = subagentDatabase(dataRoot);
   let childModelSelection = queued.model || modelSelection;
   const childTarget = queued.scope?.target || target;
@@ -528,7 +531,7 @@ export async function executeSpawnSubagentTool({
       ? { ok: true, spawned: true, exitCode: 0, durationMs: null, result: await runCodexChild({ harness, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, parentExecutionContext: childParentExecutionContext, signal: abortSignal }) }
       : remoteExecution || childRunner
       ? { ok: true, spawned: true, exitCode: 0, durationMs: null, result: await childRunner({ id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, parentExecutionContext: childParentExecutionContext, signal: abortSignal }) }
-      : await runSubagentProcess({ args: { subagentScope:persistence?.scope, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, executionBoundaries: executionContext?.executionBoundaries || null, traceContext: parentTraceContext, otelConfiguration: executionContext?.telemetry?.remoteConfiguration?.(parentRunId) || null }, signal: abortSignal });
+      : await runSubagentProcess({ args: { traceMount, subagentScope:persistence?.scope, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, executionBoundaries: executionContext?.executionBoundaries || null, traceContext: parentTraceContext, otelConfiguration: executionContext?.telemetry?.remoteConfiguration?.(parentRunId) || null }, signal: abortSignal });
   } catch (error) {
     const code = compactString(error?.code || error?.message || 'subagent_child_dispatch_failed').split(':')[0];
     childRun = {

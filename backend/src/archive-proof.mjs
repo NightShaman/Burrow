@@ -1,3 +1,4 @@
+import { occurrenceTraceRoot } from './restored-trace-path.mjs';
 import { studderProof } from './studder-proof.mjs';
 import { correlateArchiveTools, archiveToolHistory, archiveToolResultForEntry as resultForEntry } from './archive-tool-history.mjs';
 import { archiveRunExecution, archiveRunStatus } from './archive-run-state.mjs';
@@ -547,7 +548,7 @@ async function proofDetail({ conversationStore, agentId, agentName, sessionId, r
   if (context) context.summary = contextSummary(context);
   const subagents = subagentRecords.get(sessionId, runId);
   const recorded = verificationEvidence(evidence);
-  const traceDir = receipt?.traceDir || answer?.traceDir || entries.find((entry) => entry.traceDir)?.traceDir || null;
+  const traceDir = receipt?.traceDir || answer?.traceDir || entries.find((entry) => entry.traceDir)?.traceDir || evidence?.traceDir || null;
   return pageProof({
     id: runId,
     runId,
@@ -636,8 +637,10 @@ async function recordsFor(conversationStore, agentId, sessionId = null, options 
   return sessions.filter(record => !isInternalContextSession(record)).map(record=>({...record,id:record.sessionId}));
 }
 
-function traceRootFor({ traceRoot = null, resolveTraceRoot = null, sessionId } = {}) {
-  return typeof resolveTraceRoot === 'function' ? resolveTraceRoot(sessionId) : traceRoot;
+function traceRootFor({ traceRoot, resolveTraceRoot, runtimeState, dataRoot, agentId, source }) {
+  const {sessionId,runId} = source;
+  const root = typeof resolveTraceRoot === 'function' ? resolveTraceRoot(sessionId) : traceRoot;
+  return occurrenceTraceRoot({traceRoot:root,state:runtimeState,dataRoot,agentId,sessionId,runId,source});
 }
 
 export function mergeArchiveRuns(runLists = [], limit = 100) {
@@ -646,7 +649,7 @@ export function mergeArchiveRuns(runLists = [], limit = 100) {
     .slice(0, boundedInteger(limit));
 }
 
-export async function listArchiveRuns({ rootDir, conversationStore, dataRoot = null, traceRoot = null, resolveTraceRoot = null, agentId, agentName = null, sessionId = null, limit = 100, summaryOnly = false, signal, deadline } = {}) {
+export async function listArchiveRuns({ rootDir, conversationStore, dataRoot = null, traceRoot = null, resolveTraceRoot = null, runtimeState = null, agentId, agentName = null, sessionId = null, limit = 100, summaryOnly = false, signal, deadline } = {}) {
   if (!rootDir || !agentId) throw new Error('archive_run_scope_required');
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
@@ -676,7 +679,7 @@ export async function listArchiveRuns({ rootDir, conversationStore, dataRoot = n
   if (summaryOnly || (!traceRoot && !resolveTraceRoot)) return selected;
   return archiveReadTasks(selected.map((run) => readOptions => {
     const item = details.get(run);
-    return proofDetail({ conversationStore, agentId, agentName, ...item, subagentRecords, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, sessionId: item.sessionId }), ...readOptions });
+    return proofDetail({ conversationStore, agentId, agentName, ...item, subagentRecords, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, runtimeState, dataRoot, agentId, source:item }), ...readOptions });
   }), options);
 }
 
@@ -729,14 +732,14 @@ export async function listArchiveRunSummariesForScopes({ scopes = [], sessionId 
   return { runs, hasMore: directory.hasMore };
 }
 
-export async function readArchiveRun({ rootDir, conversationStore, dataRoot = null, traceRoot = null, resolveTraceRoot = null, agentId, agentName = null, sessionId = null, runId, cursor = null, signal, deadline } = {}) {
+export async function readArchiveRun({ rootDir, conversationStore, dataRoot = null, traceRoot = null, resolveTraceRoot = null, runtimeState = null, agentId, agentName = null, sessionId = null, runId, cursor = null, signal, deadline } = {}) {
   if (!rootDir || !agentId || !runId) throw new Error('archive_run_target_required');
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
   const detail = async (id, entries, evidence, continuityHead) => {
     const subagentRecords = await proofChildren(dataRoot, agentId, options, { sessionId: id, runId });
     return proofDetail({ conversationStore, agentId, agentName, sessionId: id, runId, entries, evidence, continuityHead,
-      subagentRecords, cursor, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, sessionId: id }), ...options });
+      subagentRecords, cursor, traceRoot: traceRootFor({ traceRoot, resolveTraceRoot, runtimeState, dataRoot, agentId, source:{sessionId:id,runId,entries,evidence} }), ...options });
   };
   if (typeof conversationStore?.readArchiveRunSource === 'function') {
     const source = await conversationStore.readArchiveRunSource({ agentId, sessionId, runId, ...options });

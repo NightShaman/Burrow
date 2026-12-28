@@ -1,3 +1,4 @@
+import { restoredTracePath } from './restored-trace-path.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { MCP_APP_RELAY_PATH, mcpAppDocumentPolicy } from './mcp-app-sandbox.mjs';
 import path from 'node:path';
@@ -42,7 +43,7 @@ function upstreamFailure(error) {
 
 // Private, bound invocation service. No browser argument controls the caller,
 // provider, credentials, originating run, or (on the initial load) URI.
-export function createMcpAppService({ stores, resolveAgentRuntime, readResource = readMcpResource, invokeMcp = invokeMcpTool, sourceExists = hasMcpAppSource,
+export function createMcpAppService({ stores, resolveAgentRuntime, readResource = readMcpResource, invokeMcp = invokeMcpTool, sourceExists = hasMcpAppSource, traceState,
   traceForRpc = binding => createTraceLogger({ rootDir: path.dirname(binding.traceDir), runId: `mcp-app-rpc-${randomUUID()}`,
     sessionId: binding.sessionId, conversationId: binding.conversationId }) } = {}) {
   function checkAdmission(signal, assertListenerCurrent) {
@@ -53,7 +54,7 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
   async function authorize(appId, signal, assertListenerCurrent) {
     const check = () => checkAdmission(signal, assertListenerCurrent);
     check();
-    const binding = await stores.mcpApps.get(appId);
+    let binding = await stores.mcpApps.get(appId);
     check();
     if (!binding) throw missing();
     let agentRuntime;
@@ -62,6 +63,12 @@ export function createMcpAppService({ stores, resolveAgentRuntime, readResource 
     check();
     if (!agentRuntime || agentRuntime.agentId !== binding.agentId || agentRuntime.agent?.enabled === false
       || (agentRuntime.agent?.modAgent && agentRuntime.agent.modAgent.capabilities?.mcp !== true)) throw forbidden();
+    if (traceState) {
+      const traceDir = restoredTracePath(await traceState(),binding);
+      check();
+      if (!traceDir) throw missing();
+      binding = {...binding,traceDir};
+    }
     const exists = await sourceExists(binding);
     check();
     if (!exists) throw missing();

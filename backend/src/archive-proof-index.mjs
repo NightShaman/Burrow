@@ -22,9 +22,9 @@ function insert(rows, item, compare = order) {
   }
   rows.splice(lo, 0, item);
 }
-async function revision(dir) {
+async function revision(dir,options) {
   const db = subagentDatabase(path.dirname(dir));
-  if (db) return db.generation();
+  if (db) return db.generation(options);
   try {
     const s = await fs.lstat(dir, { bigint:true });
     if (!s.isDirectory()) throw new Error('archive_child_root_invalid');
@@ -35,7 +35,7 @@ async function load(root, id, options) {
   archiveReadCheckpoint(options);
   const db = subagentDatabase(path.dirname(root));
   if (db) {
-    const record = await db.record(id, FILE_LIMIT);
+    const record = await db.record(id, FILE_LIMIT, options);
     archiveReadCheckpoint(options);
     if (record?.id !== id) return null;
     return {record, digest:createHash('sha256').update(JSON.stringify(record)).digest('hex')};
@@ -99,7 +99,7 @@ export async function proofIndex(dataRoot, agentId, options, verify, budget = { 
   if (!dataRoot) return unavailable;
   const root = __subagentStore__.subagentRoot(dataRoot);
   const name = JSON.stringify([root, agentId]);
-  const generation = await revision(root);
+  const generation = await revision(root,options);
   let index = roots.get(name);
   if (index?.busy) return unavailable;
   clearTimeout(index?.expiry);
@@ -121,7 +121,7 @@ export async function proofIndex(dataRoot, agentId, options, verify, budget = { 
       index.reader ??= subagentDatabase(dataRoot)?.reader() ?? await fs.opendir(root, { bufferSize: 8 });
       while (budget.left > 0) {
         archiveReadCheckpoint(options);
-        const entry = await index.reader.read();
+        const entry = await (index.reader.readPageEntry?.(options) ?? index.reader.read());
         if (!entry || index.remaining < 0) {
           await index.reader.close(); index.reader = null; index.done = true; break;
         }
@@ -134,7 +134,7 @@ export async function proofIndex(dataRoot, agentId, options, verify, budget = { 
     }
     const validate = async () => {
       archiveReadCheckpoint(options);
-      if (await revision(root) !== generation) throw new Error('archive_cursor_invalid');
+      if (await revision(root,options) !== generation) throw new Error('archive_cursor_invalid');
     };
     await validate();
     const state = !index.done ? 'building' : index.partial ? 'partial' : 'ready';

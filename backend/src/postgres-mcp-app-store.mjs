@@ -1,4 +1,4 @@
-import { traceDatabase } from './postgres-trace-store.mjs';
+import { traceDatabase, traceScopeRoots, traceLocatorSuffix } from './postgres-trace-store.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { constants } from 'node:fs';
@@ -107,8 +107,21 @@ export class PostgresMcpAppStore {
     if (validMcpAppId(appId)) await this.pool.query('DELETE FROM mcp_app_invocations WHERE app_id=$1', [appId]);
   }
 
-  async removeForTrace(traceDir) {
-    await this.pool.query('DELETE FROM mcp_app_invocations WHERE trace_dir=$1', [traceDir]);
+  async removeForTrace(traceDir, client=this.pool) {
+    const db = traceDatabase(traceDir);
+    // Match only the complete logical path below the movable cache/workspace.
+    let suffix = null;
+    if (db && ['traces','test-traces'].includes(db.scope)) {
+      suffix = path.sep + path.relative(path.dirname(db.root),traceDir);
+    } else if (db && /^(agent|legacy):/.test(db.scope)) {
+      const roots=new Set([db.root,...traceScopeRoots(db.pool,db.scope)]);
+      const suffixes=[...roots].map(root=>traceLocatorSuffix(root,db.scope,path.relative(db.root,traceDir)));
+      return client.query(`DELETE FROM mcp_app_invocations WHERE agent_id=$1 AND run_id=$2
+        AND EXISTS (SELECT FROM unnest($3::text[]) AS paths(suffix) WHERE right(trace_dir,length(suffix))=suffix)`,
+        [db.scope.split(':')[1],path.basename(traceDir),suffixes]);
+    }
+    await client.query(`DELETE FROM mcp_app_invocations WHERE trace_dir=$1
+      OR (run_id=$2 AND right(trace_dir,length($3::text))=$3)`,[traceDir,path.basename(traceDir),suffix]);
   }
 }
 
@@ -120,7 +133,17 @@ export class PostgresMcpAppStore {
 export async function hasMcpAppSource({ appId, traceDir, runId }) {
   if (!validMcpAppId(appId) || !traceDir || path.basename(traceDir) !== runId || !path.isAbsolute(traceDir)) return false;
   const db = traceDatabase(traceDir);
-  if (db) return await db.has(traceDir,'tool-calls.jsonl') && (await db.artifact(traceDir,mcpAppSourceName(appId)))?.bytes.toString('utf8') === appId;
+  // Check marker and tool activity in one snapshot; retention/recreation
+  // between two independent reads must not splice different occurrences.
+  if (db) return !!(await db.pool.query(`SELECT 1 FROM trace_artifacts a
+    WHERE a.locator=$1 AND a.name=$2 AND octet_length(a.content)<=octet_length($3::bytea)
+      AND a.content || coalesce((SELECT string_agg(part,''::bytea ORDER BY seq) FROM (
+        SELECT seq,substring(content FROM 1 FOR octet_length($3::bytea)+1) AS part
+        FROM trace_output_chunks WHERE locator=a.locator AND name=a.name AND octet_length(content)>0
+        ORDER BY seq LIMIT octet_length($3::bytea)+1
+      ) chunks),''::bytea)=$3
+      AND EXISTS (SELECT FROM trace_records WHERE locator=a.locator AND stream='tool-calls.jsonl' AND (typed_seq IS NULL OR typed_seq < -4611686018427387904))`,
+    [db.key(traceDir),mcpAppSourceName(appId),Buffer.from(appId)])).rowCount;
   let handle;
   try {
     if (!(await lstat(path.join(traceDir, 'tool-calls.jsonl'))).isFile()) return false;

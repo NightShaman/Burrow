@@ -114,10 +114,10 @@ export async function readSubagentRecord({ dataRoot, id, legacyDataRoot = null, 
   const options = { signal, deadline };
   archiveReadCheckpoint(options);
   const db = subagentDatabase(dataRoot);
-  const current = db ? await db.record(safeId(id)) : await readJson(subagentFile(dataRoot, id), options);
+  const current = db ? await db.record(safeId(id),null,signal || deadline !== undefined ? options : undefined) : await readJson(subagentFile(dataRoot, id), options);
   archiveReadCheckpoint(options);
   if (current && includeProgress) {
-    const progress = db ? await db.get(safeId(id),'progress') : await readJson(subagentProgressFile(dataRoot, id), options);
+    const progress = db ? await db.get(safeId(id),'progress',null,signal || deadline !== undefined ? options : undefined) : await readJson(subagentProgressFile(dataRoot, id), options);
     archiveReadCheckpoint(options);
     return Array.isArray(progress) ? { ...current, progress } : current;
   }
@@ -144,7 +144,7 @@ export async function listSubagentRecords({ dataRoot, legacyDataRoot = null, com
   const db = subagentDatabase(dataRoot);
   const records = [];
   if (db) {
-    for (const {record,progress} of await db.list(includeProgress)) {
+    for (const {record,progress} of await db.list(includeProgress,signal || deadline !== undefined ? options : undefined)) {
       archiveReadCheckpoint(options);
       const final = isFinalSubagentStatus(record.status);
       if (!includeFinal && final) continue;

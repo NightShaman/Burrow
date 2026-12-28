@@ -10,6 +10,7 @@ import { createAntigravityOAuth } from '../src/antigravity-oauth.mjs';
 import { listWorkspaceFilePage } from './ui/workspace-files.mjs';
 import { isMcpAppSandboxNamespace, mcpAppDocumentFailure } from '../src/mcp-app-sandbox.mjs';
 import { createMcpAppListener } from '../src/mcp-app-listener.mjs';
+import { restoredTracePath } from '../src/restored-trace-path.mjs';
 import { createMcpAppService } from '../src/mcp-app-service.mjs';
 import { createMcpAppRoutes, isMcpAppPath, MCP_APPS_SETTINGS_PATH } from './ui/mcp-app-routes.mjs';
 import { resolveForgeConfig } from '../src/forge-config.mjs';
@@ -311,7 +312,8 @@ const {
   mcpConnections, saveMcpConnection, removeMcpConnection, discoverMcpConnection,
   diagnoseMcpConnection, agentMcpTools, saveAgentMcpTools,
 } = createMcpConnectionService({ mcpStore, resolveAgentRuntime, logger: serverLogger });
-const mcpAppService = createMcpAppService({ stores: postgresApplication.stores, resolveAgentRuntime });
+const mcpAppService = createMcpAppService({ stores: postgresApplication.stores, resolveAgentRuntime,
+  traceState: async () => (await runtimeConfig()).runtimeState });
 let mcpAppListener;
 const mcpAppRoute = createMcpAppRoutes({ service: mcpAppService, listener: {
   snapshot: (...args) => mcpAppListener.snapshot(...args), update: (...args) => mcpAppListener.update(...args),
@@ -1120,7 +1122,11 @@ async function listTraces(sessionId = 'default', agentId = null, cursor = null, 
 async function traceRootForRun({ rootDir, sessionId, runId, runtime, agentId, legacyLookup = false } = {}) {
   const store = postgresApplication.stores.conversations;
   const readSources = sessions => store.readArchiveRunSources({ agentId, runs: sessions.map(id => ({ sessionId: id, runId })) });
-  const findTraceDir = source => source?.entries.findLast(entry => entry.traceDir)?.traceDir;
+  const findTraceDir = source => {
+    const traceDir = source?.entries.findLast(entry => entry.traceDir)?.traceDir || source?.evidence?.traceDir;
+    if (!traceDir || path.basename(traceDir)!==runId) return null;
+    return runtime.runtimeState ? restoredTracePath(runtime.runtimeState,{agentId,sessionId:source.sessionId,runId,traceDir}) : traceDir;
+  };
   let traceDir = null;
   if (rootDir) {
     const [source] = await readSources([sessionId]);
@@ -1145,7 +1151,8 @@ async function readProviderRequestHistory({ agentId, sessionId, runId, requestId
   // Retained runs may reference a previous trace layout. Resolve just this
   // agent/session/run through the existing archive index, not all transcripts.
   const source = await postgresApplication.stores.conversations.readArchiveRunSource({ agentId, sessionId, runId });
-  const traceDir = source?.entries.findLast((entry) => entry.traceDir)?.traceDir || source?.evidence?.traceDir;
+  const saved = source?.entries.findLast((entry) => entry.traceDir)?.traceDir || source?.evidence?.traceDir;
+  const traceDir = restoredTracePath(runtime.runtimeState,{agentId,sessionId,runId,traceDir:saved});
   if (!traceDir || path.basename(traceDir) !== runId || path.dirname(traceDir) === traceSessionRoot) return null;
   return providerRequestHistory({ ...input, traceSessionRoot: path.dirname(traceDir) });
 }

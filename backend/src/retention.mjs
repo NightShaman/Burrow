@@ -249,6 +249,8 @@ export async function runRetentionCleanup({ dataRoot, conversationStore, mcpAppS
   const resolvedTraceRoot = traceRoot || path.join(dataRoot, 'traces');
   if (!confirm) return planRetentionCleanup({ dataRoot, conversationStore, taskStore, agentId, traceRoot: resolvedTraceRoot, retention, now });
   const db = traceDatabase(resolvedTraceRoot);
+  // Reject the entire confirmed operation before any session can be removed.
+  await db?.ready();
   const lease = db ? await db.lease(resolvedTraceRoot) : await acquireRetentionCleanupLease(resolvedTraceRoot);
   if (!lease.acquired) {
     return {
@@ -276,8 +278,7 @@ export async function runRetentionCleanup({ dataRoot, conversationStore, mcpAppS
     if (db) {
       const nowMs = new Date(now).getTime();
       const deleted = await db.prune(plan.traceRoot,plan.delete,nowMs - PROVIDER_REQUEST_RETENTION_MS,
-        runs=>traceCandidates(runs,{maxAgeDays:plan.retention.traceMaxAgeDays,maxBytes:plan.retention.traceMaxBytes,nowMs}));
-      for (const dir of deleted.traces) await mcpAppStore?.removeForTrace(dir);
+        runs=>traceCandidates(runs,{maxAgeDays:plan.retention.traceMaxAgeDays,maxBytes:plan.retention.traceMaxBytes,nowMs}),mcpAppStore);
       const result = {...plan,dryRun:false,deleted:{sessions:deletedSessions,...deleted}};
       await writeTraceRetentionState(plan.traceRoot,result,now);
       return result;

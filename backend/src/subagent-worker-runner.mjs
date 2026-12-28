@@ -584,6 +584,7 @@ async function runRegisteredSpawnSubagentChild({
     await fs.appendFile(path.join(childTraceDir,stream),`${JSON.stringify(event)}\n`,'utf8');
   }
   const modelTrace = {
+    outputStream: persistence ? file=>persistence.outputStream(traceKey,path.basename(file)) : undefined,
     persistResult: persistence ? (file, result) => persistence.put(traceKey, `artifact:${path.basename(file)}`, result) : undefined,
     providerTiming: true,
     observeOptional(type,payload) { try { emitTelemetry(type,payload); } catch {} },
@@ -627,8 +628,9 @@ async function runRegisteredSpawnSubagentChild({
     toolEnd: async (payload = {}) => { emitTelemetry('tool', { ...payload, phase: 'result' }); },
     artifact: async (name, content) => {
       const file = path.join(childTraceDir, 'artifacts', String(name || 'artifact').replace(/[^a-zA-Z0-9._-]+/g, '-'));
-      if (persistence && file.endsWith('.json')) {
-        await persistence.put(traceKey,`artifact:${path.basename(file)}`,JSON.parse(content));
+      if (persistence) {
+        if (!file.endsWith('.json')) await persistence.artifact(traceKey,path.basename(file),Buffer.from(content ?? ''));
+        else await persistence.put(traceKey,`artifact:${path.basename(file)}`,JSON.parse(content));
         return file;
       }
       await fs.mkdir(path.dirname(file), { recursive: true });

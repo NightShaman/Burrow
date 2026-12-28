@@ -9,7 +9,7 @@ async function* decode(source, state) {
   for await (const chunk of source) { state.originalBytes += chunk.length; yield decoder.write(chunk); }
   yield decoder.end();
 }
-async function* secretBlocks(source) {
+export async function* secretBlocks(source) {
   let pending = '', mode = 'text';
   for await (const chunk of source) {
     pending += chunk;
@@ -20,11 +20,11 @@ async function* secretBlocks(source) {
         if (end < 0) { pending = ''; break; }
         pending = pending.slice(end + 1); mode = 'block';
       } else if (mode === 'block') {
-        const end = pending.toLowerCase().indexOf('</secret>');
+        const end = pending.search(/<\/secret>/i);
         if (end < 0) { pending = pending.slice(-8); break; }
         pending = pending.slice(end + 9); mode = 'text'; output += '</secret>';
       } else {
-        const start = pending.toLowerCase().indexOf('<secret');
+        const start = pending.search(/<secret/i);
         if (start < 0) {
           const keep = Math.min(7, pending.length);
           output += pending.slice(0, -keep); pending = pending.slice(-keep); break;
