@@ -41,8 +41,14 @@ it('saves multiple ordered defaults without replacing the active sheet', async (
   const dialog = within(screen.getByRole('dialog', { hidden: true }));
   fireEvent.click(dialog.getByText('tattoos.png'));
   fireEvent.click(dialog.getByLabelText('Use by default'));
+  fireEvent.click(
+    dialog.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Default references · Look + Colors + Tattoos');
   fireEvent.click(dialog.getByText('Move earlier'));
+  fireEvent.click(
+    dialog.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Default references · Look + Tattoos + Colors');
   expect(api).toHaveBeenLastCalledWith(
     `${base}/defaults`,
@@ -85,6 +91,9 @@ it('focuses a paste field and uploads clipboard image data without a file picker
       ],
     },
   });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((b) => !(b as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       base,
@@ -118,7 +127,9 @@ it('renames a sheet and selects its settings portrait without changing Forge def
   fireEvent.click(dialog.getByText('Edit details'));
   fireEvent.change(dialog.getByLabelText('Sheet name'), { target: { value: 'Ink placement' } });
   fireEvent.change(dialog.getByLabelText('Role (optional)'), { target: { value: 'Left side' } });
-  fireEvent.click(dialog.getByText('Save details'));
+  fireEvent.click(
+    dialog.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await dialog.findByText('Ink placement');
   expect(api).toHaveBeenLastCalledWith(
     `${base}/tattoos`,
@@ -158,7 +169,10 @@ it('keeps new sheet text verbatim, resets it after upload and clears only the se
   fireEvent.change(dialog.getByLabelText('Add reference sheet image'), {
     target: { files: [new File(['png'], 'new.png', { type: 'image/png' })] },
   });
-  await dialog.findByText('new.png');
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((b) => !(b as HTMLButtonElement).disabled)!,
+  );
+  await waitFor(() => expect(dialog.queryByText('Unsaved changes')).toBeNull());
   expect(api).toHaveBeenLastCalledWith(
     base,
     expect.objectContaining({
@@ -171,7 +185,9 @@ it('keeps new sheet text verbatim, resets it after upload and clears only the se
   fireEvent.change(dialog.getByDisplayValue(referenceText, { normalizer: (value) => value }), {
     target: { value: '  ' },
   });
-  fireEvent.click(dialog.getByText('Save details'));
+  fireEvent.click(
+    dialog.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await dialog.findByText('Edit details');
   expect(api).toHaveBeenLastCalledWith(
     `${base}/new`,
@@ -192,7 +208,7 @@ it('guards sheet switches, removal, Escape and close without mixing upload and e
   render(
     <AgentReferenceSheets agentId="quill" name="Quill" disabled={false} onBusyChange={vi.fn()} />,
   );
-  const click = (text: string) => fireEvent.click(screen.getByText(text));
+  const click = (text: string) => fireEvent.click(screen.getAllByText(text).at(-1)!);
   click('Manage sheets');
   fireEvent.click(await screen.findByText('Edit details'));
   const change = (label: string, value: string) =>

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { within, act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
@@ -10,7 +10,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it('loads and autosaves a valid operator timezone on blur independently of browser display', async () => {
+it('loads and explicitly saves a valid operator timezone independently of browser display', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ timezone: 'America/Chicago' })
     .mockResolvedValueOnce({ ok: true, timezone: 'Europe/London' });
@@ -19,6 +19,7 @@ it('loads and autosaves a valid operator timezone on blur independently of brows
   await waitFor(() => expect((input as HTMLInputElement).value).toBe('America/Chicago'));
   fireEvent.change(input, { target: { value: ' Europe/London ' } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Operator timezone saved.');
   expect(api).toHaveBeenLastCalledWith(
     '/api/settings/timezone',
@@ -33,11 +34,12 @@ it('rejects invalid zones on blur without a PUT', async () => {
   await waitFor(() => expect((input as HTMLInputElement).value).toBe('UTC'));
   fireEvent.change(input, { target: { value: 'Not/AZone' } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   expect((await screen.findByRole('alert')).textContent).toContain('Enter a valid IANA timezone');
   expect(api).toHaveBeenCalledTimes(1);
 });
 
-it('uses the browser timezone and saves it immediately without first saving a competing field draft', async () => {
+it('uses the browser timezone and saves it explicitly without first saving a competing field draft', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ timezone: 'UTC' })
     .mockResolvedValueOnce({ ok: true, timezone: 'America/New_York' });
@@ -52,6 +54,8 @@ it('uses the browser timezone and saves it immediately without first saving a co
   const action = screen.getByRole('button', { name: 'Use browser timezone' });
   fireEvent.mouseDown(action);
   fireEvent.click(action);
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Operator timezone saved.');
   expect(api).toHaveBeenCalledTimes(2);
   expect(api).toHaveBeenLastCalledWith(
@@ -74,9 +78,10 @@ it('preserves a failed timezone draft and retries the write', async () => {
   await waitFor(() => expect((input as HTMLInputElement).value).toBe('UTC'));
   fireEvent.change(input, { target: { value: 'Europe/London' } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Could\ not\ save\ operator\ timezone\./);
   expect((input as HTMLInputElement).value).toBe('Europe/London');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving operator timezone' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Operator timezone saved.');
   expect(api).toHaveBeenCalledTimes(3);
 });
@@ -132,16 +137,19 @@ it.each<[string, unknown]>([
     await waitFor(() => expect(input.value).toBe('UTC'));
     fireEvent.change(input, { target: { value: 'Europe/London' } });
     fireEvent.blur(input);
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/Could\ not\ save\ operator\ timezone\./);
     expect(input.value).toBe('Europe/London');
     expect(screen.queryByText('Operator timezone saved.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Retry saving operator timezone' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Save$/ }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(leave).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+    );
     expect(input.value).toBe('UTC');
   },
 );
@@ -167,8 +175,10 @@ it.each(['Europe/London', 'Not/AZone'])(
     });
     expect(document.activeElement).toBe(action);
     expect(api).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.click(action);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Operator timezone saved.');
     expect(input.value).toBe('America/New_York');
     expect(api).toHaveBeenCalledTimes(2);
@@ -188,9 +198,11 @@ it('accepts a valid canonical timezone from the server instead of echoing the re
   await waitFor(() => expect(input.value).toBe('UTC'));
   fireEvent.change(input, { target: { value: 'US/Eastern' } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Operator timezone saved.');
   expect(input.value).toBe('America/New_York');
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   expect(api).toHaveBeenCalledTimes(2);
 });
 

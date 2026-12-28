@@ -1,4 +1,5 @@
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { ProviderModelFields } from './ProviderModelFields';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -438,19 +439,28 @@ export function AgentSchedules({
     }
     return false;
   };
-  useUnsavedChanges({
-    dirty:
-      !committed.current &&
-      state !== 'loading' &&
-      !viewingManagedId &&
-      JSON.stringify(draft) !== JSON.stringify(scheduleDraft(selectedJob)),
-    busy: state === 'saving',
-    save,
-    discard: () => {
-      if (selectedJob) edit(selectedJob);
-      else reset();
+  const actions = useGeneralActions(
+    {
+      dirty:
+        !committed.current &&
+        state !== 'loading' &&
+        !viewingManagedId &&
+        JSON.stringify(draft) !== JSON.stringify(scheduleDraft(selectedJob)),
+      busy: state === 'saving',
+      save,
+      discard: () => {
+        if (selectedJob) edit(selectedJob);
+        else reset();
+      },
     },
-  });
+    persistedOverrideUnavailable ||
+      modBlocked ||
+      groupBlocked ||
+      triggeringId !== null ||
+      (draft.scheduleKind === 'once' && !operatorTimezone) ||
+      (draft.jobKind === 'task' && !retainingTask && boardState !== 'ready'),
+    true,
+  );
   const refresh = async () => {
     if (state !== 'idle' || triggeringId) return;
     const version = requestVersion.current;
@@ -1026,21 +1036,7 @@ export function AgentSchedules({
             <button className="secondary" type="button" onClick={() => navigate(reset)}>
               {editingId ? 'Cancel' : 'Clear'}
             </button>
-            <button
-              className="primary"
-              type="button"
-              onClick={() => void save()}
-              disabled={
-                persistedOverrideUnavailable ||
-                modBlocked ||
-                groupBlocked ||
-                triggeringId !== null ||
-                (draft.scheduleKind === 'once' && !operatorTimezone) ||
-                (draft.jobKind === 'task' && !retainingTask && boardState !== 'ready')
-              }
-            >
-              {state === 'saving' ? 'Saving…' : editingId ? 'Save job' : 'Add job'}
-            </button>
+            {actions}
           </div>
         </div>
       </fieldset>

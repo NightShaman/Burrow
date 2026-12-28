@@ -54,6 +54,8 @@ describe('AgentSidebarSettings', () => {
     };
     render(<Harness />);
     fireEvent.change(screen.getByLabelText('View'), { target: { value: 'compact' } });
+    expect(screen.getByText('regular', { selector: 'output' })).toBeTruthy();
+    fireEvent.click(screen.getByText('Save changes'));
     expect(screen.getByText('compact', { selector: 'output' })).toBeTruthy();
   });
 
@@ -82,6 +84,8 @@ describe('AgentSidebarSettings', () => {
     fireEvent.dragStart(source, { dataTransfer });
     fireEvent.dragOver(target, { dataTransfer });
     fireEvent.drop(target, { dataTransfer });
+    expect(setPreferences).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Save changes'));
     expect(current.order).toEqual(['hatchet', 'smatchet']);
   });
 });
@@ -117,18 +121,23 @@ it('moves visible agents by keyboard with focus, live feedback, and hidden IDs p
   const hatchet = screen.getByRole('listitem', { name: /Hatchet.*move/i });
   hatchet.focus();
   fireEvent.keyDown(hatchet, { key: 'ArrowUp', altKey: true });
+  fireEvent.click(screen.getByText('Save changes'));
   expect(screen.getByTestId('order').textContent).toBe('hidden,hatchet,gerald,smatchet,kerning');
   expect(document.activeElement).toBe(hatchet);
   expect(screen.getByRole('status', { name: 'Agents order update' }).textContent).toMatch(
     /Hatchet.*position 1 of 2/i,
   );
   fireEvent.keyDown(hatchet, { key: 'ArrowUp', altKey: true });
+  fireEvent.click(screen.getByText('Save changes'));
   expect(screen.getByTestId('order').textContent).toBe('hidden,hatchet,gerald,smatchet,kerning');
   fireEvent.keyDown(hatchet, { key: 'ArrowDown', altKey: true });
+  fireEvent.click(screen.getByText('Save changes'));
   expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,gerald,hatchet,kerning');
   const kerning = screen.getByRole('listitem', { name: /Kerning.*move/i });
   fireEvent.keyDown(kerning, { key: 'ArrowUp', altKey: true });
+  fireEvent.click(screen.getByText('Save changes'));
   expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,kerning,hatchet,gerald');
   fireEvent.drop(hatchet, { dataTransfer: { getData: () => 'kerning' } });
+  fireEvent.click(screen.getByText('Save changes'));
   expect(screen.getByTestId('order').textContent).toBe('hidden,smatchet,kerning,hatchet,gerald');
 });

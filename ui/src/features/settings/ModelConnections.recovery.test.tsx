@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
@@ -126,7 +127,9 @@ it('keeps credential drafts and recovery disclosure through pending and repeated
   expect((screen.getByRole('button', { name: 'Connecting…' }) as HTMLButtonElement).disabled).toBe(
     true,
   );
-  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe(
     'synthetic-replacement',
   );
@@ -185,7 +188,7 @@ it('does not reopen a collapsed connection for an unrelated failed Save', async 
   vi.mocked(api).mockRejectedValue(new Error('Generic failure'));
   mount();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Use vision' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByRole('alert');
   collapsed();
 });
@@ -207,7 +210,7 @@ it('does not expand for failed Delete or provider-list refresh after Save', asyn
   collapsed();
   vi.mocked(api).mockResolvedValueOnce({});
   fireEvent.click(screen.getByRole('checkbox', { name: 'Use vision' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('refresh failed'));
   collapsed();
 });
@@ -231,7 +234,7 @@ it('preserves recovery on Stay and clears it after explicit Discard navigation',
   recovery();
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('synthetic-draft');
   fireEvent.click(screen.getByRole('button', { name: /Second provider.*1 model/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   collapsed();
   fireEvent.click(screen.getByRole('button', { name: /First provider.*2 models/ }));
   collapsed();

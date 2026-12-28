@@ -57,6 +57,7 @@ it('defaults legacy settings to quiet-day dreaming and persists explicit opt-out
   expect(toggle.checked).toBe(true);
   for (const value of [false, true]) {
     fireEvent.click(toggle);
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(toggle.disabled).toBe(false));
     expect(toggle.checked).toBe(value);
     const save = vi
@@ -91,6 +92,7 @@ it('keeps quiet-day settings owned by the selected agent across delayed saves an
     ).toBe(false),
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Dream on quiet days' }));
+  fireEvent.click(screen.getByText('Save changes'));
   view.rerender(<AgentDreams agentId="b" savedProviders={[]} />);
   await waitFor(() =>
     expect(
@@ -128,6 +130,7 @@ it('defaults missing promotion to off and persists both choices', async () => {
   expect(toggle.checked).toBe(false);
   for (const value of [true, false]) {
     fireEvent.click(toggle);
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(toggle.disabled).toBe(false));
     expect(toggle.checked).toBe(value);
     const save = vi
@@ -163,6 +166,7 @@ it('keeps promotion settings owned by the selected agent across delayed saves an
     ).toBe(false),
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Promote Dreams to memory' }));
+  fireEvent.click(screen.getByText('Save changes'));
   view.rerender(<AgentDreams agentId="b" savedProviders={[]} />);
   await waitFor(() =>
     expect(
@@ -214,6 +218,7 @@ it('defaults memory emphasis to Balanced and saves overrides without changing th
   fireEvent.change(slider, { target: { value: '100' } });
   expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
   fireEvent.pointerUp(slider, { pointerId: 1 });
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(slider.disabled).toBe(false));
   expect(
     JSON.parse(
@@ -227,6 +232,7 @@ it('defaults memory emphasis to Balanced and saves overrides without changing th
   fireEvent.change(prompt, { target: { value: 'Custom grounded expression' } });
   expect(screen.getByText('Custom override active')).toBeTruthy();
   fireEvent.blur(prompt);
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2),
   );
@@ -242,6 +248,7 @@ it('defaults memory emphasis to Balanced and saves overrides without changing th
   const revert = screen.getByRole('button', { name: 'Revert to default' });
   expect(revert.classList.contains('secondary')).toBe(true);
   fireEvent.click(revert);
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(slider.disabled).toBe(false));
   expect(prompt.value).toBe('Balanced memory instructions');
   expect(screen.getByText('Default prompt')).toBeTruthy();
@@ -416,7 +423,7 @@ function completeApi(
     return { settings: completeSettings };
   });
 }
-it('autosaves toggles and complete model selections from the accepted payload only', async () => {
+it('stages toggles and complete model selections from the accepted payload only', async () => {
   completeApi();
   const providers = [
     { id: 'provider', provider: 'Provider', apiType: '', url: '', apiKey: '', models: ['model'] },
@@ -426,6 +433,8 @@ it('autosaves toggles and complete model selections from the accepted payload on
   await waitFor(() => expect((prompt as HTMLTextAreaElement).disabled).toBe(false));
   fireEvent.change(prompt, { target: { value: 'Unrelated dirty prompt' } });
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enable scheduled dreaming' }));
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(dreamPuts()).toHaveLength(1));
   expect(dreamPuts()[0][0]).toBe('/api/agents/agent%2Fname/dream-settings');
   expect(JSON.parse(dreamPuts()[0][1]!.body as string)).toEqual({
@@ -433,7 +442,7 @@ it('autosaves toggles and complete model selections from the accepted payload on
     quietDayDreams: true,
     promoteToMemory: true,
     cron: '0 4 * * *',
-    prompt: 'Accepted diary',
+    prompt: 'Unrelated dirty prompt',
     modelConnectionId: null,
     model: null,
     memoryEmphasis: 50,
@@ -444,27 +453,30 @@ it('autosaves toggles and complete model selections from the accepted payload on
   fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), {
     target: { value: 'provider' },
   });
-  await waitFor(() => expect(dreamPuts()).toHaveLength(2));
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   expect(JSON.parse(dreamPuts()[1][1]!.body as string)).toMatchObject({
     enabled: false,
-    prompt: 'Accepted diary',
     modelConnectionId: 'provider',
+    prompt: 'Unrelated dirty prompt',
     model: 'model',
   });
   expect((prompt as HTMLTextAreaElement).value).toBe('Unrelated dirty prompt');
 });
-it('validates complete text scope on blur without writing and preserves the invalid draft', async () => {
+it('validates complete text scope on Save without writing and preserves the invalid draft', async () => {
   completeApi();
   render(<AgentDreams agentId="a" savedProviders={[]} />);
   const cron = await screen.findByRole('textbox', { name: 'Cron' });
   await waitFor(() => expect((cron as HTMLInputElement).disabled).toBe(false));
   fireEvent.change(cron, { target: { value: 'invalid cron' } });
   fireEvent.blur(cron);
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   expect((await screen.findByRole('alert')).textContent).toContain('valid five-field cron');
   expect((cron as HTMLInputElement).value).toBe('invalid cron');
   expect(dreamPuts()).toHaveLength(0);
 });
-it('retains a failed field draft, retries only that field, and keeps unrelated edits dirty', async () => {
+it('retains the whole Dream draft and retries with the newest prompt', async () => {
   let attempts = 0;
   completeApi((body) => {
     if (++attempts === 1) throw new Error('offline');
@@ -475,16 +487,18 @@ it('retains a failed field draft, retries only that field, and keeps unrelated e
   await waitFor(() => expect((prompt as HTMLTextAreaElement).disabled).toBe(false));
   fireEvent.change(prompt, { target: { value: 'Unrelated dirty prompt' } });
   fireEvent.click(screen.getByRole('checkbox', { name: 'Dream on quiet days' }));
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   expect((await screen.findByRole('alert')).textContent).toContain('offline');
   expect(
     (screen.getByRole('checkbox', { name: 'Dream on quiet days' }) as HTMLInputElement).checked,
   ).toBe(false);
   fireEvent.change(prompt, { target: { value: 'Newer unrelated prompt' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving dream settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(dreamPuts()).toHaveLength(2));
   expect(JSON.parse(dreamPuts()[1][1]!.body as string)).toMatchObject({
     quietDayDreams: false,
-    prompt: 'Accepted diary',
+    prompt: 'Newer unrelated prompt',
   });
   expect((prompt as HTMLTextAreaElement).value).toBe('Newer unrelated prompt');
 });
@@ -499,10 +513,11 @@ it('commits memory emphasis once per completed interaction and preview never flu
   fireEvent.change(slider, { target: { value: '75' } });
   expect(dreamPuts()).toHaveLength(0);
   fireEvent.pointerUp(slider, { pointerId: 7 });
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(dreamPuts()).toHaveLength(1));
   expect(JSON.parse(dreamPuts()[0][1]!.body as string)).toMatchObject({
     memoryEmphasis: 75,
-    prompt: 'Accepted diary',
+    prompt: 'Dirty diary',
   });
   await waitFor(() =>
     expect(
@@ -517,7 +532,7 @@ it('commits memory emphasis once per completed interaction and preview never flu
   );
   expect(dreamPuts()).toHaveLength(1);
 });
-it('ignores a stale failed autosave after owner switch and reload', async () => {
+it('ignores a stale failed save after owner switch and reload', async () => {
   let rejectOld!: (cause: unknown) => void;
   vi.mocked(api).mockImplementation((path, init) => {
     if (init?.method === 'PUT')
@@ -531,6 +546,8 @@ it('ignores a stale failed autosave after owner switch and reload', async () => 
   const view = render(<AgentDreams agentId="a" savedProviders={[]} />);
   await screen.findByDisplayValue('Agent A');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enable scheduled dreaming' }));
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   view.rerender(<AgentDreams agentId="b" savedProviders={[]} />);
   await screen.findByDisplayValue('Agent B');
   await act(async () => {
@@ -580,17 +597,17 @@ it('guards an uncommitted invalid field and Discard restores the accepted settin
   await waitFor(() => expect((cron as HTMLInputElement).disabled).toBe(false));
   fireEvent.change(cron, { target: { value: 'invalid cron' } });
   fireEvent.click(screen.getByRole('button', { name: 'Leave Dreams' }));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
   expect((cron as HTMLInputElement).value).toBe('invalid cron');
   fireEvent.click(screen.getByRole('button', { name: 'Leave Dreams' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Discard' }).at(-1)!);
   expect(leave).toHaveBeenCalledTimes(1);
   expect((cron as HTMLInputElement).value).toBe('0 4 * * *');
   expect(dreamPuts()).toHaveLength(0);
 });
 
-it('accumulates independent failed scopes and retries all of them without unrelated drafts', async () => {
+it('retains all Dream fields through consecutive failed saves', async () => {
   let fail = true;
   completeApi((body) => {
     if (fail) throw new Error('offline');
@@ -606,28 +623,26 @@ it('accumulates independent failed scopes and retries all of them without unrela
     'Enable scheduled dreaming',
   ]) {
     fireEvent.click(screen.getByRole('checkbox', { name }));
-    await screen.findByRole('button', { name: 'Retry saving dream settings' });
+    fireEvent.click(screen.getByText('Save changes'));
+    await screen.findByRole('alert');
   }
   expect(dreamPuts()).toHaveLength(3);
-  // Each independent write still starts from the accepted settings, not the
-  // earlier failed drafts. Retry is the explicit action that combines them.
+
   expect(JSON.parse(dreamPuts()[2][1]!.body as string)).toMatchObject({
     enabled: false,
-    quietDayDreams: true,
-    promoteToMemory: true,
-    prompt: 'Accepted diary',
+    quietDayDreams: false,
+    promoteToMemory: false,
+    prompt: 'Unrelated unsaved diary',
   });
   fail = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving dream settings' }));
-  await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Retry saving dream settings' })).toBeNull(),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
   expect(dreamPuts()).toHaveLength(4);
   expect(JSON.parse(dreamPuts()[3][1]!.body as string)).toMatchObject({
     enabled: false,
     quietDayDreams: false,
     promoteToMemory: false,
-    prompt: 'Accepted diary',
+    prompt: 'Unrelated unsaved diary',
   });
   expect((prompt as HTMLTextAreaElement).value).toBe('Unrelated unsaved diary');
 });
@@ -694,11 +709,13 @@ it.each(['keyboard', 'touch'] as const)(
     expect(dreamPuts()).toHaveLength(0);
     expect(toggle.disabled).toBe(false);
     activateAction(toggle, input);
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(toggle.disabled).toBe(false));
     expect(dreamPuts()).toHaveLength(1);
     expect(JSON.parse(dreamPuts()[0][1]!.body as string)).toMatchObject({
       quietDayDreams: false,
-      prompt: 'Accepted diary',
+      prompt: 'Keep this diary draft',
     });
     expect(toggle.checked).toBe(false);
     expect(prompt.value).toBe('Keep this diary draft');
@@ -727,7 +744,7 @@ it.each(['keyboard', 'touch'] as const)(
   },
 );
 
-it('still autosaves text when focus leaves for an ordinary editor', async () => {
+it('does not save text until requested when focus leaves for an ordinary editor', async () => {
   completeApi();
   render(<AgentDreams agentId="a" savedProviders={[]} />);
   await readyMemory();
@@ -735,11 +752,13 @@ it('still autosaves text when focus leaves for an ordinary editor', async () => 
   act(() => prompt.focus());
   fireEvent.change(prompt, { target: { value: 'Commit this diary' } });
   focusAction(prompt, screen.getByRole('textbox', { name: 'Cron' }), 'keyboard');
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(dreamPuts()).toHaveLength(1));
   expect(JSON.parse(dreamPuts()[0][1]!.body as string).prompt).toBe('Commit this diary');
 });
 
-it('retains older failed scopes after an unrelated successful save and failed retry', async () => {
+it('combines a failed Dream draft with another toggle on retry', async () => {
   let fail = true;
   completeApi((body) => {
     if (fail) throw new Error('offline');
@@ -748,25 +767,21 @@ it('retains older failed scopes after an unrelated successful save and failed re
   render(<AgentDreams agentId="a" savedProviders={[]} />);
   await readyMemory();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Dream on quiet days' }));
-  await screen.findByRole('button', { name: 'Retry saving dream settings' });
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving dream settings' }));
-  await screen.findByRole('button', { name: 'Retry saving dream settings' });
+  fireEvent.click(screen.getByText('Save changes'));
+  await screen.findByRole('alert');
+
+  fireEvent.click(screen.getByText('Save changes'));
+  await screen.findByRole('alert');
   fail = false;
   const promotion = screen.getByRole('checkbox', {
     name: 'Promote Dreams to memory',
   }) as HTMLInputElement;
   fireEvent.click(promotion);
   await waitFor(() => expect(promotion.disabled).toBe(false));
-  expect(screen.getByRole('button', { name: 'Retry saving dream settings' })).toBeTruthy();
+  expect(dreamPuts()).toHaveLength(2);
+  fireEvent.click(screen.getByText('Save changes'));
+  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
   expect(JSON.parse(dreamPuts()[2][1]!.body as string)).toMatchObject({
-    quietDayDreams: true,
-    promoteToMemory: false,
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving dream settings' }));
-  await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Retry saving dream settings' })).toBeNull(),
-  );
-  expect(JSON.parse(dreamPuts()[3][1]!.body as string)).toMatchObject({
     quietDayDreams: false,
     promoteToMemory: false,
   });

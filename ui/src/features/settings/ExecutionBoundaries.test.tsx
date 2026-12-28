@@ -49,7 +49,7 @@ describe('ExecutionBoundaries', () => {
     fireEvent.click(await screen.findByRole('button', { name: /readonly.*backup/i }));
     const pattern = screen.getByDisplayValue('/backup/**');
     fireEvent.change(pattern, { target: { value: '/archive/**' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save boundaries' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
     expect(apiMock).toHaveBeenNthCalledWith(

@@ -1,6 +1,7 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field } from './SettingsPrimitives';
 
 type MaxDepth = 0 | 1 | 2;
@@ -27,7 +28,7 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
   const owner = useRef<object>({});
   const busy = useRef(false);
   const draft = useRef<MaxDepth>(1);
-  const interaction = useRef(false);
+
   const path = `/api/agents/${encodeURIComponent(resourceId)}/minion-settings`;
   useEffect(() => {
     const token = {};
@@ -35,7 +36,7 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
     const controller = new AbortController();
     busy.current = false;
     draft.current = 1;
-    interaction.current = false;
+
     setMaxDepth(1);
     setBaseline(1);
     setState('loading');
@@ -97,10 +98,10 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
     }
     return false;
   };
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty,
     busy: state === 'saving',
-    resumeAfterAutosave: true,
+
     save: () => save(),
     discard: () => {
       draft.current = baseline;
@@ -121,75 +122,11 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
           step="1"
           value={maxDepth}
           disabled={state !== 'idle'}
-          onPointerDown={(event) => {
-            interaction.current = true;
-            event.currentTarget.setPointerCapture?.(event.pointerId);
-          }}
-          onPointerUp={() => {
-            interaction.current = false;
-            void save();
-          }}
-          onPointerCancel={() => {
-            if (interaction.current) {
-              interaction.current = false;
-              void save();
-            }
-          }}
-          onLostPointerCapture={() => {
-            if (interaction.current) {
-              interaction.current = false;
-              void save();
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && interaction.current) {
-              interaction.current = false;
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
               draft.current = baseline;
               setMaxDepth(baseline);
               setError('');
-              setSaved(false);
-              event.preventDefault();
-              return;
-            }
-            if (
-              [
-                'ArrowLeft',
-                'ArrowRight',
-                'ArrowUp',
-                'ArrowDown',
-                'Home',
-                'End',
-                'PageUp',
-                'PageDown',
-              ].includes(event.key)
-            )
-              interaction.current = true;
-          }}
-          onKeyUp={(event) => {
-            if (
-              [
-                'ArrowLeft',
-                'ArrowRight',
-                'ArrowUp',
-                'ArrowDown',
-                'Home',
-                'End',
-                'PageUp',
-                'PageDown',
-              ].includes(event.key)
-            ) {
-              interaction.current = false;
-              void save();
-            }
-          }}
-          onBlur={(event) => {
-            if (isUnsavedChangesModalTarget(event.relatedTarget)) {
-              interaction.current = false;
-              return;
-            }
-            if (interaction.current) {
-              interaction.current = false;
-              void save();
             }
           }}
           onChange={(event) => {
@@ -198,7 +135,6 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
             setMaxDepth(value);
             setError('');
             setSaved(false);
-            if (!interaction.current) void save(value);
           }}
         />
         <span className="minion-depth-marks" aria-hidden="true">
@@ -213,17 +149,12 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
       </p>
       {state === 'loading' && <p role="status">Loading minion depth…</p>}
       {state === 'saving' && <p role="status">Saving minion depth…</p>}
-      {dirty && state !== 'saving' && <p role="status">Unsaved minion depth changes.</p>}
       {state === 'error' && (
         <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry minion depth
         </button>
       )}
-      {error && state === 'idle' && dirty && (
-        <button type="button" className="secondary" onClick={() => void save()}>
-          Retry saving minion depth
-        </button>
-      )}
+      {actions}
       {error && (
         <p className="settings-request-error" role="alert">
           {error}

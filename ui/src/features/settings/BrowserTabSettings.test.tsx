@@ -1,4 +1,5 @@
 import {
+  within,
   act,
   cleanup,
   fireEvent,
@@ -23,7 +24,7 @@ afterEach(() => {
   document.title = 'Burrow';
 });
 
-it('loads persisted suffix and autosaves a trimmed suffix on validated blur, including clearing it', async () => {
+it('loads persisted suffix and explicitly saves a trimmed suffix, including clearing it', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ suffix: 'Dev' })
     .mockResolvedValueOnce({ suffix: 'Prod' })
@@ -34,6 +35,7 @@ it('loads persisted suffix and autosaves a trimmed suffix on validated blur, inc
   fireEvent.change(input, { target: { value: ' Prod ' } });
   expect(screen.getByText('Burrow — Prod')).toBeTruthy();
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Browser tab suffix saved.');
   expect(api).toHaveBeenLastCalledWith(
     '/api/settings/browser-tab',
@@ -41,6 +43,7 @@ it('loads persisted suffix and autosaves a trimmed suffix on validated blur, inc
   );
   fireEvent.change(input, { target: { value: '' } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       '/api/settings/browser-tab',
@@ -49,7 +52,7 @@ it('loads persisted suffix and autosaves a trimmed suffix on validated blur, inc
   );
 });
 
-it('validates before blur autosave and preserves a failed draft for explicit retry', async () => {
+it('validates before save and preserves a failed draft for explicit retry', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ suffix: 'Dev' })
     .mockRejectedValueOnce(new Error('offline'))
@@ -59,13 +62,15 @@ it('validates before blur autosave and preserves a failed draft for explicit ret
   await waitFor(() => expect((input as HTMLInputElement).value).toBe('Dev'));
   fireEvent.change(input, { target: { value: 'x'.repeat(81) } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   expect(await screen.findByText('Use 80 characters or fewer.')).toBeTruthy();
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.change(input, { target: { value: 'Prod' } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Could\ not\ save\ browser\ tab\ suffix\./);
   expect((input as HTMLInputElement).value).toBe('Prod');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving browser tab suffix' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Browser tab suffix saved.');
   expect(api).toHaveBeenCalledTimes(3);
 });
@@ -123,6 +128,7 @@ it('does not publish an old save completion after unmount over a newer mounted s
   await waitFor(() => expect((firstInput as HTMLInputElement).value).toBe('Dev'));
   fireEvent.change(firstInput, { target: { value: 'Stale' } });
   fireEvent.blur(firstInput);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Saving browser tab suffix…');
   first.unmount();
 
@@ -131,6 +137,7 @@ it('does not publish an old save completion after unmount over a newer mounted s
   await waitFor(() => expect((currentInput as HTMLInputElement).value).toBe('Dev'));
   fireEvent.change(currentInput, { target: { value: 'Prod' } });
   fireEvent.blur(currentInput);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Browser tab suffix saved.');
   expect(document.title).toBe('Burrow — Prod');
 
@@ -184,10 +191,11 @@ it.each([
       await waitFor(() => expect(input.value).toBe('Dev'));
       fireEvent.change(input, { target: { value: 'Prod' } });
       fireEvent.blur(input);
+      fireEvent.click(screen.getByText('Save changes'));
       await screen.findByText(/Could\ not\ save\ browser\ tab\ suffix\./);
       expect(input.value).toBe('Prod');
       expect(screen.queryByText('Browser tab suffix saved.')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Retry saving browser tab suffix' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
       fireEvent.click(await screen.findByRole('button', { name: /^Save$/ }));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -195,7 +203,9 @@ it.each([
       expect(published).not.toHaveBeenCalled();
       expect(document.title).toBe('Burrow');
       fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+      fireEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+      );
       expect(input.value).toBe('Dev');
     } finally {
       window.removeEventListener(browserTabChanged, published);
@@ -211,6 +221,7 @@ it('counts Unicode code points rather than UTF-16 units when validating accepted
   await waitFor(() => expect(input.value).toBe('Dev'));
   fireEvent.change(input, { target: { value: suffix } });
   fireEvent.blur(input);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Browser tab suffix saved.');
   expect(input.value).toBe(suffix);
   expect(screen.queryByRole('alert')).toBeNull();

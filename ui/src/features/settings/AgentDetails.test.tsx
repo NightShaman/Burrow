@@ -28,6 +28,7 @@ const registryOnlyAgent = {
   name: 'Registry only',
   avatar: 'R',
 } as Agent;
+const detailsSave = () => screen.getAllByText('Save changes')[0];
 const name = () => screen.getByLabelText('Displayed name') as HTMLInputElement;
 const writes = () =>
   vi.mocked(api).mock.calls.map(([path, init]) => ({
@@ -96,16 +97,18 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it('validates names on blur, trims once, and never writes while typing or for an unchanged value', async () => {
+it('validates names on save, trims once, and never writes while typing or for an unchanged value', async () => {
   render(<Form />);
-  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  expect(detailsSave()).toHaveProperty('disabled', true);
   fireEvent.change(name(), { target: { value: '   ' } });
   expect(api).not.toHaveBeenCalled();
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   expect(screen.getByRole('alert').textContent).toContain('needs a display name');
   expect(api).not.toHaveBeenCalled();
   fireEvent.change(name(), { target: { value: '  Beta  ' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   fireEvent.blur(name());
   await screen.findByText('Agent details saved.');
   expect(name().value).toBe('Beta');
@@ -121,22 +124,19 @@ it('validates names on blur, trims once, and never writes while typing or for an
   expect(api).toHaveBeenCalledTimes(2);
 });
 
-it('enabled is an independent PATCH and even keyboard blur towards it cannot commit an unfinished name', async () => {
+it('stages enabled and name together without committing on blur', async () => {
   render(<Form />);
   fireEvent.change(name(), { target: { value: 'unfinished' } });
   const enabled = screen.getByRole('checkbox', { name: 'Enabled' });
   fireEvent.blur(name(), { relatedTarget: enabled });
   fireEvent.click(enabled);
-  await screen.findByText('Agent details saved.');
-  expect(writes()).toEqual([
-    { path: '/api/agents/node%3A%3Aa', method: 'PATCH', body: { enabled: false } },
-  ]);
+  expect(api).not.toHaveBeenCalled();
   expect(name().value).toBe('unfinished');
   fireEvent.click(screen.getByText('Leave'));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
-  fireEvent.click(screen.getByText('Discard'));
+  expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(name().value).toBe('Alpha');
-  expect(enabled).toHaveProperty('checked', false);
+  expect(enabled).toHaveProperty('checked', true);
 });
 
 it('creates a complete identity on the first registry-only write, then preserves field-scoped identity updates', async () => {
@@ -146,6 +146,7 @@ it('creates a complete identity on the first registry-only write, then preserves
   expect(container.querySelector('.agent-avatar-preview img')).toBeNull();
   fireEvent.change(name(), { target: { value: 'Named identity' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
   expect(writes()).toEqual([
     { path: '/api/agents/node%3A%3Aempty', method: 'PATCH', body: { name: 'Named identity' } },
@@ -157,6 +158,7 @@ it('creates a complete identity on the first registry-only write, then preserves
   ]);
   fireEvent.change(name(), { target: { value: 'Named again' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(name().disabled).toBe(false));
   expect(writes().slice(2)).toEqual([
     { path: '/api/agents/node%3A%3Aempty', method: 'PATCH', body: { name: 'Named again' } },
@@ -175,6 +177,8 @@ it('first avatar write for an empty identity includes the accepted registry name
   fireEvent.change(container.querySelector('input[type=file]')!, {
     target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] },
   });
+  await waitFor(() => expect(name().disabled).toBe(false));
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
   expect(writes()).toEqual([
     {
@@ -190,11 +194,14 @@ it('first avatar write for an empty identity includes the accepted registry name
   ]);
 });
 
-it('immediately saves avatar selection, paste, and removal with the accepted name, not an invalid draft', async () => {
+it('explicitly saves avatar selection, paste, and removal with the accepted name, without writing on selection', async () => {
   const { container } = render(<Form />);
-  fireEvent.change(name(), { target: { value: ' ' } });
+
   const input = container.querySelector('input[type=file]')!;
   fireEvent.change(input, { target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] } });
+  await waitFor(() => expect(name().disabled).toBe(false));
+  expect(api).not.toHaveBeenCalled();
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
   expect(writes()).toEqual([
     {
@@ -203,8 +210,9 @@ it('immediately saves avatar selection, paste, and removal with the accepted nam
       body: { kind: 'agent', id: 'node::a', avatar: 'data:image/webp;base64,BB' },
     },
   ]);
-  expect(name().value).toBe(' ');
+  expect(name().value).toBe('Alpha');
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(name().disabled).toBe(false));
   expect(writes()[1].body).toEqual({ kind: 'agent', id: 'node::a', avatar: '' });
   vi.mocked(optimizeAvatar).mockResolvedValue('data:image/webp;base64,CC');
@@ -215,6 +223,8 @@ it('immediately saves avatar selection, paste, and removal with the accepted nam
       ],
     },
   });
+  await waitFor(() => expect(name().disabled).toBe(false));
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(writes()).toHaveLength(3));
   await waitFor(() => expect(name().disabled).toBe(false));
   expect(writes()[2].body.avatar).toBe('data:image/webp;base64,CC');
@@ -226,18 +236,19 @@ it('keeps failed drafts guarded through Stay, a failed guard retry, and a succes
   render(<Form leave={leave} />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: denied');
   fireEvent.click(screen.getByText('Leave'));
   fireEvent.click(screen.getByText('Stay'));
   expect(name().value).toBe('Beta');
   fireEvent.click(screen.getByText('Leave'));
   fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
-  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(leave).not.toHaveBeenCalled();
   expect(name().value).toBe('Beta');
   expect(api).toHaveBeenCalledTimes(4);
   acceptWrites();
-  fireEvent.click(screen.getByText('Retry saving agent'));
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
   fireEvent.click(screen.getByText('Leave'));
   expect(leave).toHaveBeenCalledOnce();
@@ -274,6 +285,7 @@ it('does not unlock partial saves until every request settles and retains the dr
   render(<Form />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await act(async () => {});
   expect(name().disabled).toBe(true);
   await act(async () => pending.resolve({}));
@@ -281,7 +293,7 @@ it('does not unlock partial saves until every request settles and retains the dr
   expect(name().value).toBe('Beta');
   expect(screen.getByRole('alert').textContent).toContain('partial');
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(name().value).toBe('Beta');
   expect(screen.queryByText('Retry saving agent')).toBeNull();
 });
@@ -295,6 +307,7 @@ it('ignores old save success and errors after changing owners, including resourc
   const view = render(<Form changed={changed} />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   view.rerender(
     <Form selected={{ ...agent, resourceId: 'node::b', name: 'Bravo' }} changed={changed} />,
   );
@@ -306,6 +319,7 @@ it('ignores old save success and errors after changing owners, including resourc
   vi.mocked(api).mockReturnValue(failure.promise);
   fireEvent.change(name(), { target: { value: 'Another' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   view.rerender(<Form selected={{ ...agent, id: 'c', name: 'Charlie' }} changed={changed} />);
   await act(async () => failure.reject(new Error('obsolete')));
   expect(name().value).toBe('Charlie');
@@ -336,24 +350,26 @@ it('ignores optimized images after owner change or unmount, without writing or r
   expect(api).not.toHaveBeenCalled();
 });
 
-it('retries an avatar failure independently of an invalid name and preserves it through unrelated enabled saves', async () => {
+it('retries a failed avatar alongside a new enabled change', async () => {
   vi.mocked(api).mockRejectedValue(new Error('avatar denied'));
   render(<Form />);
-  fireEvent.change(name(), { target: { value: ' ' } });
+
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: avatar denied');
   acceptWrites();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
-  expect(screen.getByText('Retry saving agent')).toBeTruthy();
-  fireEvent.click(screen.getByText('Retry saving agent'));
+  expect(detailsSave()).toBeTruthy();
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(name().disabled).toBe(false));
   expect(writes().map((write) => write.body)).toEqual([
     { kind: 'agent', id: 'node::a', avatar: '' },
     { enabled: false },
     { kind: 'agent', id: 'node::a', avatar: '' },
   ]);
-  expect(name().value).toBe(' ');
+  expect(name().value).toBe('Alpha');
   expect(screen.queryByText('Retry saving agent')).toBeNull();
 });
 
@@ -369,6 +385,7 @@ it('publishes accepted baselines before refresh and retries only the latest cata
   const view = render(<Form changed={oldChanged} leave={leave} />);
   fireEvent.change(name(), { target: { value: '  Beta  ' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   view.rerender(<Form selected={{ ...agent }} changed={changed} leave={leave} />);
   await act(async () => pending.resolve({}));
   expect(oldChanged).not.toHaveBeenCalled();
@@ -382,7 +399,7 @@ it('publishes accepted baselines before refresh and retries only the latest cata
   expect(screen.queryByText('Retry saving agent')).toBeNull();
   fireEvent.change(name(), { target: { value: 'unfinished' } });
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(name().value).toBe('Beta');
   const latestChanged = vi.fn(async () => {});
   view.rerender(<Form changed={latestChanged} leave={leave} />);
@@ -391,9 +408,10 @@ it('publishes accepted baselines before refresh and retries only the latest cata
   expect(latestChanged).toHaveBeenCalledOnce();
   expect(api).toHaveBeenCalledTimes(2);
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   fireEvent.click(screen.getByText('Leave'));
   expect(leave).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText('Unsaved changes')).toBeNull();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(api).toHaveBeenCalledTimes(2);
 });
 
@@ -409,13 +427,14 @@ for (const rejectedMethod of ['PATCH', 'PUT']) {
     render(<Form changed={changed} leave={leave} />);
     fireEvent.change(name(), { target: { value: 'Beta' } });
     fireEvent.blur(name());
+    fireEvent.click(detailsSave());
     await screen.findByText('Could not save agent: partial');
     expect(changed).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByText('Leave'));
-    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
     fireEvent.click(screen.getByText('Stay'));
     acceptWrites();
-    fireEvent.click(screen.getByText('Retry saving agent'));
+    fireEvent.click(detailsSave());
     await screen.findByText('Agent details saved.');
     expect(writes().map((write) => write.method)).toEqual(['PATCH', 'PUT', rejectedMethod]);
     fireEvent.click(screen.getByText('Leave'));
@@ -424,7 +443,7 @@ for (const rejectedMethod of ['PATCH', 'PUT']) {
   });
 }
 
-it('uses each endpoint’s accepted name for unrelated updates after partial acceptance', async () => {
+it('retries only the unacknowledged name endpoint alongside avatar changes', async () => {
   vi.mocked(api).mockImplementation((path, init) =>
     init?.method === 'PATCH'
       ? Promise.reject(new Error('name denied'))
@@ -433,22 +452,23 @@ it('uses each endpoint’s accepted name for unrelated updates after partial acc
   render(<Form />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: name denied');
   acceptWrites();
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
-  expect(writes()[2].body).toEqual({ kind: 'agent', id: 'node::a', avatar: '' });
-  expect(screen.getByText('Retry saving agent')).toBeTruthy();
+  expect(writes()[2].body).toEqual({ name: 'Beta' });
+  expect(writes()[3].body).toEqual({ kind: 'agent', id: 'node::a', avatar: '' });
+  expect(detailsSave()).toBeTruthy();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(name().disabled).toBe(false));
-  expect(writes()[3].body).toEqual({ enabled: false });
-  fireEvent.click(screen.getByText('Retry saving agent'));
-  await waitFor(() => expect(screen.queryByText('Retry saving agent')).toBeNull());
-  expect(writes()[4].body).toEqual({ name: 'Beta' });
+  expect(writes()[4].body).toEqual({ enabled: false });
   expect(writes()).toHaveLength(5);
 });
 
-it('does not copy a name accepted by PATCH into an unrelated identity update after PUT failed', async () => {
+it('combines an unacknowledged identity name with the avatar update', async () => {
   vi.mocked(api).mockImplementation((path, init) =>
     init?.method === 'PUT'
       ? Promise.reject(new Error('identity denied'))
@@ -457,45 +477,37 @@ it('does not copy a name accepted by PATCH into an unrelated identity update aft
   render(<Form />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: identity denied');
   acceptWrites();
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
-  expect(writes()[2].body).toEqual({ kind: 'agent', id: 'node::a', avatar: '' });
-  fireEvent.click(screen.getByText('Retry saving agent'));
-  await waitFor(() => expect(screen.queryByText('Retry saving agent')).toBeNull());
-  expect(writes()[3].body).toEqual({ kind: 'agent', id: 'node::a', name: 'Beta' });
-  expect(writes()).toHaveLength(4);
+  expect(writes()[2].body).toEqual({ kind: 'agent', id: 'node::a', avatar: '', name: 'Beta' });
+  expect(writes()).toHaveLength(3);
 });
 
-it('accumulates avatar and enabled failures and retries both without committing an invalid unrelated name', async () => {
+it('retries a failed enabled write without repeating the accepted avatar', async () => {
   vi.mocked(api)
     .mockRejectedValueOnce(new Error('avatar denied'))
     .mockRejectedValueOnce(new Error('enabled denied'));
   render(<Form />);
-  fireEvent.change(name(), { target: { value: ' ' } });
+
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: avatar denied');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
-  await screen.findByText('Could not save agent: avatar denied; enabled denied');
+  fireEvent.click(detailsSave());
+  await screen.findByText(/enabled denied/);
   acceptWrites();
-  fireEvent.click(screen.getByText('Retry saving agent'));
-  await waitFor(() => expect(screen.queryByText('Retry saving agent')).toBeNull());
-  expect(writes()).toEqual([
-    {
-      path: '/api/settings/identities',
-      method: 'PUT',
-      body: { kind: 'agent', id: 'node::a', avatar: '' },
-    },
-    { path: '/api/agents/node%3A%3Aa', method: 'PATCH', body: { enabled: false } },
-    { path: '/api/agents/node%3A%3Aa', method: 'PATCH', body: { enabled: false } },
-    {
-      path: '/api/settings/identities',
-      method: 'PUT',
-      body: { kind: 'agent', id: 'node::a', avatar: '' },
-    },
+  fireEvent.click(detailsSave());
+  await screen.findByText('Agent details saved.');
+  expect(writes().map((w) => w.body)).toEqual([
+    { kind: 'agent', id: 'node::a', avatar: '' },
+    { enabled: false },
+    { kind: 'agent', id: 'node::a', avatar: '' },
+    { enabled: false },
   ]);
-  expect(name().value).toBe(' ');
 });
 
 it('suppresses a pending save callback after unmount', async () => {
@@ -507,12 +519,13 @@ it('suppresses a pending save callback after unmount', async () => {
   const view = render(<Form changed={changed} />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   view.unmount();
   await act(async () => pending.resolve({}));
   expect(changed).not.toHaveBeenCalled();
 });
 
-it('resumes the first navigation after blur autosave without a second click or duplicate mutation', async () => {
+it('ignores navigation during an explicit save without duplicating the write', async () => {
   const pending = deferred<object>();
   vi.mocked(api).mockImplementation((path, init) =>
     pending.promise.then(() => accepted(path, init)),
@@ -521,11 +534,14 @@ it('resumes the first navigation after blur autosave without a second click or d
   render(<Form leave={leave} />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   fireEvent.click(screen.getByText('Leave'));
-  expect(screen.queryByText('Unsaved changes')).toBeNull();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(leave).not.toHaveBeenCalled();
   expect(api).toHaveBeenCalledTimes(2);
   await act(async () => pending.resolve({}));
+  expect(leave).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Leave'));
   expect(leave).toHaveBeenCalledOnce();
   expect(api).toHaveBeenCalledTimes(2);
 });
@@ -541,6 +557,8 @@ it('reports avatar processing errors without a write and permits a fresh selecti
   expect(name().disabled).toBe(false);
   vi.mocked(optimizeAvatar).mockResolvedValue('data:image/png;base64,NEW');
   fireEvent.change(input, { target: { files: [file] } });
+  await waitFor(() => expect(name().disabled).toBe(false));
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
   expect(writes()).toHaveLength(1);
 });
@@ -556,6 +574,7 @@ it('guard Save retries only the unaccepted endpoint and allows navigation despit
   render(<Form changed={changed} leave={leave} />);
   fireEvent.change(name(), { target: { value: 'Beta' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: identity denied');
   acceptWrites();
   changed.mockRejectedValueOnce(new Error('catalog offline'));
@@ -574,10 +593,9 @@ it('discard after a mixed guard Save retains accepted name/enabled changes but a
   const leave = vi.fn();
   render(<Form leave={leave} />);
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: avatar denied');
-  vi.mocked(api).mockRejectedValueOnce(new Error('enabled denied'));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
-  await screen.findByText('Could not save agent: avatar denied; enabled denied');
   fireEvent.change(name(), { target: { value: 'Beta' } });
   vi.mocked(api).mockImplementation((path, init) =>
     init?.method === 'PUT'
@@ -589,13 +607,13 @@ it('discard after a mixed guard Save retains accepted name/enabled changes but a
   await screen.findByText('Could not save agent: identity denied');
   expect(leave).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(leave).toHaveBeenCalledOnce();
   expect(name().value).toBe('Beta');
   expect(screen.getByRole('checkbox', { name: 'Enabled' })).toHaveProperty('checked', false);
   expect(screen.getByText('Remove image')).toBeTruthy();
   expect(screen.queryByText('Retry saving agent')).toBeNull();
-  expect(api).toHaveBeenCalledTimes(4);
+  expect(api).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByText('Leave'));
   expect(leave).toHaveBeenCalledTimes(2);
 });
@@ -633,18 +651,19 @@ for (const endpoint of ['registry', 'identity'] as const) {
       if (endpoint === 'registry')
         fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
       else fireEvent.click(screen.getByText('Remove image'));
+      fireEvent.click(detailsSave());
       await screen.findByText(/Invalid agent .* acknowledgement/);
       expect(changed).not.toHaveBeenCalled();
       expect(screen.queryByText('Agent details saved.')).toBeNull();
-      expect(screen.getByText('Retry saving agent')).toBeTruthy();
+      expect(detailsSave()).toBeTruthy();
       if (endpoint === 'registry')
         expect(screen.getByRole('checkbox', { name: 'Enabled' })).toHaveProperty('checked', false);
       else expect(view.container.querySelector('.agent-avatar-preview img')).toBeNull();
       fireEvent.click(screen.getByText('Leave'));
-      expect(screen.getByText('Unsaved changes')).toBeTruthy();
+      expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
       fireEvent.click(screen.getByText('Stay'));
       acceptWrites();
-      fireEvent.click(screen.getByText('Retry saving agent'));
+      fireEvent.click(detailsSave());
       await screen.findByText('Agent details saved.');
       expect(api).toHaveBeenCalledTimes(2);
       expect(changed).toHaveBeenCalledOnce();
@@ -654,7 +673,7 @@ for (const endpoint of ['registry', 'identity'] as const) {
   );
 }
 
-it('opening the unsaved modal suppresses name blur autosave until Save is chosen', async () => {
+it('opening the unsaved modal suppresses name blur save until Save is chosen', async () => {
   const leave = vi.fn();
   render(<Form leave={leave} />);
   name().focus();
@@ -675,12 +694,15 @@ it('does not trim away a name draft or navigate on malformed acknowledgements', 
   render(<Form changed={changed} leave={leave} />);
   fireEvent.change(name(), { target: { value: '  Beta  ' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   fireEvent.click(screen.getByText('Leave'));
-  await screen.findByText('Unsaved changes');
+  await screen.findByRole('alert');
+  fireEvent.click(screen.getByText('Leave'));
+  await screen.findByRole('alertdialog');
   expect(name().value).toBe('  Beta  ');
   expect(changed).not.toHaveBeenCalled();
   expect(leave).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(name().value).toBe('Alpha');
 });
 
@@ -699,6 +721,7 @@ it('uses accepted response values for the draft, discard baseline, and subsequen
   const view = render(<Form leave={leave} />);
   fireEvent.change(name(), { target: { value: 'Requested' } });
   fireEvent.blur(name());
+  fireEvent.click(detailsSave());
   await screen.findByText('Agent details saved.');
   expect(name().value).toBe('Canonical');
   fireEvent.blur(name());
@@ -706,16 +729,18 @@ it('uses accepted response values for the draft, discard baseline, and subsequen
   // The server may normalize an avatar or reject a boolean change by returning
   // its actual accepted value. Neither submitted value becomes the baseline.
   fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(name().disabled).toBe(false));
   expect(view.container.querySelector('.agent-avatar-preview img')?.getAttribute('src')).toBe(
     'data:image/png;base64,SERVER',
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
+  fireEvent.click(detailsSave());
   await waitFor(() => expect(name().disabled).toBe(false));
   expect(screen.getByRole('checkbox', { name: 'Enabled' })).toHaveProperty('checked', true);
   fireEvent.change(name(), { target: { value: 'unfinished' } });
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(name().value).toBe('Canonical');
   expect(view.container.querySelector('.agent-avatar-preview img')?.getAttribute('src')).toBe(
     'data:image/png;base64,SERVER',
@@ -732,16 +757,18 @@ for (const malformedMethod of ['PATCH', 'PUT']) {
     render(<Form changed={changed} leave={leave} />);
     fireEvent.change(name(), { target: { value: 'Beta' } });
     fireEvent.blur(name());
+    fireEvent.click(detailsSave());
     await screen.findByText(/Invalid agent .* acknowledgement/);
     expect(changed).toHaveBeenCalledOnce(); // only the valid endpoint accepts
     fireEvent.click(screen.getByText('Leave'));
-    fireEvent.click(screen.getByText('Discard'));
+    fireEvent.click(screen.getAllByText('Discard').at(-1)!);
     expect(name().value).toBe('Beta'); // accepted endpoint cannot be undone
     expect(screen.queryByText('Retry saving agent')).toBeNull();
     // Force an avatar draft so guard Save must run. It must not reconcile the
     // abandoned rename on either endpoint, in either divergence direction.
     vi.mocked(api).mockResolvedValue({});
     fireEvent.click(screen.getByText('Remove image'));
+    fireEvent.click(detailsSave());
     await screen.findByText(/Invalid agent identity acknowledgement/);
     acceptWrites();
     fireEvent.click(screen.getByText('Leave'));

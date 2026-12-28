@@ -125,22 +125,29 @@ try {
     await familyGeometry(name, width);
     await schedulingGeometry(name, width);
     const continuity = await evaluate(
-      "(()=>{const row=document.querySelector('.continuity-embedding-actions');if(!row)return null;return {width:row.clientWidth,gap:parseFloat(getComputedStyle(row).columnGap)||0,buttons:[...row.querySelectorAll('button')].map(e=>{const r=e.getBoundingClientRect();return {top:r.top,width:r.width}})}})()",
+      `(()=>{const commands=document.querySelector('.continuity-embedding-actions');if(!commands)return null;
+      const measure=row=>({width:row?.clientWidth??0,gap:row?parseFloat(getComputedStyle(row).columnGap)||0:0,buttons:[...(row?.querySelectorAll('button')??[])].map(e=>{const r=e.getBoundingClientRect();return {top:r.top,width:r.width,label:e.textContent.trim()}})});
+      return [measure(commands),measure(document.querySelector('.continuity-embedding-actions + .general-draft-actions'))]})()`,
     );
     if (continuity) {
-      results.push({ continuityActions: { name, width, ...continuity } });
-      if (
-        continuity.buttons.length !== 3 ||
-        continuity.buttons.some((b) => b.width > 400) ||
-        (continuity.width >=
-          continuity.buttons.reduce((sum, b) => sum + b.width, 0) + continuity.gap * 2 &&
-          continuity.buttons.some((b) => Math.abs(b.top - continuity.buttons[0].top) > 2))
-      )
-        recordGeometry(
-          new Error(
-            'Continuity actions not compact ' + JSON.stringify({ name, width, ...continuity }),
-          ),
-        );
+      const expected = [
+        ['Test embedding model', 'Reindex memories and conversations'],
+        ['Discard', 'Save changes'],
+      ];
+      for (const [index, row] of continuity.entries()) {
+        results.push({ continuityActions: { name, width, ...row } });
+        if (
+          row.buttons.length !== expected[index].length ||
+          row.buttons.some(
+            (b, i) => b.label !== expected[index][i] || b.width <= 0 || b.width > 400,
+          ) ||
+          (row.width >= row.buttons.reduce((sum, b) => sum + b.width, 0) + row.gap &&
+            row.buttons.some((b) => Math.abs(b.top - row.buttons[0].top) > 2))
+        )
+          recordGeometry(
+            new Error('Continuity actions not compact ' + JSON.stringify({ name, width, ...row })),
+          );
+      }
     }
     const capabilitySeparators = await evaluate(
       `(()=>{const box=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right}};return [...document.querySelectorAll('.model-capability-editor .model-capability-group,.model-capability-editor .model-output-limit')].map(e=>{const title=e.querySelector(':scope > .model-capability-title'),style=getComputedStyle(e),labelledBy=e.getAttribute('aria-labelledby');return {tag:e.tagName,title:title?.textContent.trim(),surface:box(e),titleBox:title?box(title):null,borderTop:parseFloat(style.borderTopWidth),paddingTop:parseFloat(style.paddingTop),legendCount:e.querySelectorAll('legend').length,accessibleName:labelledBy?labelledBy.split(/\\s+/).map(id=>document.getElementById(id)?.textContent.trim()).join(' '):null};});})()`,
@@ -650,7 +657,7 @@ try {
     '.models-provider-inventory .provider-card:nth-child(2) .provider-card-select',
   );
   await wait("!!document.querySelector('[data-unsaved-changes-modal]')");
-  await click('Discard');
+  await click('Discard', '[data-unsaved-changes-modal] button');
   await wait(
     "document.querySelector('.models-provider-inventory .provider-card:nth-child(2) .provider-card-select').getAttribute('aria-pressed')==='true'",
   );
@@ -693,6 +700,7 @@ try {
   await evaluate(
     `(async()=>{const image=await (await fetch('/api/operator/reference-image/content?revision=1')).blob();const file=new File([image],'operator-reference-updated.png',{type:'image/png'});const transfer=new DataTransfer();transfer.items.add(file);const input=document.querySelector('.settings-personalization-profile input[aria-label="Upload reference photo"]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`,
   );
+  await click('Save changes', '[data-operator-photo] button');
   await wait("document.body.textContent.includes('Reference photo saved.')");
   await click('Trace retention', '.settings-prototype-section-items button');
   await click('Personalization', '.settings-prototype-section-items button');
@@ -721,6 +729,7 @@ try {
   )
     throw new Error('Browser tab preview did not follow suffix');
   await evaluate('document.querySelector(\'input[placeholder="Dev, Test, or Prod"]\').blur()');
+  await click('Save changes', '.settings-personalization-appearance button.primary:enabled');
   await wait(
     "document.querySelector('.settings-content-workspace').textContent.includes('Browser tab suffix saved.')",
   );
@@ -879,6 +888,17 @@ try {
   await click('Agents', '.settings-prototype-menu button');
   await click('Profile documents', '.settings-prototype-section-items button');
   await wait("!!document.querySelector('.profile-document-overflow textarea:not(:disabled)')");
+  await clickSelector('.profile-global-controls input');
+  await wait(
+    `!!document.querySelector('.profile-global-controls .general-draft-actions [role=status]')`,
+  );
+  await clickSelector('.profile-global-controls button.secondary');
+  await wait(`document.querySelector('.profile-global-controls input').checked`);
+  await clickSelector('.profile-global-controls input');
+  await clickSelector('.profile-global-controls button.primary');
+  await wait(
+    `!document.querySelector('.profile-global-controls .general-draft-actions [role=status]')`,
+  );
   await screenshot('profile-documents');
   await dimensions('profile-documents', 1600);
   await familyGeometry('profile-documents', 1600);
@@ -1110,41 +1130,77 @@ try {
     mobile: false,
   });
   await click('Agents', '.settings-prototype-menu button');
+  await click('Minions', '.settings-prototype-section-items button');
+  const minionDepth = 'input[aria-label="Maximum minion depth"]';
+  await wait(`!!document.querySelector('${minionDepth}:enabled')`);
+  const editDepth = async () => {
+    await evaluate(
+      `(()=>{const e=document.querySelector('${minionDepth}');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'7');e.dispatchEvent(new Event('input',{bubbles:true}));e.blur()})()`,
+    );
+    await wait(
+      `!!document.querySelector('fieldset.minion-model-settings .general-draft-actions [role=status]')`,
+    );
+  };
+  await editDepth();
+  await screenshot('minion-depth-draft');
+  await clickSelector('fieldset.minion-model-settings .general-draft-actions .secondary:enabled');
+  await wait(`document.querySelector('${minionDepth}').value==='1'`);
+  await editDepth();
+  await clickSelector('fieldset.minion-model-settings .general-draft-actions .primary:enabled');
+  await wait(`document.body.innerText.includes('Minion depth saved.')`);
   await click('MCP tools', '.settings-prototype-section-items button');
-  await wait("document.querySelectorAll('.mcp-tool-options > label').length===46");
+  await wait("document.querySelectorAll('.mcp-tool-options > .mcp-tool-row').length===45");
   await click('Documentation MCP', '.mcp-server-selector strong');
-  await wait("document.querySelectorAll('.mcp-tool-options > label').length===2");
+  await wait("document.querySelectorAll('.mcp-tool-options > .mcp-tool-row').length===1");
   await click('GitHub MCP', '.mcp-server-selector strong');
-  await wait("document.querySelectorAll('.mcp-tool-options > label').length===46");
-  await clickSelector('.mcp-tool-options > label:nth-child(2) input');
+  await wait("document.querySelectorAll('.mcp-tool-options > .mcp-tool-row').length===45");
+  const commitGrants = async () => {
+    await wait(
+      `document.querySelector('.settings-prototype-overflow .general-draft-actions [role=status]')?.textContent==='Unsaved changes'`,
+    );
+    await clickSelector('.settings-prototype-overflow .general-draft-actions .primary');
+    await wait(
+      `!document.querySelector('.settings-prototype-overflow .general-draft-actions [role=status]')`,
+    );
+  };
+  await clickSelector('.mcp-tool-options > .mcp-tool-row:nth-child(2) input');
+  await clickSelector('.settings-prototype-overflow .general-draft-actions .secondary');
+  await wait(
+    `!document.querySelector('.mcp-tool-options > .mcp-tool-row:nth-child(2) input').checked`,
+  );
+  await clickSelector('.mcp-tool-options > .mcp-tool-row:nth-child(2) input');
+  await commitGrants();
   await wait("!document.querySelector('.mcp-tool-options input').disabled");
   if (
     !(await evaluate(
-      "document.querySelector('.mcp-tool-options > label:nth-child(2) input').checked",
+      "document.querySelector('.mcp-tool-options > .mcp-tool-row:nth-child(2) input').checked",
     ))
   )
     throw new Error('First tool toggle failed');
   await evaluate("document.querySelector('.settings-prototype-overflow').scrollTop=100000");
   await pause();
   await screenshot('mcp-last-tool-desktop');
-  await clickSelector('.mcp-tool-options > label:last-child input');
+  await clickSelector('.mcp-tool-options > .mcp-tool-row:last-child input');
+  await commitGrants();
   await wait("!document.querySelector('.mcp-tool-options input').disabled");
   if (
     !(await evaluate(
-      "document.querySelector('.mcp-tool-options > label:last-child input').checked",
+      "document.querySelector('.mcp-tool-options > .mcp-tool-row:last-child input').checked",
     ))
   )
     throw new Error('Last tool toggle failed');
   await evaluate("document.querySelector('.settings-prototype-overflow').scrollTop=0");
   await clickSelector('.mcp-tool-select-all input');
+  await commitGrants();
   await wait("!document.querySelector('.mcp-tool-options input').disabled");
   if (
     (await evaluate(
-      "document.querySelectorAll('.mcp-tool-options > label:not(.mcp-tool-select-all) input:checked').length",
+      "document.querySelectorAll('.mcp-tool-options > .mcp-tool-row:not(.mcp-tool-select-all) input:checked').length",
     )) !== 45
   )
     throw new Error('Select all45 failed');
   await clickSelector('.mcp-tool-select-all input');
+  await commitGrants();
   await wait("!document.querySelector('.mcp-tool-options input').disabled");
   if ((await evaluate("document.querySelectorAll('.mcp-tool-options input:checked').length")) !== 0)
     throw new Error('Clear all45 failed');
@@ -1163,7 +1219,7 @@ try {
     await evaluate("document.querySelector('.settings-prototype-overflow').scrollTop=100000");
     await pause();
     const after = await evaluate(
-      "(()=>{const p=document.querySelector('.settings-prototype-configuration'),r=p.getBoundingClientRect(),e=document.querySelector('.settings-prototype-overflow'),b=document.querySelector('.mcp-tool-options > label:last-child').getBoundingClientRect(),v=e.getBoundingClientRect();return {picker:{top:r.top,left:r.left,scrollTop:p.scrollTop},scrollTop:e.scrollTop,lastVisible:b.bottom<=v.bottom+2&&b.top>=v.top-2}})()",
+      "(()=>{const p=document.querySelector('.settings-prototype-configuration'),r=p.getBoundingClientRect(),e=document.querySelector('.settings-prototype-overflow'),b=document.querySelector('.mcp-tool-options > .mcp-tool-row:last-child').getBoundingClientRect(),v=e.getBoundingClientRect();return {picker:{top:r.top,left:r.left,scrollTop:p.scrollTop},scrollTop:e.scrollTop,lastVisible:b.bottom<=v.bottom+2&&b.top>=v.top-2}})()",
     );
     results.push({ mcpScroll: { width, before, after } });
     if (
@@ -1172,7 +1228,7 @@ try {
       !after.lastVisible
     )
       throw new Error('MCP45 scroll isolation failed ' + JSON.stringify({ width, before, after }));
-    await revealAndCheck('.mcp-tool-options > label:last-child', 'mcp-last-tool', width);
+    await revealAndCheck('.mcp-tool-options > .mcp-tool-row:last-child', 'mcp-last-tool', width);
     await screenshot('mcp-last-tool-' + width);
     await dimensions('mcp45-density', width);
     await chooseAgent('Thistle');
@@ -1207,6 +1263,10 @@ try {
     "(()=>{const rows=[...document.querySelectorAll('.agent-sidebar-order-list > div')],dt=new DataTransfer();rows[16].dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));rows[0].dispatchEvent(new DragEvent('dragover',{bubbles:true,dataTransfer:dt}));rows[0].dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));rows[16].dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));})()",
   );
   await wait("document.querySelector('.agent-sidebar-order-list > div b').textContent==='Thistle'");
+  await click(
+    'Save changes',
+    '.settings-family-rails .settings-prototype-overflow button.primary:enabled',
+  );
   for (const width of [1600, 1000, 768, 390]) {
     await c('Emulation.setDeviceMetricsOverride', {
       width,
@@ -1251,9 +1311,10 @@ try {
     await click(section, '.settings-prototype-section-items button');
     if (category === 'Agents') await chooseAgent('Thistle');
     if (name === 'mcp-tools') {
-      await wait("document.querySelectorAll('.mcp-tool-options > label').length===46");
+      await wait("document.querySelectorAll('.mcp-tool-options > .mcp-tool-row').length===45");
       await evaluate("document.querySelector('.settings-prototype-overflow').scrollTop=100000");
-      await clickSelector('.mcp-tool-options > label:last-child input');
+      await clickSelector('.mcp-tool-options > .mcp-tool-row:last-child input');
+      await commitGrants();
       await wait("!document.querySelector('.mcp-tool-options input').disabled");
     }
     await pause();
@@ -2107,7 +2168,7 @@ try {
     'model-connection-save',
     1900,
   );
-  await click('Save', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.models-connection-editor .model-actions button');
   await wait(
     "[...document.querySelectorAll('.models-provider-inventory .provider-card-select strong')].some(e=>e.textContent==='Synthetic discovery ten')",
   );
@@ -2195,8 +2256,9 @@ try {
         'Connection recovery visibility mismatch ' + JSON.stringify({ name, expanded, ...g }),
       );
   };
+  await clickSelector('.model-option-check');
   await evaluate('window.fixtureFailNextModelSave()');
-  await click('Save', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.models-connection-editor .model-actions button');
   await wait("document.body.textContent.includes('Synthetic save unavailable')");
   await assertRecovery('unrelated-save-error', false);
   const beforeFailure = await recoverySnapshot();

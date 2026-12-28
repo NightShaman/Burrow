@@ -1,4 +1,5 @@
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
+
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import type { SavedProvider } from '../../app/types';
@@ -19,7 +20,7 @@ type Selection = {
   thinkingMode?: string | null;
   temperature?: number;
 } | null;
-type Scope = 'identity' | 'thinkingMode' | 'reasoningEffort' | 'temperature';
+
 const sameSelection = (left: Selection, right: Selection) =>
   left === right ||
   Boolean(
@@ -81,15 +82,12 @@ export function DefaultMinionModel({
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'error'>('loading');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const [failures, setFailures] = useState<Partial<Record<Scope, string>>>({});
+
   const [retry, setRetry] = useState(0);
   const owner = useRef<object>({});
   const busy = useRef(false);
   const draft = useRef<Selection>(null);
-  // Keep the model choice and its default effort as one captured intent. Later
-  // independent effort edits must not silently rewrite a failed identity retry.
-  const identityIntent = useRef<Selection | undefined>(undefined);
-  const temperatureInteraction = useRef(false);
+
   const path = `/api/agents/${encodeURIComponent(resourceId)}/minion-model-selection`;
   useEffect(() => {
     const token = {};
@@ -97,14 +95,12 @@ export function DefaultMinionModel({
     const controller = new AbortController();
     busy.current = false;
     draft.current = null;
-    identityIntent.current = undefined;
-    temperatureInteraction.current = false;
+
     setSelection(null);
     setBaseline(null);
     setState('loading');
     setError('');
     setSaved(false);
-    setFailures({});
     api<unknown>(path, { signal: controller.signal })
       .then((result) => {
         if (owner.current !== token) return;
@@ -145,49 +141,17 @@ export function DefaultMinionModel({
   const efforts = native
     ? thinking.efforts
     : reasoningEffortsForModel(provider, selection?.model ?? '');
-  const acceptedIdentity =
-    selection?.connectionId === baseline?.connectionId && selection?.model === baseline?.model;
-  const pairDirty =
-    (selection?.thinkingMode ?? null) !== (baseline?.thinkingMode ?? null) ||
-    selection?.reasoningEffort !== baseline?.reasoningEffort;
+
   const change = (next: Selection) => {
     draft.current = next;
     setSelection(next);
     setSaved(false);
     setError('');
   };
-  const save = async (scope: Scope | 'all' = 'all', values = draft.current) => {
+  const save = async () => {
     if (state !== 'idle' || busy.current) return false;
-    // This endpoint replaces a whole selection. Independent controls must use
-    // accepted counterparts, never a failed/incomplete competing identity draft.
-    // Retry identity from the intent captured when the model was selected, not
-    // from a later independently failed effort draft.
-    const intent =
-      scope === 'identity' && values === draft.current && identityIntent.current !== undefined
-        ? identityIntent.current
-        : values;
-    if (native && scope !== 'identity' && scope !== 'all' && !acceptedIdentity) return false;
-    const pair =
-      (scope === 'thinkingMode' || scope === 'reasoningEffort') &&
-      native &&
-      baseline?.connectionId === values?.connectionId &&
-      baseline?.model === values?.model;
-    const value =
-      scope === 'all'
-        ? values
-        : scope === 'identity'
-          ? intent && { ...intent, temperature: baseline?.temperature ?? 0.2 }
-          : baseline &&
-            values && {
-              ...baseline,
-              ...(pair
-                ? {
-                    thinkingMode: values.thinkingMode ?? null,
-                    reasoningEffort: values.reasoningEffort,
-                  }
-                : { [scope]: values[scope] }),
-            };
-    if (!valid(value) || (scope !== 'all' && scope !== 'identity' && !baseline)) return false;
+    const value = draft.current;
+    if (!valid(value)) return false;
     const valueProvider = savedProviders.find((item) => item.id === value?.connectionId);
     if (value && isNativeThinkingProvider(valueProvider)) {
       const options = nativeThinkingOptions(
@@ -198,25 +162,7 @@ export function DefaultMinionModel({
       );
       if (options.modeInvalid || options.effortInvalid) return false;
     }
-    const scopes: Scope[] =
-      scope === 'all'
-        ? ['identity', 'thinkingMode', 'reasoningEffort', 'temperature']
-        : pair
-          ? ['thinkingMode', 'reasoningEffort']
-          : [scope];
-    const clearFailures = () =>
-      setFailures((current) => {
-        const next = { ...current };
-        scopes.forEach((key) => {
-          delete next[key];
-        });
-        return next;
-      });
-    if (sameSelection(value, baseline)) {
-      if (scope === 'identity' || scope === 'all') identityIntent.current = undefined;
-      clearFailures();
-      return true;
-    }
+    if (sameSelection(value, baseline)) return true;
     busy.current = true;
     const token = owner.current;
     setState('saving');
@@ -247,51 +193,15 @@ export function DefaultMinionModel({
       ) {
         throw new Error('Invalid native minion model selection acknowledgement.');
       }
-      const current = draft.current;
-      const next =
-        scope === 'all' || !accepted || !current
-          ? accepted
-          : scope === 'identity'
-            ? {
-                ...accepted,
-                thinkingMode:
-                  (current.thinkingMode ?? null) === (value?.thinkingMode ?? null)
-                    ? accepted.thinkingMode
-                    : current.thinkingMode,
-                reasoningEffort:
-                  current.reasoningEffort === value?.reasoningEffort
-                    ? accepted.reasoningEffort
-                    : current.reasoningEffort,
-                temperature:
-                  current.temperature === baseline?.temperature
-                    ? accepted.temperature
-                    : current.temperature,
-              }
-            : {
-                ...current,
-                ...(pair
-                  ? {
-                      thinkingMode: accepted.thinkingMode,
-                      reasoningEffort: accepted.reasoningEffort,
-                    }
-                  : { [scope]: accepted[scope] }),
-              };
-      draft.current = next;
-      if (scope === 'identity' || scope === 'all') identityIntent.current = undefined;
-      setSelection(next);
+      draft.current = accepted;
+      setSelection(accepted);
       setBaseline(accepted);
-      clearFailures();
-      // A successful independent write must not announce that a competing
-      // identity or another failed field has been saved.
-      setSaved(sameSelection(next, accepted));
+      setSaved(true);
       return true;
     } catch (cause) {
       if (owner.current === token) {
         const message = `Could not save default minion model: ${cause instanceof Error ? cause.message : 'Unknown error'}`;
-        setFailures((current) => ({
-          ...current,
-          ...Object.fromEntries(scopes.map((key) => [key, message])),
-        }));
+        setError(message);
       }
     } finally {
       if (owner.current === token) {
@@ -302,27 +212,23 @@ export function DefaultMinionModel({
     return false;
   };
   const dirty = (state === 'idle' || state === 'saving') && !sameSelection(selection, baseline);
-  useUnsavedChanges({
-    dirty,
-    busy: state === 'saving',
-    resumeAfterAutosave: true,
-    save: () => save(),
-    discard: () => {
-      draft.current = baseline;
-      identityIntent.current = undefined;
-      temperatureInteraction.current = false;
-      setSelection(baseline);
-      setError('');
-      setSaved(false);
-      setFailures({});
+  const actions = useGeneralActions(
+    {
+      dirty,
+      busy: state === 'saving',
+
+      save: () => save(),
+      discard: () => {
+        draft.current = baseline;
+
+        setSelection(baseline);
+        setError('');
+        setSaved(false);
+      },
     },
-  });
+    !valid(selection),
+  );
   const disabled = state !== 'idle';
-  const commitTemperature = () => {
-    if (!temperatureInteraction.current) return;
-    temperatureInteraction.current = false;
-    void save('temperature');
-  };
   return (
     <>
       <ProviderModelFields
@@ -335,9 +241,7 @@ export function DefaultMinionModel({
         modelLabel="Default minion model"
         onChange={(connectionId, model) => {
           if (!connectionId) {
-            identityIntent.current = null;
             change(null);
-            void save('identity', null);
             return;
           }
           const nextProvider = savedProviders.find((item) => item.id === connectionId);
@@ -350,9 +254,7 @@ export function DefaultMinionModel({
             ...(isNativeThinkingProvider(nextProvider) ? { thinkingMode: 'default' } : {}),
             temperature: selection?.temperature ?? 0.2,
           };
-          identityIntent.current = next;
           change(next);
-          if (valid(next)) void save('identity', next);
         }}
       />
       <p className="settings-description">
@@ -374,17 +276,10 @@ export function DefaultMinionModel({
                 <select
                   value={selection.thinkingMode ?? ''}
                   aria-invalid={thinking.modeInvalid || undefined}
-                  disabled={
-                    disabled ||
-                    !available ||
-                    !baseline ||
-                    !valid(baseline) ||
-                    (native && !acceptedIdentity)
-                  }
+                  disabled={disabled || !available}
                   onChange={(event) => {
                     const next = { ...selection, thinkingMode: event.target.value };
                     change(next);
-                    void save('thinkingMode', next);
                   }}
                 >
                   {selection.thinkingMode == null && (
@@ -409,13 +304,7 @@ export function DefaultMinionModel({
               <select
                 aria-invalid={(native && thinking.effortInvalid) || undefined}
                 value={selection.reasoningEffort}
-                disabled={
-                  disabled ||
-                  !available ||
-                  !baseline ||
-                  !valid(baseline) ||
-                  (native && (!acceptedIdentity || selection.thinkingMode == null))
-                }
+                disabled={disabled || !available || (native && selection.thinkingMode == null)}
                 title={
                   native && selection.thinkingMode == null
                     ? 'Choose a thinking mode to change effort'
@@ -424,7 +313,6 @@ export function DefaultMinionModel({
                 onChange={(event) => {
                   const next = { ...selection, reasoningEffort: event.target.value };
                   change(next);
-                  void save('reasoningEffort', next);
                 }}
               >
                 {!efforts.includes(selection.reasoningEffort) && (
@@ -452,63 +340,8 @@ export function DefaultMinionModel({
                   max="2"
                   step="0.1"
                   value={selection.temperature ?? 0.2}
-                  disabled={
-                    disabled ||
-                    !available ||
-                    !baseline ||
-                    !valid(baseline) ||
-                    (native &&
-                      (!acceptedIdentity ||
-                        thinking.modeInvalid ||
-                        thinking.effortInvalid ||
-                        pairDirty))
-                  }
-                  onPointerDown={(event) => {
-                    temperatureInteraction.current = true;
-                    event.currentTarget.setPointerCapture?.(event.pointerId);
-                  }}
-                  onPointerUp={commitTemperature}
-                  onPointerCancel={commitTemperature}
-                  onLostPointerCapture={commitTemperature}
-                  onKeyDown={(event) => {
-                    if (
-                      [
-                        'ArrowLeft',
-                        'ArrowRight',
-                        'ArrowUp',
-                        'ArrowDown',
-                        'Home',
-                        'End',
-                        'PageUp',
-                        'PageDown',
-                      ].includes(event.key)
-                    )
-                      temperatureInteraction.current = true;
-                  }}
-                  onKeyUp={(event) => {
-                    if (
-                      [
-                        'ArrowLeft',
-                        'ArrowRight',
-                        'ArrowUp',
-                        'ArrowDown',
-                        'Home',
-                        'End',
-                        'PageUp',
-                        'PageDown',
-                      ].includes(event.key)
-                    )
-                      commitTemperature();
-                  }}
-                  onBlur={(event) => {
-                    if (isUnsavedChangesModalTarget(event.relatedTarget)) {
-                      temperatureInteraction.current = false;
-                      return;
-                    }
-                    commitTemperature();
-                  }}
+                  disabled={disabled || !available || (native && !!thinking.issue)}
                   onChange={(event) => {
-                    temperatureInteraction.current = true;
                     change({ ...selection, temperature: Number(event.target.value) });
                   }}
                 />
@@ -523,35 +356,13 @@ export function DefaultMinionModel({
         </div>
       )}
       {state === 'saving' && <p role="status">Saving default minion model…</p>}
-      {dirty && state !== 'saving' && <p role="status">Unsaved default minion model changes.</p>}
+      {actions}
       {state === 'error' && (
         <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry minion model
         </button>
       )}
-      {Object.keys(failures)
-        .filter((scope) => !(native && scope === 'reasoningEffort' && failures.thinkingMode))
-        .map((scope) => (
-          <div key={scope}>
-            {state === 'idle' && dirty && (
-              <button type="button" className="secondary" onClick={() => void save(scope as Scope)}>
-                Retry saving minion{' '}
-                {scope === 'identity'
-                  ? 'model'
-                  : scope === 'thinkingMode'
-                    ? 'thinking mode'
-                    : scope === 'reasoningEffort'
-                      ? 'reasoning effort'
-                      : 'temperature'}
-              </button>
-            )}
-          </div>
-        ))}
-      {[...new Set(Object.values(failures))].map((message) => (
-        <p key={message} className="settings-request-error" role="alert">
-          {message}
-        </p>
-      ))}
+
       {error && (
         <p className="settings-request-error" role="alert">
           {error}

@@ -1,3 +1,4 @@
+import { useGeneralActions } from './GeneralDraft';
 import {
   useWebhookSources,
   WebhookFields,
@@ -9,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, jsonMutation } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { Field, SettingSection } from './SettingsPrimitives';
 import { WorkflowReceiverSettings } from './WorkflowReceiverSettings';
 import './workflowEvents.css';
@@ -196,12 +197,15 @@ function WorkflowEditor({
       if (!lifetime.current.signal.aborted) setBusy(false);
     }
   };
-  useUnsavedChanges({
-    dirty: JSON.stringify(draft) !== JSON.stringify(baseline),
-    busy,
-    save,
-    discard: () => setDraft(baseline),
-  });
+  const actions = useGeneralActions(
+    {
+      dirty: JSON.stringify(draft) !== JSON.stringify(baseline),
+      busy,
+      save,
+      discard: () => setDraft(baseline),
+    },
+    loading || Boolean(watchError),
+  );
   const toggle = async (watch: WorkflowWatch) => {
     if (lock.current) return;
     lock.current = true;
@@ -409,14 +413,7 @@ function WorkflowEditor({
               >
                 {editingId ? 'New watch' : 'Clear'}
               </button>
-              <button
-                type="button"
-                className="primary"
-                onClick={() => void save()}
-                disabled={busy || loading || Boolean(watchError)}
-              >
-                {busy ? 'Saving…' : editingId ? 'Save watch' : 'Add watch'}
-              </button>
+              {actions}
             </div>
           </div>
         </div>

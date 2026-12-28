@@ -91,7 +91,7 @@ it('guards Add provider when the current connection has an unsaved draft', () =>
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
   expect((screen.getByLabelText('Provider') as HTMLInputElement).value).toBe('Unsaved name');
   fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect((screen.getByLabelText('Provider') as HTMLInputElement).value).toBe('');
   expect(screen.queryByRole('region', { name: 'Provider models' })).toBeNull();
 });
@@ -118,7 +118,7 @@ it('collapses saved setup without hiding Save, discovery, or a failed save', asy
     false,
   );
   expect(screen.getByRole('heading', { name: 'vision' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
     expect(screen.getByRole('alert').textContent).toContain('Synthetic save failure'),
   );

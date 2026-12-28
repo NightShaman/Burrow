@@ -11,11 +11,11 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 for (const [Component, save, result] of [
-  [ExecutionBoundaries, 'Save boundaries', { boundaries: { hardBlocks: [] } }],
-  [() => <AuthenticationSettings />, 'Save authentication', { auth: { mode: 'none' } }],
+  [ExecutionBoundaries, 'Save changes', { boundaries: { hardBlocks: [] } }],
+  [() => <AuthenticationSettings />, 'Save changes', { auth: { mode: 'none' } }],
   [
     RetentionSettings,
-    'Apply policy',
+    'Save changes',
     {
       ok: true,
       policy: {
@@ -54,6 +54,16 @@ for (const [Component, save, result] of [
     fireEvent.click(button);
     expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    if ('auth' in result) {
+      const mode = screen.getByRole('combobox');
+      await waitFor(() => expect(mode).toHaveProperty('disabled', false));
+      fireEvent.change(mode, { target: { value: 'basic' } });
+    }
+    if (Component === ExecutionBoundaries) {
+      const add = screen.getByText('Add hard block');
+      await waitFor(() => expect(add).toHaveProperty('disabled', false));
+      fireEvent.click(add);
+    }
     if (Component === RetentionSettings) {
       await waitFor(() =>
         expect((screen.getByLabelText('Maximum age (days)') as HTMLInputElement).disabled).toBe(

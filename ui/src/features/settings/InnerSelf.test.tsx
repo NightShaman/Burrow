@@ -47,7 +47,7 @@ it('only saves questionnaire fields, checks duplicates and refreshes the revisio
   fireEvent.change(next, { target: { value: ' Color? ' } });
   expect(screen.getByRole('alert').textContent).toContain('unique');
   fireEvent.change(next, { target: { value: ' Season? ' } });
-  fireEvent.click(screen.getByText('Save Inner Self'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Saved.');
   expect(JSON.parse(String(mock.mock.calls[1][1]?.body))).toEqual({
     enabled: true,
@@ -56,7 +56,7 @@ it('only saves questionnaire fields, checks duplicates and refreshes the revisio
   });
   fireEvent.change(screen.getByLabelText('Question 2'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByText('Save Inner Self'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(screen.queryByLabelText('Question 2')).toBeNull());
   expect(JSON.parse(String(mock.mock.calls[2][1]?.body))).toEqual({
     enabled: false,

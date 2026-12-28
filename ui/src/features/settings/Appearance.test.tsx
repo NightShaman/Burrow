@@ -1,5 +1,5 @@
-import { type ComponentProps } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
+import { cleanup, within, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { usePersistedTheme } from '../../app/usePersistedLayout';
@@ -30,20 +30,24 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   });
   function Parent() {
     const [theme, setTheme] = usePersistedTheme();
+    const [previewTheme, setPreviewTheme] = useState<typeof theme>();
     return (
-      <Settings
-        {...({
-          tab: 'general',
-          setTab: vi.fn(),
-          agents: [],
-          selected: { id: '', name: '' },
-          savedProviders: [],
-          onOperatorProfileChanged: vi.fn(),
-          agentRailPreferences: { view: 'regular', order: [] },
-          theme,
-          setTheme,
-        } as unknown as ComponentProps<typeof Settings>)}
-      />
+      <div data-testid="palette" data-theme={previewTheme ?? theme}>
+        <Settings
+          {...({
+            tab: 'general',
+            setTab: vi.fn(),
+            agents: [],
+            selected: { id: '', name: '' },
+            savedProviders: [],
+            onOperatorProfileChanged: vi.fn(),
+            agentRailPreferences: { view: 'regular', order: [] },
+            theme,
+            previewTheme: setPreviewTheme,
+            setTheme,
+          } as unknown as ComponentProps<typeof Settings>)}
+        />
+      </div>
     );
   }
   render(<Parent />);
@@ -51,7 +55,13 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   fireEvent.click(screen.getByRole('button', { name: 'Personalization' }));
   const effects = screen.getByRole('checkbox', { name: 'Forge effects' }) as HTMLInputElement;
   expect(effects.checked).toBe(true);
+  const saveSection = (node: HTMLElement) =>
+    fireEvent.click(
+      within(node.closest<HTMLElement>('.setting-section')!).getByText('Save changes'),
+    );
   fireEvent.click(effects);
+  expect(JSON.parse(localStorage.getItem('hc.forgeEffects') ?? '{}').value).not.toBe(false);
+  saveSection(effects);
   await waitFor(() =>
     expect(JSON.parse(localStorage.getItem('hc.forgeEffects') ?? '{}').value).toBe(false),
   );
@@ -59,6 +69,14 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   const violetGrove = screen.getByRole('button', { name: /^Violet Grove/ });
   expect(violetGrove.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(violetGrove);
+  expect(screen.getByTestId('palette').dataset.theme).toBe('violet-grove');
+  expect(JSON.parse(localStorage.getItem('hc.theme')!).value).toBe('midnight');
+  fireEvent.click(
+    within(violetGrove.closest<HTMLElement>('.setting-section')!).getByText('Discard'),
+  );
+  expect(midnight.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(violetGrove);
+  saveSection(violetGrove);
   expect(violetGrove.getAttribute('aria-pressed')).toBe('true');
   await waitFor(() =>
     expect(JSON.parse(localStorage.getItem('hc.theme') ?? '{}').value).toBe('violet-grove'),
@@ -67,6 +85,7 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   expect(midnight.getAttribute('aria-pressed')).toBe('false');
   expect(halloween.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(halloween);
+  saveSection(halloween);
   expect(halloween.getAttribute('aria-pressed')).toBe('true');
   expect(midnight.getAttribute('aria-pressed')).toBe('false');
   await waitFor(() =>
@@ -76,6 +95,7 @@ it('offers Halloween separately from Midnight and persists the selected palette 
     }),
   );
   fireEvent.click(midnight);
+  saveSection(midnight);
   expect(midnight.getAttribute('aria-pressed')).toBe('true');
   await waitFor(() =>
     expect(JSON.parse(localStorage.getItem('hc.theme') ?? '{}')).toEqual({

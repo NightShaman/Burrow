@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { within, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
@@ -50,7 +50,7 @@ it('browser tab guards a dirty focused draft; failed guarded Save stays and Disc
   expect(document.body.getAttribute('data-destination')).toBeNull();
   expect((field as HTMLInputElement).value).toBe('Prod');
   fireEvent.click(screen.getByText('Leave settings'));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect((field as HTMLInputElement).value).toBe('Dev');
   expect(document.body.getAttribute('data-destination')).toBe('yes');
 });
@@ -68,7 +68,7 @@ it('document selection guards dirty markdown and Stay retains it', async () => {
   const markdown = await screen.findByLabelText('Markdown');
   fireEvent.change(markdown, { target: { value: 'draft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Global Orientation' }));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  expect(within(screen.getByRole('alertdialog')).getByText('Unsaved changes')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
   expect((markdown as HTMLTextAreaElement).value).toBe('draft');
 });
@@ -101,8 +101,8 @@ it('boundary item selection guards dirty rule edits', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /first/ }));
   fireEvent.change(screen.getByLabelText('Rule ID'), { target: { value: 'edited' } });
   fireEvent.click(screen.getByRole('button', { name: /second/ }));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  expect(within(screen.getByRole('alertdialog')).getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect((screen.getByLabelText('Rule ID') as HTMLInputElement).value).toBe('second');
 });
 
@@ -141,9 +141,9 @@ it('retention policy rejects invalid guarded Save and preserves draft', async ()
   expect(
     screen.getAllByText('Enable at least one limit before turning on managed cleanup.').length,
   ).toBeGreaterThan(0);
-  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   fireEvent.click(screen.getByText('Leave settings'));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect((checkbox as HTMLInputElement).checked).toBe(false);
 });
 

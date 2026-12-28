@@ -56,6 +56,10 @@ it('offers a focused keyboard paste target without Clipboard API and sends origi
   fireEvent.paste(target, {
     clipboardData: { items: [{ type: file.type, getAsFile: () => file }] },
   });
+  await screen.findByText('Unsaved changes');
+  expect(uploaded()).toBeUndefined();
+  expect(screen.getByRole('img')).toHaveProperty('src', 'blob:test');
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(uploaded()).toBeTruthy());
   expect(uploaded()?.[0]).toBe(endpoint);
   expect(JSON.parse(String(uploaded()?.[1]?.body))).toEqual({
@@ -70,6 +74,10 @@ it('reads a secure clipboard image without re-encoding', async () => {
     ],
   });
   fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+  await screen.findByText('Unsaved changes');
+  expect(uploaded()).toBeUndefined();
+  expect(await screen.findByRole('img')).toHaveProperty('src', 'blob:test');
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(uploaded()).toBeTruthy());
   expect(JSON.parse(String(uploaded()?.[1]?.body)).content).toBe('data:image/png;base64,YWJj');
 });
@@ -127,10 +135,38 @@ it('ignores a late clipboard result after keyboard paste has saved a newer image
   fireEvent.paste(screen.getByRole('textbox', { name: 'Reference photo file' }), {
     clipboardData: { items: [{ type: file.type, getAsFile: () => file }] },
   });
+  await screen.findByText('Unsaved changes');
+  expect(uploaded()).toBeUndefined();
+  expect(screen.getByRole('img')).toHaveProperty('src', 'blob:test');
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(uploaded()).toBeTruthy());
   resolveRead([
     { types: ['image/png'], getType: async () => new Blob(['old'], { type: 'image/png' }) },
   ]);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+});
+it('discards a local preview and keeps a failed upload available for retry', async () => {
+  await setup();
+  const choose = () =>
+    fireEvent.change(screen.getByLabelText('Upload reference photo'), {
+      target: { files: [new File(['abc'], 'new.png', { type: 'image/png' })] },
+    });
+  choose();
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByText('Discard'));
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(uploaded()).toBeUndefined();
+  choose();
+  vi.mocked(api).mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByText('Save changes'));
+  await screen.findByText('offline');
+  expect(screen.getByLabelText('Reference photo file')).toHaveProperty('value', 'new.png');
+  fireEvent.click(screen.getByText('Save changes'));
+  await screen.findByText('Reference photo saved.');
+  fireEvent.click(screen.getByText('Remove reference photo'));
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
+  fireEvent.click(screen.getByText('Discard'));
+  expect(screen.getByLabelText('Reference photo file')).toHaveProperty('value', 'photo.png');
 });

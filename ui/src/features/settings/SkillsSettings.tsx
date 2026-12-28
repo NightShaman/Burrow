@@ -1,8 +1,9 @@
+import { useGeneralActions } from './GeneralDraft';
 import { createPortal } from 'react-dom';
 import './skillsWorkspace.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { api } from '../../app/api';
 import type { Agent } from '../../app/types';
 import { SkillSourceSettings, type SkillRecord } from './SkillSourceSettings';
@@ -94,7 +95,7 @@ export function SkillsSettings({
   );
   useEffect(() => {
     const controller = new AbortController();
-    setLoaded(false);
+    // Keep the independently guarded Git source editor mounted across catalog refreshes.
     setError('');
     Promise.all([
       request<{ skills: Skill[] }>('/api/settings/skills', { signal: controller.signal }),
@@ -239,28 +240,97 @@ export function SkillsSettings({
       (agentView && Boolean(selected))) &&
     JSON.stringify(draft) !== JSON.stringify(draftBaseline.current?.value ?? empty) &&
     savedDraft.current !== JSON.stringify(draft);
-  useUnsavedChanges({
-    dirty,
+  const draftActions = useGeneralActions(
+    {
+      dirty,
+      busy,
+      save,
+      discard: () => {
+        setDraft(draftBaseline.current?.value ?? empty);
+        setImportedFileName('');
+        setError('');
+      },
+    },
+    !draft.id.trim() || !draft.name.trim(),
+  );
+  const [pendingSkills, setPendingSkills] = useState<{ agent: string; ids: string[] }>();
+  const skillIds =
+    pendingSkills && pendingSkills.agent === selectedAgent?.id
+      ? pendingSkills.ids
+      : (selectedGrants?.assignedSkillIds ?? []);
+  const skillActions = useGeneralActions({
+    dirty: agentView && !!pendingSkills && pendingSkills.agent === selectedAgent?.id,
     busy,
-    save,
     discard: () => {
-      setDraft(draftBaseline.current?.value ?? empty);
-      setImportedFileName('');
+      setPendingSkills(undefined);
       setError('');
     },
+    save: async () => {
+      if (!selectedAgent || busy || !selectedGrants) return false;
+      setBusy(true);
+      setError('');
+      try {
+        await api(
+          `/api/agents/${encodeURIComponent(selectedAgent.resourceId ?? selectedAgent.id)}/skills`,
+          body({ skillIds }),
+        );
+        setAssignments((current) => ({
+          ...current,
+          [selectedAgent.id]: { ...selectedGrants, assignedSkillIds: skillIds },
+        }));
+        setPendingSkills(undefined);
+        return true;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not save skills.');
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
   });
-  const toggleAssignment = (agent: Agent, skillId: string) =>
-    act(async () => {
-      const grants = assignments[agent.id];
-      if (!grants) return;
-      const next = new Set(grants.assignedSkillIds);
-      next.has(skillId) ? next.delete(skillId) : next.add(skillId);
-      const locatedResourceId = agent.resourceId ?? agent.id;
-      await api(
-        `/api/agents/${encodeURIComponent(locatedResourceId)}/skills`,
-        body({ skillIds: [...next] }),
-      );
-    });
+
+  const [pendingAssignments, setPendingAssignments] = useState<Record<string, boolean>>({});
+  const assignmentActions = useGeneralActions({
+    dirty: Object.keys(pendingAssignments).length > 0,
+    busy,
+    discard: () => {
+      setPendingAssignments({});
+      setError('');
+    },
+    save: async () => {
+      if (!selected || busy) return false;
+      setBusy(true);
+      setError('');
+      try {
+        for (const [id, checked] of Object.entries(pendingAssignments)) {
+          const agent = agents.find((a) => a.id === id);
+          const grants = assignments[id];
+          if (!agent || !grants) throw new Error('Agent assignments unavailable.');
+          const ids = new Set(grants.assignedSkillIds);
+          if (checked) ids.add(selected.id);
+          else ids.delete(selected.id);
+          const assignedSkillIds = [...ids];
+          await api(
+            `/api/agents/${encodeURIComponent(agent.resourceId ?? id)}/skills`,
+            body({ skillIds: assignedSkillIds }),
+          );
+          setAssignments((current) => ({ ...current, [id]: { ...grants, assignedSkillIds } }));
+          setPendingAssignments((current) => {
+            const next = { ...current };
+            delete next[id];
+            return next;
+          });
+        }
+        return true;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not save assignments.');
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+
   const importText = async (file: File | undefined) => {
     if (!file) return;
     setError('');
@@ -339,7 +409,8 @@ export function SkillsSettings({
             accept=".md,.markdown,.txt,text/markdown,text/plain"
             disabled={busy}
             onChange={(event) => {
-              void importText(event.target.files?.[0]);
+              const file = event.target.files?.[0];
+              if (file) navigate(() => void importText(file));
               event.target.value = '';
             }}
           />
@@ -427,20 +498,13 @@ export function SkillsSettings({
           Assign globally
         </label>
         <div className="model-actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={busy || !draft.id.trim() || !draft.name.trim()}
-            onClick={() => void save()}
-          >
-            {selected ? 'Save skill' : 'Create skill'}
-          </button>
+          {draftActions}
           {selected && (
             <button
               type="button"
               className="danger"
               disabled={busy}
-              onClick={() => void removeSkill()}
+              onClick={() => navigate(() => void removeSkill())}
             >
               Delete skill
             </button>
@@ -458,7 +522,7 @@ export function SkillsSettings({
       </p>
       {!selected ? (
         <p className="hint">Save a skill to manage agent assignments.</p>
-      ) : selected.global ? (
+      ) : selected.global && !Object.keys(pendingAssignments).length ? (
         <p>
           <strong>Global</strong>
           <br />
@@ -470,9 +534,18 @@ export function SkillsSettings({
             <label className="skill-check" key={agent.id}>
               <input
                 type="checkbox"
-                checked={assignments[agent.id]?.assignedSkillIds.includes(selected.id) ?? false}
-                disabled={busy}
-                onChange={() => toggleAssignment(agent, selected.id)}
+                checked={
+                  pendingAssignments[agent.id] ??
+                  assignments[agent.id]?.assignedSkillIds.includes(selected.id) ??
+                  false
+                }
+                disabled={busy || !assignments[agent.id]}
+                onChange={(event) => {
+                  const next = { ...pendingAssignments };
+                  if (agent.id in next) delete next[agent.id];
+                  else next[agent.id] = event.target.checked;
+                  setPendingAssignments(next);
+                }}
               />{' '}
               {agent.name}
             </label>
@@ -481,6 +554,9 @@ export function SkillsSettings({
       ) : (
         <p className="hint">No agents configured.</p>
       )}
+      {selected &&
+        ((!selected.global && agents.length > 0) || !!Object.keys(pendingAssignments).length) &&
+        assignmentActions}
     </SettingSection>
   );
   const agentAssignments = (
@@ -499,9 +575,20 @@ export function SkillsSettings({
                 <label className="skill-check" key={skill.id}>
                   <input
                     type="checkbox"
-                    checked={selectedGrants.assignedSkillIds.includes(skill.id)}
+                    checked={skillIds.includes(skill.id)}
                     disabled={busy || selectedGrants.globalSkillIds.includes(skill.id)}
-                    onChange={() => selectedAgent && toggleAssignment(selectedAgent, skill.id)}
+                    onChange={() => {
+                      if (!selectedAgent) return;
+                      const ids = new Set(skillIds);
+                      if (ids.has(skill.id)) ids.delete(skill.id);
+                      else ids.add(skill.id);
+                      setPendingSkills(
+                        ids.size === selectedGrants.assignedSkillIds.length &&
+                          selectedGrants.assignedSkillIds.every((id) => ids.has(id))
+                          ? undefined
+                          : { agent: selectedAgent.id, ids: [...ids] },
+                      );
+                    }}
                   />{' '}
                   {skill.name}{' '}
                   {selectedGrants.globalSkillIds.includes(skill.id) && <small>(global)</small>}
@@ -511,6 +598,7 @@ export function SkillsSettings({
           ) : (
             <p className="hint">No installed skills.</p>
           )}
+          {skillActions}
         </>
       )}
     </SettingSection>

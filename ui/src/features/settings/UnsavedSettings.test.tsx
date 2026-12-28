@@ -6,7 +6,7 @@ import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { OperatorProfile } from './OperatorProfile';
 import { McpConnections } from './McpConnections';
-// Reference-photo autosave has its own API and navigation tests.
+// Reference-photo editing has its own API and navigation tests.
 vi.mock('./AgentReferenceSheets', () => ({ AgentReferenceSheets: () => null }));
 vi.mock('./AgentReferencePhoto', () => ({ AgentReferencePhoto: () => null }));
 vi.mock('../../app/api', async (original) => ({
@@ -61,7 +61,11 @@ function leave() {
   fireEvent.click(screen.getByText('Leave Settings'));
 }
 function choose(name: string) {
-  fireEvent.click(screen.getByRole('button', { name }));
+  fireEvent.click(
+    (name === 'Discard' ? within(screen.getByRole('alertdialog')) : screen).getByRole('button', {
+      name,
+    }),
+  );
 }
 async function openProfile() {
   vi.mocked(api).mockResolvedValueOnce({ operator: profile });
@@ -102,7 +106,7 @@ it('Stay, Escape and backdrop keep the draft and restore focus; Discard leaves w
   fireEvent.click(document.querySelector('.accessible-modal-backdrop')!);
   expect(screen.queryByRole('alertdialog')).toBeNull();
   leave();
-  choose('Discard');
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Discard'));
   expect(screen.getByText('Destination')).toBeTruthy();
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
 });
@@ -118,7 +122,9 @@ it('Save waits for success, locks dialog actions and blocks repeated submission'
   leave();
   choose('Save');
   expect(screen.queryByText('Destination')).toBeNull();
-  expect((screen.getByText('Discard') as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    (within(screen.getByRole('alertdialog')).getByText('Discard') as HTMLButtonElement).disabled,
+  ).toBe(true);
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.getByRole('alertdialog')).toBeTruthy();
   fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Saving…'));
@@ -157,6 +163,8 @@ it('normal save clears dirty state; browser unload is protected only while dirty
     }),
   );
   fireEvent.blur(screen.getByLabelText('Displayed name'));
+  expect(api).toHaveBeenCalledTimes(1);
+  choose('Save changes');
   expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toMatchObject({
     kind: 'operator',
     name: 'Changed',

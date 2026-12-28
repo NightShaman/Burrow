@@ -20,6 +20,8 @@ it('defaults missing values to false and persists both values across remount', a
   expect(toggle().checked).toBe(false);
   for (const value of [true, false]) {
     fireEvent.click(toggle());
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(toggle().disabled).toBe(false));
     expect(settings).toEqual({ promoteDreamsToMemory: value });
     view.unmount();
@@ -41,9 +43,11 @@ it('blocks edits on failed read, retries, and preserves failed save draft', asyn
   await waitFor(() => expect(toggle().disabled).toBe(false));
   expect(toggle().checked).toBe(false);
   fireEvent.click(toggle());
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Could not save/);
   expect(toggle().checked).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving promotion settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 });
 it('ignores a late save after navigation', async () => {
@@ -58,6 +62,8 @@ it('ignores a late save after navigation', async () => {
   const view = render(<DreamPromotionSettings />);
   await waitFor(() => expect(toggle().disabled).toBe(false));
   fireEvent.click(toggle());
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
   view.unmount();
   render(<DreamPromotionSettings />);
   await waitFor(() => expect(toggle().disabled).toBe(false));

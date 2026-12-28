@@ -47,6 +47,7 @@ it('keeps all 17 assignments and optional source controls alongside the selected
   const grid = container.querySelector('.skills-assignment-grid') as HTMLElement;
   expect(within(grid).getAllByRole('checkbox')).toHaveLength(17);
   fireEvent.click(within(grid).getByRole('checkbox', { name: 'Agent 16' }));
+  fireEvent.click(within(grid.parentElement!).getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith(
       '/api/agents/agent-16/skills',
@@ -59,7 +60,7 @@ it('keeps all 17 assignments and optional source controls alongside the selected
   expect(disclosure.querySelector('input')).not.toBeNull();
   disclosure.open = true;
   expect(screen.getByLabelText('Repository')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Save skill' })).toBeTruthy();
+  expect(within(disclosure).getByRole('button', { name: 'Save changes' })).toBeTruthy();
 });
 it('keeps global assignments disabled and local assignments selectable in the agent grid', async () => {
   vi.mocked(api).mockImplementation(

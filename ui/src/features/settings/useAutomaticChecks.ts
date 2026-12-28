@@ -1,6 +1,6 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Dispatch, FocusEvent, SetStateAction } from 'react';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+import type { Dispatch, SetStateAction } from 'react';
 import {
   loadModManagement,
   loadSourceRefreshConfig,
@@ -49,7 +49,6 @@ export function useAutomaticChecks(
   const [refreshConfig, setRefreshConfig] = useState<SourceRefreshConfig | null>(null);
   const [refreshConfigError, setRefreshConfigError] = useState<string | null>(null);
   const [refreshNotice, setRefreshNotice] = useState('');
-  const [refreshSaveFailed, setRefreshSaveFailed] = useState(false);
   const refreshSaving = useRef(false);
   const refreshOwner = useRef<object | null>(null);
   const [refreshEnabled, setRefreshEnabled] = useState(false);
@@ -74,7 +73,6 @@ export function useAutomaticChecks(
     setRefreshConfig(null);
     setRefreshConfigError(null);
     setRefreshNotice('');
-    setRefreshSaveFailed(false);
     try {
       const config = await loadSourceRefreshConfig();
       if (refreshOwner.current === ticket) applyRefreshConfig(config);
@@ -105,7 +103,6 @@ export function useAutomaticChecks(
   const clearRefreshFeedback = () => {
     setRefreshConfigError(null);
     setRefreshNotice('');
-    setRefreshSaveFailed(false);
   };
   const saveRefreshConfiguration = async (
     draft = { enabled: refreshEnabled, interval: refreshInterval, stale: refreshStale },
@@ -150,7 +147,6 @@ export function useAutomaticChecks(
         setRefreshConfigError(
           cause instanceof Error ? cause.message : 'Could not save source refresh settings.',
         );
-        setRefreshSaveFailed(true);
       }
       return false;
     } finally {
@@ -160,18 +156,11 @@ export function useAutomaticChecks(
       }
     }
   };
-  // The numeric value and unit are a single editor. Blurring the number
-  // into its select must not save/disable the select before its change event.
-  const refreshDurationBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (isUnsavedChangesModalTarget(event.relatedTarget)) return;
-    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
-      return;
-    if (refreshDirty) void saveRefreshConfiguration();
-  };
-  useUnsavedChanges({
+
+  const draftActions = useGeneralActions({
     dirty: section === 'automatic-checks' && refreshDirty,
     busy: busy === 'source-refresh-settings',
-    resumeAfterAutosave: true,
+
     save: () => saveRefreshConfiguration(),
     discard: () => {
       if (refreshConfig) applyRefreshConfig(refreshConfig);
@@ -183,17 +172,14 @@ export function useAutomaticChecks(
     refreshConfig,
     refreshConfigError,
     refreshNotice,
-    refreshSaveFailed,
     refreshEnabled,
     setRefreshEnabled,
     refreshInterval,
     setRefreshInterval,
     refreshStale,
     setRefreshStale,
-    refreshDirty,
     clearRefreshFeedback,
-    saveRefreshConfiguration,
     loadRefreshConfiguration,
-    refreshDurationBlur,
+    draftActions,
   };
 }

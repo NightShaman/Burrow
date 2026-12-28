@@ -43,7 +43,9 @@ async function openRules(split = true) {
   else fireEvent.click(screen.getByText('Show local profile documents'));
   return {
     editor: screen.getByLabelText(split ? 'Markdown' : 'Important Notes'),
-    save: screen.getByRole('button', { name: 'Save profile documents' }),
+    save: screen
+      .getAllByRole('button', { name: 'Save changes' })
+      .find((button) => !button.closest('fieldset.profile-global-controls'))!,
   };
 }
 
@@ -73,7 +75,7 @@ it.each([true, false])(
   },
 );
 
-it('global autosave does not commit competing Important Notes drafts', async () => {
+it('global save does not commit competing Important Notes drafts', async () => {
   apiMock.mockImplementation(async (_path, init) =>
     init?.method === 'PUT' ? {} : { documents, globalProfile },
   );
@@ -81,6 +83,8 @@ it('global autosave does not commit competing Important Notes drafts', async () 
   const { editor, save } = await openRules();
   fireEvent.change(editor, { target: { value: 'Uncommitted text' } });
   fireEvent.click(screen.getByRole('checkbox', { name: /Include Global Orientation/ }));
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(document.querySelector('.profile-global-controls button.primary')!);
   await waitFor(() => expect(editor).toHaveProperty('disabled', false));
   expect(savedBody()).toEqual({
     documents,
@@ -107,7 +111,7 @@ it.each(['Stay', 'Discard', 'Save'])(
     fireEvent.change(editor, { target: { value: 'Draft rules' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     expect((await screen.findByRole('alertdialog')).textContent).toContain('Unsaved changes');
-    fireEvent.click(screen.getByRole('button', { name: choice }));
+    fireEvent.click(screen.getAllByRole('button', { name: choice }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     if (choice === 'Stay') {
       expect(editor).toHaveProperty('value', 'Draft rules');
@@ -120,10 +124,11 @@ it.each(['Stay', 'Discard', 'Save'])(
         choice === 'Save' ? 'Draft rules' : 'Keep the current important notes.',
       );
       expect(writes()).toHaveLength(choice === 'Save' ? 1 : 0);
-      expect(screen.getByRole('button', { name: 'Save profile documents' })).toHaveProperty(
-        'disabled',
-        true,
-      );
+      expect(
+        screen
+          .getAllByRole('button', { name: 'Save changes' })
+          .find((button) => !button.closest('fieldset.profile-global-controls'))!,
+      ).toHaveProperty('disabled', true);
     }
   },
 );
@@ -174,7 +179,7 @@ it('locks text and Save while a request is in flight and prevents duplicates', a
   fireEvent.click(save);
   expect(save).toHaveProperty('disabled', true);
   expect(editor).toHaveProperty('disabled', true);
-  expect(save.textContent).toBe('Saving…');
+  expect(save.textContent).toBe('Save changes');
   fireEvent.click(save);
   expect(writes()).toHaveLength(1);
   await act(async () => finish({}));
@@ -199,7 +204,7 @@ it('ignores an obsolete agent load', async () => {
 });
 
 it.each([false, true])(
-  'obsolete global autosave completion cannot change the new agent (failure=%s)',
+  'obsolete global save completion cannot change the new agent (failure=%s)',
   async (fail) => {
     let finish!: () => void;
     apiMock.mockImplementation(async (path, init) => {
@@ -215,6 +220,7 @@ it.each([false, true])(
     const rendered = render(<AgentProfileDocuments agentId="a" />);
     const rules = await screen.findByRole('checkbox', { name: /Include Global Rules/ });
     fireEvent.click(rules);
+    fireEvent.click(document.querySelector('.profile-global-controls button.primary')!);
     rendered.rerender(<AgentProfileDocuments agentId="b" />);
     const { editor, save } = await openRules(false);
     await act(async () => finish());

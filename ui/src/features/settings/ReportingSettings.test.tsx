@@ -41,7 +41,7 @@ it.each([false, true])('allows blank networks (previously restricted: %s)', asyn
   if (restricted)
     fireEvent.change(screen.getByLabelText(/Allowed networks/), { target: { value: '' } });
   else fireEvent.click(toggle);
-  fireEvent.click(screen.getByText('Save listener'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Listener saved/);
   expect(JSON.parse(String(apiMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
     ...listener,
@@ -51,7 +51,7 @@ it.each([false, true])('allows blank networks (previously restricted: %s)', asyn
 it('submits full listener and shows restart only when requested', async () => {
   mount();
   fireEvent.click(await screen.findByRole('checkbox'));
-  const save = screen.getByText('Save listener');
+  const save = screen.getByText('Save changes');
   const address = screen.getByLabelText(/Listen address/);
   fireEvent.change(address, { target: { value: '' } });
   fireEvent.click(save);
@@ -126,14 +126,14 @@ it('saves edited networks even when toggled back off', async () => {
     target: { value: '192.0.2.0/24' },
   });
   fireEvent.click(toggle);
-  fireEvent.click(screen.getByText('Save listener'));
-  expect(screen.getByText('Saving…')).toBeTruthy();
+  fireEvent.click(screen.getByText('Save changes'));
+  expect(screen.getByText('Save changes')).toHaveProperty('disabled', true);
   await screen.findByText(/Listener saved/);
   expect(JSON.parse(String(apiMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
     ...listener,
     allowedNetworks: ['192.0.2.0/24'],
   });
-  expect((screen.getByText('Save listener') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true);
 });
 
 it.each([
@@ -154,7 +154,7 @@ it.each([/TLS certificate/, /TLS private/])(
     fireEvent.click(await screen.findByRole('checkbox'));
     const input = screen.getByLabelText(label);
     fireEvent.change(input, { target: { value: '/path' } });
-    const save = screen.getByText('Save listener');
+    const save = screen.getByText('Save changes');
     fireEvent.click(save);
     expect((await screen.findByRole('alert')).textContent).toMatch(/both TLS paths/);
     expect(apiMock).toHaveBeenCalledTimes(1);
@@ -170,7 +170,7 @@ it('preserves existing TLS when changing the listen IP', async () => {
   fireEvent.change(await screen.findByLabelText(/Listen address/), {
     target: { value: '192.0.2.1' },
   });
-  fireEvent.click(screen.getByText('Save listener'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Listener saved/);
   expect(JSON.parse(String(apiMock.mock.calls[1][1]?.body))).toEqual({
     ...tls,

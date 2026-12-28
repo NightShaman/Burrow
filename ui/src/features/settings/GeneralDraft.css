@@ -1,0 +1,12 @@
+.general-draft-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+  margin-top: 8px;
+}
+.general-draft-actions > span {
+  margin-right: auto;
+}

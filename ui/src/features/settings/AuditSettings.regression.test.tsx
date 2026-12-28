@@ -1,4 +1,5 @@
 import {
+  within,
   act,
   cleanup,
   fireEvent,
@@ -71,11 +72,11 @@ it('SET01 protects edited declarative forms across navigation and unload; discar
   expect(unload.defaultPrevented).toBe(true);
   fireEvent.click(screen.getByText('Leave'));
   expect(navigation).not.toHaveBeenCalled();
-  expect(await screen.findByText('Unsaved changes')).toBeTruthy();
+  expect(await screen.findByRole('alertdialog', { name: 'Unsaved changes' })).toBeTruthy();
   fireEvent.click(screen.getByText('Stay'));
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Draft');
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Discard'));
   expect(navigation).toHaveBeenCalledOnce();
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Original');
 });
@@ -90,7 +91,7 @@ it('SET01 waits for a declarative action and blocks busy navigation/unload', asy
   );
   renderForm();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(saveAction).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText('Leave'));
   expect(navigation).not.toHaveBeenCalled();

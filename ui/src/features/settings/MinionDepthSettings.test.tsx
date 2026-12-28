@@ -23,7 +23,7 @@ function Leave({ onLeave }: { onLeave: () => void }) {
 
 describe('Per-agent minion depth', () => {
   it.each([0, 1, 2])(
-    'loads depth %s and autosaves on commit using encoded resource identity',
+    'loads depth %s and explicitly saves on commit using encoded resource identity',
     async (depth) => {
       vi.mocked(api)
         .mockResolvedValueOnce({ ok: true, maxDepth: depth })
@@ -44,13 +44,14 @@ describe('Per-agent minion depth', () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
       fireEvent.change(slider(), { target: { value: String((depth + 1) % 3) } });
+      fireEvent.click(screen.getByText('Save changes'));
       await screen.findByText('Minion depth saved.');
       expect(api).toHaveBeenLastCalledWith('/api/agents/agent%2Fname/minion-settings', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ maxDepth: (depth + 1) % 3 }),
       });
-      expect(screen.queryByText('Unsaved minion depth changes.')).toBeNull();
+      expect(screen.queryByText('Unsaved changes')).toBeNull();
     },
   );
 
@@ -65,9 +66,10 @@ describe('Per-agent minion depth', () => {
     fireEvent.click(screen.getByText('Retry minion depth'));
     await ready();
     fireEvent.change(slider(), { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Could not save minion depth: denied');
     expect(slider().value).toBe('2');
-    expect(screen.getByText('Unsaved minion depth changes.')).toBeTruthy();
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
     expect(screen.queryByText('Minion depth saved.')).toBeNull();
   });
 
@@ -81,6 +83,7 @@ describe('Per-agent minion depth', () => {
     fireEvent.click(screen.getByText('Retry minion depth'));
     await ready();
     fireEvent.change(slider(), { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Could not save minion depth: Invalid minion settings response');
     expect(slider().value).toBe('2');
     expect(screen.queryByText('Minion depth saved.')).toBeNull();
@@ -117,6 +120,7 @@ describe('Per-agent minion depth', () => {
     const { rerender } = render(view('old'));
     await ready();
     fireEvent.change(slider(), { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Save changes'));
     expect(screen.getByText('Saving minion depth…')).toBeTruthy();
     expect(slider().disabled).toBe(true);
     fireEvent.pointerUp(slider());
@@ -145,7 +149,7 @@ describe('Per-agent minion depth', () => {
     expect(slider().value).toBe('0');
     expect(leave).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Leave'));
-    fireEvent.click(screen.getByText('Discard'));
+    fireEvent.click(screen.getAllByText('Discard').at(-1)!);
     expect(slider().value).toBe('1');
     expect(leave).toHaveBeenCalledTimes(1);
     expect(api).toHaveBeenCalledTimes(1);
@@ -195,7 +199,7 @@ describe('Per-agent minion depth', () => {
     fireEvent.click(screen.getByText('Leave'));
     fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
     await waitFor(() => expect(leave).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('Unsaved minion depth changes.')).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
   it('mounts in the existing minion section and resets when target scope changes with the same resourceId', async () => {
@@ -278,6 +282,7 @@ it('loads without mutation and commits one pointer adjustment with accepted resp
   fireEvent.change(slider(), { target: { value: '2' } });
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.pointerUp(slider());
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Minion depth saved.');
   expect(slider().value).toBe('0');
   expect(api).toHaveBeenLastCalledWith(
@@ -285,7 +290,7 @@ it('loads without mutation and commits one pointer adjustment with accepted resp
     expect.objectContaining({ body: '{"maxDepth":2}' }),
   );
 });
-it('commits keyboard on keyup and preserves failed value for guarded retry', async () => {
+it('stages keyboard input through keyup and preserves failed value for guarded retry', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ ok: true, maxDepth: 1 })
     .mockRejectedValueOnce(new Error('denied'))
@@ -302,6 +307,7 @@ it('commits keyboard on keyup and preserves failed value for guarded retry', asy
   fireEvent.change(slider(), { target: { value: '2' } });
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.keyUp(slider(), { key: 'ArrowRight' });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Could not save minion depth: denied');
   expect(slider().value).toBe('2');
   fireEvent.click(screen.getByText('Leave'));
@@ -322,6 +328,7 @@ it('isolates late save from another agent and locks while saving', async () => {
   const { rerender } = render(<MinionDepthSettings key="a" resourceId="a" />);
   await ready();
   fireEvent.change(slider(), { target: { value: '2' } });
+  fireEvent.click(screen.getByText('Save changes'));
   expect(slider().disabled).toBe(true);
   rerender(<MinionDepthSettings key="b" resourceId="b" />);
   await ready();
@@ -343,6 +350,7 @@ it.each(['pointerCancel', 'lostPointerCapture', 'blur'] as const)(
     expect(api).toHaveBeenCalledTimes(1);
     fireEvent[end](slider(), { pointerId: 7, pointerType: 'touch' });
     fireEvent.pointerUp(slider(), { pointerId: 7, pointerType: 'touch' });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Minion depth saved.');
     expect(api).toHaveBeenCalledTimes(2);
   },
@@ -372,6 +380,7 @@ it('resets active interaction when resource changes without remount', async () =
   rerender(<MinionDepthSettings resourceId="b" />);
   await ready();
   fireEvent.change(slider(), { target: { value: '2' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Minion depth saved.');
   expect(api).toHaveBeenCalledTimes(3);
 });

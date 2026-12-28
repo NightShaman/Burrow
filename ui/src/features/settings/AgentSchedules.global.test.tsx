@@ -52,7 +52,7 @@ it('keeps private global targeting isolated and preserves unavailable selections
   fireEvent.click(await screen.findByText('Weekly review'));
   expect(screen.queryByText('Board task')).toBeNull();
   fireEvent.click(screen.getByLabelText('Aurora'));
-  fireEvent.click(screen.getByText('Save job'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(writes[0]).toMatchObject({
       agentId: null,
@@ -64,15 +64,15 @@ it('keeps private global targeting isolated and preserves unavailable selections
       prompt: 'Review',
     }),
   );
-  await screen.findByText('Add job');
+  await screen.findByText('Save changes');
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Review' } });
   fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Check' } });
   fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'selected' } });
-  fireEvent.click(screen.getByText('Add job'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Select at least one agent or choose All Enabled Agents.');
   expect(writes).toHaveLength(1);
   fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'all' } });
-  fireEvent.click(screen.getByText('Add job'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(writes[1]).toMatchObject({
       targetMode: 'all',

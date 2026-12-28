@@ -22,21 +22,27 @@ it.each([true, false])('loads %s and saves the opposite choice', async (enabled)
   });
   expect(control.checked).toBe(enabled);
   fireEvent.click(control);
+  expect(apiMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Discard'));
+  expect(control.checked).toBe(enabled);
+  fireEvent.click(control);
+  fireEvent.click(screen.getByText('Save changes'));
   expect(apiMock).toHaveBeenLastCalledWith('/api/settings/agent-conversation-privacy', {
     method: 'PUT',
     body: JSON.stringify({ enabled: !enabled }),
   });
   await waitFor(() => expect(control.checked).toBe(!enabled));
 });
-it('does not claim privacy is on after an uncertain write and reloads the saved state', async () => {
+it('retains a failed privacy draft until discard', async () => {
   apiMock
     .mockResolvedValueOnce({ ok: true, enabled: false })
     .mockRejectedValueOnce(new Error())
     .mockResolvedValueOnce({ ok: true, enabled: false });
   render(<AgentConversationPrivacy />);
   fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByRole('alert');
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  fireEvent.click(screen.getByText('Reload setting'));
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Discard'));
   expect((await screen.findByRole<HTMLInputElement>('checkbox')).checked).toBe(false);
 });

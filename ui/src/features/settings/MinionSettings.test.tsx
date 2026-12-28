@@ -69,6 +69,16 @@ function setup(overrideEnabled = false, extra = {}, catalog: ModelConnection[] =
     return settings as never;
   });
 }
+const defaultsSave = () =>
+  screen
+    .getByLabelText('Maximum minion depth')
+    .closest('fieldset')!
+    .querySelectorAll('button.primary')[1];
+const depthSave = () =>
+  screen
+    .getByLabelText('Maximum minion depth')
+    .closest('fieldset')!
+    .querySelectorAll('button.primary')[0];
 const puts = () => vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PUT');
 const body = (index = 0) => JSON.parse(String(puts()[index][1]?.body));
 it('inherits effective defaults and restores saved agent values with toggle-only writes', async () => {
@@ -80,6 +90,7 @@ it('inherits effective defaults and restores saved agent values with toggle-only
   expect(screen.getByLabelText('Maximum minion depth').closest('fieldset')?.disabled).toBe(true);
   for (const next of [true, false, true]) {
     fireEvent.click(screen.getByLabelText('Override global minion settings'));
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await waitFor(() =>
       expect(screen.getByLabelText('Override global minion settings')).toHaveProperty(
         'checked',
@@ -103,7 +114,7 @@ it('renders simple global controls without roster/profile prerequisites and save
   await screen.findByLabelText('Burrow provider');
   expect(screen.queryByText(/specialist|Default minion profile/i)).toBeNull();
   fireEvent.click(screen.getByLabelText('Codex Enabled'));
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(body()).toEqual({ codexEnabled: false });
   expect(screen.getByLabelText('Codex model')).toHaveProperty('value', 'model');
@@ -121,7 +132,7 @@ it('keeps general and Burrow controls in the main column and native controls in 
     expect(third.contains(screen.getByLabelText('Codex Enabled'))).toBe(true);
     expect(third.contains(screen.getByLabelText('Claude model'))).toBe(true);
     fireEvent.change(screen.getByLabelText('Burrow provider'), { target: { value: 'native' } });
-    fireEvent.click(screen.getByText('Save minion defaults'));
+    fireEvent.click(defaultsSave());
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(body()).toEqual({ burrowModel: pair });
   } finally {
@@ -149,9 +160,10 @@ it('retains failed toggle state and permits retry', async () => {
   await screen.findByLabelText('Burrow provider');
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(screen.getByLabelText('Override global minion settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await screen.findByText(/offline/);
-  expect(screen.getByLabelText('Override global minion settings')).toHaveProperty('checked', false);
-  fireEvent.click(screen.getByLabelText('Override global minion settings'));
+  expect(screen.getByLabelText('Override global minion settings')).toHaveProperty('checked', true);
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await waitFor(() =>
     expect(screen.getByLabelText('Override global minion settings')).toHaveProperty(
       'checked',
@@ -169,11 +181,11 @@ it('rejects malformed responses and retries', async () => {
   );
   render(<MinionSettings />);
   await screen.findByText(/Invalid minion settings response/);
-  expect(screen.queryByText('Save minion defaults')).toBeNull();
+  expect(screen.queryByText('Save changes')).toBeNull();
   malformed = false;
   fireEvent.click(screen.getByText('Retry minion settings'));
   await screen.findByLabelText('Burrow provider');
-  expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true);
+  expect(defaultsSave()).toHaveProperty('disabled', true);
 });
 
 it('uses a numeric depth control and never offers or writes a default harness', async () => {
@@ -187,10 +199,9 @@ it('uses a numeric depth control and never offers or writes a default harness', 
   for (const depth of [0, 1, 2, 3, 42, Number.MAX_SAFE_INTEGER]) {
     fireEvent.change(input, { target: { value: String(depth) } });
     fireEvent.blur(input);
+    fireEvent.click(depthSave());
     await waitFor(() => expect(body(puts().length - 1)).toEqual({ maxDepth: depth }));
-    await waitFor(() =>
-      expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-    );
+    await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
   }
 });
 
@@ -216,21 +227,17 @@ it('saves Gemini toggles without changing models and preserves native Latest IDs
   render(<MinionSettings agentId="agent" />);
   await screen.findByLabelText('Gemini Enabled');
   fireEvent.click(screen.getByLabelText('Gemini Enabled'));
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(body()).toEqual({ geminiEnabled: true }));
-  await waitFor(() =>
-    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-  );
+  await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
   fireEvent.change(screen.getByLabelText('Gemini provider'), { target: { value: 'google' } });
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() =>
     expect(body(1)).toEqual({ geminiModel: { connectionId: 'google', model: 'gemini-latest' } }),
   );
-  await waitFor(() =>
-    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-  );
+  await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
   fireEvent.change(screen.getByLabelText('Gemini provider'), { target: { value: '' } });
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(body(2)).toEqual({ geminiModel: null, geminiModelLocked: false }));
 });
 
@@ -269,13 +276,11 @@ for (const harness of ['burrow', 'codex', 'claude', 'gemini'] as const) {
     const toggle = await screen.findByLabelText(`Lock ${label} model`);
     expect(toggle).toHaveProperty('checked', false);
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByText('Save minion defaults'));
+    fireEvent.click(defaultsSave());
     await waitFor(() => expect(body()).toEqual({ [`${harness}ModelLocked`]: true }));
-    await waitFor(() =>
-      expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-    );
+    await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
     fireEvent.change(screen.getByLabelText(`${label} provider`), { target: { value: '' } });
-    fireEvent.click(screen.getByText('Save minion defaults'));
+    fireEvent.click(defaultsSave());
     await waitFor(() =>
       expect(body(1)).toEqual({ [`${harness}Model`]: null, [`${harness}ModelLocked`]: false }),
     );
@@ -299,6 +304,7 @@ it('shows inherited locks read-only and restores saved override lock values', as
   expect(toggle).toHaveProperty('checked', true);
   expect(toggle.closest('fieldset')?.disabled).toBe(true);
   fireEvent.click(screen.getByLabelText('Override global minion settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await waitFor(() => expect(toggle).toHaveProperty('checked', false));
   expect(body()).toEqual({ overrideEnabled: true });
 });
@@ -314,7 +320,7 @@ it('allows unlocking unavailable saved models but not relocking them', async () 
   const toggle = await screen.findByLabelText('Lock Codex model');
   fireEvent.click(toggle);
   expect(toggle).toHaveProperty('disabled', true);
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(body()).toEqual({ codexModelLocked: false }));
 });
 it('retains lock draft on rejected acknowledgement and retries only that field', async () => {
@@ -322,10 +328,10 @@ it('retains lock draft on rejected acknowledgement and retries only that field',
   render(<MinionSettings />);
   fireEvent.click(await screen.findByLabelText('Lock Codex model'));
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'));
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await screen.findByRole('alert');
   expect(screen.getByLabelText('Lock Codex model')).toHaveProperty('checked', true);
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(body(1)).toEqual({ codexModelLocked: true }));
 });
 
@@ -346,16 +352,14 @@ for (const agentId of [undefined, 'agent']) {
     const toggle = await screen.findByLabelText('Lock Codex model');
     expect(toggle).toHaveProperty('checked', false);
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByText('Save minion defaults'));
+    fireEvent.click(defaultsSave());
     await screen.findByText(/Minion settings were not acknowledged/);
     expect(body()).toEqual({ codexModelLocked: true });
     expect(toggle).toHaveProperty('checked', true);
-    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', false);
+    expect(defaultsSave()).toHaveProperty('disabled', false);
     legacy = false;
-    fireEvent.click(screen.getByText('Save minion defaults'));
-    await waitFor(() =>
-      expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-    );
+    fireEvent.click(defaultsSave());
+    await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
     expect(body(1)).toEqual({ codexModelLocked: true });
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -369,10 +373,9 @@ for (const agentId of [undefined, 'agent']) {
     expect(input).toHaveProperty('value', '12');
     fireEvent.change(input, { target: { value: '24' } });
     fireEvent.blur(input);
+    fireEvent.click(depthSave());
     await waitFor(() => expect(body()).toEqual({ maxDepth: 24 }));
-    await waitFor(() =>
-      expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-    );
+    await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
     expect(input).toHaveProperty('value', '24');
   });
 }
@@ -389,13 +392,14 @@ for (const value of ['', '-1', '1.5', '9007199254740992', '1e309']) {
     render(<MinionSettings />);
     const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
     fireEvent.change(input, { target: { value } });
-    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true);
+    expect(defaultsSave()).toHaveProperty('disabled', true);
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('alert').textContent).toContain('nonnegative whole number');
-    fireEvent.click(screen.getByText('Save minion defaults'));
+    fireEvent.click(defaultsSave());
     expect(puts()).toHaveLength(0);
     fireEvent.change(input, { target: { value: '5' } });
     fireEvent.blur(input);
+    fireEvent.click(depthSave());
     await waitFor(() => expect(body()).toEqual({ maxDepth: 5 }));
   });
 }
@@ -421,11 +425,12 @@ it('retains depth draft on malformed save acknowledgement for retry', async () =
   const input = await screen.findByRole('spinbutton', { name: 'Maximum minion depth' });
   fireEvent.change(input, { target: { value: '8' } });
   fireEvent.blur(input);
+  fireEvent.click(depthSave());
   await screen.findByText(/Invalid minion settings response/);
   expect(input).toHaveProperty('value', '8');
-  expect(screen.getByText('Retry minion depth')).toHaveProperty('disabled', false);
+  expect(depthSave()).toHaveProperty('disabled', false);
   malformed = false;
-  fireEvent.click(screen.getByText('Retry minion depth'));
+  fireEvent.click(depthSave());
   await waitFor(() => expect(puts()).toHaveLength(2));
   expect(body(1)).toEqual({ maxDepth: 8 });
 });
@@ -453,7 +458,7 @@ it('does not bypass invalid depth through unsaved navigation save', async () => 
 });
 
 for (const agentId of [undefined, 'agent']) {
-  it(`autosaves depth alone and preserves an unrelated deferred draft (${agentId ?? 'global'})`, async () => {
+  it(`explicitly saves depth alone and preserves an unrelated deferred draft (${agentId ?? 'global'})`, async () => {
     setup(true);
     render(<MinionSettings agentId={agentId} />);
     const input = await screen.findByLabelText('Maximum minion depth');
@@ -461,16 +466,17 @@ for (const agentId of [undefined, 'agent']) {
     fireEvent.change(input, { target: { value: '8' } });
     expect(puts()).toHaveLength(0);
     fireEvent.blur(input);
+    fireEvent.click(depthSave());
     await screen.findByText('Minion depth saved.');
     expect(body()).toEqual({ maxDepth: 8 });
     expect(puts()[0][0]).toBe(
       agentId ? '/api/agents/agent/minion-settings' : '/api/settings/minion-settings',
     );
     expect(screen.getByLabelText('Codex Enabled')).toHaveProperty('checked', false);
-    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', false);
+    expect(defaultsSave()).toHaveProperty('disabled', false);
     fireEvent.blur(input);
     expect(puts()).toHaveLength(1);
-    fireEvent.click(screen.getByText('Save minion defaults'));
+    fireEvent.click(defaultsSave());
     await waitFor(() => expect(body(1)).toEqual({ codexEnabled: false }));
     expect(input).toHaveProperty('value', '8');
   });
@@ -483,12 +489,12 @@ it('keeps invalid depth isolated from deferred settings and retains it after sav
   fireEvent.blur(input);
   expect(puts()).toHaveLength(0);
   fireEvent.click(screen.getByLabelText('Codex Enabled'));
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(body()).toEqual({ codexEnabled: false }));
   expect(input).toHaveProperty('value', '1.5');
   expect(input.getAttribute('aria-invalid')).toBe('true');
 });
-it('retains a failed depth autosave for shared navigation Save without saving unrelated fields early', async () => {
+it('retains a failed depth save for shared navigation Save without saving unrelated fields early', async () => {
   setup(true);
   render(
     <UnsavedChangesProvider>
@@ -499,11 +505,14 @@ it('retains a failed depth autosave for shared navigation Save without saving un
   fireEvent.change(input, { target: { value: '8' } });
   vi.mocked(api).mockRejectedValueOnce(new Error('depth offline'));
   fireEvent.blur(input);
+  fireEvent.click(depthSave());
   await screen.findByText(/depth offline/);
   expect(input).toHaveProperty('value', '8');
   fireEvent.click(screen.getByLabelText('Override global minion settings'));
   const dialog = await screen.findByRole('alertdialog');
   fireEvent.click(within(dialog).getByText('Save'));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await waitFor(() => expect(puts()).toHaveLength(3));
   expect(body(1)).toEqual({ maxDepth: 8 });
   expect(body(2)).toEqual({ overrideEnabled: false });
@@ -522,6 +531,7 @@ it('prevents duplicate depth writes while saving and retains newer edits across 
   );
   fireEvent.change(input, { target: { value: '8' } });
   fireEvent.blur(input);
+  fireEvent.click(depthSave());
   fireEvent.blur(input);
   expect(puts()).toHaveLength(1);
   expect(screen.getByText('Saving minion depth…')).toBeTruthy();
@@ -536,6 +546,7 @@ it('prevents duplicate depth writes while saving and retains newer edits across 
   expect(input).toHaveProperty('value', '9');
   expect(screen.queryByText('Minion depth saved.')).toBeNull();
   fireEvent.blur(input);
+  fireEvent.click(depthSave());
   await screen.findByText('Minion depth saved.');
   expect(body(1)).toEqual({ maxDepth: 9 });
 });
@@ -554,11 +565,9 @@ it('saves the global Antigravity toggle without a model or sign-in prerequisite'
   expect(screen.getByLabelText('Antigravity provider')).toHaveProperty('value', '');
   expect(screen.getByLabelText('Antigravity model')).toHaveProperty('disabled', true);
   expect(screen.getByLabelText('Lock Antigravity model')).toHaveProperty('disabled', true);
-  fireEvent.click(screen.getByText('Save minion defaults'));
+  fireEvent.click(defaultsSave());
   await waitFor(() => expect(body()).toEqual({ antigravityEnabled: true }));
-  await waitFor(() =>
-    expect(screen.getByText('Save minion defaults')).toHaveProperty('disabled', true),
-  );
+  await waitFor(() => expect(defaultsSave()).toHaveProperty('disabled', true));
   expect(toggle).toHaveProperty('checked', true);
 });
 
@@ -609,7 +618,7 @@ it('uses eligible saved Antigravity models, saves native IDs and locks, and clea
   ]);
   fireEvent.change(model, { target: { value: agPair.model } });
   expect(model.selectedOptions[0].textContent).toBe('Antigravity Latest');
-  const save = screen.getByText('Save minion defaults');
+  const save = defaultsSave();
   fireEvent.click(save);
   await waitFor(() => expect(save).toHaveProperty('disabled', true));
   expect(body()).toEqual({ antigravityModel: agPair });
@@ -634,7 +643,7 @@ it('keeps incomplete Antigravity edits visible until resolved while disabled', a
   );
   render(<MinionSettings />);
   const model = await screen.findByLabelText('Antigravity model');
-  const save = screen.getByText('Save minion defaults');
+  const save = defaultsSave();
   fireEvent.change(model, { target: { value: '' } });
   expect(save).toHaveProperty('disabled', true);
 

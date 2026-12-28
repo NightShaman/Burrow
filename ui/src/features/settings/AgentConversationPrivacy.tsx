@@ -1,3 +1,4 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useState } from 'react';
 import { api } from '../../app/api';
 import { SettingSection } from './SettingsPrimitives';
@@ -33,22 +34,35 @@ export function AgentConversationPrivacy() {
       current = false;
     };
   }, [attempt]);
-  async function save(next: boolean) {
+  const [pending, setPending] = useState<boolean>();
+  const discard = () => {
+    setPending(undefined);
+    setError('');
+  };
+  const actions = useGeneralActions({
+    dirty: pending !== undefined && pending !== enabled,
+    busy: saving,
+    discard,
+    save,
+  });
+  async function save() {
+    if (pending === undefined) return true;
     setSaving(true);
     try {
-      setEnabled(await privacy(next));
+      if ((await privacy(pending)) !== pending) throw Error();
+      setEnabled(pending);
+      discard();
+      return true;
     } catch {
-      setEnabled(null);
-      setError(
-        'Could not confirm conversation privacy. Reload the setting to check its current value.',
-      );
+      setError('Could not confirm conversation privacy. Try saving again.');
+      return false;
     } finally {
       setSaving(false);
     }
   }
   return (
     <SettingSection title="Conversation privacy">
-      {error ? (
+      {error && enabled === null ? (
         <>
           <p role="alert">{error}</p>
           <button type="button" onClick={() => retry(attempt + 1)}>
@@ -63,12 +77,14 @@ export function AgentConversationPrivacy() {
             <input
               type="checkbox"
               aria-describedby="privacy-details"
-              checked={enabled}
+              checked={pending ?? enabled}
               disabled={saving}
-              onChange={(event) => void save(event.target.checked)}
+              onChange={(event) => setPending(event.target.checked)}
             />
             Agent Conversation Privacy
           </label>
+          {actions}
+          {error && <p role="alert">{error}</p>}
           {saving && <p role="status">Saving…</p>}
         </>
       )}

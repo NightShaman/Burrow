@@ -1,8 +1,9 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type AgentStatus = {
@@ -88,14 +89,17 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
       setBusy(false);
     }
   }
-  useUnsavedChanges({
-    dirty,
-    busy,
-    save: () => write(),
-    discard: () => {
-      if (snapshot) restore(snapshot);
+  const actions = useGeneralActions(
+    {
+      dirty,
+      busy,
+      save: () => write(),
+      discard: () => {
+        if (snapshot) restore(snapshot);
+      },
     },
-  });
+    duplicate,
+  );
   async function reload() {
     if (
       dirty &&
@@ -191,14 +195,17 @@ export function InnerSelf({ overflowTarget }: { overflowTarget?: HTMLElement | n
               >
                 Add question
               </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={busy || duplicate || (!dirty && !retry)}
-                onClick={() => void write()}
-              >
-                {retry && !dirty ? 'Retry unanswered' : 'Save Inner Self'}
-              </button>
+              {actions}
+              {retry && !dirty && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void write()}
+                >
+                  Retry unanswered
+                </button>
+              )}
             </div>
           </>
         )}

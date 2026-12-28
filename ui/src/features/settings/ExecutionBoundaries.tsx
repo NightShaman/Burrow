@@ -1,4 +1,5 @@
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../app/api';
@@ -123,7 +124,7 @@ export function ExecutionBoundaries({
     }
   };
 
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty:
       status !== 'loading' &&
       status !== 'error' &&
@@ -296,14 +297,7 @@ export function ExecutionBoundaries({
           >
             Add hard block
           </button>
-          <button
-            className="primary"
-            type="button"
-            onClick={() => void save()}
-            disabled={status !== 'idle'}
-          >
-            {status === 'saving' ? 'Saving…' : 'Save boundaries'}
-          </button>
+          {actions}
         </div>
         {status === 'error' && (
           <button

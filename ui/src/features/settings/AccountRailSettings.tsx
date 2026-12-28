@@ -1,3 +1,4 @@
+import { useLocalDraft } from './GeneralDraft';
 import { antigravityGroups } from '../../app/antigravityUsage';
 import {
   isAntigravityGroupHidden,
@@ -12,7 +13,10 @@ import { SettingSection } from './SettingsPrimitives';
 import './accountRailSettings.css';
 
 export function AccountRailSettings({ providers }: { providers: SavedProvider[] }) {
-  const preferences = useAccountRailPreferences();
+  const [preferences, update, actions] = useLocalDraft(
+    useAccountRailPreferences(),
+    writeAccountRailPreferences,
+  );
   const { order, hiddenIds, hiddenAntigravityGroups = [] } = preferences;
   const accounts = orderAccountStatusCards(
     oauthAccounts(providers).map(({ provider, vendor }) => ({
@@ -36,7 +40,7 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
             className="account-rail-settings-list"
             items={accounts}
             onReorder={(ids) =>
-              writeAccountRailPreferences({
+              update({
                 ...preferences,
                 order: mergeVisibleOrder(order, ids),
               })
@@ -49,7 +53,7 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                     checked={!hiddenIds.includes(id)}
                     aria-label={`Show ${name}`}
                     onChange={(event) => {
-                      writeAccountRailPreferences({
+                      update({
                         ...preferences,
                         hiddenIds: event.target.checked
                           ? hiddenIds.filter((hiddenId) => hiddenId !== id)
@@ -71,7 +75,7 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
                           aria-label={`Show ${group} for ${name}`}
                           checked={!isAntigravityGroupHidden(hiddenAntigravityGroups, id, group)}
                           onChange={(event) => {
-                            writeAccountRailPreferences({
+                            update({
                               ...preferences,
                               hiddenAntigravityGroups: event.target.checked
                                 ? hiddenAntigravityGroups.filter(
@@ -93,6 +97,7 @@ export function AccountRailSettings({ providers }: { providers: SavedProvider[] 
       ) : (
         <p className="hint">No OAuth accounts connected.</p>
       )}
+      {actions}
     </SettingSection>
   );
 }

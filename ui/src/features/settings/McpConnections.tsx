@@ -1,5 +1,6 @@
+import { useGeneralActions } from './GeneralDraft';
 import './inventoryCardDensity.css';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../app/api';
@@ -238,25 +239,32 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
     }
     return false;
   };
-  useUnsavedChanges({
-    dirty:
-      !savedRefreshPending &&
-      JSON.stringify([
-        name,
-        transport,
-        lifecycle,
-        baseUrl,
-        command,
-        argsText,
-        apiKey,
-        environmentVariables.map(({ rowId: _rowId, ...variable }) => variable),
-        httpHeaders.map(({ rowId: _rowId, ...header }) => header),
-        verifyTls,
-      ]) !== baseline,
-    busy: busy !== 'idle',
-    save,
-    discard: reset,
-  });
+  const draftActions = useGeneralActions(
+    {
+      dirty:
+        !savedRefreshPending &&
+        JSON.stringify([
+          name,
+          transport,
+          lifecycle,
+          baseUrl,
+          command,
+          argsText,
+          apiKey,
+          environmentVariables.map(({ rowId: _rowId, ...variable }) => variable),
+          httpHeaders.map(({ rowId: _rowId, ...header }) => header),
+          verifyTls,
+        ]) !== baseline,
+      busy: busy !== 'idle',
+      save,
+      discard: () => {
+        const current = connections.find((connection) => connection.id === editingId);
+        if (current) edit(current);
+        else reset();
+      },
+    },
+    inventoryState !== 'ready' || savedRefreshPending || !valid,
+  );
   const discover = async (id: string) => {
     if (savedRefreshPending || busy !== 'idle') return;
     setBusy('discovering');
@@ -624,15 +632,7 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
               Cancel
             </button>
           )}
-          <button
-            className="primary"
-            onClick={() => void save()}
-            disabled={
-              busy !== 'idle' || inventoryState !== 'ready' || savedRefreshPending || !valid
-            }
-          >
-            {busy === 'saving' ? 'Saving…' : editingId ? 'Save changes' : 'Add MCP server'}
-          </button>
+          {draftActions}
         </div>
         {error && inventoryState !== 'failed' && (
           <p className="settings-request-error" role="alert">

@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
@@ -65,12 +66,12 @@ it('preserves blank secret while saving URL metadata, including clearing URL', a
   fireEvent.change(screen.getByLabelText(/Delivery URL/), {
     target: { value: 'https://burrow.example/api/events/github' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save receiver' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText(/Receiver saved/);
   expect(body()).toEqual({ deliveryUrl: 'https://burrow.example/api/events/github' });
   mock.mockClear();
   fireEvent.change(screen.getByLabelText(/Delivery URL/), { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save receiver' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(body()).toEqual({ deliveryUrl: '' }));
 });
 it('sends a replacement with exact bytes then clears the password field', async () => {
@@ -78,7 +79,7 @@ it('sends a replacement with exact bytes then clears the password field', async 
   fireEvent.change(screen.getByLabelText(/Webhook secret/), {
     target: { value: ' exact secret bytes ' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save receiver' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText(/Receiver saved/);
   expect(body()).toEqual({ deliveryUrl: '', secret: ' exact secret bytes ' });
   expect((screen.getByLabelText(/Webhook secret/) as HTMLInputElement).value).toBe('');
@@ -89,7 +90,7 @@ it('only clears on explicit checkbox plus save, never sends replacement and clea
   fireEvent.click(screen.getByLabelText('Clear stored secret on save'));
   expect(mock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   expect((screen.getByLabelText(/Webhook secret/) as HTMLInputElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Save receiver' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Not configured');
   expect(body()).toEqual({ deliveryUrl: '', clearSecret: true });
 });
@@ -119,7 +120,7 @@ it('rejects invalid URLs without mutation', async () => {
     'https://burrow.example/api/events/github#',
   ]) {
     fireEvent.change(screen.getByLabelText(/Delivery URL/), { target: { value } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save receiver' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(screen.getByRole('alert').textContent).toContain('absolute HTTP(S)');
   }
   expect(mock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
@@ -128,10 +129,10 @@ it('retains failed draft and supports discard without mutation', async () => {
   await show();
   mock.mockRejectedValue(new Error('Offline'));
   fireEvent.change(screen.getByLabelText(/Webhook secret/), { target: { value: 'unsaved' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save receiver' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Could not save receiver: Offline');
   expect((screen.getByLabelText(/Webhook secret/) as HTMLInputElement).value).toBe('unsaved');
-  fireEvent.click(screen.getByRole('button', { name: 'Discard receiver changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   expect((screen.getByLabelText(/Webhook secret/) as HTMLInputElement).value).toBe('');
 });
 it('does not present read errors as unconfigured and retries', async () => {
@@ -139,7 +140,7 @@ it('does not present read errors as unconfigured and retries', async () => {
   render(<WorkflowReceiverSettings />);
   await screen.findByText(/Could not load receiver/);
   expect(screen.queryByText('Not configured')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Save receiver' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
   mock.mockResolvedValue({ ok: true, settings: initial });
   fireEvent.click(screen.getByRole('button', { name: 'Retry receiver' }));
   await screen.findByText('Configured');
@@ -159,6 +160,6 @@ it('registers receiver drafts with the shared unsaved navigation guard', async (
   fireEvent.change(screen.getByLabelText(/Webhook secret/), { target: { value: 'draft' } });
   fireEvent.click(screen.getByText('Leave'));
   expect(screen.getByRole('alertdialog').textContent).toContain('Unsaved changes');
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect((screen.getByLabelText(/Webhook secret/) as HTMLInputElement).value).toBe('');
 });

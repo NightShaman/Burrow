@@ -1,5 +1,6 @@
+import { useGeneralActions } from './GeneralDraft';
 import { createPortal } from 'react-dom';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { Field, SettingSection } from './SettingsPrimitives';
@@ -96,7 +97,7 @@ export function GlobalProfileDocuments({
     }
   };
 
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty:
       state !== 'loading' &&
       state !== 'error' &&
@@ -126,16 +127,7 @@ export function GlobalProfileDocuments({
             {error}
           </p>
         )}
-        <div className="card-actions">
-          <button
-            className="primary"
-            type="button"
-            onClick={() => void save()}
-            disabled={state !== 'idle'}
-          >
-            {state === 'saving' ? 'Saving…' : 'Save Global documents'}
-          </button>
-        </div>
+        <div className="card-actions">{actions}</div>
       </SettingSection>
     </div>
   );

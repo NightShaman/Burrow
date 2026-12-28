@@ -1,6 +1,8 @@
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type MinionHarness } from '../../app/api';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+
 import { Field } from './SettingsPrimitives';
 import { CodexMinionModel } from './CodexMinionModel';
 import { ClaudeMinionModel } from './ClaudeMinionModel';
@@ -33,7 +35,7 @@ export function MinionTypeSettings({
   const [retry, setRetry] = useState(0);
   const owner = useRef<object | null>(null);
   const busy = useRef(false);
-  const navigate = useUnsavedNavigation();
+
   const path = `/api/agents/${encodeURIComponent(resourceId)}/minion-settings`;
   useEffect(() => {
     const token = {};
@@ -103,11 +105,12 @@ export function MinionTypeSettings({
     }
     return false;
   };
+  const navigate = useUnsavedNavigation();
   const dirty = (state === 'idle' || state === 'saving') && value !== baseline;
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty,
     busy: state === 'saving',
-    resumeAfterAutosave: true,
+
     save: () => save(),
     discard: () => {
       setValue(baseline);
@@ -123,13 +126,8 @@ export function MinionTypeSettings({
           disabled={state !== 'idle'}
           onChange={(event) => {
             const next = event.target.value as MinionHarness;
-            const token = owner.current;
-            // Changing type may remove the current model editor. Protect its failed drafts first.
-            navigate(() => {
-              if (owner.current !== token) return;
-              setValue(next);
-              void save(next);
-            });
+            if (dirty) setValue(next);
+            else navigate(() => setValue(next));
           }}
         >
           <option value="burrow">Burrow Minion</option>
@@ -149,11 +147,7 @@ export function MinionTypeSettings({
           {error}
         </p>
       )}
-      {dirty && state === 'idle' && (
-        <button type="button" className="secondary" onClick={() => void save()}>
-          Retry saving minion type
-        </button>
-      )}
+      {actions}
       {saved && <p role="status">Default minion type saved.</p>}
       {state !== 'loading' &&
         state !== 'error' &&

@@ -60,7 +60,7 @@ it.each(['list-detail', 'form', 'form-inventory'])(
     expect((ui.getByLabelText('Text') as HTMLInputElement).type).toBe('text');
     expect(ui.getByLabelText('Choice').tagName).toBe('SELECT');
     fireEvent.click(ui.getByLabelText('Enabled'));
-    fireEvent.click(ui.getByText('Save'));
+    fireEvent.click(ui.getByText('Save changes'));
     expect(handler).toHaveBeenCalledWith('save', {
       secret: 'hidden',
       enabled: false,

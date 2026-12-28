@@ -1,5 +1,6 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useToolReasoning } from './ToolReasoning';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
@@ -85,24 +86,22 @@ export function AgentMcpTools({
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'error'>('loading');
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
-  const [failedGrants, setFailedGrants] = useState<Record<string, boolean>>({});
+
   const requestVersion = useRef(0);
-  const accepted = useRef<Set<string>>(new Set());
-  const failed = useRef<Record<string, boolean>>({});
+
   const saving = useRef(false);
   useEffect(() => {
     const version = ++requestVersion.current;
     const controller = new AbortController();
     saving.current = false;
-    accepted.current = new Set();
-    failed.current = {};
+
     setState('loading');
     setError('');
     setConnections([]);
     setEnabled(new Set());
     setBaseline([]);
     setPreservedGrants([]);
-    setFailedGrants({});
+
     setSelectedConnectionId('');
     Promise.all([
       request<{ connections: McpConnection[] }>('/api/settings/mcp-connections', {
@@ -139,7 +138,7 @@ export function AgentMcpTools({
           .filter((tool) => tool.enabled && editableKeys.has(grantKey(tool)))
           .map(grantKey)
           .sort();
-        accepted.current = new Set(loaded);
+
         setEnabled(new Set(loaded));
         setBaseline(loaded);
         setState('idle');
@@ -155,10 +154,7 @@ export function AgentMcpTools({
       });
     return () => controller.abort();
   }, [agentId, retry]);
-  const updateFailed = (next: Record<string, boolean>) => {
-    failed.current = next;
-    setFailedGrants(next);
-  };
+
   const grantRows = (selection: Set<string>) => [
     ...preservedGrants,
     ...connections.flatMap((connection) =>
@@ -167,24 +163,10 @@ export function AgentMcpTools({
         .map((tool) => ({ connectionId: connection.id, toolName: tool.name, enabled: true })),
     ),
   ];
-  const saveChanges = async (changes: Record<string, boolean>) => {
+  const save = async () => {
     if (state !== 'idle' || saving.current) return false;
-    const effectiveChanges = Object.fromEntries(
-      Object.entries(changes).filter(([key, value]) => accepted.current.has(key) !== value),
-    );
-    if (Object.keys(effectiveChanges).length === 0) {
-      const nextFailed = { ...failed.current };
-      Object.keys(changes).forEach((key) => delete nextFailed[key]);
-      updateFailed(nextFailed);
-      setBaseline([...accepted.current].sort());
-      if (Object.keys(nextFailed).length === 0) setError('');
-      return true;
-    }
+    const nextAccepted = enabled;
     const version = requestVersion.current;
-    const nextAccepted = new Set(accepted.current);
-    Object.entries(effectiveChanges).forEach(([key, value]) =>
-      value ? nextAccepted.add(key) : nextAccepted.delete(key),
-    );
     saving.current = true;
     setState('saving');
     setError('');
@@ -200,17 +182,12 @@ export function AgentMcpTools({
       );
       if (requestVersion.current !== version) return false;
       validateAcknowledgement(response, resourceId, tools);
-      accepted.current = nextAccepted;
+
       setBaseline([...nextAccepted].sort());
-      const nextFailed = { ...failed.current };
-      Object.keys(changes).forEach((key) => delete nextFailed[key]);
-      updateFailed(nextFailed);
-      if (Object.keys(nextFailed).length > 0)
-        setError('Could not save some MCP tool changes. Retry them before leaving settings.');
+
       return true;
     } catch (cause) {
       if (requestVersion.current === version) {
-        updateFailed({ ...failed.current, ...effectiveChanges });
         setError(
           cause instanceof Error
             ? `Could not save MCP tools: ${cause.message}`
@@ -228,13 +205,11 @@ export function AgentMcpTools({
   const toggleConnection = (connection: McpConnection) => {
     const keys = grantableTools(connection).map((tool) => `${connection.id}:${tool.name}`);
     const selectAll = !keys.every((key) => enabled.has(key));
-    const changes = Object.fromEntries(keys.map((key) => [key, selectAll]));
     setEnabled((current) => {
       const next = new Set(current);
       keys.forEach((key) => (selectAll ? next.add(key) : next.delete(key)));
       return next;
     });
-    void saveChanges(changes);
   };
   const toggleTool = (connection: McpConnection, tool: McpTool) => {
     if (isModAuthorizedTool(connection, tool)) return;
@@ -245,24 +220,19 @@ export function AgentMcpTools({
       nextEnabled ? next.add(key) : next.delete(key);
       return next;
     });
-    void saveChanges({ [key]: nextEnabled });
   };
-  const save = async () => {
-    const keys = new Set([...accepted.current, ...enabled]);
-    return saveChanges(Object.fromEntries([...keys].map((key) => [key, enabled.has(key)])));
-  };
-  const retryFailed = () => void saveChanges({ ...failed.current });
-  useUnsavedChanges({
+
+  const actions = useGeneralActions({
     dirty:
       state !== 'loading' &&
       state !== 'error' &&
       JSON.stringify([...enabled].sort()) !== JSON.stringify(baseline),
     busy: state === 'saving',
-    resumeAfterAutosave: true,
+
     save,
     discard: () => {
       setEnabled(new Set(baseline));
-      updateFailed({});
+
       setError('');
     },
   });
@@ -416,18 +386,7 @@ export function AgentMcpTools({
               </p>
             )}
             {state === 'saving' && <p role="status">Saving MCP tool grants…</p>}
-            {Object.keys(failedGrants).length > 0 && (
-              <div className="card-actions">
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={retryFailed}
-                  disabled={state !== 'idle'}
-                >
-                  Retry failed MCP tool changes
-                </button>
-              </div>
-            )}
+            {actions}
           </SettingSection>
         ) : (
           <>
@@ -481,18 +440,7 @@ export function AgentMcpTools({
         </p>
       )}
       {state === 'saving' && <p role="status">Saving MCP tool grants…</p>}
-      {Object.keys(failedGrants).length > 0 && (
-        <div className="card-actions">
-          <button
-            className="secondary"
-            type="button"
-            onClick={retryFailed}
-            disabled={state !== 'idle'}
-          >
-            Retry failed MCP tool changes
-          </button>
-        </div>
-      )}
+      {actions}
     </SettingSection>
   );
 }

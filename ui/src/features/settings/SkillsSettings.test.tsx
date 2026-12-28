@@ -56,14 +56,19 @@ describe('shared Skills settings', () => {
     fireEvent.change(within(configuration).getByDisplayValue('# Review'), {
       target: { value: '# Revised' },
     });
-    fireEvent.click(within(configuration).getByRole('button', { name: 'Save skill' }));
+    fireEvent.click(within(configuration).getAllByRole('button', { name: 'Save changes' })[0]);
     await waitFor(() =>
       expect(mocked).toHaveBeenCalledWith(
         '/api/settings/skills/review',
         expect.objectContaining({ method: 'PATCH', body: expect.stringContaining('# Revised') }),
       ),
     );
-    fireEvent.click(within(configuration).getByRole('checkbox', { name: 'Agent' }));
+    fireEvent.click(await within(configuration).findByRole('checkbox', { name: 'Agent' }));
+    fireEvent.click(
+      within(configuration)
+        .getAllByRole('button', { name: 'Save changes' })
+        .find((b) => !b.hasAttribute('disabled'))!,
+    );
     await waitFor(() =>
       expect(mocked).toHaveBeenCalledWith(
         '/api/agents/agent/skills',
@@ -130,7 +135,7 @@ describe('shared Skills settings', () => {
         ([path, init]) => path === '/api/settings/skills' && init?.method === 'POST',
       ),
     ).toBe(false);
-    fireEvent.click(within(configuration).getByRole('button', { name: 'Create skill' }));
+    fireEvent.click(within(configuration).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => {
       const call = mocked.mock.calls.find(
         ([path, init]) => path === '/api/settings/skills' && init?.method === 'POST',
@@ -190,14 +195,14 @@ describe('shared Skills settings', () => {
         configurationTarget={configuration}
       />,
     );
-    await within(configuration).findByRole('button', { name: 'Create skill' });
+    await within(configuration).findByRole('button', { name: 'Save changes' });
     fireEvent.change(within(configuration).getByLabelText('ID'), { target: { value: 'shared' } });
     fireEvent.change(within(configuration).getByLabelText('Name'), { target: { value: 'Shared' } });
     fireEvent.change(within(configuration).getByLabelText('Content'), {
       target: { value: longContent },
     });
     fireEvent.click(within(configuration).getByRole('checkbox', { name: 'Assign globally' }));
-    fireEvent.click(within(configuration).getByRole('button', { name: 'Create skill' }));
+    fireEvent.click(within(configuration).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => {
       const call = mocked.mock.calls.find(
         ([path, init]) => path === '/api/settings/skills' && init?.method === 'POST',
@@ -280,9 +285,9 @@ it('preserves dirty content through membership/catalog refresh and saves that dr
   await waitFor(() =>
     expect(mocked.mock.calls.some(([path]) => path === '/api/agents/new/skills')).toBe(true),
   );
-  await within(configuration).findByRole('button', { name: 'Save skill' });
+  await within(configuration).findAllByText('Save changes');
   expect(screen.getByLabelText('Content')).toHaveProperty('value', '# Unsaved');
-  fireEvent.click(screen.getByRole('button', { name: 'Save skill' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Save changes' })[0]);
   await waitFor(() =>
     expect(mocked).toHaveBeenCalledWith(
       '/api/settings/skills/review',
@@ -353,7 +358,7 @@ it('uses the Settings primary surface and portals only the inventory', async () 
   fireEvent.click(within(overflow).getByRole('button', { name: /^Review/ }));
   expect(screen.getByLabelText('Content')).toHaveProperty('value', '# Review');
   expect(overflow.querySelector('textarea')).toBeNull();
-  expect(within(overflow).queryByRole('button', { name: 'Save skill' })).toBeNull();
+  expect(within(overflow).queryByRole('button', { name: 'Save changes' })).toBeNull();
   expect(
     screen.getByRole('checkbox', { name: 'Agent' }).closest('.settings-overflow-content'),
   ).toBeNull();
@@ -405,7 +410,7 @@ it('keeps repository import separate from text creation', async () => {
   expect(screen.queryByLabelText('Name')).toBeNull();
   view.rerender(<SkillsSettings section="text" agents={[]} agentId="agent" />);
   expect(screen.getByLabelText('Name')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Create skill' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
 });
 
 it('shows inventory only for Installed skills and restores it on return', async () => {
@@ -436,7 +441,7 @@ it('shows inventory only for Installed skills and restores it on return', async 
 it('uses a visible primary action for creating a new skill', async () => {
   mocked.mockResolvedValue({ skills: [] } as never);
   render(<SkillsSettings section="text" agents={agents} agentId={agents[0].id} />);
-  const create = await screen.findByRole('button', { name: 'Create skill' });
+  const create = await screen.findByRole('button', { name: 'Save changes' });
   expect(create.classList.contains('primary')).toBe(true);
   expect(create).toHaveProperty('disabled', true);
   fireEvent.change(screen.getByRole('textbox', { name: 'ID' }), { target: { value: 'new-skill' } });
@@ -444,4 +449,19 @@ it('uses a visible primary action for creating a new skill', async () => {
     target: { value: 'New skill' },
   });
   expect(create).toHaveProperty('disabled', false);
+});
+it('stages direct agent assignments and preserves a rejected draft', async () => {
+  mocked.mockImplementation(async (path, init) => {
+    if (init?.method) throw Error('offline');
+    return (path === '/api/settings/skills' ? { skills: [skill] } : grants) as never;
+  });
+  render(<SkillsSettings agentView agents={agents} agentId="agent" />);
+  const toggle = await screen.findByRole('checkbox', { name: 'Review' });
+  fireEvent.click(toggle);
+  expect(mocked.mock.calls.some(([, init]) => init?.method)).toBe(false);
+  fireEvent.click(screen.getByText('Save changes'));
+  await screen.findByRole('alert');
+  expect(toggle).toHaveProperty('checked', true);
+  fireEvent.click(screen.getByText('Discard'));
+  expect(toggle).toHaveProperty('checked', false);
 });

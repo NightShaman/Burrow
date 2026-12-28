@@ -126,6 +126,7 @@ it.each([upload, paste])(
     fireEvent.change(name, { target: { value: 'unfinished' } });
     fireEvent.blur(name, { relatedTarget: screen.getByText('Upload') });
     choose();
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await screen.findByText('Reference photo saved.');
     expect(mutations()).toEqual([
       [
@@ -140,6 +141,7 @@ it.each([upload, paste])(
     expect(name).toHaveProperty('value', 'unfinished');
     expect(screen.getByLabelText('Reference photo file')).toHaveProperty('value', 'saved.png');
     choose(new File(['xyz'], 'replacement.webp', { type: 'image/webp' }));
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await waitFor(() => expect(mutations()).toHaveLength(2));
     await waitFor(() => expect(screen.getByText('Replace')).toHaveProperty('disabled', false));
     expect(JSON.parse(mutations()[1][1]!.body as string)).toEqual({
@@ -147,6 +149,7 @@ it.each([upload, paste])(
       content: 'data:image/webp;base64,eHl6',
     });
     fireEvent.click(screen.getByText('Remove reference photo'));
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await screen.findByText('Reference photo removed.');
     expect(mutations()[2]).toEqual([
       endpoint,
@@ -187,6 +190,7 @@ it('accepts the 20 MiB boundary and prevents duplicate writes or unrelated edits
     }),
   );
   upload();
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await waitFor(() => expect(mutations()).toHaveLength(1));
   expect(screen.getByLabelText('Displayed name')).toHaveProperty('disabled', true);
   expect(screen.getByText('Upload')).toHaveProperty('disabled', true);
@@ -207,6 +211,7 @@ it.each([upload, paste])(
     render(<Form leave={leave} />);
     await screen.findByRole('img', { name: 'Alpha reference photo' });
     choose();
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await screen.findByText('upload denied');
     expect(screen.getByLabelText('Reference photo file')).toHaveProperty('value', 'portrait.png');
     expect(screen.getByRole('img', { name: 'Alpha reference photo' })).toHaveProperty(
@@ -215,16 +220,17 @@ it.each([upload, paste])(
     );
     fireEvent.click(screen.getByText('Leave'));
     fireEvent.click(screen.getByText('Stay'));
-    fireEvent.click(screen.getByText('Retry saving reference photo'));
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await waitFor(() => expect(mutations()).toHaveLength(2));
     await waitFor(() =>
-      expect(screen.getByText('Retry saving reference photo')).toHaveProperty('disabled', false),
+      expect(screen.getAllByText('Save changes')[0]).toHaveProperty('disabled', false),
     );
     fireEvent.click(screen.getByText('Leave'));
-    fireEvent.click(screen.getByText('Discard'));
+    fireEvent.click(screen.getAllByText('Discard').at(-1)!);
     expect(leave).toHaveBeenCalledOnce();
     expect(screen.getByLabelText('Reference photo file')).toHaveProperty('value', 'one.png');
     choose();
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     await screen.findByText('upload denied');
     vi.mocked(api).mockResolvedValue(ack(photo('new')));
     fireEvent.click(screen.getByText('Leave'));
@@ -240,10 +246,11 @@ it('failed removal retains preview and retries DELETE instead of an upload', asy
   await screen.findByRole('img', { name: 'Alpha reference photo' });
   vi.mocked(api).mockRejectedValueOnce(new Error('remove denied'));
   fireEvent.click(screen.getByText('Remove reference photo'));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await screen.findByText('remove denied');
-  expect(screen.getByRole('img', { name: 'Alpha reference photo' })).toBeTruthy();
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
   vi.mocked(api).mockResolvedValue(ack(null));
-  fireEvent.click(screen.getByText('Retry saving reference photo'));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await screen.findByText('Reference photo removed.');
   expect(mutations().map(([, init]) => init?.method)).toEqual(['DELETE', 'DELETE']);
 });
@@ -281,9 +288,10 @@ it.each([
   await waitFor(() => expect(screen.getByText('Upload')).toHaveProperty('disabled', false));
   vi.mocked(api).mockResolvedValue(invalid);
   upload();
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await screen.findByText('Invalid reference photo acknowledgement.');
   expect(screen.queryByText('Reference photo saved.')).toBeNull();
-  expect(screen.getByText('Retry saving reference photo')).toBeTruthy();
+  expect(screen.getAllByText('Save changes')[0]).toBeTruthy();
 });
 
 it('ignores stale metadata and upload results after resource-only selection changes or unmount', async () => {
@@ -298,6 +306,7 @@ it('ignores stale metadata and upload results after resource-only selection chan
   const write = deferred<unknown>();
   vi.mocked(api).mockReturnValueOnce(write.promise);
   upload();
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await waitFor(() => expect(mutations()).toHaveLength(1));
   view.rerender(<Form selected={{ ...agent, resourceId: 'node::c', name: 'Charlie' }} />);
   await act(async () => write.resolve(ack(photo('old', 'node::b'), 'node::b')));
@@ -316,9 +325,11 @@ it('cancels old preview reads and suppresses an upload still reading the file af
     .spyOn(FileReader.prototype, 'readAsDataURL')
     .mockImplementation(() => {});
   upload();
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   view.rerender(<Form selected={{ ...agent, resourceId: 'node::b', name: 'Bravo' }} />);
   await act(async () => read.resolve(new Blob(['x'])));
-  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(URL.createObjectURL).toHaveBeenCalledOnce();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:photo');
   expect(mutations()).toHaveLength(0);
   readAsDataURL.mockRestore();
 });
@@ -331,6 +342,7 @@ it('loads under React StrictMode without accepting the disposed first effect', a
   );
   await waitFor(() => expect(screen.getByText('Upload')).toHaveProperty('disabled', false));
   upload();
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await screen.findByText('Reference photo saved.');
   expect(mutations()).toHaveLength(1);
 });
@@ -391,6 +403,7 @@ it('ignores paste before metadata loads and while a paste save is in flight', as
   expect(mutations()).toHaveLength(0);
   await act(async () => loading.resolve(ack(null)));
   expect(paste()).toBe(false);
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   expect(paste()).toBe(true);
   await waitFor(() => expect(mutations()).toHaveLength(1));
   expect(screen.getByLabelText('Displayed name')).toHaveProperty('disabled', true);
@@ -409,6 +422,7 @@ it('guards pasted file reads after owner changes', async () => {
   });
   try {
     paste();
+    fireEvent.click(screen.getAllByText('Save changes')[0]);
     view.rerender(<Form selected={{ ...agent, resourceId: 'node::b', name: 'Bravo' }} />);
     await waitFor(() => expect(screen.getByText('Upload')).toHaveProperty('disabled', false));
     await act(async () => {

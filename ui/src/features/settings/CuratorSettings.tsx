@@ -1,5 +1,5 @@
 import './continuitySettings.css';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { ProviderModelFields } from './ProviderModelFields';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
@@ -68,16 +68,6 @@ function validateCuratorStatus(
 }
 
 type CuratorMode = CuratorSelection['kind'];
-const adjustmentKeys = [
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-];
 const normalizedTemperature = (value: string) => Math.min(0.5, Math.max(0, Number(value) || 0));
 
 export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvider[] }) {
@@ -103,11 +93,7 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
   const [baseline, setBaseline] = useState('');
   const owner = useRef<object | null>(null);
   const saving = useRef(false);
-  const acceptedSelection = useRef<CuratorSelection | null>(null);
-  const temperatureDraft = useRef('0');
-  const temperatureInteraction = useRef(false);
   const [notice, setNotice] = useState('');
-  const [temperatureFailed, setTemperatureFailed] = useState(false);
 
   const snapshot = JSON.stringify({
     mode,
@@ -131,7 +117,6 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
     setLocalPath(draft.localPath);
     setContextSize(draft.contextSize);
     setGpuLayers(draft.gpuLayers);
-    temperatureDraft.current = draft.temperature;
     setTemperature(draft.temperature);
   };
   useEffect(() => {
@@ -140,21 +125,16 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
     const controller = new AbortController();
     const load = async () => {
       saving.current = false;
-      acceptedSelection.current = null;
-      temperatureInteraction.current = false;
       setRequestState('loading');
       setStatus(null);
       setError('');
       setNotice('');
-      setTemperatureFailed(false);
       try {
         const result = await api<CuratorStatus>('/api/settings/curator', {
           signal: controller.signal,
         });
         if (owner.current !== ticket) return;
         validateCuratorStatus(result);
-        acceptedSelection.current = result.configured ? (result.selection ?? null) : null;
-        temperatureDraft.current = String(result.selection?.temperature ?? 0);
         setStatus(result);
         setRequestState('idle');
         if (result.selection?.kind === 'external') {
@@ -255,17 +235,20 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
       });
       if (owner.current !== ticket) return false;
       validateCuratorStatus(result, true);
-      acceptedSelection.current = result.selection!;
       setStatus(result);
-      setTemperatureFailed(false);
       setNotice('Tiddle settings saved.');
+      const selection = result.selection!;
       const accepted = JSON.stringify({
-        mode,
-        externalValue,
-        localPath,
-        contextSize,
-        gpuLayers,
-        temperature: String(result.selection?.temperature ?? nextTemperature),
+        mode: selection.kind,
+        externalValue:
+          selection.kind === 'external'
+            ? JSON.stringify({ connectionId: selection.connectionId, model: selection.model })
+            : externalValue,
+        localPath: selection.kind === 'local' ? selection.modelPath : localPath,
+        contextSize:
+          selection.kind === 'local' ? String(selection.contextSize ?? 4096) : contextSize,
+        gpuLayers: selection.kind === 'local' ? String(selection.gpuLayers ?? 0) : gpuLayers,
+        temperature: String(selection.temperature ?? nextTemperature),
       });
       setBaseline(accepted);
       restore(accepted);
@@ -286,65 +269,6 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
     }
   };
 
-  // Temperature is independent only when there is an accepted model identity.
-  // The PUT endpoint replaces a whole selection: never build this autosave from
-  // mode/provider/path/context/GPU drafts, even when they happen to be valid.
-  const saveTemperature = async () => {
-    const selection = acceptedSelection.current;
-    if (requestState !== 'idle' || !owner.current || saving.current || !selection) return false;
-    const nextTemperature = normalizedTemperature(temperatureDraft.current);
-    if (nextTemperature === (selection.temperature ?? 0)) {
-      setTemperatureFailed(false);
-      setError('');
-      setNotice('');
-      return true;
-    }
-    const ticket = owner.current;
-    saving.current = true;
-    setRequestState('saving');
-    setError('');
-    setNotice('');
-    try {
-      const result = await api<CuratorStatus>('/api/settings/curator', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...selection, temperature: nextTemperature }),
-      });
-      if (owner.current !== ticket) return false;
-      validateCuratorStatus(result, true);
-      const accepted = result.selection!;
-      acceptedSelection.current = accepted;
-      setStatus(result);
-      const value = String(accepted.temperature ?? nextTemperature);
-      temperatureDraft.current = value;
-      setTemperature(value);
-      // Advance only this field's baseline; unrelated model edits remain dirty.
-      setBaseline((current) => JSON.stringify({ ...JSON.parse(current), temperature: value }));
-      setTemperatureFailed(false);
-      setNotice('Tiddle temperature saved.');
-      return true;
-    } catch (cause) {
-      if (owner.current === ticket) {
-        setError(
-          cause instanceof Error
-            ? `Could not save Tiddle temperature: ${cause.message}`
-            : 'Could not save Tiddle temperature.',
-        );
-        setTemperatureFailed(true);
-      }
-      return false;
-    } finally {
-      if (owner.current === ticket) {
-        saving.current = false;
-        setRequestState('idle');
-      }
-    }
-  };
-  const commitTemperature = () => {
-    if (!temperatureInteraction.current) return;
-    temperatureInteraction.current = false;
-    void saveTemperature();
-  };
   const temperatureControl = (
     <Field label={`Temperature · ${Number(temperature).toFixed(2)}`}>
       <input
@@ -353,30 +277,8 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
         max="0.5"
         step="0.01"
         value={temperature}
-        onPointerDown={(event) => {
-          temperatureInteraction.current = true;
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-        }}
-        onPointerUp={commitTemperature}
-        onPointerCancel={commitTemperature}
-        onLostPointerCapture={commitTemperature}
-        onKeyDown={(event) => {
-          if (adjustmentKeys.includes(event.key)) temperatureInteraction.current = true;
-        }}
-        onKeyUp={(event) => {
-          if (adjustmentKeys.includes(event.key)) commitTemperature();
-        }}
-        onBlur={(event) => {
-          if (isUnsavedChangesModalTarget(event.relatedTarget)) {
-            temperatureInteraction.current = false;
-            return;
-          }
-          commitTemperature();
-        }}
         onChange={(event) => {
-          temperatureDraft.current = event.target.value;
           setTemperature(event.target.value);
-          temperatureInteraction.current = true;
           setNotice('');
         }}
         disabled={requestState !== 'idle' || !status}
@@ -385,25 +287,35 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
     </Field>
   );
 
-  useUnsavedChanges({
-    dirty:
-      requestState !== 'loading' && requestState !== 'error' && !!baseline && snapshot !== baseline,
-    busy: requestState === 'saving',
-    resumeAfterAutosave: true,
-    save,
-    discard: () => {
-      if (baseline) restore(baseline);
-      temperatureInteraction.current = false;
-      setTemperatureFailed(false);
-      setError('');
-      setNotice('');
+  const actions = useGeneralActions(
+    {
+      dirty:
+        requestState !== 'loading' &&
+        requestState !== 'error' &&
+        !!baseline &&
+        snapshot !== baseline,
+      busy: requestState === 'saving',
+      save,
+      discard: () => {
+        if (baseline) restore(baseline);
+        setError('');
+        setNotice('');
+      },
     },
-  });
+    requestState !== 'idle' || !status,
+    !!status && !status.configured,
+  );
   const disabled = requestState !== 'idle' || !status;
 
   return (
     <SettingSection title="Tiddle Signal">
-      <div className="curator-card">
+      <div
+        className="curator-card"
+        onChange={() => {
+          setNotice('');
+          setError('');
+        }}
+      >
         <p className="hint">
           Maintains warm conversational continuity by periodically reviewing recent session activity
           for recurring people, projects, threads, decisions, and other meaningful context. Uses
@@ -488,10 +400,8 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
         )}
         <p className="hint" id="tiddle-temperature-help">
           Controls how much variation Tiddle Signal uses when creating continuity cards. Lower
-          values are more consistent; higher values are warmer and more varied.{' '}
-          {status?.configured
-            ? 'Temperature saves after adjustment for the saved model; other model edits require Save Tiddle Settings.'
-            : 'Choose and save a model before temperature can save independently.'}
+          values are more consistent; higher values are warmer and more varied. Save changes to
+          apply temperature and model together.
         </p>
         {status && (
           <p className={`curator-status ${status.available ? 'available' : 'unavailable'}`}>
@@ -515,28 +425,13 @@ export function CuratorSettings({ savedProviders }: { savedProviders: SavedProvi
           </button>
         )}
         {requestState === 'saving' && <p role="status">Saving Tiddle settings…</p>}
-        {baseline && snapshot !== baseline && requestState === 'idle' && (
-          <p role="status">Unsaved Tiddle settings changes.</p>
-        )}
         {notice && <p role="status">{notice}</p>}
-        {temperatureFailed && requestState === 'idle' && (
-          <button type="button" className="secondary" onClick={() => void saveTemperature()}>
-            Retry saving Tiddle temperature
-          </button>
-        )}
         {error && (
           <p className="settings-request-error" role="alert">
             {error}
           </p>
         )}
-        <button
-          type="button"
-          className="primary"
-          onClick={save}
-          disabled={disabled || (status?.configured && snapshot === baseline)}
-        >
-          {requestState === 'saving' ? 'Saving…' : 'Save Tiddle Settings'}
-        </button>
+        {actions}
       </div>
     </SettingSection>
   );

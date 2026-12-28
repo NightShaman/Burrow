@@ -1,4 +1,5 @@
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
@@ -41,6 +42,9 @@ export function AgentProfileDocuments({
   const request = <T,>(path: string, init?: RequestInit) => api<T>(path, init);
   const navigate = useUnsavedNavigation();
   const [baseline, setBaseline] = useState<ProfileDraft | null>(null);
+  // Both forms share one replacement endpoint. A guard may save both in sequence
+  // before the next render, so use the latest acknowledged counterpart.
+  const accepted = useRef({ documents: emptyDocuments(), globalProfile: emptyGlobalProfile() });
   const [documents, setDocuments] = useState<ProfileDocument[]>(emptyDocuments);
   const [globalProfile, setGlobalProfile] = useState<GlobalProfile>(emptyGlobalProfile);
   const [selectedKind, setSelectedKind] = useState<ProfileDocument['kind']>('SOUL');
@@ -74,10 +78,14 @@ export function AgentProfileDocuments({
         }));
         setDocuments(loaded);
         setBaseline({ documents: loaded });
-        setGlobalProfile({
-          useGlobalRules: result.globalProfile?.useGlobalRules === true,
-          useGlobalOrientation: result.globalProfile?.useGlobalOrientation === true,
-        });
+        accepted.current = {
+          documents: loaded,
+          globalProfile: {
+            useGlobalRules: result.globalProfile?.useGlobalRules === true,
+            useGlobalOrientation: result.globalProfile?.useGlobalOrientation === true,
+          },
+        };
+        setGlobalProfile(accepted.current.globalProfile);
         setState('idle');
       })
       .catch((cause) => {
@@ -104,7 +112,9 @@ export function AgentProfileDocuments({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...draft, globalProfile: nextGlobalProfile }),
       });
-      return requestVersion.current === version;
+      if (requestVersion.current !== version) return false;
+      accepted.current = { ...draft, globalProfile: nextGlobalProfile };
+      return true;
     } catch (cause) {
       if (requestVersion.current !== version) return false;
       setError(
@@ -122,11 +132,11 @@ export function AgentProfileDocuments({
   const save = async () => {
     if (state !== 'idle' || !dirty) return false;
     const snapshot = draft;
-    if (!(await persist(snapshot, globalProfile))) return false;
+    if (!(await persist(snapshot, accepted.current.globalProfile))) return false;
     setBaseline(snapshot);
     return true;
   };
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty: state !== 'loading' && state !== 'error' && dirty,
     busy: state === 'saving',
     save,
@@ -136,16 +146,19 @@ export function AgentProfileDocuments({
       setError('');
     },
   });
-  const updateGlobalProfile = async (key: keyof GlobalProfile, checked: boolean) => {
-    if (state !== 'idle') return;
-    const version = requestVersion.current;
-    const previous = globalProfile;
-    const next = { ...previous, [key]: checked };
-    setGlobalProfile(next);
-    // Immediate global switches must not commit unsaved text changes.
-    if (!(await persist(baseline ?? draft, next)) && requestVersion.current === version)
-      setGlobalProfile(previous);
-  };
+  const globalActions = useGeneralActions({
+    dirty:
+      !!baseline &&
+      JSON.stringify(globalProfile) !== JSON.stringify(accepted.current.globalProfile),
+    busy: state === 'saving',
+    save: () => persist({ documents: accepted.current.documents }, globalProfile),
+    discard: () => {
+      setGlobalProfile(accepted.current.globalProfile);
+      setError('');
+    },
+  });
+  const updateGlobalProfile = (key: keyof GlobalProfile, checked: boolean) =>
+    setGlobalProfile((current) => ({ ...current, [key]: checked }));
   const update = (kind: ProfileDocument['kind'], markdown: string) =>
     setDocuments((current) =>
       current.map((item) => (item.kind === kind ? { ...item, markdown } : item)),
@@ -157,7 +170,7 @@ export function AgentProfileDocuments({
         <input
           type="checkbox"
           checked={globalProfile.useGlobalRules}
-          onChange={(event) => void updateGlobalProfile('useGlobalRules', event.target.checked)}
+          onChange={(event) => updateGlobalProfile('useGlobalRules', event.target.checked)}
         />
         <span>
           <strong>Include Global Rules</strong>
@@ -172,9 +185,7 @@ export function AgentProfileDocuments({
         <input
           type="checkbox"
           checked={globalProfile.useGlobalOrientation}
-          onChange={(event) =>
-            void updateGlobalProfile('useGlobalOrientation', event.target.checked)
-          }
+          onChange={(event) => updateGlobalProfile('useGlobalOrientation', event.target.checked)}
         />
         <span>
           <strong>Include Global Orientation</strong>
@@ -185,6 +196,7 @@ export function AgentProfileDocuments({
           </small>
         </span>
       </label>
+      {globalActions}
     </fieldset>
   );
 
@@ -207,16 +219,7 @@ export function AgentProfileDocuments({
               {error}
             </p>
           )}
-          <div className="card-actions">
-            <button
-              className="primary"
-              type="button"
-              onClick={() => void save()}
-              disabled={state !== 'idle' || !dirty}
-            >
-              {state === 'saving' ? 'Saving…' : 'Save profile documents'}
-            </button>
-          </div>
+          <div className="card-actions">{actions}</div>
         </SettingSection>
       </div>
     );
@@ -303,15 +306,7 @@ export function AgentProfileDocuments({
                   {error}
                 </p>
               )}
-              <div className="card-actions">
-                <button
-                  className="primary"
-                  onClick={() => void save()}
-                  disabled={state !== 'idle' || !dirty}
-                >
-                  {state === 'saving' ? 'Saving…' : 'Save profile documents'}
-                </button>
-              </div>
+              <div className="card-actions">{actions}</div>
             </div>
           </details>
         </>

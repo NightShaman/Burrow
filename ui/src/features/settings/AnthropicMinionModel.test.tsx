@@ -53,6 +53,7 @@ it('loads unsupported legacy Off raw and editable without writing, then saves ex
   expect(puts()).toHaveLength(0);
   expect(screen.getByLabelText('Minion temperature')).toHaveProperty('disabled', true);
   fireEvent.change(mode(), { target: { value: 'adaptive' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Default minion model saved.');
   expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({ ...base, thinkingMode: 'adaptive' });
   expect(effort().selectedOptions[0].text).toBe('Default');
@@ -73,6 +74,7 @@ it('stages incompatible mode without rewriting effort and saves the pair only af
   expect(screen.getByText(/Saved effort.*max/)).toBeTruthy();
   expect(puts()).toHaveLength(0);
   fireEvent.change(effort(), { target: { value: 'high' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Default minion model saved.');
   expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({
     ...selected,
@@ -88,14 +90,15 @@ it('retains failed native pair and retries it without reverting the chosen mode'
   render(<DefaultMinionModel resourceId="a" savedProviders={[native]} />);
   await ready();
   fireEvent.change(mode(), { target: { value: 'adaptive' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/mode save rejected/);
   expect(mode().value).toBe('adaptive');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving minion thinking mode' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Default minion model saved.');
   expect(puts()).toHaveLength(2);
   expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({ ...base, thinkingMode: 'adaptive' });
 });
-it('keeps failed identity separate and disables native pair edits until that identity is accepted', async () => {
+it('keeps a failed identity editable until retry', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({ ok: true, selection: { ...base, thinkingMode: 'default' } })
     .mockRejectedValueOnce(new Error('model save rejected'))
@@ -106,11 +109,12 @@ it('keeps failed identity separate and disables native pair edits until that ide
   render(<DefaultMinionModel resourceId="a" savedProviders={[native]} />);
   await ready();
   fireEvent.change(screen.getByLabelText('Default minion model'), { target: { value: 'manual' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/model save rejected/);
-  expect(mode().disabled).toBe(true);
-  expect(effort().disabled).toBe(true);
+  expect(mode().disabled).toBe(false);
+  expect(effort().disabled).toBe(false);
   expect(puts()).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving minion model' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Default minion model saved.');
   expect(mode().disabled).toBe(false);
   expect(mode().value).toBe('default');
@@ -127,6 +131,7 @@ it('clears to inherit with null/null only and no implicit explicit mode', async 
   render(<DefaultMinionModel resourceId="a" savedProviders={[native]} />);
   await ready();
   fireEvent.change(screen.getByLabelText('Default minion provider'), { target: { value: '' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Default minion model saved.');
   expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({ connectionId: null, model: null });
   expect(screen.queryByLabelText('Minion thinking mode')).toBeNull();
@@ -138,6 +143,7 @@ it('rejects silently substituted native acknowledgements', async () => {
   render(<DefaultMinionModel resourceId="a" savedProviders={[native]} />);
   await ready();
   fireEvent.change(mode(), { target: { value: 'adaptive' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByRole('alert');
   expect(mode().value).toBe('adaptive');
   expect(screen.queryByText('Default minion model saved.')).toBeNull();
@@ -166,6 +172,7 @@ it('keeps the native temperature editable across several changes and commits onl
   fireEvent.change(temperature, { target: { value: '1.2' } });
   expect(puts()).toHaveLength(0);
   fireEvent.pointerUp(temperature, { pointerId: 1 });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Default minion model saved.');
   expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({ ...selected, temperature: 1.2 });
 });

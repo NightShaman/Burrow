@@ -1,6 +1,7 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 
 export type ReceiverSettings = {
@@ -108,7 +109,7 @@ export function WorkflowReceiverSettings() {
   const dirty = Boolean(
     settings && (deliveryUrl !== settings.deliveryUrl || secret || clearSecret),
   );
-  useUnsavedChanges({ dirty, busy, save, discard });
+  const draftActions = useGeneralActions({ dirty, busy, save, discard });
   return (
     <SettingSection title="Webhook receiver · global">
       <p className="settings-description">Shared by all agents.</p>
@@ -208,24 +209,7 @@ export function WorkflowReceiverSettings() {
                   : 'Incoming webhook deliveries will be rejected until a secret is configured.'}
               </p>
             )}
-            <div className="setting-actions">
-              <button
-                type="button"
-                className="secondary"
-                onClick={discard}
-                disabled={busy || !dirty}
-              >
-                Discard receiver changes
-              </button>
-              <button
-                type="button"
-                className="primary"
-                onClick={() => void save()}
-                disabled={busy || !dirty}
-              >
-                {busy ? 'Saving…' : 'Save receiver'}
-              </button>
-            </div>
+            <div className="setting-actions">{draftActions}</div>
           </div>
           <small className="field-hint">Ready means local signature verification only.</small>
         </>

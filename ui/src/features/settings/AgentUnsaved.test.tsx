@@ -39,18 +39,18 @@ it('guards an in-progress temperature draft; Stay retains and Discard restores w
   fireEvent.pointerDown(temperature(), { pointerId: 1 });
   fireEvent.change(temperature(), { target: { value: '1.1' } });
   fireEvent.click(screen.getByText('Leave'));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
   fireEvent.click(screen.getByText('Stay'));
   expect(leave).not.toHaveBeenCalled();
   expect(temperature().value).toBe('1.1');
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(leave).toHaveBeenCalledTimes(1);
   expect(temperature().value).toBe('0.2');
   expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
 });
 
-it('failed autosave stays guarded; failed guard retry retains the draft and cancels navigation', async () => {
+it('failed save stays guarded; failed guard retry retains the draft and cancels navigation', async () => {
   vi.mocked(api).mockImplementation(async (_path, init) => {
     if (init?.method === 'PUT') throw new Error('denied');
     return { ok: true, selection: loaded };
@@ -66,9 +66,10 @@ it('failed autosave stays guarded; failed guard retry retains the draft and canc
   fireEvent.pointerDown(temperature(), { pointerId: 1 });
   fireEvent.change(temperature(), { target: { value: '1.1' } });
   fireEvent.pointerUp(temperature(), { pointerId: 1 });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Could not save default minion model: denied/);
   fireEvent.click(screen.getByText('Leave'));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
   await waitFor(() =>
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2),

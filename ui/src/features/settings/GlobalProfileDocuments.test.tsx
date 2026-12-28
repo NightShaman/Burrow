@@ -42,7 +42,11 @@ it('edits and saves the complete Global Rules and Orientation set', async () => 
   expect(screen.getByLabelText('Markdown')).toHaveProperty('value', 'Global orientation');
   fireEvent.click(screen.getByRole('button', { name: 'Global Rules' }));
   fireEvent.change(screen.getByLabelText('Markdown'), { target: { value: 'Changed rules' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Global documents' }));
+  fireEvent.click(
+    screen
+      .getAllByRole('button', { name: 'Save changes' })
+      .find((button) => !button.closest('fieldset.profile-global-controls'))!,
+  );
   await waitFor(() =>
     expect(
       apiMock.mock.calls.some(
@@ -90,6 +94,7 @@ it('immediately persists each include-global control with the complete profile p
     expect(screen.getByText('Use only this agent’s Orientation.')).toBeTruthy();
 
     fireEvent.click(rules);
+    fireEvent.click(document.querySelector('.profile-global-controls button.primary')!);
     await waitFor(() =>
       expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1),
     );
@@ -100,6 +105,7 @@ it('immediately persists each include-global control with the complete profile p
     });
 
     fireEvent.click(orientation);
+    fireEvent.click(document.querySelector('.profile-global-controls button.primary')!);
     await waitFor(() =>
       expect(apiMock.mock.calls.filter(([, request]) => request?.method === 'PUT')).toHaveLength(2),
     );
@@ -127,6 +133,7 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
     render(<AgentProfileDocuments agentId="smatchet" overflowTarget={overflow} />);
     const rules = await screen.findByRole('checkbox', { name: /Include Global Rules/ });
     fireEvent.click(rules);
+    fireEvent.click(document.querySelector('.profile-global-controls button.primary')!);
     expect(rules).toHaveProperty('checked', true);
     const alerts = await screen.findAllByRole('alert');
     expect(alerts).not.toHaveLength(0);
@@ -135,6 +142,8 @@ it('surfaces an include-global save failure and restores the persisted checkbox 
         (alert) => alert.textContent === 'Could not save profile documents: settings unavailable',
       ),
     ).toBe(true);
+    expect(rules).toHaveProperty('checked', true);
+    fireEvent.click(document.querySelector('.profile-global-controls button.secondary')!);
     await waitFor(() => expect(rules).toHaveProperty('checked', false));
     expect(screen.getByText('Use only this agent’s Rules.')).toBeTruthy();
   } finally {
@@ -181,7 +190,11 @@ it.each([false, true])(
       const editor = screen.getByLabelText(withOverflow ? 'Markdown' : 'Important Notes');
       expect(editor).toHaveProperty('value', 'Keep current preference learning');
       fireEvent.change(editor, { target: { value: 'Updated preferences' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save profile documents' }));
+      fireEvent.click(
+        screen
+          .getAllByRole('button', { name: 'Save changes' })
+          .find((button) => !button.closest('fieldset.profile-global-controls'))!,
+      );
       await waitFor(() =>
         expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1),
       );

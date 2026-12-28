@@ -171,13 +171,19 @@ it('shows only account controls for pools, blocks empty membership, retains dire
   expect(screen.queryByLabelText('API key')).toBeNull();
   expect(screen.queryByRole('button', { name: /^OpenAI OAuth|^Anthropic OAuth/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
-  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
   fireEvent.click(screen.getByLabelText('first'));
-  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(
+    false,
+  );
   fireEvent.click(screen.getByText('Saved pools'));
   fireEvent.click(screen.getByRole('button', { name: /OpenAI LB.*accounts/ }));
   expect(screen.getByRole('alert').textContent).toContain('Remove unavailable accounts');
-  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
   fireEvent.click(screen.getByLabelText('Unavailable account: missing'));
   fireEvent.click(screen.getByLabelText('second'));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
@@ -224,7 +230,8 @@ it.each(['openai-lb', 'anthropic-lb'])(
     expect((screen.getByLabelText('Adapter') as HTMLSelectElement).value).toBe(apiType);
     expect(screen.queryByLabelText('Use shared')).toBeNull();
     expect(screen.queryByText('Model details')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed pool' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect((screen.getByLabelText('Adapter') as HTMLSelectElement).value).toBe('openai-lb'),
     );
@@ -345,7 +352,7 @@ it('loads the OpenAI checkbox, persists toggles both ways and defaults new pools
   fireEvent.click(screen.getByRole('button', { name: /OpenAI LB.*accounts/ }));
   expect(preference().checked).toBe(true);
   fireEvent.click(preference());
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)).pool.preferEarlierReset).toBe(
     false,
@@ -356,7 +363,7 @@ it('loads the OpenAI checkbox, persists toggles both ways and defaults new pools
   fireEvent.click(screen.getByLabelText('first'));
   fireEvent.click(preference());
   expect(preference().checked).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body)).pool.preferEarlierReset).toBe(
     true,
@@ -377,7 +384,7 @@ it('checks custom priorities and reserve bounds, preserving only selected priori
   );
   const change = (name: string, value: string) =>
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
-  const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+  const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
   fireEvent.click(screen.getByLabelText('first'));
   fireEvent.click(screen.getByLabelText('second'));
   change('Routing strategy', 'custom');

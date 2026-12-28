@@ -1,4 +1,4 @@
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { Field, SettingSection } from './SettingsPrimitives';
@@ -217,7 +217,7 @@ export function RetentionSettings() {
       return 'Enable at least one limit before turning on managed cleanup.';
     return '';
   }, [policy]);
-  // Explicit Apply (or guard Save) changes the live scheduler policy.
+  // Explicit Save (or guard Save) changes the live scheduler policy.
   const applyPolicy = async () => {
     if (status !== 'idle' || working.current) return false;
     if (validationError) {
@@ -350,9 +350,9 @@ export function RetentionSettings() {
     }
   };
 
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty: status !== 'loading' && status !== 'error' && policyKey !== savedPolicyKey,
-    busy: status !== 'idle',
+    busy: status !== 'idle' && status !== 'loading' && status !== 'error',
     save: applyPolicy,
     discard: () => {
       setPolicy(savedPolicy);
@@ -364,7 +364,7 @@ export function RetentionSettings() {
   return (
     <SettingSection title="Managed trace retention">
       <p className="settings-section-description">
-        Automatically remove old or oversized trace data. Edits stay on this screen until you apply
+        Automatically remove old or oversized trace data. Edits stay on this screen until you save
         the policy. Applying an enabled policy starts scheduled deletion, which may begin on the
         next scheduler check without a preview or Run now. Disabling this policy does not stop other
         retention policies or cleanup already in progress.
@@ -516,15 +516,8 @@ export function RetentionSettings() {
         >
           {status === 'running' ? 'Running…' : 'Run now'}
         </button>
-        <button
-          className="primary"
-          type="button"
-          onClick={() => void applyPolicy()}
-          disabled={status !== 'idle' || !dirty}
-        >
-          {status === 'saving' ? 'Applying…' : 'Apply policy'}
-        </button>
       </div>
+      {actions}
     </SettingSection>
   );
 }

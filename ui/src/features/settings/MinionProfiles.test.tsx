@@ -37,7 +37,7 @@ it('keeps a missing default visible and writes only its field', async () => {
   expect(await screen.findByText(/Spawning is blocked/)).toBeTruthy();
   expect((screen.getByLabelText('Default minion profile') as HTMLSelectElement).value).toBe('gone');
   fireEvent.change(screen.getByLabelText('Default minion profile'), { target: { value: '' } });
-  fireEvent.click(screen.getByText('Save default minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       '/api/agents/agent%2Fa/minion-settings',
@@ -50,7 +50,7 @@ it('disables without clearing instructions, model or host', async () => {
   render(<MinionProfiles agentId="a" />);
   await screen.findByDisplayValue('Reviewer');
   fireEvent.click(screen.getByLabelText('Enabled'));
-  fireEvent.click(screen.getByText('Save minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       '/api/settings/minions/p1?agentId=a',
@@ -71,9 +71,9 @@ it('allows Burrow inheritance but requires a native model', async () => {
   render(<MinionProfiles agentId="a" />);
   await screen.findByDisplayValue('Reviewer');
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } });
-  expect((screen.getByText('Save minion') as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false);
   fireEvent.change(screen.getByLabelText('Harness'), { target: { value: 'codex' } });
-  expect((screen.getByText('Save minion') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true);
 });
 it('offers all enabled connections for Burrow and only eligible native pools', () => {
   const connections = [
@@ -137,7 +137,7 @@ it('shows distinct qualified hosts even when another provider fails, and persist
   fireEvent.change(screen.getByLabelText('Execution host'), {
     target: { value: 'provider-a:shared' },
   });
-  fireEvent.click(screen.getByText('Save minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       expect.any(String),
@@ -153,7 +153,7 @@ it('retains a legacy bare host value when another profile field changes', async 
   await screen.findByText('Solo — saved host');
   expect(screen.getByLabelText('Execution host')).toHaveProperty('value', 'solo');
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } });
-  fireEvent.click(screen.getByText('Save minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenLastCalledWith(
       expect.any(String),
@@ -193,10 +193,10 @@ it.each([{ id: 'p1' }, { ...profile, name: 'Unacknowledged' }])(
     await screen.findByDisplayValue('Reviewer');
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } });
     vi.mocked(api).mockResolvedValue({ ok: true, profile: response });
-    fireEvent.click(screen.getByText('Save minion'));
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/Profile was not acknowledged/);
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Changed');
-    expect((screen.getByText('Save minion') as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false);
   },
 );
 
@@ -214,7 +214,7 @@ it('guards roster switches with stay and discard', async () => {
   fireEvent.click(screen.getByText('Stay'));
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Dirty');
   fireEvent.click(screen.getByRole('button', { name: 'Writer' }));
-  fireEvent.click(await screen.findByText('Discard'));
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   await screen.findByDisplayValue('Writer');
   expect(vi.mocked(api).mock.calls.some(([, init]) => !!init?.method)).toBe(false);
 });
@@ -232,7 +232,7 @@ it('edits the global roster without reading or writing any agent default and acc
     ),
   ).toBe(false);
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: name + 'x' } });
-  fireEvent.click(screen.getByText('Save minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith(
       '/api/settings/minions/p1',
@@ -247,7 +247,7 @@ it('distinguishes explicit Core from inherited execution and discovers provider 
   render(<MinionProfiles />);
   await screen.findByText('Worker (provider-a) — Connected');
   fireEvent.change(screen.getByLabelText('Execution host'), { target: { value: 'local' } });
-  fireEvent.click(screen.getByText('Save minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith(
       '/api/settings/minions/p1',
@@ -262,7 +262,7 @@ it('keeps agent default selections independent while using the same shared roste
   const { rerender } = render(view('a'));
   await screen.findByText('Reviewer');
   fireEvent.change(screen.getByLabelText('Default minion profile'), { target: { value: '' } });
-  fireEvent.click(screen.getByText('Save default minion'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith(
       '/api/agents/a/minion-settings',

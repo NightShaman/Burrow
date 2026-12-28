@@ -58,9 +58,9 @@ describe('settings contribution list-detail items', () => {
 
     expect(within(overflow).getByRole('button', { name: /Smatchet/, pressed: true })).toBeTruthy();
     expect(within(document.body).getByLabelText('Runs on').tagName).toBe('SELECT');
-    expect(within(document.body).getByRole('button', { name: 'Save assignment' })).toBeTruthy();
+    expect(within(document.body).getByRole('button', { name: 'Save changes' })).toBeTruthy();
     expect(within(overflow).queryByRole('combobox')).toBeNull();
-    expect(within(overflow).queryByRole('button', { name: 'Save assignment' })).toBeNull();
+    expect(within(overflow).queryByRole('button', { name: 'Save changes' })).toBeNull();
   });
 
   it('passes displayed item defaults when saving after selecting an item', async () => {
@@ -101,11 +101,17 @@ describe('settings contribution list-detail items', () => {
     fireEvent.click(within(overflow).getByRole('button', { name: /Hatchet/ }));
     expect(within(overflow).getByRole('button', { name: /Hatchet/, pressed: true })).toBeTruthy();
     expect(within(overflow).getByRole('button', { name: 'Local', pressed: false })).toBeTruthy();
-    fireEvent.click(within(document.body).getByRole('button', { name: 'Save' }));
+    expect(screen.getByLabelText('Gateway')).toHaveProperty('value', 'Hatchet');
+    fireEvent.change(screen.getByLabelText('Gateway'), { target: { value: 'Edited' } });
+    fireEvent.click(
+      within(screen.getByLabelText('Gateway').closest('section')!).getByRole('button', {
+        name: 'Save changes',
+      }),
+    );
     await waitFor(() =>
       expect(handleSettingsAction).toHaveBeenCalledWith('save:Hatchet', {
         'gateway:local': 'local',
-        'gateway:Hatchet': 'Hatchet',
+        'gateway:Hatchet': 'Edited',
       }),
     );
   });
@@ -175,7 +181,7 @@ it('keeps the gateway form in primary and only saved cards with revoke in overfl
     />,
   );
   expect(within(view.container).getByLabelText('Gateway ID')).toBeTruthy();
-  expect(within(view.container).getByText('Enroll or rotate gateway')).toBeTruthy();
+  expect(within(view.container).getByText('Save changes')).toBeTruthy();
   expect(within(view.container).queryByText('Hatchet')).toBeNull();
   expect(within(overflow).getByText('Hatchet')).toBeTruthy();
   expect(within(overflow).getByText('Curator')).toBeTruthy();
@@ -449,7 +455,9 @@ it('saves grouped inventory forms independently across refresh and guards unsave
   select('One');
   const guard = screen.getByRole('alertdialog', { name: 'Unsaved changes' });
   fireEvent.click(within(guard).getByRole('button', { name: 'Stay' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save workspace' }));
+  fireEvent.click(
+    within(screen.getByLabelText('Workspace').closest('fieldset')!).getByText('Save changes'),
+  );
   await waitFor(() =>
     expect(handler).toHaveBeenCalledWith(
       'save-two',
@@ -457,12 +465,14 @@ it('saves grouped inventory forms independently across refresh and guards unsave
     ),
   );
   fireEvent.change(screen.getByLabelText('New workspace'), { target: { value: 'D:/Work' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add host' }));
+  fireEvent.click(
+    within(screen.getByLabelText('New workspace').closest('fieldset')!).getByText('Save changes'),
+  );
   await screen.findByText('New host');
   expect(screen.getByLabelText('New workspace')).toHaveProperty('value', '');
   expect(screen.getByLabelText('Workspace')).toHaveProperty('value', '/new-root');
   expect(within(overflow).getByRole('button', { name: 'Two', pressed: true })).toBeTruthy();
-  expect(within(overflow).queryByRole('button', { name: 'Add host' })).toBeNull();
+  expect(within(overflow).queryByRole('button', { name: 'Save changes' })).toBeNull();
   select('One');
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(within(overflow).getByRole('button', { name: 'One', pressed: true })).toBeTruthy();

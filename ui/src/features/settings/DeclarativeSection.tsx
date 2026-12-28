@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useConfirm } from '../../app/ConfirmDialog';
+import { GeneralActions } from './GeneralDraft';
 import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import type { SettingsContribution, SettingsField, SettingsAction } from './SettingsContribution';
 import type { ModSettingsSection, ModSettingsModule } from './ModSettingsHost';
@@ -230,6 +231,24 @@ export function DeclarativeSection({
     items?.length ? (
       <div className="card-actions">
         {items.map((action) => {
+          if (fields?.length && action === actionForGroup({ fields, actions: items }))
+            return (
+              <GeneralActions
+                key={action.id}
+                draft={{
+                  dirty: fields.some((field) => values[field.id] !== baseline[field.id]),
+                  busy: Boolean(busy),
+                  save: () => requestAction(action, fields),
+                  discard: () => {
+                    setValues((current) => ({
+                      ...current,
+                      ...Object.fromEntries(fields.map((field) => [field.id, baseline[field.id]])),
+                    }));
+                    if (actionState?.id === action.id) setActionState(null);
+                  },
+                }}
+              />
+            );
           const saving = actionState?.id === action.id && actionState?.status === 'saving';
           return (
             <button
@@ -325,11 +344,7 @@ export function DeclarativeSection({
                     setEditingId(item.id);
                     setActionState(null);
                   };
-                  if (editing?.formGroups?.length || item.formGroups?.length) navigate(select);
-                  else {
-                    setValues(baseline);
-                    select();
-                  }
+                  navigate(select);
                 }}
               >
                 <strong>{item.label}</strong>
@@ -403,7 +418,7 @@ export function DeclarativeSection({
             editing?.fields ?? definition.fields,
           )}
           {editing && Boolean(definition.fields?.length) && (
-            <button type="button" disabled={busy} onClick={reset}>
+            <button type="button" disabled={busy} onClick={() => navigate(reset)}>
               Cancel
             </button>
           )}
@@ -566,7 +581,7 @@ export function DeclarativeSection({
                 className={item.id === selected?.id ? 'active' : ''}
                 aria-current={item.id === selected?.id ? 'page' : undefined}
                 disabled={busy}
-                onClick={() => setSelectedId(item.id)}
+                onClick={() => navigate(() => setSelectedId(item.id))}
                 key={item.id}
               >
                 {item.label}

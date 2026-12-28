@@ -59,23 +59,22 @@ it('preserves name enabled and avatar drafts on fresh same-owner registry object
   );
   expect(screen.queryByRole('button', { name: 'Remove image' })).toBeNull();
   fireEvent.blur(screen.getByLabelText('Displayed name'));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((b) => !(b as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Agent details saved.');
   expect(vi.mocked(api)).toHaveBeenCalledWith(
     '/api/agents/a',
-    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ enabled: false }) }),
-  );
-  expect(vi.mocked(api)).toHaveBeenCalledWith(
-    '/api/settings/identities',
     expect.objectContaining({
-      method: 'PUT',
-      body: JSON.stringify({ kind: 'agent', id: 'a', avatar: '' }),
+      method: 'PATCH',
+      body: JSON.stringify({ name: 'Draft', enabled: false }),
     }),
   );
   expect(vi.mocked(api)).toHaveBeenCalledWith(
     '/api/settings/identities',
     expect.objectContaining({
       method: 'PUT',
-      body: JSON.stringify({ kind: 'agent', id: 'a', name: 'Draft' }),
+      body: JSON.stringify({ kind: 'agent', id: 'a', name: 'Draft', avatar: '' }),
     }),
   );
   rerender(view({ ...agent, id: 'b', name: 'Beta' }));

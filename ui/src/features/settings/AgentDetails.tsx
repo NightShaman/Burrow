@@ -1,3 +1,4 @@
+import { useGeneralActions } from './GeneralDraft';
 import { AgentAmnesia } from '../brains/AgentAmnesia';
 import { ResetInnerSelf } from './InnerSelf';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -5,14 +6,14 @@ import type { Agent } from '../../app/types';
 import { api } from '../../app/api';
 import { isAgentEnabled } from '../../app/agentCatalog';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { optimizeAvatar } from '../../app/avatar';
 import { AgentReferenceSheets } from './AgentReferenceSheets';
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type Details = { name: string; avatar: string; enabled: boolean };
 type DetailField = keyof Details;
-type Scope = DetailField | 'all' | 'failed';
+
 type Accepted = {
   agent: Pick<Details, 'name' | 'enabled'>;
   identity: Pick<Details, 'name' | 'avatar'>;
@@ -134,17 +135,12 @@ export function AgentDetails({
       }
     }
   };
-  const save = async (scope: Scope, values = latest.current.draft) => {
+  const save = async () => {
     if (!owner.current || working.current) return false;
-    const fields: DetailField[] =
-      scope === 'all'
-        ? (['name', 'avatar', 'enabled'] as DetailField[]).filter(
-            (field) =>
-              values[field] !== latest.current.baseline[field] || latest.current.failed[field],
-          )
-        : scope === 'failed'
-          ? (Object.keys(latest.current.failed) as DetailField[])
-          : [scope];
+    const values = latest.current.draft;
+    const fields = (['name', 'avatar', 'enabled'] as DetailField[]).filter(
+      (field) => values[field] !== latest.current.baseline[field] || latest.current.failed[field],
+    );
     const includes = (field: DetailField) => fields.includes(field);
     const next = { ...values, name: includes('name') ? values.name.trim() : values.name };
     if (includes('name') && !next.name) {
@@ -294,10 +290,6 @@ export function AgentDetails({
       }
     }
   };
-  const saveRef = useRef(save);
-  useLayoutEffect(() => {
-    saveRef.current = save;
-  });
   const chooseAvatar = async (file?: File) => {
     if (!file || working.current || !owner.current) return;
     const ticket = owner.current;
@@ -312,7 +304,6 @@ export function AgentDetails({
       setDraft(next);
       setAvatarFileName(file.name || 'Pasted image');
       working.current = false;
-      await saveRef.current('avatar', next);
     } catch (cause) {
       if (owner.current === ticket)
         setError(cause instanceof Error ? cause.message : 'Could not process the avatar image.');
@@ -329,7 +320,6 @@ export function AgentDetails({
     setDraft(next);
     setAvatarFileName('');
     if (avatarInput.current) avatarInput.current.value = '';
-    void save('avatar', next);
   };
   const remove = async () => {
     const ticket = owner.current;
@@ -365,15 +355,15 @@ export function AgentDetails({
       }
     }
   };
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty:
       draft.name !== baseline.name ||
       draft.avatar !== baseline.avatar ||
       draft.enabled !== baseline.enabled ||
       Object.keys(failed).length > 0,
     busy,
-    resumeAfterAutosave: true,
-    save: () => save('all'),
+
+    save,
     // Discard abandons unaccepted work; it cannot undo an accepted endpoint.
     // Keep endpoint baselines separate. Future Save-all scopes only dirty fields,
     // so an abandoned partial rename is not replayed by an unrelated edit.
@@ -478,18 +468,6 @@ export function AgentDetails({
                 setError('');
                 setNotice('');
               }}
-              onBlur={(event) => {
-                // Immediate actions and the unsaved guard modal must not commit the
-                // unrelated, unfinished name merely because they receive focus.
-                if (
-                  isUnsavedChangesModalTarget(event.relatedTarget) ||
-                  (event.relatedTarget instanceof Element &&
-                    event.relatedTarget.closest('[data-agent-immediate]'))
-                )
-                  return;
-                if (event.currentTarget.value !== latest.current.baseline.name)
-                  void save('name', { ...latest.current.draft, name: event.currentTarget.value });
-              }}
             />
           </Field>
           <label
@@ -506,22 +484,12 @@ export function AgentDetails({
               onChange={(event) => {
                 const next = { ...draft, enabled: event.target.checked };
                 setDraft(next);
-                void save('enabled', next);
               }}
             />
             <span>Enabled</span>
           </label>
         </div>
-        {Object.keys(failed).length > 0 && !busy && (
-          <button
-            className="secondary"
-            data-agent-immediate
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void save('failed')}
-          >
-            Retry saving agent
-          </button>
-        )}
+        {actions}
         {state !== 'idle' && (
           <p role="status">
             {state === 'processing'

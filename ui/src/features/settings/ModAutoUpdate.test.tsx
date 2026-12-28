@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, within, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UnsavedChangesProvider } from '../../app/UnsavedChanges';
 import { ModsSettings } from './ModsSettings';
 import { saveModAutoUpdate, type ModRecord } from './modManagementApi';
 
@@ -26,7 +27,11 @@ function mount(mods: ModRecord[], write?: (init: RequestInit) => Promise<Respons
     throw new Error(`Unexpected: ${init.method} ${url}`);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<ModsSettings />);
+  render(
+    <UnsavedChangesProvider>
+      <ModsSettings />
+    </UnsavedChangesProvider>,
+  );
   return fetcher;
 }
 afterEach(() => {
@@ -49,8 +54,9 @@ describe('installed mod automatic updates', () => {
     await screen.findByRole('switch');
     expect(toggle().checked).toBe(false);
     fireEvent.click(toggle());
+    fireEvent.click(screen.getByText('Save changes'));
     expect(toggle().disabled).toBe(true);
-    expect(toggle().checked).toBe(false);
+    expect(toggle().checked).toBe(true);
     fireEvent.click(toggle());
     await act(async () => release());
     expect(toggle().checked).toBe(true);
@@ -111,6 +117,7 @@ describe('installed mod automatic updates', () => {
     expect(toggle().checked).toBe(true);
     expect(toggle().disabled).toBe(false);
     fireEvent.click(toggle());
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(toggle().checked).toBe(false));
     expect(toggle().disabled).toBe(true);
     expect(screen.getByText(mod.autoUpdateReason).id).toBe(
@@ -137,7 +144,7 @@ describe('installed mod automatic updates', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Manage Old' }));
     expect(screen.queryByRole('switch')).toBeNull();
   });
-  it('keeps the confirmed setting on failure, scopes the diagnostic to its mod, and permits retry', async () => {
+  it('guards the failed draft on a mod switch and retries only after an explicit save', async () => {
     const mod = { ...installed };
     const write = vi
       .fn()
@@ -151,16 +158,33 @@ describe('installed mod automatic updates', () => {
     mount([mod, { ...installed, id: 'beta', name: 'Beta' }], write);
     await screen.findByRole('switch');
     fireEvent.click(toggle());
+    fireEvent.click(screen.getByText('Save changes'));
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Source configuration changed.',
     );
-    expect(toggle().checked).toBe(false);
+    expect(toggle().checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Manage Beta' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Stay'));
+    expect(toggle().checked).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('Save changes'));
+    await waitFor(() => expect(toggle().disabled).toBe(false));
     expect(screen.queryByRole('alert')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Manage Alpha' }));
+    expect(write).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Beta' }));
+    expect(toggle().checked).toBe(false);
+  });
+  it('discards changes before switching the selected mod without writing', async () => {
+    const write = vi.fn();
+    mount([installed, { ...installed, id: 'beta', name: 'Beta' }], write);
+    await screen.findByRole('switch');
     fireEvent.click(toggle());
-    await waitFor(() => expect(toggle().checked).toBe(true));
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Beta' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Discard'));
+    expect(toggle().checked).toBe(false);
+    expect(screen.getByText('Save changes')).toHaveProperty('disabled', true);
+    expect(write).not.toHaveBeenCalled();
   });
   it.each([{}, { ok: true, autoUpdateEnabled: false }, { ok: true, autoUpdateEnabled: 'true' }])(
     'rejects an unconfirmed write: %j',

@@ -135,7 +135,7 @@ export function useModsManagement(section: 'installed' | 'sources' | 'automatic-
       (mod.status !== 'installed' && mod.status !== 'failed') ||
       (enabled && mod.autoUpdateAvailable !== true)
     )
-      return;
+      return false;
     setBusy(`auto-update:${mod.id}`);
     setAutoUpdateError(null);
     try {
@@ -148,11 +148,13 @@ export function useModsManagement(section: 'installed' | 'sources' | 'automatic-
       }));
       // Re-read server-owned eligibility and reasons, without refreshing sources or reloading mod UIs.
       await refresh();
+      return true;
     } catch (cause) {
       setAutoUpdateError({
         id: mod.id,
         message: apiErrorMessage(cause, 'Could not save automatic updates.'),
       });
+      return false;
     } finally {
       setBusy(null);
     }
@@ -163,18 +165,15 @@ export function useModsManagement(section: 'installed' | 'sources' | 'automatic-
     refreshConfig,
     refreshConfigError,
     refreshNotice,
-    refreshSaveFailed,
     refreshEnabled,
     setRefreshEnabled,
     refreshInterval,
     setRefreshInterval,
     refreshStale,
     setRefreshStale,
-    refreshDirty,
     clearRefreshFeedback,
-    saveRefreshConfiguration,
     loadRefreshConfiguration,
-    refreshDurationBlur,
+    draftActions,
   } = useAutomaticChecks(section, busy, setBusy, setError, setState);
 
   return {
@@ -193,17 +192,14 @@ export function useModsManagement(section: 'installed' | 'sources' | 'automatic-
     refreshConfig,
     refreshConfigError,
     refreshNotice,
-    refreshSaveFailed,
     refreshEnabled,
     setRefreshEnabled,
     refreshInterval,
     setRefreshInterval,
     refreshStale,
     setRefreshStale,
-    refreshDirty,
     clearRefreshFeedback,
-    saveRefreshConfiguration,
     loadRefreshConfiguration,
-    refreshDurationBlur,
+    draftActions,
   };
 }

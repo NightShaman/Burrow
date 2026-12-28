@@ -1,5 +1,5 @@
 import './continuitySettings.css';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { DreamPromotionSettings } from './DreamPromotionSettings';
 import { providerOptionLabel } from './ProviderModelFields';
 import { useEffect, useRef, useState } from 'react';
@@ -86,6 +86,15 @@ export function BrainEmbeddingSettings({ savedProviders }: { savedProviders: Sav
     t.epoch === epoch.current &&
     t.generation === generation.current;
   const accept = (s: Status) => {
+    if (
+      !s ||
+      typeof s.enabled !== 'boolean' ||
+      (s.conversationEnabled !== undefined && typeof s.conversationEnabled !== 'boolean') ||
+      (s.connectionId != null && typeof s.connectionId !== 'string') ||
+      (s.model != null && typeof s.model !== 'string') ||
+      typeof s.generation !== 'string'
+    )
+      throw new Error('Invalid embedding settings response.');
     generation.current = `${s.generation}:${s.conversations?.generation ?? ''}:${s.conversations?.epoch ?? ''}`;
     setStatus(s);
   };
@@ -233,29 +242,32 @@ export function BrainEmbeddingSettings({ savedProviders }: { savedProviders: Sav
       if (t.owner === owner.current && t.epoch === epoch.current) setBusy('');
     }
   };
-  useUnsavedChanges({
-    dirty:
-      !!status &&
-      (enabled !== baseline.enabled ||
-        conversationEnabled !== baseline.conversationEnabled ||
-        connectionId !== baseline.connectionId ||
-        model !== baseline.model),
-    busy: !!busy,
-    save: () => request('save'),
-    discard: () => {
-      edit();
-      setEnabled(baseline.enabled);
-      setConversationEnabled(baseline.conversationEnabled);
-      setConnectionId(baseline.connectionId);
-      setModel(baseline.model);
-      setTested('');
-      setError('');
-    },
-  });
   const selected = !!connectionId && !!model.trim();
   const indexingEnabled = enabled || conversationEnabled;
   const manual = !discovery?.models.some((m) => m.id === model.trim());
-  const locked = !!busy;
+  const locked = !!busy || !status;
+  const actions = useGeneralActions(
+    {
+      dirty:
+        !!status &&
+        (enabled !== baseline.enabled ||
+          conversationEnabled !== baseline.conversationEnabled ||
+          connectionId !== baseline.connectionId ||
+          model !== baseline.model),
+      busy: !!busy,
+      save: () => request('save'),
+      discard: () => {
+        edit();
+        setEnabled(baseline.enabled);
+        setConversationEnabled(baseline.conversationEnabled);
+        setConnectionId(baseline.connectionId);
+        setModel(baseline.model);
+        setTested('');
+        setError('');
+      },
+    },
+    locked || !status || (indexingEnabled && (!selected || (manual && !tested))),
+  );
   return (
     <SettingSection title="Continuity">
       <DreamPromotionSettings />
@@ -359,20 +371,13 @@ export function BrainEmbeddingSettings({ savedProviders }: { savedProviders: Sav
           </button>
           <button
             type="button"
-            className="primary"
-            disabled={locked || !status || (indexingEnabled && (!selected || (manual && !tested)))}
-            onClick={() => void request('save')}
-          >
-            Save embedding settings
-          </button>
-          <button
-            type="button"
             disabled={locked || !(status?.enabled || status?.conversationEnabled)}
             onClick={() => void request('reindex')}
           >
             Reindex memories and conversations
           </button>
         </div>
+        {actions}
         {tested && <p role="status">{tested}</p>}
         {busy && (
           <p role="status">

@@ -1,5 +1,5 @@
 import { apiErrorMessage } from '../../app/apiError';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 
@@ -79,10 +79,9 @@ export function DreamPromotionSettings() {
     }
     return false;
   };
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty: state !== 'loading' && state !== 'error' && value !== saved,
     busy: state === 'saving',
-    resumeAfterAutosave: true,
     save: () => save(),
     discard: () => {
       setValue(saved);
@@ -103,7 +102,6 @@ export function DreamPromotionSettings() {
             setValue(next);
             setError('');
             setNotice('');
-            void save(next);
           }}
         />
         <span>Promote Dreams to memory</span>
@@ -129,11 +127,7 @@ export function DreamPromotionSettings() {
         </button>
       )}
       {state === 'saving' && <p role="status">Saving Dream promotion settings…</p>}
-      {state === 'idle' && error && value !== saved && (
-        <button type="button" className="secondary" onClick={() => void save()}>
-          Retry saving promotion settings
-        </button>
-      )}
+      {actions}
       {notice && <p role="status">{notice}</p>}
     </div>
   );

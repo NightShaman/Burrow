@@ -294,13 +294,7 @@ export function ModelConnections({
             >
               {editor.requestState === 'connecting' ? 'Connecting…' : 'Connect'}
             </button>
-            <button
-              className="primary"
-              onClick={() => void editor.saveProvider()}
-              disabled={!editor.connectionReady || editor.requestState !== 'idle'}
-            >
-              {editor.requestState === 'saving' ? 'Saving…' : 'Save'}
-            </button>
+            {editor.draftActions}
           </div>
           {editor.requestError && (
             <p className="settings-request-error" role="alert">
@@ -536,13 +530,7 @@ function LoadBalancingPools({
             <button className="secondary" onClick={editor.resetProvider}>
               Cancel
             </button>
-            <button
-              className="primary"
-              onClick={() => void editor.saveProvider()}
-              disabled={!editor.connectionReady || editor.requestState !== 'idle'}
-            >
-              {editor.requestState === 'saving' ? 'Saving…' : 'Save'}
-            </button>
+            {editor.draftActions}
           </div>
           {editor.requestError && (
             <p className="settings-request-error" role="alert">

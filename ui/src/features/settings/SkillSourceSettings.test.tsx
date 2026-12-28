@@ -82,7 +82,7 @@ it('connects and edits a complete Git source and manually syncs with JSON', asyn
   });
   fireEvent.change(screen.getByLabelText('Skill path'), { target: { value: 'skills/test' } });
   fireEvent.click(screen.getByLabelText('Automatic sync'));
-  fireEvent.click(screen.getByRole('button', { name: 'Connect Git source' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(screen.queryByLabelText('Sync timezone')).toBeNull();
   await waitFor(() =>
     expect(mocked).toHaveBeenCalledWith(
@@ -101,7 +101,7 @@ it('connects and edits a complete Git source and manually syncs with JSON', asyn
     ),
   );
   expect(
-    (await screen.findByRole('button', { name: 'Save source' })).classList.contains('primary'),
+    (await screen.findByRole('button', { name: 'Save changes' })).classList.contains('primary'),
   ).toBe(true);
   const sync = await screen.findByRole('button', { name: 'Sync now' });
   expect(sync.classList.contains('secondary')).toBe(true);

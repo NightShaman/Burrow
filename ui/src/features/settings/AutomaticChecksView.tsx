@@ -12,18 +12,15 @@ export function AutomaticChecksView({
     | 'refreshConfig'
     | 'refreshConfigError'
     | 'refreshNotice'
-    | 'refreshSaveFailed'
     | 'refreshEnabled'
     | 'setRefreshEnabled'
     | 'refreshInterval'
     | 'setRefreshInterval'
     | 'refreshStale'
     | 'setRefreshStale'
-    | 'refreshDirty'
     | 'clearRefreshFeedback'
-    | 'saveRefreshConfiguration'
     | 'loadRefreshConfiguration'
-    | 'refreshDurationBlur'
+    | 'draftActions'
   >;
   overflowTarget?: HTMLElement | null;
 }) {
@@ -32,18 +29,18 @@ export function AutomaticChecksView({
     refreshConfig,
     refreshConfigError,
     refreshNotice,
-    refreshSaveFailed,
+
     refreshEnabled,
     setRefreshEnabled,
     refreshInterval,
     setRefreshInterval,
     refreshStale,
     setRefreshStale,
-    refreshDirty,
+
     clearRefreshFeedback,
-    saveRefreshConfiguration,
+
     loadRefreshConfiguration,
-    refreshDurationBlur,
+    draftActions,
   } = model;
   const automaticChecks = (
     <section
@@ -67,18 +64,13 @@ export function AutomaticChecksView({
                 const enabled = event.target.checked;
                 setRefreshEnabled(enabled);
                 clearRefreshFeedback();
-                void saveRefreshConfiguration({
-                  enabled,
-                  interval: refreshInterval,
-                  stale: refreshStale,
-                });
               }}
             />
             <span>Enable background source checks</span>
           </label>
           <div className="field-pair">
             <Field label="Check every">
-              <div className="field-pair" onBlur={refreshDurationBlur}>
+              <div className="field-pair">
                 <input
                   type="number"
                   step="any"
@@ -100,11 +92,6 @@ export function AutomaticChecksView({
                     };
                     setRefreshInterval(interval);
                     clearRefreshFeedback();
-                    void saveRefreshConfiguration({
-                      enabled: refreshEnabled,
-                      interval,
-                      stale: refreshStale,
-                    });
                   }}
                 >
                   {Object.keys(durationMultipliers).map((unit) => (
@@ -116,7 +103,7 @@ export function AutomaticChecksView({
               </div>
             </Field>
             <Field label="Consider source stale after">
-              <div className="field-pair" onBlur={refreshDurationBlur}>
+              <div className="field-pair">
                 <input
                   type="number"
                   step="any"
@@ -135,11 +122,6 @@ export function AutomaticChecksView({
                     const stale = { ...refreshStale, unit: event.target.value as DurationUnit };
                     setRefreshStale(stale);
                     clearRefreshFeedback();
-                    void saveRefreshConfiguration({
-                      enabled: refreshEnabled,
-                      interval: refreshInterval,
-                      stale,
-                    });
                   }}
                 >
                   {Object.keys(durationMultipliers).map((unit) => (
@@ -159,16 +141,7 @@ export function AutomaticChecksView({
             <p role="status">Saving automatic source checks…</p>
           )}
           {refreshNotice && <p role="status">{refreshNotice}</p>}
-          {refreshSaveFailed && refreshDirty && (
-            <button
-              className="secondary"
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void saveRefreshConfiguration()}
-            >
-              Retry saving automatic checks
-            </button>
-          )}
+          {draftActions}
         </>
       ) : (
         <div className="model-actions">

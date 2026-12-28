@@ -421,6 +421,7 @@ window.fetch = (async (input, init) => {
         {
           id: 'fixture-extension',
           name: 'Fixture extension',
+          status: 'loaded',
           version: '1.0.0',
           ui: { settingsUrl: '/api/mods/fixture-extension/ui/settings.js' },
         },
@@ -596,7 +597,23 @@ window.fetch = (async (input, init) => {
         return Response.json({ error: 'Synthetic minion save unavailable' }, { status: 503 });
       Object.assign(settings, body);
     }
-    data = { ok: true, ...settings };
+    const defaults = {
+      maxDepth: 1,
+      defaultHarness: 'burrow',
+      codexEnabled: true,
+      claudeEnabled: true,
+      geminiEnabled: true,
+      burrowModel: null,
+      codexModel: null,
+      claudeModel: null,
+      geminiModel: null,
+    };
+    data = {
+      ok: true,
+      ...defaults,
+      ...(path.startsWith('/api/agents/') ? { overrideEnabled: true, effective: defaults } : {}),
+      ...settings,
+    };
   } else if (path.endsWith('/minion-model-selection')) data = { ok: true, selection: null };
   else if (path === '/api/settings/curator')
     data = { ok: true, configured: false, selection: null, available: false };
@@ -827,6 +844,10 @@ function Fixture() {
   const [savedProviders, setProviders] = useState(providers);
   const [nav, setNav] = useState<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<Theme>('smatchet');
+  const [previewTheme, setPreviewTheme] = useState<Theme>();
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.theme = previewTheme ?? theme;
+  }, [previewTheme, theme]);
   const [prefs, setPrefs] = useState<any>({ view: 'regular', order: [] });
   Object.assign(window, {
     fixtureSetTab: setTab,
@@ -867,7 +888,10 @@ function Fixture() {
   });
   const panel = () => {};
   return (
-    <main className="cockpit settings-mode settings-top-navigation" data-theme={theme}>
+    <main
+      className="cockpit settings-mode settings-top-navigation"
+      data-theme={previewTheme ?? theme}
+    >
       <div className="app-navigation-stack">
         <header className="app-header">
           <nav className="page-tabs" aria-label="Primary navigation">
@@ -920,10 +944,8 @@ function Fixture() {
           rightRailLayout="single"
           setRightRailLayout={panel}
           theme={theme}
-          setTheme={(value) => {
-            setTheme(value);
-            document.documentElement.dataset.theme = value;
-          }}
+          previewTheme={setPreviewTheme}
+          setTheme={setTheme}
           agentRailPreferences={prefs}
           setAgentRailPreferences={setPrefs}
         />

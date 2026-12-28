@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
@@ -477,6 +478,8 @@ describe('Git mod sources', () => {
       target: { value: '90' },
     });
     fireEvent.blur(screen.getByLabelText('Consider source stale after'));
+    expect(saveRefreshMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() =>
       expect(saveRefreshMock).toHaveBeenCalledWith({
         enabled: false,
@@ -499,6 +502,7 @@ describe('Git mod sources', () => {
     );
     fireEvent.change(screen.getByLabelText('Check every'), { target: { value: '1235' } });
     fireEvent.blur(screen.getByLabelText('Check every'));
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('refresh settings unavailable'),
     );
@@ -519,6 +523,7 @@ describe('Git mod sources', () => {
       target: { value: 'seconds' },
     });
     fireEvent.blur(screen.getByLabelText('Check every'));
+    fireEvent.click(screen.getByText('Save changes'));
     expect(screen.getByRole('alert').textContent).toContain('positive whole durations');
     expect(saveRefreshMock).not.toHaveBeenCalled();
   });
@@ -544,7 +549,7 @@ describe('Git mod sources', () => {
     expect(sourceUrl.readOnly).toBe(true);
     const secret = screen.getByLabelText('Password or access token (optional)') as HTMLInputElement;
     expect(secret.value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Update source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck source' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -555,7 +560,7 @@ describe('Git mod sources', () => {
     expect(screen.queryByRole('button', { name: 'New source' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Undiscovered mod' }));
     expect(sourceUrl.value).toBe('');
-    expect(screen.getByRole('button', { name: 'Add source' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
     unmount();
     overflow.remove();
   });
@@ -586,7 +591,7 @@ describe('Git mod sources', () => {
     ).toBe('');
     expect(document.body.textContent).not.toContain('{{gss:');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Update source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck source' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenNthCalledWith(
         1,
@@ -637,7 +642,7 @@ describe('Git mod sources', () => {
     fireEvent.change(screen.getByLabelText('Git repository URL'), {
       target: { value: ' https://git.example.com/public/mod.git ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -667,7 +672,7 @@ describe('Git mod sources', () => {
       target: { value: 'alice' },
     });
     fireEvent.change(secret, { target: { value: 'private-token' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -695,7 +700,7 @@ describe('Git mod sources', () => {
     fireEvent.change(screen.getByLabelText('Git repository URL'), {
       target: { value: 'https://git.example.com/new.git' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain(
         'Source added, but the catalog could not be refreshed',
@@ -719,7 +724,7 @@ describe('Git mod sources', () => {
     );
     render(<ModsSettings section="sources" />);
     fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: url } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('Source saved, but discovery failed'),
     );
@@ -739,7 +744,7 @@ describe('Git mod sources', () => {
     fireEvent.change(screen.getByLabelText('Password or access token (optional)'), {
       target: { value: 'secret-token' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -766,11 +771,11 @@ describe('Git mod sources', () => {
     fireEvent.change(url, { target: { value: 'git@git.example.com:private.git' } });
     fireEvent.change(username, { target: { value: 'alice' } });
     fireEvent.change(secret, { target: { value: 'private-token' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(screen.getByRole('alert').textContent).toContain('only for HTTPS');
     expect(management.modManagementAction).not.toHaveBeenCalled();
     fireEvent.change(url, { target: { value: 'https://git.example.com/private.git' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('Could not add mod source'),
     );
@@ -826,7 +831,7 @@ describe('Git mod sources', () => {
     expect(screen.queryByRole('listbox', { name: 'Stored credentials' })).toBeNull();
     expect(screen.getByText('GitHub — NightShaman PAT')).toBeTruthy();
     expect(screen.queryByText(reference)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -881,7 +886,7 @@ describe('Git mod sources', () => {
     fireEvent.click(screen.getByRole('option', { name: /Second/ }));
     expect(screen.getByText(notice)).toBeTruthy();
     expect(username.value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -917,7 +922,7 @@ describe('Git mod sources', () => {
     fireEvent.click(browse);
     fireEvent.click(screen.getByRole('option'));
     expect(username.value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -987,7 +992,7 @@ describe('Git mod sources', () => {
     expect(screen.queryByText('Repository token')).toBeNull();
     expect(secret.value).toBe('');
     expect(document.activeElement).toBe(secret);
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -1089,7 +1094,7 @@ describe('Git mod sources', () => {
     fireEvent.change(screen.getByLabelText('Password or access token (optional)'), {
       target: { value: reference },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(management.modManagementAction).toHaveBeenCalledWith('/api/mod-management/sources', {
         method: 'POST',
@@ -1107,7 +1112,7 @@ function LeaveChecks({ leave }: { leave: () => void }) {
   return <button onClick={() => navigate(leave)}>Leave checks</button>;
 }
 
-describe('automatic-check autosave guard', () => {
+describe('automatic-check explicit save guard', () => {
   beforeEach(() => {
     operation.mockResolvedValue({ restartRequired: false, error: null });
     loadMock.mockResolvedValue({ restartRequired: false, mods: [], sources: [] });
@@ -1173,6 +1178,8 @@ describe('automatic-check autosave guard', () => {
       expect(select.disabled).toBe(false);
 
       fireEvent.change(select, { target: { value: unit } });
+      expect(saveRefreshMock).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Save changes'));
       expect(saveRefreshMock.mock.calls).toEqual([[expected]]);
       await act(async () => resolve(expected));
       await waitFor(() => expect(select.disabled).toBe(false));
@@ -1193,7 +1200,7 @@ describe('automatic-check autosave guard', () => {
       expected: { enabled: true, intervalMs: 21_600_000, staleMs: 120_000 },
     },
   ])(
-    'commits $label when focus leaves through the unit without a unit change',
+    'keeps $label pending on focus exit until explicit Save',
     async ({ label, unitLabel, expected }) => {
       render(
         <>
@@ -1209,6 +1216,8 @@ describe('automatic-check autosave guard', () => {
       expect(saveRefreshMock).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(select);
       act(() => screen.getByRole('button', { name: 'Outside durations' }).focus());
+      expect(saveRefreshMock).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Save changes'));
       expect(saveRefreshMock.mock.calls).toEqual([[expected]]);
       await screen.findByText('Automatic source checks saved.');
     },
@@ -1226,7 +1235,7 @@ describe('automatic-check autosave guard', () => {
       expected: { enabled: true, intervalMs: 21_600_000, staleMs: 120_000 },
     },
   ])(
-    'keeps reverse unit-to-number focus internal and saves $label on native blur',
+    'keeps $label pending after reverse unit-to-number focus and native blur',
     async ({ label, unitLabel, expected }) => {
       render(<ModsSettings section="automatic-checks" />);
       const input = (await screen.findByLabelText(label)) as HTMLInputElement;
@@ -1238,6 +1247,8 @@ describe('automatic-check autosave guard', () => {
       expect(saveRefreshMock).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(input);
       act(() => input.blur());
+      expect(saveRefreshMock).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Save changes'));
       expect(saveRefreshMock.mock.calls).toEqual([[expected]]);
       await screen.findByText('Automatic source checks saved.');
     },
@@ -1260,6 +1271,7 @@ describe('automatic-check autosave guard', () => {
     );
     const enabled = await screen.findByRole('checkbox');
     fireEvent.click(enabled);
+    fireEvent.click(screen.getByText('Save changes'));
     expect((enabled as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByText('Leave checks'));
     expect(leave).not.toHaveBeenCalled();
@@ -1267,7 +1279,7 @@ describe('automatic-check autosave guard', () => {
     await act(async () => reject(new Error('offline')));
     expect((enabled as HTMLInputElement).checked).toBe(false);
     expect(screen.getByRole('alert').textContent).toContain('offline');
-    expect(screen.getByRole('button', { name: 'Retry saving automatic checks' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
     fireEvent.click(screen.getByText('Leave checks'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(leave).toHaveBeenCalledTimes(1));
@@ -1298,7 +1310,9 @@ describe('automatic-check autosave guard', () => {
     expect(leave).not.toHaveBeenCalled();
     expect((interval as HTMLInputElement).value).toBe('2');
     fireEvent.click(screen.getByText('Leave checks'));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+    );
     expect(leave).toHaveBeenCalledTimes(1);
     expect((interval as HTMLInputElement).value).toBe('6');
     expect(screen.queryByRole('alert')).toBeNull();
@@ -1334,10 +1348,11 @@ describe('automatic-check autosave guard', () => {
     );
     const enabled = await screen.findByRole('checkbox');
     fireEvent.click(enabled);
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByRole('alert');
     fireEvent.click(enabled);
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Retry saving automatic checks' })).toBeNull();
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText('Automatic source checks saved.')).toBeNull();
     expect(saveRefreshMock).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText('Leave checks'));
@@ -1350,7 +1365,9 @@ describe('automatic-check autosave guard', () => {
       .mockResolvedValueOnce({ enabled: false, intervalMs: 7_200_000, staleMs: 60_000 });
     render(<ModsSettings section="automatic-checks" />);
     fireEvent.click(await screen.findByRole('checkbox'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry saving automatic checks' }));
+    fireEvent.click(screen.getByText('Save changes'));
+    await screen.findByRole('alert');
+    fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
     await screen.findByText('Automatic source checks saved.');
     await waitFor(() =>
       expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false),
@@ -1375,6 +1392,7 @@ describe('automatic-check autosave guard', () => {
       </UnsavedChangesProvider>,
     );
     fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Automatic source checks saved.');
     await waitFor(() =>
       expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false),
@@ -1385,7 +1403,7 @@ describe('automatic-check autosave guard', () => {
     fireEvent.click(screen.getByText('Leave checks'));
     expect(leave).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Retry saving automatic checks' })).toBeNull();
+    expect(screen.getByText('Save changes')).toHaveProperty('disabled', true);
   });
 
   it('does not expose editable defaults after a failed read, and retries safely', async () => {

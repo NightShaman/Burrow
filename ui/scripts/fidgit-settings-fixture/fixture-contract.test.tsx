@@ -242,6 +242,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
       },
     });
   });
+  await click('Save changes', '[data-operator-photo] button');
   await waitFor(() => expect(document.body.textContent).toContain('Reference photo saved.'));
   await click('Trace retention', '.settings-prototype-section-items button');
   await click('Personalization', '.settings-prototype-section-items button');
@@ -251,6 +252,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     ).toBe('operator-reference-updated.png'),
   );
   await click('Remove reference photo', 'button');
+  await click('Save changes', '[data-operator-photo] button');
   await waitFor(() => expect(document.body.textContent).toContain('Reference photo removed.'));
   expect(document.querySelector('.agent-reference-preview img')).toBeNull();
 
@@ -282,6 +284,8 @@ it('loads every built-in subsection against isolated realistic fixture data', as
   await act(async () => {
     fireEvent.blur(suffix);
   });
+  expect(document.body.textContent).not.toContain('Browser tab suffix saved.');
+  await click('Save changes', '.settings-personalization-appearance button.primary:enabled');
   await waitFor(() => expect(document.body.textContent).toContain('Browser tab suffix saved.'));
   await click('Trace retention', '.settings-prototype-section-items button');
   expect(document.querySelector('input[placeholder="Dev, Test, or Prod"]')).toBeNull();
@@ -337,7 +341,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
   await act(async () => {
     fireEvent.click(document.querySelector('.model-option:nth-child(2) .model-option-check')!);
   });
-  await click('Save', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.models-connection-editor .model-actions button');
   await click(
     'Synthetic contract discovery',
     '.models-provider-inventory .provider-card-select strong',
@@ -354,8 +358,11 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     document.querySelector<HTMLButtonElement>('[aria-controls="models-connection-fields"]')!;
   const fields = () => document.querySelector<HTMLElement>('#models-connection-fields')!;
   expect(fields().hidden).toBe(true);
+  await act(async () => {
+    fireEvent.click(document.querySelector('.model-option-check')!);
+  });
   controls.fixtureFailNextModelSave();
-  await click('Save', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.models-connection-editor .model-actions button');
   await waitFor(() => expect(document.body.textContent).toContain('Synthetic save unavailable'));
   expect(fields().hidden).toBe(true);
   controls.fixtureQueueDiscovery(['fail']);

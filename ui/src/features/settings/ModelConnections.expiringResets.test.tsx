@@ -46,7 +46,7 @@ function mount(
     fireEvent.click(screen.getByRole('button', { name: 'Edit connection' }));
 }
 const toggle = () => screen.getByRole('checkbox', { name: label }) as HTMLInputElement;
-const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
 it('shares connection disclosure, defaults off, and retains the mounted draft across hide/reopen', () => {
   mount(oauth, false, undefined, false);
@@ -71,7 +71,7 @@ it('shares connection disclosure, defaults off, and retains the mounted draft ac
   expect(
     screen.getByRole('button', { name: 'Edit connection' }).getAttribute('aria-expanded'),
   ).toBe('false');
-  expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Select gpt-test' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Edit connection' }));
   expect(toggle()).toBe(hiddenToggle);
@@ -149,6 +149,9 @@ it.each([
   vi.mocked(api).mockResolvedValue({});
   mount(provider);
   expect(screen.queryByRole('checkbox', { name: label })).toBeNull();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Provider' }), {
+    target: { value: 'New name' },
+  });
   save();
   await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body))).not.toHaveProperty(

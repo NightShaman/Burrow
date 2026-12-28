@@ -1,8 +1,10 @@
+import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useState } from 'react';
 import { api } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { AccessibleModal } from '../../app/AccessibleModal';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 import './reportingSettings.css';
 
@@ -170,7 +172,7 @@ function ListenerEditor({
       setBusy(false);
     }
   }
-  useUnsavedChanges({ dirty, busy, save, discard: () => setDraft(saved) });
+  const draftActions = useGeneralActions({ dirty, busy, save, discard: () => edit(saved) });
   return (
     <form
       className="sql-form"
@@ -231,11 +233,7 @@ function ListenerEditor({
           {notice} {restart && 'Restart managed PostgreSQL to apply listener changes.'}
         </p>
       )}
-      <div>
-        <button className="primary" disabled={busy || !dirty}>
-          {busy ? 'Saving…' : 'Save listener'}
-        </button>
-      </div>
+      <div>{draftActions}</div>
     </form>
   );
 }

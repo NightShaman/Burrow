@@ -1,7 +1,8 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api, type ModelConnection } from '../../app/api';
 import type { SavedProvider } from '../../app/types';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { ProviderModelFields } from './ProviderModelFields';
 
 type Selection = { connectionId: string; model: string } | null;
@@ -137,17 +138,20 @@ export function CodexMinionModel({ resourceId }: { resourceId: string }) {
     return false;
   };
   const dirty = (state === 'idle' || state === 'saving') && !sameSelection(selection, baseline);
-  useUnsavedChanges({
-    dirty,
-    busy: state === 'saving',
-    resumeAfterAutosave: true,
-    save: () => save(),
-    discard: () => {
-      setSelection(baseline);
-      setError('');
-      setSaved(false);
+  const actions = useGeneralActions(
+    {
+      dirty,
+      busy: state === 'saving',
+
+      save: () => save(),
+      discard: () => {
+        setSelection(baseline);
+        setError('');
+        setSaved(false);
+      },
     },
-  });
+    !valid(selection),
+  );
   return (
     <>
       <ProviderModelFields
@@ -163,7 +167,6 @@ export function CodexMinionModel({ resourceId }: { resourceId: string }) {
           setSelection(next);
           setError('');
           setSaved(false);
-          void save(next);
         }}
       />
       {state === 'loading' && <p role="status">Loading Codex model…</p>}
@@ -194,11 +197,7 @@ export function CodexMinionModel({ resourceId }: { resourceId: string }) {
           {error}
         </p>
       )}
-      {dirty && state === 'idle' && valid(selection) && (
-        <button type="button" className="secondary" onClick={() => void save()}>
-          Retry saving Codex model
-        </button>
-      )}
+      {actions}
       {saved && <p role="status">Codex model saved.</p>}
     </>
   );

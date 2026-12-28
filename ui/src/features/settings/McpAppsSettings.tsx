@@ -1,3 +1,5 @@
+import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { GeneralActions } from './GeneralDraft';
 import './mcpAppsSettings.css';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
@@ -7,7 +9,7 @@ import {
   type McpAppsSettings as Settings,
   type McpAppsSettingsResponse,
 } from '../../app/mcpAppsSettings';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 
 const portValid = (value: unknown): value is number | null =>
@@ -137,30 +139,45 @@ export function McpAppsSettings() {
     (port !== (result.settings.sandboxPort?.toString() ?? '') ||
       origin !== (result.settings.sandboxPublicOrigin ?? ''));
   const enabledDirty = !!result && enabled !== result.settings.enabled;
-  const save = async () => {
+  const save = async (includeEnabled = true) => {
     if (!result || invalidPort || invalidOrigin) return false;
     return write(
       {
-        enabled,
+        enabled: includeEnabled ? enabled : result.settings.enabled,
         sandboxPort: parsedPort,
         sandboxPublicOrigin: trimmedOrigin ? new URL(trimmedOrigin).origin : null,
       },
       true,
+      includeEnabled,
     );
   };
+  const discardEnable = () => {
+    if (result) setEnabled(result.settings.enabled);
+    setNotice('');
+    setError('');
+  };
+  const discardSandbox = () => {
+    if (!result) return;
+    setPort(result.settings.sandboxPort?.toString() ?? '');
+    setOrigin(result.settings.sandboxPublicOrigin ?? '');
+    setNotice('');
+    setError('');
+  };
   useUnsavedChanges({
-    dirty: !!result && (sandboxDirty || enabledDirty),
+    dirty: sandboxDirty || enabledDirty,
     busy,
     save,
     discard: () => {
-      if (!result) return;
-      setEnabled(result.settings.enabled);
-      setPort(result.settings.sandboxPort?.toString() ?? '');
-      setOrigin(result.settings.sandboxPublicOrigin ?? '');
-      setError('');
+      discardEnable();
+      discardSandbox();
     },
   });
-
+  const draftActions = (
+    <GeneralActions
+      invalid={invalidPort || invalidOrigin}
+      draft={{ busy, dirty: sandboxDirty, save: () => save(false), discard: discardSandbox }}
+    />
+  );
   return (
     <SettingSection title="MCP Apps">
       {!result && !error && <p role="status">Loading MCP Apps settings…</p>}
@@ -179,11 +196,19 @@ export function McpAppsSettings() {
               onChange={(event) => {
                 const next = event.target.checked;
                 setEnabled(next);
-                void write({ ...result.settings, enabled: next }, false);
+                setNotice('');
               }}
             />
             <span>Enable MCP Apps</span>
           </label>
+          <GeneralActions
+            draft={{
+              busy,
+              dirty: enabledDirty,
+              save: () => write({ ...result.settings, enabled }, false),
+              discard: discardEnable,
+            }}
+          />
           <div className="mcp-apps-listener-status" role="status">
             <strong>
               Listener:{' '}
@@ -203,16 +228,7 @@ export function McpAppsSettings() {
               {result.effective.error}
             </p>
           )}
-          {enabledDirty && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => void write({ ...result.settings, enabled }, false)}
-            >
-              Retry enable setting
-            </button>
-          )}
+
           <Field label="Sandbox port">
             <input
               type="text"
@@ -261,39 +277,7 @@ export function McpAppsSettings() {
               Enter an absolute HTTP or HTTPS origin without credentials, path, query, or fragment.
             </p>
           )}
-          <div className="setting-actions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy || !sandboxDirty}
-              onClick={() => {
-                setPort(result.settings.sandboxPort?.toString() ?? '');
-                setOrigin(result.settings.sandboxPublicOrigin ?? '');
-                setError('');
-                setNotice('');
-              }}
-            >
-              Discard sandbox changes
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || !sandboxDirty || invalidPort || invalidOrigin}
-              onClick={() =>
-                void write(
-                  {
-                    ...result.settings,
-                    sandboxPort: parsedPort,
-                    sandboxPublicOrigin: trimmedOrigin ? new URL(trimmedOrigin).origin : null,
-                  },
-                  true,
-                  false,
-                )
-              }
-            >
-              Save sandbox settings
-            </button>
-          </div>
+          <div className="setting-actions">{draftActions}</div>
         </>
       )}
       {busy && <p role="status">Saving MCP Apps settings…</p>}

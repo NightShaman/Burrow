@@ -74,6 +74,7 @@ it('writes a concrete agent default, not a chat override', async () => {
   });
   const refresh = setup();
   fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'second' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(api).toHaveBeenCalledWith(
     '/api/agents/local%3Aecho/model-selection',
@@ -112,6 +113,7 @@ it('guards pending and failed writes and retries the retained choice', async () 
   setup(leave);
   const model = screen.getByLabelText('Model') as HTMLSelectElement;
   fireEvent.change(model, { target: { value: 'second' } });
+  fireEvent.click(screen.getByText('Save changes'));
   fireEvent.click(screen.getByText('Leave'));
   expect(leave).not.toHaveBeenCalled();
   reject(new Error('offline'));
@@ -131,6 +133,7 @@ it('shows acknowledged choice without a dirty guard if refresh fails', async () 
   setup(leave).mockRejectedValueOnce(new Error('offline'));
   const model = screen.getByLabelText('Model') as HTMLSelectElement;
   fireEvent.change(model, { target: { value: 'second' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Default model saved/);
   expect(model.value).toBe('second');
   fireEvent.click(screen.getByText('Leave'));
@@ -145,13 +148,15 @@ it('keeps same-model acknowledged effort through zero temperature retry and stal
   const refresh = setup();
   const effort = screen.getByLabelText('Effort') as HTMLSelectElement;
   fireEvent.change(effort, { target: { value: 'high' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(effort.value).toBe('high');
   fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/offline/);
   expect(screen.getByText('Temperature 0.0')).toBeTruthy();
   expect((screen.getByText('Reset all to default') as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByText('Retry'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
   for (const [, options] of vi.mocked(api).mock.calls.slice(1))
     expect(JSON.parse(String(options?.body))).toMatchObject({
@@ -172,13 +177,14 @@ it('requires a compatible native pair and hides unsupported temperature', async 
   expect(api).not.toHaveBeenCalled();
   expect(screen.getByRole('alert')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Effort'), { target: { value: 'off' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body))).toMatchObject({
     thinkingMode: 'disabled',
     reasoningEffort: 'off',
   });
 });
-it('commits once on release and isolates failed adjustments until retry or discard', async () => {
+it('commits once after explicit save and isolates failed adjustments until retry or discard', async () => {
   vi.mocked(api).mockRejectedValueOnce(new Error('offline'));
   setup();
   const slider = screen.getByRole('slider') as HTMLInputElement;
@@ -187,11 +193,12 @@ it('commits once on release and isolates failed adjustments until retry or disca
   expect(api).not.toHaveBeenCalled();
   fireEvent.pointerUp(slider);
   fireEvent.blur(slider);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/offline/);
   expect(api).toHaveBeenCalledOnce();
   expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)).temperature).toBe(0);
-  expect((screen.getByLabelText('Effort') as HTMLSelectElement).disabled).toBe(true);
-  fireEvent.click(screen.getByText('Discard changes'));
+  expect((screen.getByLabelText('Effort') as HTMLSelectElement).disabled).toBe(false);
+  fireEvent.click(screen.getAllByText('Discard').at(-1)!);
   expect(slider.value).toBe('0.6');
   expect(api).toHaveBeenCalledOnce();
 });
@@ -218,6 +225,7 @@ it('toggles Auto without replaying stale tuning and rejects a mismatched owner o
   const auto = screen.getByLabelText('Auto reasoning') as HTMLInputElement;
   expect(auto.checked).toBe(false);
   fireEvent.click(auto);
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(auto.checked).toBe(true);
   expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toEqual({
@@ -228,9 +236,10 @@ it('toggles Auto without replaying stale tuning and rejects a mismatched owner o
   expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('high');
   expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('0.9');
   fireEvent.click(auto);
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Invalid Auto reasoning acknowledgement/);
   expect(refresh).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByText('Retry'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
   expect(auto.checked).toBe(false);
   expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('high');
@@ -251,6 +260,7 @@ it('materializes the effective unsaved model and mode on first opt-in, rejecting
     .mockResolvedValueOnce({ selection });
   const refresh = setup(vi.fn(), true);
   fireEvent.click(screen.getByLabelText('Auto reasoning'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Invalid Auto reasoning acknowledgement/);
   expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toEqual({
     connectionId: 'c',
@@ -272,6 +282,7 @@ it('does not revert a changed model in another tab on Auto opt-in', async () => 
   vi.mocked(api).mockReset().mockResolvedValueOnce({ selection, defaultSelection: selection });
   setup();
   fireEvent.click(screen.getByLabelText('Auto reasoning'));
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/default model changed/);
   expect(api).toHaveBeenCalledOnce();
 });
@@ -312,9 +323,10 @@ it('switches an Auto-enabled agent to an exact ACP selection without replaying t
   ]);
   expect(screen.getByLabelText('Auto reasoning')).toHaveProperty('checked', true);
   fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'ag' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText(/Invalid Antigravity model acknowledgement/);
   expect(refresh).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Retry'));
+  fireEvent.click(screen.getByText('Save changes'));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(api).toHaveBeenCalledTimes(2);
   for (const [path, init] of vi.mocked(api).mock.calls) {

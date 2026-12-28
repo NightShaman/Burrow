@@ -127,6 +127,8 @@ it.each([AccountStatus, AccountStatusV2])(
     const work = screen.getByRole('listitem', { name: /^Work,/ });
     work.focus();
     fireEvent.keyDown(work, { altKey: true, key: 'ArrowUp' });
+    expect(within(screen.getByTestId('rail')).getAllByText('11%')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Save changes'));
     first.unmount();
     render(view());
     await act(async () => {});
@@ -154,6 +156,7 @@ it.each([AccountStatus, AccountStatusV2])(
         .checked,
     ).toBe(true);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Gemini Models for Personal' }));
+    fireEvent.click(screen.getByText('Save changes'));
     expect(rail.getAllByText('11%')).toHaveLength(2);
   },
 );

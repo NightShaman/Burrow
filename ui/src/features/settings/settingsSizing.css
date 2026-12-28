@@ -90,7 +90,7 @@
   }
 }
 
-/* Autosaved operator name has no adjacent action; do not reserve its old
+/* Operator name has no adjacent action; do not reserve its old
    empty button track and gap beside an otherwise full-width field. */
 .settings-fidgit .settings-content-standard .operator-profile-actions:has(> .field:only-child) {
   grid-template-columns: minmax(0, 1fr);

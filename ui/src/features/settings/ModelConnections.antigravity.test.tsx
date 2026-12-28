@@ -117,7 +117,7 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   fireEvent.change(screen.getByLabelText('Provider'), { target: { value: '  ' } });
   fireEvent.change(screen.getByLabelText('API type'), { target: { value: 'antigravity' } });
   expect(button('Connect')).toHaveProperty('disabled', true);
-  expect(button('Save')).toHaveProperty('disabled', true);
+  expect(button('Save changes')).toHaveProperty('disabled', true);
   expect(google()).toHaveProperty('disabled', false);
   expect(button('OpenAI OAuthSign in with ChatGPT')).toBeTruthy();
   expect(screen.queryByLabelText('URL')).toBeNull();
@@ -137,7 +137,7 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   await authorize();
   expect(screen.getByLabelText('Provider')).toHaveProperty('value', 'Work Draft');
   expect(alternate).toHaveProperty('checked', false);
-  fireEvent.click(button('Save'));
+  fireEvent.click(button('Save changes'));
   await screen.findByRole('button', { name: /Work Draft.*1 model/ });
   fireEvent.click(button('Delete Work Draft'));
   const confirm = within(await screen.findByRole('alertdialog', { name: 'Delete provider?' }));
@@ -269,7 +269,7 @@ it('keeps unsaved model choices until explicit discard across the Antigravity bo
   click('Cancel');
   expect(screen.getByLabelText('Use Discovered Chat')).toHaveProperty('checked', true);
   change('API type', 'antigravity');
-  click('Discard');
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Discard'));
   await waitFor(() => expect(screen.queryByLabelText('API key')).toBeNull());
   change('API type', 'openai-chat-completions');
   click('Connect');

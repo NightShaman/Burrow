@@ -272,7 +272,9 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
       onNoAgents: () => {},
       reportError,
     });
-  const [theme, setTheme] = usePersistedTheme();
+  const [savedTheme, setTheme] = usePersistedTheme();
+  const [themePreview, setThemePreview] = useState<typeof savedTheme>();
+  const theme = themePreview ?? savedTheme;
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     return () => {
@@ -1190,8 +1192,9 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
               setRightRailLayout={setRightRailLayout}
               chatSettingsSide={chatSettingsSide}
               setChatSettingsSide={setChatSettingsSide}
-              theme={theme}
+              theme={savedTheme}
               setTheme={setTheme}
+              previewTheme={setThemePreview}
               agentRailPreferences={agentRailPreferences}
               setAgentRailPreferences={setAgentRailPreferences}
               previewFirstRun={previewFirstRun}

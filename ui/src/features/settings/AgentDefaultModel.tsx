@@ -1,4 +1,5 @@
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
+
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
@@ -33,8 +34,6 @@ export function AgentDefaultModel({
   > & { autoOnly?: boolean };
   const [draft, setDraft] = useState<Choice>();
   const [ack, setAck] = useState<Choice>();
-  const adjusting = useRef(false);
-  const adjustment = useRef<Choice | undefined>(undefined);
   const saving = useRef(false);
   const shown = draft ?? ack ?? selected;
   const provider = providers.find((item) => item.id === shown.modelConnectionId);
@@ -42,18 +41,21 @@ export function AgentDefaultModel({
   const thinking = nativeThinkingOptions(provider, shown.model, shown.thinkingMode, shown.effort);
   const efforts = native ? thinking.efforts : reasoningEffortsForModel(provider, shown.model);
   const catalog = provider?.connectionModels?.find((item) => item.id === shown.model);
+  const sameChoice = (left: Choice, right: Choice) =>
+    left.modelConnectionId === right.modelConnectionId &&
+    left.model === right.model &&
+    left.effort === right.effort &&
+    !!left.autoReasoning === !!right.autoReasoning &&
+    (left.thinkingMode ?? null) === (right.thinkingMode ?? null) &&
+    left.temperature === right.temperature;
   useEffect(() => {
-    if (
-      ack &&
-      selected.modelConnectionId === ack.modelConnectionId &&
-      selected.model === ack.model &&
-      selected.effort === ack.effort &&
-      !!selected.autoReasoning === !!ack.autoReasoning &&
-      (selected.thinkingMode ?? null) === (ack.thinkingMode ?? null) &&
-      selected.temperature === ack.temperature
-    )
-      setAck(undefined);
+    if (ack && sameChoice(selected, ack)) setAck(undefined);
   }, [ack, selected]);
+  const stage = (value: Choice) => {
+    setError('');
+    setNotice('');
+    setDraft(sameChoice(ack ?? selected, value) ? undefined : value);
+  };
   const write = useModelSelectionWriter(
     providers,
     (_, patch) => {
@@ -71,8 +73,6 @@ export function AgentDefaultModel({
   );
   const save = async (choice: Choice) => {
     if (busy || saving.current) return false;
-    adjustment.current = undefined;
-    adjusting.current = false;
     setDraft(choice);
     setNotice('');
     setError('');
@@ -99,7 +99,13 @@ export function AgentDefaultModel({
     try {
       // Keep the original edit kind through a failed save or a concurrent overview refresh.
       const { autoOnly, autoReasoning, ...tuning } = choice;
-      const intent = autoOnly ? { autoReasoning } : { ...tuning, provider: connection.provider };
+      const intent = autoOnly
+        ? { autoReasoning }
+        : {
+            ...tuning,
+            ...(!!autoReasoning !== !!(ack ?? selected).autoReasoning ? { autoReasoning } : {}),
+            provider: connection.provider,
+          };
       if (!(await write({ ...selected, ...(ack ?? {}) }, intent))) return false;
       setNotice('Default model saved.');
       await onAgentsChanged();
@@ -116,7 +122,7 @@ export function AgentDefaultModel({
     const next = providers.find((item) => item.id === id);
     if (!next || !model) return;
     const isNative = isNativeThinkingProvider(next);
-    void save({
+    stage({
       modelConnectionId: next.id,
       model,
       effort: isNative ? 'off' : defaultReasoningEffort(next, model),
@@ -134,30 +140,25 @@ export function AgentDefaultModel({
     temperature: shown.temperature,
     ...patch,
   });
-  const tune = (patch: Partial<Choice>) => save(choiceWith(patch));
+  const tune = (patch: Partial<Choice>) => {
+    stage(choiceWith(patch));
+  };
   const discard = () => {
-    adjusting.current = false;
-    adjustment.current = undefined;
     setDraft(undefined);
     setError('');
   };
-  const commitTemperature = () => {
-    adjusting.current = false;
-    const next = adjustment.current;
-    if (!next) return;
-    if (next.temperature === (ack ?? selected).temperature) discard();
-    else void save(next);
-  };
   const pairInvalid = native && Boolean(thinking.issue);
-  const failed = Boolean(draft && error && !pairInvalid);
-  const locked = busy || (Boolean(draft) && !pairInvalid);
-  useUnsavedChanges({
-    dirty: Boolean(draft),
-    busy,
-    resumeAfterAutosave: true,
-    save: () => (draft ? save(draft) : Promise.resolve(true)),
-    discard,
-  });
+  const locked = busy;
+  const actions = useGeneralActions(
+    {
+      dirty: Boolean(draft),
+      busy,
+
+      save: () => (draft ? save(draft) : Promise.resolve(true)),
+      discard,
+    },
+    pairInvalid,
+  );
   const reset = async () => {
     if (
       !(await confirm({
@@ -193,39 +194,8 @@ export function AgentDefaultModel({
         max="2"
         step="0.1"
         value={temperature}
-        disabled={busy || failed || pairInvalid}
-        onPointerDown={(e) => {
-          adjusting.current = true;
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-        }}
-        onPointerUp={commitTemperature}
-        onPointerCancel={commitTemperature}
-        onLostPointerCapture={commitTemperature}
-        onKeyDown={(e) => {
-          if (
-            [
-              'ArrowLeft',
-              'ArrowRight',
-              'ArrowUp',
-              'ArrowDown',
-              'PageUp',
-              'PageDown',
-              'Home',
-              'End',
-            ].includes(e.key)
-          )
-            adjusting.current = true;
-        }}
-        onKeyUp={commitTemperature}
-        onBlur={commitTemperature}
-        onChange={(e) => {
-          if (busy || failed || pairInvalid) return;
-          setNotice('');
-          setError('');
-          adjustment.current = choiceWith({ temperature: e.target.valueAsNumber });
-          setDraft(adjustment.current);
-          if (!adjusting.current) commitTemperature();
-        }}
+        disabled={busy || pairInvalid}
+        onChange={(e) => tune({ temperature: e.target.valueAsNumber })}
       />
     </Field>
   );
@@ -295,7 +265,10 @@ export function AgentDefaultModel({
               disabled={locked || pairInvalid}
               aria-describedby="auto-reasoning-help"
               onChange={(event) =>
-                void tune({ autoReasoning: event.target.checked, autoOnly: true })
+                void tune({
+                  autoReasoning: event.target.checked,
+                  autoOnly: !draft || draft.autoOnly,
+                })
               }
             />
             <span>Auto reasoning</span>
@@ -308,16 +281,7 @@ export function AgentDefaultModel({
       )}
       <div className="setting-actions">
         {busy && draft && <span role="status">Saving…</span>}
-        {draft && !busy && error && (
-          <button className="secondary" type="button" onClick={discard}>
-            Discard changes
-          </button>
-        )}
-        {draft && !busy && failed && (
-          <button className="secondary" type="button" onClick={() => void save(draft)}>
-            Retry
-          </button>
-        )}
+        {actions}
         <button
           className="secondary"
           type="button"
@@ -328,6 +292,7 @@ export function AgentDefaultModel({
         </button>
       </div>
       {notice && <span role="status">{notice}</span>}
+      {pairInvalid && !error && <span role="alert">{thinking.issue}</span>}
       {error && (
         <span className="settings-request-error" role="alert">
           {error}

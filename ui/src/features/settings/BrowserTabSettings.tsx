@@ -2,7 +2,7 @@ import { apiErrorMessage } from '../../app/apiError';
 import { useEffect, useRef, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
 import { browserTabChanged, browserTabTitle } from '../../app/browserTab';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { Field, SettingSection } from './SettingsPrimitives';
 
 const suffixLimit = 80;
@@ -16,7 +16,6 @@ export function BrowserTabSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [saveFailed, setSaveFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const saving = useRef(false);
   const owner = useRef<object | null>(null);
@@ -30,7 +29,6 @@ export function BrowserTabSettings() {
     setLoaded(false);
     setError('');
     setNotice('');
-    setSaveFailed(false);
     void api<{ suffix: string }>('/api/settings/browser-tab', { signal: controller.signal })
       .then((result) => {
         if (owner.current !== ticket) return;
@@ -60,14 +58,12 @@ export function BrowserTabSettings() {
     if (normalized === baseline) {
       setSuffix(baseline);
       setError('');
-      setSaveFailed(false);
       return true;
     }
     saving.current = true;
     setBusy(true);
     setError('');
     setNotice('');
-    setSaveFailed(false);
     try {
       const result = await api<{ suffix: string }>(
         '/api/settings/browser-tab',
@@ -85,7 +81,6 @@ export function BrowserTabSettings() {
     } catch (cause) {
       if (owner.current !== ticket) return false;
       setError(apiErrorMessage(cause, 'Could not save browser tab suffix.'));
-      setSaveFailed(true);
       return false;
     } finally {
       if (owner.current === ticket) {
@@ -96,18 +91,19 @@ export function BrowserTabSettings() {
   };
 
   const invalid = Array.from(suffix.trim()).length > suffixLimit;
-  useUnsavedChanges({
-    dirty: loaded && suffix !== baseline,
-    busy,
-    resumeAfterAutosave: true,
-    save,
-    discard: () => {
-      setSuffix(baseline);
-      setError('');
-      setNotice('');
-      setSaveFailed(false);
+  const actions = useGeneralActions(
+    {
+      dirty: loaded && suffix !== baseline,
+      busy,
+      save,
+      discard: () => {
+        setSuffix(baseline);
+        setError('');
+        setNotice('');
+      },
     },
-  });
+    invalid,
+  );
 
   return (
     <SettingSection title="Browser tab">
@@ -124,14 +120,6 @@ export function BrowserTabSettings() {
             setSuffix(event.target.value);
             setError('');
             setNotice('');
-            setSaveFailed(false);
-          }}
-          onBlur={(event) => {
-            if (
-              !isUnsavedChangesModalTarget(event.relatedTarget) &&
-              event.currentTarget.value !== baseline
-            )
-              void save(event.currentTarget.value);
           }}
         />
       </Field>
@@ -144,11 +132,7 @@ export function BrowserTabSettings() {
           Retry browser tab settings
         </button>
       )}
-      {loaded && saveFailed && !invalid && (
-        <button type="button" className="secondary" disabled={busy} onClick={() => void save()}>
-          Retry saving browser tab suffix
-        </button>
-      )}
+      {actions}
       {!loaded && !error && <p role="status">Loading browser tab settings…</p>}
       {busy && <p role="status">Saving browser tab suffix…</p>}
       {error && <p role="alert">{error}</p>}

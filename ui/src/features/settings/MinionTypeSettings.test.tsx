@@ -40,6 +40,11 @@ describe('default minion type', () => {
     await screen.findByLabelText('Default minion provider');
     expect(select().value).toBe('burrow');
     fireEvent.change(select(), { target: { value: 'codex' } });
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await screen.findByText('Default minion type saved.');
     expect(screen.queryByLabelText('Default minion provider')).toBeNull();
     expect(
@@ -51,6 +56,11 @@ describe('default minion type', () => {
       ),
     ).toHaveLength(0);
     fireEvent.change(select(), { target: { value: 'burrow' } });
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await screen.findByLabelText('Default minion provider');
   });
 
@@ -65,12 +75,21 @@ describe('default minion type', () => {
     await screen.findByLabelText('Default minion provider');
     mock.mockResolvedValueOnce(response);
     fireEvent.change(select(), { target: { value: 'codex' } });
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await screen.findByRole('alert');
     expect(select().value).toBe('codex');
     expect(screen.getByLabelText('Default minion provider')).toBeTruthy();
     expect(screen.queryByText('Default minion type saved.')).toBeNull();
     mock.mockResolvedValueOnce({ ok: true, defaultHarness: 'codex' });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry saving minion type' }));
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await screen.findByText('Default minion type saved.');
     expect(screen.queryByLabelText('Default minion provider')).toBeNull();
   });
@@ -87,6 +106,11 @@ describe('default minion type', () => {
         }),
     );
     fireEvent.change(select(), { target: { value: 'codex' } });
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     expect(select().disabled).toBe(true);
     expect(screen.getByLabelText('Default minion provider')).toBeTruthy();
     view.rerender(
@@ -137,7 +161,8 @@ describe('default minion type', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
     expect(select().value).toBe('burrow');
     fireEvent.change(select(), { target: { value: 'codex' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(screen.getAllByText('Discard').at(-1)!);
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion type saved.');
     expect(screen.queryByText('Failed model draft')).toBeNull();
   });

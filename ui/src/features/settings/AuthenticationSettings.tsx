@@ -1,7 +1,8 @@
+import { useGeneralActions } from './GeneralDraft';
 import './authenticationWorkspace.css';
 import { useEffect, useState } from 'react';
 import { api } from '../../app/api';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type UiAuthMode = 'none' | 'trusted-proxy' | 'basic' | 'oidc';
@@ -214,15 +215,18 @@ export function AuthenticationSettings() {
       setState('idle');
     }
   };
-  useUnsavedChanges({
-    dirty: !!auth && snapshot !== baseline,
-    busy: state === 'saving',
-    save,
-    discard: () => {
-      if (auth) restore(auth);
-      setError('');
+  const draftActions = useGeneralActions(
+    {
+      dirty: !!auth && snapshot !== baseline,
+      busy: state === 'saving',
+      save,
+      discard: () => {
+        if (auth) restore(auth);
+        setError('');
+      },
     },
-  });
+    state !== 'idle',
+  );
   const source = auth?.effective?.source;
   const modeLabels: Record<UiAuthMode, string> = {
     none: 'None',
@@ -407,16 +411,7 @@ export function AuthenticationSettings() {
           </Field>
         </div>
       )}
-      <div className="auth-actions">
-        <button
-          className="primary"
-          type="button"
-          onClick={() => void save()}
-          disabled={state !== 'idle'}
-        >
-          {state === 'saving' ? 'Saving…' : 'Save authentication'}
-        </button>
-      </div>
+      <div className="auth-actions">{draftActions}</div>
       {state === 'error' && (
         <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry

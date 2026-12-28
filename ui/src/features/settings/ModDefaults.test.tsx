@@ -55,7 +55,8 @@ it('does not claim success without a handler', async () => {
       overflowTarget={null}
     />,
   );
-  fireEvent.click(screen.getByText('Save'));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'new' } });
+  fireEvent.click(screen.getByText('Save changes'));
   expect((await screen.findByRole('alert')).textContent).toContain('handler');
   expect(screen.queryByText('Saved.')).toBeNull();
 });
@@ -70,9 +71,10 @@ it('submits successful actions', async () => {
       overflowTarget={null}
     />,
   );
-  fireEvent.click(screen.getByText('Save'));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'new' } });
+  fireEvent.click(screen.getByText('Save changes'));
   await screen.findByText('Saved.');
-  expect(handler).toHaveBeenCalledWith('save', { name: 'old' });
+  expect(handler).toHaveBeenCalledWith('save', { name: 'new' });
 });
 
 it('refreshes untouched defaults', () => {
@@ -100,3 +102,37 @@ it('refreshes untouched defaults', () => {
 function render(ui: Parameters<typeof baseRender>[0]) {
   return baseRender(ui, { wrapper: ConfirmProvider });
 }
+
+it('keeps a failed local action dirty and discards to its last confirmed value', async () => {
+  const contribution = make('old');
+  const handler = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('refused'));
+  render(
+    <DeclarativeSection
+      contribution={contribution}
+      section={contribution.sections[0]}
+      module={{ handleSettingsAction: handler }}
+      overflowTarget={null}
+    />,
+  );
+  const input = screen.getByLabelText('Name');
+  const save = screen.getByText('Save changes');
+  expect(save).toHaveProperty('disabled', true);
+  fireEvent.change(input, { target: { value: 'accepted' } });
+  fireEvent.blur(input);
+  expect(handler).not.toHaveBeenCalled();
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  fireEvent.change(input, { target: { value: 'pending' } });
+  fireEvent.click(save);
+  await screen.findByText('refused');
+  expect(input).toHaveProperty('value', 'pending');
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  fireEvent.click(screen.getByText('Discard'));
+  expect(input).toHaveProperty('value', 'accepted');
+  expect(handler).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(save).toHaveProperty('disabled', true);
+});

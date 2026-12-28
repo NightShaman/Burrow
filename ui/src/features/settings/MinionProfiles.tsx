@@ -1,10 +1,11 @@
+import { useGeneralActions } from './GeneralDraft';
 import { modsChangedEvent } from '../../app/modPanels';
 import './minionProfiles.css';
 import { useEffect, useRef, useState } from 'react';
 import { api, type ModelConnection } from '../../app/api';
 import { minionProviders } from './minionProviders';
 export { minionProviders } from './minionProviders';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { Field, SettingSection } from './SettingsPrimitives';
 import { ProviderModelFields } from './ProviderModelFields';
 import { createPortal } from 'react-dom';
@@ -322,16 +323,19 @@ export function MinionProfiles({
       }
     }
   }
-  useUnsavedChanges({
-    dirty,
-    busy: state === 'saving',
-    save,
-    discard: () => {
-      setDraft(baseline);
-      setDefaultId(savedDefault);
-      setError('');
+  const actions = useGeneralActions(
+    {
+      dirty,
+      busy: state === 'saving',
+      save,
+      discard: () => {
+        setDraft(baseline);
+        setDefaultId(savedDefault);
+        setError('');
+      },
     },
-  });
+    !defaultOnly && !valid,
+  );
   const change = (patch: Partial<MinionProfile>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const selectedDefault = profiles.find((p) => p.id === defaultId);
   function renderEditor() {
@@ -432,14 +436,7 @@ export function MinionProfiles({
             </Field>
           </fieldset>
         )}
-        <button
-          type="button"
-          className="primary"
-          disabled={state !== 'idle' || !dirty || (!defaultOnly && !valid)}
-          onClick={() => void save()}
-        >
-          {state === 'saving' ? 'Saving…' : defaultOnly ? 'Save default minion' : 'Save minion'}
-        </button>
+        {actions}
       </SettingSection>
     );
     return overflowTarget ? createPortal(content, overflowTarget) : content;
@@ -533,16 +530,7 @@ export function MinionProfiles({
               {renderEditor()}
             </>
           )}
-          {defaultOnly && (
-            <button
-              type="button"
-              className="primary"
-              disabled={state !== 'idle' || !dirty || (!defaultOnly && !valid)}
-              onClick={() => void save()}
-            >
-              {state === 'saving' ? 'Saving…' : defaultOnly ? 'Save default minion' : 'Save minion'}
-            </button>
-          )}
+          {defaultOnly && actions}
         </>
       )}
     </SettingSection>

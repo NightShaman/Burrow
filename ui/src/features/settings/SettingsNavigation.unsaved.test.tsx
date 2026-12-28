@@ -115,7 +115,12 @@ function mount(form: 'profile' | 'MCP' | 'Mods', portal = false) {
   }
   return navigationTarget;
 }
-const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const click = (name: string) =>
+  fireEvent.click(
+    (name === 'Discard' ? within(screen.getByRole('alertdialog')) : screen).getByRole('button', {
+      name,
+    }),
+  );
 const mutations = () =>
   vi
     .mocked(api)
@@ -307,6 +312,17 @@ async function focusDraft(form: 'profile' | 'Mods') {
   fireEvent.change(input, { target: { value: form === 'profile' ? 'Blur draft' : '2' } });
   return input;
 }
+it.each(['category', 'subsection'] as const)(
+  'focus transfer to %s never submits the profile draft',
+  async (kind) => {
+    mount('profile', kind === 'category');
+    const input = await focusDraft('profile');
+    clickWithFocus(screen.getByRole('button', { name: blurDestination('profile', kind).button }));
+    expect(mutations()).toHaveLength(0);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Stay'));
+    expect(input).toHaveProperty('value', 'Blur draft');
+  },
+);
 const blurCases = (['profile', 'Mods'] as const).flatMap((form) =>
   (['subsection', 'category'] as const).map((kind) => ({ form, kind })),
 );
@@ -327,19 +343,21 @@ function deferMutation() {
   );
   return write;
 }
-it.each(blurCases)(
-  '$form first $kind navigation waits for blur autosave then reaches the original destination exactly once',
+it.each(blurCases.filter(({ form }) => form !== 'profile'))(
+  '$form first $kind navigation waits for guard Save then reaches the original destination exactly once',
   async ({ form, kind }) => {
     mount(form, kind === 'category');
     await focusDraft(form);
     const write = deferMutation();
     const destination = blurDestination(form, kind);
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
+    expect(mutations()).toHaveLength(0);
+    click('Save');
     expect(mutations()).toHaveLength(1);
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
     // Repeated or competing requests must not duplicate the write or replace the
-    // first destination while the blur save is still in flight.
+    // first destination while the guard save is still in flight.
     clickWithFocus(screen.getByRole('button', { name: 'Skills' }));
     expect(mutations()).toHaveLength(1);
     await act(async () =>
@@ -355,18 +373,20 @@ it.each(blurCases)(
     if (form === 'profile') expect(onProfileSaved).toHaveBeenCalledOnce();
   },
 );
-it.each(blurCases)(
-  '$form failed blur autosave keeps the draft and guards the original $kind destination without a second write',
+it.each(blurCases.filter(({ form }) => form !== 'profile'))(
+  '$form failed save keeps the draft and guards the original $kind destination without a second write',
   async ({ form, kind }) => {
     mount(form, kind === 'category');
     const input = await focusDraft(form);
     const write = deferMutation();
     const destination = blurDestination(form, kind);
+    click('Save changes');
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
     await act(async () => {
       if (form === 'profile') write.reject(new Error('offline'));
       else write.resolve({});
     });
+    clickWithFocus(screen.getByRole('button', { name: destination.button }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Unsaved changes' });
     expect(
       screen
@@ -399,12 +419,14 @@ it('Mods subsection validation failure supports Stay, Save retry and Discard thr
   expect(input).toHaveProperty('value', '0');
   fireEvent.change(input, { target: { value: '2' } });
   // Focus is on the navigation button, so this tests explicit modal Save,
-  // not another blur autosave.
+  // not an implicit write.
   click('Mod sources');
   const write = deferMutation();
   click('Save');
   expect(mutations()).toHaveLength(1);
-  expect(screen.getByRole('button', { name: 'Discard' })).toHaveProperty('disabled', true);
+  expect(
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+  ).toHaveProperty('disabled', true);
   await act(async () =>
     write.resolve({ sourceRefresh: { enabled: false, intervalMs: 7_200_000, staleMs: 60_000 } }),
   );
@@ -420,13 +442,16 @@ it('Mods subsection validation failure supports Stay, Save retry and Discard thr
 });
 
 it.each(['Save', 'Discard'] as const)(
-  'Mods failed blur autosave retains the original subsection for explicit %s',
+  'Mods failed guard save retains the original subsection for explicit %s',
   async (choice) => {
     mount('Mods');
     const input = await focusDraft('Mods');
     const write = deferMutation();
     clickWithFocus(screen.getByRole('button', { name: 'Mod sources' }));
+    expect(mutations()).toHaveLength(0);
+    click('Save');
     await act(async () => write.reject(new Error('offline')));
+    click('Mod sources');
     const dialog = await screen.findByRole('alertdialog');
     expect(input).toHaveProperty('value', '2');
     expect(mutations()).toHaveLength(1);
@@ -453,4 +478,24 @@ it('Mods active subsection is a no-op for an unblurred dirty draft', async () =>
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(input).toHaveProperty('value', '2');
   expect(mutations()).toHaveLength(0);
+});
+it('saves only the selected General form, leaving the other draft guarded', async () => {
+  mount('profile');
+  await dirty('profile');
+  const suffix = screen.getByLabelText('Browser tab suffix');
+  fireEvent.change(suffix, { target: { value: 'Prod' } });
+  fireEvent.blur(suffix);
+  expect(mutations()).toHaveLength(0);
+  expect(screen.getAllByText('Unsaved changes')).toHaveLength(2);
+  vi.mocked(api).mockResolvedValueOnce({ suffix: 'Prod' });
+  fireEvent.click(
+    within(suffix.closest<HTMLElement>('.setting-section')!).getByText('Save changes'),
+  );
+  await screen.findByText('Browser tab suffix saved.');
+  expect(mutations()).toHaveLength(1);
+  expect(screen.getByDisplayValue('Profile draft')).toBeTruthy();
+  click('Trace retention');
+  click('Discard');
+  await screen.findByRole('heading', { name: 'Managed trace retention' });
+  expect(mutations()).toHaveLength(1);
 });

@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.mocked(api).mockReset();
 });
 
-describe('Default minion provider autosave', () => {
+describe('Default minion provider save', () => {
   function mountDetailsWithOverflow() {
     vi.mocked(api).mockImplementation(async (path) =>
       String(path).startsWith('/api/settings/minions?')
@@ -104,7 +104,7 @@ describe('Default minion provider autosave', () => {
           .mocked(api)
           .mock.calls.some(([path]) => path === '/api/agents/agent%2Fname/minion-settings'),
       ).toBe(true);
-      expect(screen.getByRole('button', { name: 'Save minion defaults' })).toBeTruthy();
+      expect(screen.getAllByText('Save changes').length).toBeGreaterThan(0);
     } finally {
       unmount();
       overflow.remove();
@@ -123,7 +123,7 @@ describe('Default minion provider autosave', () => {
     }
   });
 
-  it('autosaves complete provider/model and effort choices, then inherit with nulls', async () => {
+  it('explicitly saves complete provider/model and effort choices, then inherit with nulls', async () => {
     vi.mocked(api)
       .mockResolvedValueOnce({ ok: true, selection: null })
       .mockResolvedValueOnce({
@@ -143,6 +143,7 @@ describe('Default minion provider autosave', () => {
     await ready();
 
     fireEvent.change(providerSelect(), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({
       connectionId: 'a',
@@ -152,6 +153,7 @@ describe('Default minion provider autosave', () => {
     });
 
     fireEvent.change(modelSelect(), { target: { value: 'other' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(puts()).toHaveLength(2));
     expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({
       connectionId: 'a',
@@ -163,6 +165,7 @@ describe('Default minion provider autosave', () => {
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(puts()).toHaveLength(3));
     expect(JSON.parse(puts()[2][1]!.body as string)).toEqual({
       connectionId: 'a',
@@ -172,6 +175,7 @@ describe('Default minion provider autosave', () => {
     });
 
     fireEvent.change(providerSelect(), { target: { value: '' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(puts()).toHaveLength(4));
     expect(JSON.parse(puts()[3][1]!.body as string)).toEqual({ connectionId: null, model: null });
   });
@@ -188,10 +192,11 @@ describe('Default minion provider autosave', () => {
     fireEvent.change(modelSelect(), { target: { value: '' } });
     expect(modelSelect().value).toBe('');
     expect(screen.getByText(/saved connection or model is unavailable/i)).toBeTruthy();
-    expect(screen.getByText('Unsaved default minion model changes.')).toBeTruthy();
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
     expect(puts()).toHaveLength(0);
 
     fireEvent.change(modelSelect(), { target: { value: 'other' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({
       ...selection,
@@ -200,7 +205,7 @@ describe('Default minion provider autosave', () => {
     });
   });
 
-  it('keeps unavailable loaded identity and autosaves inherit without substituting it', async () => {
+  it('keeps unavailable loaded identity and explicitly saves inherit without substituting it', async () => {
     vi.mocked(api)
       .mockResolvedValueOnce({ ok: true, selection: { ...selection, connectionId: 'missing' } })
       .mockResolvedValueOnce({ ok: true, selection: null });
@@ -211,6 +216,7 @@ describe('Default minion provider autosave', () => {
     );
     expect(puts()).toHaveLength(0);
     fireEvent.change(screen.getByLabelText('Default minion provider'), { target: { value: '' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({ connectionId: null, model: null });
   });
@@ -227,6 +233,7 @@ describe('Default minion provider autosave', () => {
     fireEvent.change(temperature(), { target: { value: '1.2' } });
     expect(puts()).toHaveLength(0);
     fireEvent.pointerUp(temperature(), { pointerId: 7, pointerType: 'touch' });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({ ...selection, temperature: 1.2 });
 
@@ -234,11 +241,12 @@ describe('Default minion provider autosave', () => {
     fireEvent.change(temperature(), { target: { value: '1.3' } });
     expect(puts()).toHaveLength(1);
     fireEvent.keyUp(temperature(), { key: 'ArrowRight' });
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() => expect(puts()).toHaveLength(2));
     expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({ ...selection, temperature: 1.3 });
   });
 
-  it('retries load and retains a failed autosave draft for explicit retry', async () => {
+  it('retries load and retains a failed save draft for explicit retry', async () => {
     vi.mocked(api)
       .mockRejectedValueOnce(new Error('load denied'))
       .mockResolvedValueOnce({ ok: true, selection: null })
@@ -252,10 +260,11 @@ describe('Default minion provider autosave', () => {
     fireEvent.click(screen.getByText('Retry minion model'));
     await ready();
     fireEvent.change(providerSelect(), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/save denied/);
     expect(providerSelect().value).toBe('a');
-    expect(screen.getByText('Unsaved default minion model changes.')).toBeTruthy();
-    fireEvent.click(screen.getByText('Retry saving minion model'));
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(puts()).toHaveLength(2);
   });
@@ -277,7 +286,7 @@ describe('Default minion provider autosave', () => {
     expect(providerSelect().value).toBe('');
   });
 
-  it('locks during autosave and ignores its completion after switching owners', async () => {
+  it('locks during save and ignores its completion after switching owners', async () => {
     let release!: (value: unknown) => void;
     vi.mocked(api)
       .mockResolvedValueOnce({ ok: true, selection })
@@ -293,6 +302,7 @@ describe('Default minion provider autosave', () => {
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     expect(screen.getByText('Saving default minion model…')).toBeTruthy();
     expect(providerSelect().disabled).toBe(true);
     fireEvent.pointerUp(temperature());
@@ -320,9 +330,10 @@ const guarded = (onLeave = vi.fn()) => (
 const adjustTemperature = (value: string) => {
   fireEvent.change(temperature(), { target: { value } });
   fireEvent.pointerUp(temperature());
+  fireEvent.click(screen.getByText('Save changes'));
 };
 
-describe('Default minion model acknowledged independent scopes', () => {
+describe('Default minion model draft acknowledgements', () => {
   it.each([
     undefined,
     {},
@@ -366,6 +377,7 @@ describe('Default minion model acknowledged independent scopes', () => {
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByRole('alert');
     expect((screen.getByLabelText('Minion reasoning effort') as HTMLSelectElement).value).toBe(
       'high',
@@ -375,7 +387,7 @@ describe('Default minion model acknowledged independent scopes', () => {
     await screen.findByRole('alertdialog');
     expect(onLeave).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Stay'));
-    fireEvent.click(screen.getByText('Retry saving minion reasoning effort'));
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(puts()).toHaveLength(2);
     fireEvent.click(screen.getByText('Leave settings'));
@@ -390,10 +402,11 @@ describe('Default minion model acknowledged independent scopes', () => {
     render(view());
     await ready();
     fireEvent.change(providerSelect(), { target: { value: '' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByRole('alert');
     expect(providerSelect().value).toBe('');
-    expect(screen.getByText('Unsaved default minion model changes.')).toBeTruthy();
-    fireEvent.click(screen.getByText('Retry saving minion model'));
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(puts().map(([, init]) => JSON.parse(init!.body as string))).toEqual([
       { connectionId: null, model: null },
@@ -401,7 +414,7 @@ describe('Default minion model acknowledged independent scopes', () => {
     ]);
   });
 
-  it('isolates effort and temperature from a failed competing provider and preserves its retry and discard baseline', async () => {
+  it('retains a failed provider while editing effort and temperature', async () => {
     const onLeave = vi.fn();
     vi.mocked(api)
       .mockResolvedValueOnce({ ok: true, selection })
@@ -414,46 +427,44 @@ describe('Default minion model acknowledged independent scopes', () => {
     render(guarded(onLeave));
     await ready();
     fireEvent.change(providerSelect(), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/identity denied/);
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'off' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await ready();
-    expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({
-      ...selection,
+    expect(JSON.parse(puts()[1][1]!.body as string)).toMatchObject({
+      connectionId: 'a',
       reasoningEffort: 'off',
     });
-    expect(providerSelect().value).toBe('a');
     adjustTemperature('1.2');
     await ready();
-    expect(JSON.parse(puts()[2][1]!.body as string)).toEqual({
-      ...selection,
+    expect(JSON.parse(puts()[2][1]!.body as string)).toMatchObject({
+      connectionId: 'a',
       reasoningEffort: 'off',
       temperature: 1.2,
     });
     expect(providerSelect().value).toBe('a');
-    expect(screen.getByText('Retry saving minion model')).toBeTruthy();
-    expect(screen.getByText(/identity denied/)).toBeTruthy();
+    expect(screen.getByText('Save changes')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.queryByText('Default minion model saved.')).toBeNull();
     fireEvent.click(screen.getByText('Leave settings'));
     await screen.findByRole('alertdialog');
-    fireEvent.click(screen.getByText('Discard'));
+    fireEvent.click(screen.getAllByText('Discard').at(-1)!);
     expect(onLeave).toHaveBeenCalledOnce();
     expect(providerSelect().value).toBe('b');
-    expect(temperature().value).toBe('1.2');
-    expect((screen.getByLabelText('Minion reasoning effort') as HTMLSelectElement).value).toBe(
-      'off',
-    );
+    expect(temperature().value).toBe(String(selection.temperature));
     expect(puts()).toHaveLength(3);
   });
 
-  it('keeps failidentity intent separate from faileffort through retryidentity', async () => {
+  it('retries the latest model and reasoning effort together', async () => {
     const identityIntent = { ...selection, model: 'other', reasoningEffort: 'off' };
     vi.mocked(api)
       .mockResolvedValueOnce({ ok: true, selection })
       .mockRejectedValueOnce(new Error('identity denied'))
       .mockRejectedValueOnce(new Error('effort denied'))
-      .mockResolvedValueOnce({ ok: true, selection: identityIntent })
+
       .mockResolvedValueOnce({
         ok: true,
         selection: { ...identityIntent, reasoningEffort: 'high' },
@@ -462,25 +473,18 @@ describe('Default minion model acknowledged independent scopes', () => {
     await ready();
 
     fireEvent.change(modelSelect(), { target: { value: 'other' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/identity denied/);
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/effort denied/);
 
-    fireEvent.click(screen.getByText('Retry saving minion model'));
+    fireEvent.click(screen.getByText('Save changes'));
     await ready();
-    expect(JSON.parse(puts()[2][1]!.body as string)).toEqual(identityIntent);
-    expect((screen.getByLabelText('Minion reasoning effort') as HTMLSelectElement).value).toBe(
-      'high',
-    );
-    expect(screen.getByText('Retry saving minion reasoning effort')).toBeTruthy();
-    expect(screen.getByText('Unsaved default minion model changes.')).toBeTruthy();
-    expect(screen.queryByText('Default minion model saved.')).toBeNull();
-
-    fireEvent.click(screen.getByText('Retry saving minion reasoning effort'));
     await screen.findByText('Default minion model saved.');
-    expect(JSON.parse(puts()[3][1]!.body as string)).toEqual({
+    expect(JSON.parse(puts()[2][1]!.body as string)).toEqual({
       ...identityIntent,
       reasoningEffort: 'high',
     });
@@ -496,12 +500,13 @@ describe('Default minion model acknowledged independent scopes', () => {
     render(view());
     await ready();
     fireEvent.change(modelSelect(), { target: { value: 'other' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/model denied/);
     adjustTemperature('1.2');
     await ready();
-    expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({ ...selection, temperature: 1.2 });
+    expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({ ...modelDraft, temperature: 1.2 });
     expect(modelSelect().value).toBe('other');
-    fireEvent.click(screen.getByText('Retry saving minion model'));
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
     expect(JSON.parse(puts()[2][1]!.body as string)).toEqual({ ...modelDraft, temperature: 1.2 });
   });
@@ -522,6 +527,7 @@ describe('Default minion model acknowledged independent scopes', () => {
     render(guarded(onLeave));
     await ready();
     fireEvent.change(providerSelect(), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/identity denied/);
     adjustTemperature('1.2');
     await ready();
@@ -539,33 +545,42 @@ describe('Default minion model acknowledged independent scopes', () => {
     render(view());
     await ready();
     fireEvent.change(providerSelect(), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/initial denied/);
-    expect(temperature().disabled).toBe(true);
+    expect(temperature().disabled).toBe(false);
     expect((screen.getByLabelText('Minion reasoning effort') as HTMLSelectElement).disabled).toBe(
-      true,
+      false,
     );
     expect(puts()).toHaveLength(1);
   });
 
-  it('uses accepted effort for temperature and accepted temperature for effort after competing failures', async () => {
+  it('retries the combined effort and temperature draft after failures', async () => {
     vi.mocked(api)
       .mockResolvedValueOnce({ ok: true, selection })
       .mockRejectedValueOnce(new Error('effort denied'))
-      .mockResolvedValueOnce({ ok: true, selection: { ...selection, temperature: 1.2 } })
+      .mockResolvedValueOnce({
+        ok: true,
+        selection: { ...selection, reasoningEffort: 'high', temperature: 1.2 },
+      })
       .mockRejectedValueOnce(new Error('temperature denied'))
       .mockResolvedValueOnce({
         ok: true,
-        selection: { ...selection, reasoningEffort: 'off', temperature: 1.2 },
+        selection: { ...selection, reasoningEffort: 'off', temperature: 1.3 },
       });
     render(view());
     await ready();
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText(/effort denied/);
     adjustTemperature('1.2');
     await ready();
-    expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({ ...selection, temperature: 1.2 });
+    expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({
+      ...selection,
+      reasoningEffort: 'high',
+      temperature: 1.2,
+    });
     expect((screen.getByLabelText('Minion reasoning effort') as HTMLSelectElement).value).toBe(
       'high',
     );
@@ -574,14 +589,15 @@ describe('Default minion model acknowledged independent scopes', () => {
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'off' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await ready();
     expect(JSON.parse(puts()[3][1]!.body as string)).toEqual({
       ...selection,
       reasoningEffort: 'off',
-      temperature: 1.2,
+      temperature: 1.3,
     });
     expect(temperature().value).toBe('1.3');
-    expect(screen.getByText('Retry saving minion temperature')).toBeTruthy();
+    expect(screen.getByText('Save changes')).toBeTruthy();
   });
 
   it('ignores server metadata and object property order for dirty comparison', async () => {
@@ -606,15 +622,16 @@ describe('Default minion model acknowledged independent scopes', () => {
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByText('Default minion model saved.');
-    expect(screen.queryByText('Unsaved default minion model changes.')).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
     expect(JSON.parse(puts()[0][1]!.body as string)).toEqual({
       ...selection,
       reasoningEffort: 'high',
     });
   });
 
-  it('resumes queued navigation after its simple autosave succeeds', async () => {
+  it('guards navigation during explicit save', async () => {
     const onLeave = vi.fn();
     let release!: (value: unknown) => void;
     vi.mocked(api)
@@ -631,11 +648,14 @@ describe('Default minion model acknowledged independent scopes', () => {
     fireEvent.change(screen.getByLabelText('Minion reasoning effort'), {
       target: { value: 'high' },
     });
+    fireEvent.click(screen.getByText('Save changes'));
     fireEvent.click(screen.getByText('Leave settings'));
     expect(onLeave).not.toHaveBeenCalled();
     await act(async () =>
       release({ ok: true, selection: { ...selection, reasoningEffort: 'high' } }),
     );
+    expect(onLeave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Leave settings'));
     await waitFor(() => expect(onLeave).toHaveBeenCalledOnce());
   });
 
@@ -656,7 +676,7 @@ describe('Default minion model acknowledged independent scopes', () => {
     expect(onLeave).not.toHaveBeenCalled();
     expect(temperature().value).toBe('1.1');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(screen.getByText('Unsaved default minion model changes.')).toBeTruthy();
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
   });
 
   it('does not advance accepted identity after a malformed ACK before an independent write', async () => {
@@ -667,12 +687,16 @@ describe('Default minion model acknowledged independent scopes', () => {
     render(view());
     await ready();
     fireEvent.change(providerSelect(), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Save changes'));
     await screen.findByRole('alert');
     adjustTemperature('1.1');
     await ready();
-    expect(JSON.parse(puts()[1][1]!.body as string)).toEqual({ ...selection, temperature: 1.1 });
+    expect(JSON.parse(puts()[1][1]!.body as string)).toMatchObject({
+      connectionId: 'a',
+      temperature: 1.1,
+    });
     expect(providerSelect().value).toBe('a');
-    expect(screen.getByText('Retry saving minion model')).toBeTruthy();
+    expect(screen.getByText('Save changes')).toBeTruthy();
   });
 
   it.each(['pointerCancel', 'lostPointerCapture', 'blur'] as const)(
@@ -685,8 +709,11 @@ describe('Default minion model acknowledged independent scopes', () => {
       await ready();
       fireEvent.change(temperature(), { target: { value: '1.1' } });
       fireEvent[event](temperature());
+      expect(puts()).toHaveLength(0);
+      fireEvent.click(screen.getByText('Save changes'));
       await screen.findByText('Default minion model saved.');
       fireEvent.pointerUp(temperature());
+      fireEvent.click(screen.getByText('Save changes'));
       fireEvent.blur(temperature());
       expect(puts()).toHaveLength(1);
     },

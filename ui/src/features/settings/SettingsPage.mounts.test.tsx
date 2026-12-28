@@ -117,11 +117,11 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
   await screen.findByDisplayValue('America/Chicago');
   fireEvent.click(screen.getByRole('button', { name: /^Connections$/ }));
   await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Save authentication' }).hasAttribute('disabled'),
-    ).toBe(false),
+    expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(
+      true,
+    ),
   );
-  expect(screen.getAllByRole('button', { name: 'Save authentication' })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: 'Save changes' })).toHaveLength(1);
   const paths = vi.mocked(api).mock.calls.map(([path]) => path);
   expect(paths.filter((path) => path === '/api/settings/ui-auth')).toHaveLength(1);
   expect(paths).not.toContain('/api/settings/mcp-connections');
@@ -138,7 +138,7 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
   fireEvent.click(screen.getByRole('button', { name: 'OpenTelemetry' }));
   await screen.findByRole('heading', { name: 'OpenTelemetry' });
   fireEvent.click(screen.getByRole('button', { name: /^Authentication$/ }));
-  await screen.findByRole('button', { name: 'Save authentication' });
+  await screen.findByRole('button', { name: 'Save changes' });
   expect(vi.mocked(api).mock.calls.map(([path]) => path)).not.toContain(
     '/api/settings/browser-origin',
   );
@@ -151,9 +151,9 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
   fireEvent.click(screen.getByRole('button', { name: /^General$/ }));
   fireEvent.click(screen.getByRole('button', { name: /^Connections$/ }));
   await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Save authentication' }).hasAttribute('disabled'),
-    ).toBe(false),
+    expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(
+      true,
+    ),
   );
   expect(screen.queryByRole('button', { name: 'Browser origin' })).toBeNull();
   expect(
@@ -209,11 +209,20 @@ it('shows agent options from active rail selections without focusing a dropdown'
   fireEvent.change(screen.getByLabelText('Left · panel'), {
     target: { value: 'none' },
   });
+  const saveLayout = () =>
+    fireEvent.click(
+      within(screen.getByText('Rail Panels').closest<HTMLElement>('.setting-section')!).getByText(
+        'Save changes',
+      ),
+    );
+  expect(screen.getByText('Agent panel options')).toBeTruthy();
+  saveLayout();
   expect(screen.queryByText('Agent panel options')).toBeNull();
   expect(selector.closest('.settings-prototype-overflow')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Left · layout'), {
     target: { value: 'divided' },
   });
+  saveLayout();
   expect(screen.getByText('Agent panel options')).toBeTruthy();
   expect(
     screen.getByText('Agent panel options').closest('[data-composition="paired"]'),
@@ -298,6 +307,14 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   expect(openAI.classList.contains('drop-target')).toBe(true);
   fireEvent.drop(openAI, { dataTransfer });
   expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', 'claude');
+  const saveAccounts = () =>
+    fireEvent.click(
+      within(
+        screen.getByText('Account panel options').closest<HTMLElement>('.setting-section')!,
+      ).getByText('Save changes'),
+    );
+  expect(railOrder()[0][0]).toBe('Personal OpenAI');
+  saveAccounts();
   expect(railOrder()).toEqual(
     Array.from({ length: 2 }, () => ['Personal Claude', 'Personal OpenAI', 'Work OpenAI']),
   );
@@ -311,11 +328,13 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   expect(document.activeElement).toBe(claude);
   expect(announcement.textContent).toBe('Personal Claude moved to position 1 of 3.');
   fireEvent.keyDown(claude, { altKey: true, key: 'ArrowDown' });
+  saveAccounts();
   expect(railOrder()).toEqual(
     Array.from({ length: 2 }, () => ['Personal OpenAI', 'Personal Claude', 'Work OpenAI']),
   );
   expect(readAccountRailPreferences().order).toEqual(['open-a', 'remote', 'claude', 'open-b']);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Show Personal Claude' }));
+  saveAccounts();
   expect(railOrder()).toEqual(Array.from({ length: 2 }, () => ['Personal OpenAI', 'Work OpenAI']));
   expect(readAccountRailPreferences().hiddenIds).toEqual(['claude']);
   expect(claude.getAttribute('aria-label')).toContain('position 2 of 3');
@@ -330,6 +349,7 @@ it('shares visibility and cross-provider order from the column 3 selector with b
     (screen.getByRole('checkbox', { name: 'Show Personal Claude' }) as HTMLInputElement).checked,
   ).toBe(false);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Show Personal Claude' }));
+  saveAccounts();
   await waitFor(() =>
     expect(reloaded.container.querySelectorAll('.account-top b')).toHaveLength(6),
   );
@@ -340,6 +360,7 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   ).toEqual(['Personal OpenAI', 'Personal Claude', 'Work OpenAI']);
   for (const checkbox of screen.getAllByRole('checkbox', { name: /^Show / }))
     fireEvent.click(checkbox);
+  saveAccounts();
   expect(screen.getAllByText('All accounts are hidden in Rail panels settings.')).toHaveLength(2);
 });
 
@@ -414,7 +435,7 @@ it('places Skills navigation in the supplied card without duplicating it in the 
   expect(screen.queryByText('Sync history')).toBeNull();
   expect(screen.queryByLabelText('Search skills')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'New text skill' }));
-  await screen.findByRole('button', { name: 'Create skill' });
+  await screen.findByRole('button', { name: 'Save changes' });
   expect(screen.queryByLabelText('Search skills')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Installed skills' }));
   expect(screen.getByLabelText('Search skills')).toBeTruthy();
@@ -782,7 +803,7 @@ it('scopes scheduling splits while preserving inventory/editor and Dreams portal
   ).toBeTruthy();
 });
 
-it('combines identity and appearance in Personalization and preserves suffix preview, autosave, and navigation', async () => {
+it('combines identity and appearance in Personalization and preserves suffix preview, explicit save, and navigation', async () => {
   let suffix = 'Dev';
   vi.mocked(api).mockImplementation(async (path, options) => {
     if (path === '/api/settings/browser-tab') {
@@ -818,6 +839,10 @@ it('combines identity and appearance in Personalization and preserves suffix pre
   fireEvent.change(input, { target: { value: ' Test lab ' } });
   expect(screen.getByText('Burrow — Test lab')).toBeTruthy();
   fireEvent.blur(input);
+  expect(suffix).toBe('Dev');
+  fireEvent.click(
+    within(input.closest<HTMLElement>('.setting-section')!).getByText('Save changes'),
+  );
   await screen.findByText('Browser tab suffix saved.');
   expect(suffix).toBe('Test lab');
   expect(api).toHaveBeenCalledWith(

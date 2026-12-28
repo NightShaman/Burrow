@@ -1,7 +1,7 @@
 import { apiErrorMessage } from '../../app/apiError';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { Field, SettingSection } from './SettingsPrimitives';
 
 function validTimezone(timezone: unknown): timezone is string {
@@ -26,11 +26,9 @@ export function OperatorTimezone() {
   const [state, setState] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [saveFailed, setSaveFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const owner = useRef<object | null>(null);
   const saving = useRef(false);
-  const browserTimezoneButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const ticket = {};
@@ -40,7 +38,6 @@ export function OperatorTimezone() {
     setState('loading');
     setError('');
     setNotice('');
-    setSaveFailed(false);
     api<{ timezone: string }>('/api/settings/timezone', { signal: controller.signal })
       .then((result) => {
         if (owner.current !== ticket) return;
@@ -66,15 +63,13 @@ export function OperatorTimezone() {
     if (state !== 'ready' || !owner.current || saving.current) return false;
     const normalized = draft.trim();
     if (!normalized || !validTimezone(normalized)) {
-      setError('Enter a valid IANA timezone such as America/Chicago.');
+      setError('');
       setNotice('');
-      setSaveFailed(false);
       return false;
     }
     if (normalized === baseline) {
       setTimezone(baseline);
       setError('');
-      setSaveFailed(false);
       return true;
     }
     const ticket = owner.current;
@@ -82,7 +77,6 @@ export function OperatorTimezone() {
     setState('saving');
     setError('');
     setNotice('');
-    setSaveFailed(false);
     try {
       const result = await api<{ ok: boolean; timezone: string }>('/api/settings/timezone', {
         method: 'PUT',
@@ -101,7 +95,6 @@ export function OperatorTimezone() {
     } catch (cause) {
       if (owner.current === ticket) {
         setError(apiErrorMessage(cause, 'Could not save operator timezone.'));
-        setSaveFailed(true);
       }
     } finally {
       if (owner.current === ticket) {
@@ -117,24 +110,23 @@ export function OperatorTimezone() {
     setTimezone(browserTimezone);
     setError('');
     setNotice('');
-    setSaveFailed(false);
-    void save(browserTimezone);
   };
   const normalized = timezone.trim();
   const invalid =
     state === 'ready' && timezone !== baseline && (!normalized || !validTimezone(normalized));
-  useUnsavedChanges({
-    dirty: (state === 'ready' || state === 'saving') && timezone !== baseline,
-    busy: state === 'saving',
-    resumeAfterAutosave: true,
-    save,
-    discard: () => {
-      setTimezone(baseline);
-      setError('');
-      setNotice('');
-      setSaveFailed(false);
+  const actions = useGeneralActions(
+    {
+      dirty: (state === 'ready' || state === 'saving') && timezone !== baseline,
+      busy: state === 'saving',
+      save,
+      discard: () => {
+        setTimezone(baseline);
+        setError('');
+        setNotice('');
+      },
     },
-  });
+    invalid,
+  );
 
   return (
     <SettingSection title="Operator timezone">
@@ -147,22 +139,10 @@ export function OperatorTimezone() {
             setTimezone(event.target.value);
             setError('');
             setNotice('');
-            setSaveFailed(false);
-          }}
-          onBlur={(event) => {
-            // Keyboard/touch focus can reach this action without mouseDown. Its
-            // activation owns the selected value, not the competing text draft.
-            if (
-              event.relatedTarget === browserTimezoneButton.current ||
-              isUnsavedChangesModalTarget(event.relatedTarget)
-            )
-              return;
-            if (event.currentTarget.value !== baseline) void save(event.currentTarget.value);
           }}
         />
       </Field>
       <button
-        ref={browserTimezoneButton}
         type="button"
         className="secondary"
         disabled={state !== 'ready'}
@@ -176,11 +156,8 @@ export function OperatorTimezone() {
           Retry operator timezone
         </button>
       )}
-      {state === 'ready' && saveFailed && !invalid && (
-        <button type="button" className="secondary" onClick={() => void save()}>
-          Retry saving operator timezone
-        </button>
-      )}
+      {invalid && <p role="alert">Enter a valid IANA timezone such as America/Chicago.</p>}
+      {actions}
       {state === 'loading' && <p role="status">Loading operator timezone…</p>}
       {state === 'saving' && <p role="status">Saving operator timezone…</p>}
       {error && <p role="alert">{error}</p>}

@@ -55,6 +55,7 @@ it.each(scopes)(
     const input = screen.getByRole(scope.role, { name: scope.label }) as HTMLInputElement;
     await waitFor(() => expect(input.disabled).toBe(false));
     scope.change(input);
+    fireEvent.click(screen.getByText('Save changes'));
     expect(input.disabled).toBe(true);
     fireEvent.click(screen.getByText('Leave'));
     expect(leave).not.toHaveBeenCalled();
@@ -75,6 +76,7 @@ it.each(scopes.slice(1))(
     const input = screen.getByRole(scope.role, { name: scope.label }) as HTMLInputElement;
     await waitFor(() => expect(input.disabled).toBe(false));
     scope.change(input);
+    if (scope.name === 'promotion') fireEvent.click(screen.getByText('Save changes'));
     await screen.findByRole('alert');
     scope.change(input);
     expect(screen.queryByRole('alert')).toBeNull();

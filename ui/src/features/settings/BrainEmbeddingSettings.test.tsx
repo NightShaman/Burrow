@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { within, act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainEmbeddingSettings } from './BrainEmbeddingSettings';
 import { api } from '../../app/api';
@@ -62,6 +62,10 @@ beforeEach(() => {
   );
 });
 afterEach(cleanup);
+const embeddingSave = () =>
+  within(screen.getByLabelText('Provider').closest<HTMLElement>('.curator-card')!).getByText(
+    'Save changes',
+  );
 async function mount() {
   render(<BrainEmbeddingSettings savedProviders={providers} />);
   await waitFor(() =>
@@ -81,21 +85,7 @@ describe('Brain embedding settings', () => {
     expect(screen.getByText(/Indexed 2 \/ 9007199254740995/).textContent).toContain(
       'Generation 9007199254740993',
     );
-    fireEvent.click(screen.getByText('Save embedding settings'));
-    await waitFor(() =>
-      expect(mocked).toHaveBeenCalledWith(
-        '/api/settings/brain-embeddings',
-        expect.objectContaining({
-          method: 'PUT',
-          body: JSON.stringify({
-            enabled: false,
-            conversationEnabled: false,
-            connectionId: null,
-            model: null,
-          }),
-        }),
-      ),
-    );
+    expect(embeddingSave()).toHaveProperty('disabled', true);
   });
   it('uses embedding discovery, manual fallback without acknowledgment gates', async () => {
     await mount();
@@ -110,7 +100,7 @@ describe('Brain embedding settings', () => {
     expect(test.disabled).toBe(false);
     expect(screen.queryByLabelText(/I confirm provider requests/)).toBeNull();
     expect(screen.queryByText(/Memories are explicit agent-owned records/)).toBeNull();
-    expect((screen.getByText('Save embedding settings') as HTMLButtonElement).disabled).toBe(true);
+    expect((embeddingSave() as HTMLButtonElement).disabled).toBe(true);
     mocked.mockImplementation(async (path) =>
       path.endsWith('/test') ? { ok: true, dimensions: 768 } : status,
     );
@@ -122,7 +112,7 @@ describe('Brain embedding settings', () => {
         body: JSON.stringify({ connectionId: 'a', model: 'embed-manual' }),
       }),
     );
-    expect((screen.getByText('Save embedding settings') as HTMLButtonElement).disabled).toBe(false);
+    expect((embeddingSave() as HTMLButtonElement).disabled).toBe(false);
   });
   it('discards deferred discovery for a previous connection', async () => {
     const old = deferred<ReturnType<typeof discover>>();
@@ -171,7 +161,8 @@ describe('Brain embedding settings', () => {
     );
     await mount();
     await waitFor(() => expect(reads).toBe(2));
-    fireEvent.click(screen.getByText('Save embedding settings'));
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'a' } });
+    fireEvent.click(embeddingSave());
     await screen.findByText(/Generation new/);
     await act(async () => old.resolve(status));
     expect(screen.getByText(/Generation new/).textContent).toContain('Indexed 7');
@@ -290,10 +281,7 @@ describe('Conversation embedding settings', () => {
     fireEvent.click(screen.getByLabelText(toggle));
     expect(screen.getByLabelText('Model')).toHaveProperty('value', id);
     expect(screen.getByLabelText(manualLabel)).toHaveProperty('value', id);
-    expect(screen.getByRole('button', { name: 'Save embedding settings' })).toHaveProperty(
-      'disabled',
-      false,
-    );
+    expect(embeddingSave()).toHaveProperty('disabled', false);
     expect(mocked.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
   });
   it.each(['OpenAI', 'Azure OpenAI'])(
@@ -313,16 +301,16 @@ describe('Conversation embedding settings', () => {
         connectionId,
       );
       fireEvent.click(screen.getByLabelText(toggle));
-      expect(screen.getByText('Save embedding settings')).toHaveProperty('disabled', true);
+      expect(embeddingSave()).toHaveProperty('disabled', true);
       fireEvent.change(screen.getByLabelText('Provider'), { target: { value: connectionId } });
       await screen.findByText(/No advertised capabilities/);
       fireEvent.change(screen.getByLabelText(manualLabel), {
         target: { value: '  embedding-deployment  ' },
       });
-      expect(screen.getByText('Save embedding settings')).toHaveProperty('disabled', true);
+      expect(embeddingSave()).toHaveProperty('disabled', true);
       fireEvent.click(screen.getByText('Test embedding model'));
       await screen.findByText('Test successful · 1536 dimensions');
-      fireEvent.click(screen.getByText('Save embedding settings'));
+      fireEvent.click(embeddingSave());
       await screen.findByText(/Conversations enabled/);
       expect(mocked).toHaveBeenCalledWith(
         root,
@@ -403,8 +391,8 @@ describe('Conversation embedding settings', () => {
     await mount();
     fireEvent.click(screen.getByLabelText(toggle));
     fireEvent.click(screen.getByLabelText('Enable Brains embeddings globally'));
-    expect(screen.getByText('Save embedding settings')).toHaveProperty('disabled', false);
-    fireEvent.click(screen.getByText('Save embedding settings'));
+    expect(embeddingSave()).toHaveProperty('disabled', false);
+    fireEvent.click(embeddingSave());
     await waitFor(() =>
       expect(mocked).toHaveBeenCalledWith(
         root,
@@ -432,10 +420,10 @@ describe('Conversation embedding settings', () => {
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'a' } });
     await screen.findByRole('option', { name: 'Embedding model' });
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'embed' } });
-    fireEvent.click(screen.getByText('Save embedding settings'));
+    fireEvent.click(embeddingSave());
     await screen.findByText(/Could not save embeddings/);
     expect(screen.getByLabelText(toggle)).toHaveProperty('checked', true);
-    expect(screen.getByText('Save embedding settings')).toHaveProperty('disabled', false);
+    expect(embeddingSave()).toHaveProperty('disabled', false);
   });
   it('marks conversation-only edits dirty, blocks guard-save without selection, and discards them', async () => {
     const navigated = vi.fn();
@@ -462,7 +450,9 @@ describe('Conversation embedding settings', () => {
     expect(mocked.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
     fireEvent.click(screen.getByText('Leave settings'));
     await screen.findByRole('alertdialog');
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+    );
     await waitFor(() => expect(navigated).toHaveBeenCalledOnce());
     expect(screen.getByLabelText(toggle)).toHaveProperty('checked', false);
   });
@@ -489,4 +479,18 @@ describe('Conversation embedding settings', () => {
     );
     expect(screen.getByText(/Conversations enabled/).textContent).toContain('Indexed 120');
   });
+});
+it('retains the indexing draft if the save response has no accepted settings', async () => {
+  mocked.mockImplementation(async (_path, options) =>
+    options?.method === 'PUT' ? {} : { ...status, enabled: true },
+  );
+  await mount();
+  const enabled = screen.getByLabelText('Enable Brains embeddings globally');
+  fireEvent.click(enabled);
+  fireEvent.click(embeddingSave());
+  await screen.findByText(/Could not save embeddings/);
+  expect(enabled).toHaveProperty('checked', false);
+  expect(embeddingSave()).toHaveProperty('disabled', false);
+  fireEvent.click(within(enabled.closest<HTMLElement>('.curator-card')!).getByText('Discard'));
+  expect(enabled).toHaveProperty('checked', true);
 });

@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
@@ -45,7 +46,9 @@ it('isolates toggle from invalid drafts, retries failed writes, and only emits o
   await screen.findByLabelText('Sandbox port');
   fireEvent.change(screen.getByLabelText('Sandbox port'), { target: { value: '70000' } });
   fireEvent.click(screen.getByLabelText('Enable MCP Apps'));
-  await screen.findByText('Retry enable setting');
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
+  await screen.findByText(/offline/);
   expect(api).toHaveBeenLastCalledWith(
     '/api/settings/mcp-apps',
     expect.objectContaining({
@@ -53,10 +56,10 @@ it('isolates toggle from invalid drafts, retries failed writes, and only emits o
     }),
   );
   expect(event).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Retry enable setting'));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   await waitFor(() => expect(event).toHaveBeenCalledTimes(1));
   expect((screen.getByLabelText('Sandbox port') as HTMLInputElement).value).toBe('70000');
-  expect((screen.getByText('Save sandbox settings') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getAllByText('Save changes')[1] as HTMLButtonElement).disabled).toBe(true);
   window.removeEventListener(mcpAppsSettingsChanged, event);
 });
 
@@ -78,12 +81,12 @@ it('validates and preserves sandbox drafts on failure, then saves both fields', 
   fireEvent.change(screen.getByLabelText('Sandbox public origin'), {
     target: { value: 'https://example.com' },
   });
-  fireEvent.click(screen.getByText('Save sandbox settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[1]);
   await screen.findByText(/Could not save MCP Apps settings/);
   await waitFor(() =>
     expect((screen.getByLabelText('Sandbox port') as HTMLInputElement).value).toBe('1234'),
   );
-  fireEvent.click(screen.getByText('Save sandbox settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[1]);
   await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
   expect(api).toHaveBeenLastCalledWith(
     '/api/settings/mcp-apps',
@@ -112,7 +115,7 @@ it('guards navigation for drafts', async () => {
   await screen.findByLabelText('Sandbox port');
   fireEvent.change(screen.getByLabelText('Sandbox port'), { target: { value: '1234' } });
   fireEvent.click(screen.getByText('Leave'));
-  expect(await screen.findByText('Discard')).toBeTruthy();
+  expect(await screen.findByRole('alertdialog')).toBeTruthy();
 });
 
 it('ignores a write response after unmount', async () => {
@@ -130,6 +133,8 @@ it('ignores a write response after unmount', async () => {
   const view = render(<McpAppsSettings />);
   await screen.findByLabelText('Enable MCP Apps');
   fireEvent.click(screen.getByLabelText('Enable MCP Apps'));
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
   view.unmount();
   resolve(response(true));
   await Promise.resolve();
@@ -159,7 +164,7 @@ it.each(['Stay', 'Discard', 'Save'] as const)(
     const port = (await screen.findByLabelText('Sandbox port')) as HTMLInputElement;
     fireEvent.change(port, { target: { value: '1234' } });
     fireEvent.click(screen.getByText('Leave'));
-    fireEvent.click(screen.getByRole('button', { name: action }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: action }));
     if (action === 'Stay') {
       expect(port.value).toBe('1234');
       expect(leave).not.toHaveBeenCalled();
@@ -182,9 +187,11 @@ it('does not silently save a failed enable draft with the sandbox form', async (
   render(<McpAppsSettings />);
   await screen.findByLabelText('Enable MCP Apps');
   fireEvent.click(screen.getByLabelText('Enable MCP Apps'));
-  await screen.findByText('Retry enable setting');
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
+  await screen.findByRole('alert');
   fireEvent.change(screen.getByLabelText('Sandbox port'), { target: { value: '1234' } });
-  fireEvent.click(screen.getByText('Save sandbox settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[1]);
   await screen.findByText('Sandbox settings saved.');
   expect(JSON.parse(String(vi.mocked(api).mock.calls[2][1]?.body))).toEqual({
     enabled: false,
@@ -192,7 +199,7 @@ it('does not silently save a failed enable draft with the sandbox form', async (
     sandboxPublicOrigin: null,
   });
   expect((screen.getByLabelText('Enable MCP Apps') as HTMLInputElement).checked).toBe(true);
-  expect(screen.getByText('Retry enable setting')).toBeTruthy();
+  expect(screen.getAllByText('Save changes')[0]).toBeTruthy();
 });
 it.each(['0', '65536', '-1', '1.2', '12e3'])(
   'rejects malformed port draft %s without a write',
@@ -200,7 +207,7 @@ it.each(['0', '65536', '-1', '1.2', '12e3'])(
     vi.mocked(api).mockResolvedValue(response());
     render(<McpAppsSettings />);
     fireEvent.change(await screen.findByLabelText('Sandbox port'), { target: { value: port } });
-    expect((screen.getByText('Save sandbox settings') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getAllByText('Save changes')[1] as HTMLButtonElement).disabled).toBe(true);
     expect(api).toHaveBeenCalledTimes(1);
   },
 );
@@ -214,7 +221,7 @@ it('canonicalizes an origin trailing slash and default port before the strict ba
   fireEvent.change(await screen.findByLabelText('Sandbox public origin'), {
     target: { value: 'https://sandbox.example.com:443/' },
   });
-  fireEvent.click(screen.getByText('Save sandbox settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[1]);
   await screen.findByText('Sandbox settings saved.');
   expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toEqual({
     enabled: false,

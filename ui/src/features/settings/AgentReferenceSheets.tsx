@@ -1,10 +1,11 @@
+import { useGeneralActions } from './GeneralDraft';
 import { AccessibleModal } from '../../app/AccessibleModal';
 import {
+  type UnsavedDraft,
   UnsavedChangesProvider,
-  useUnsavedChanges,
   useUnsavedNavigation,
 } from '../../app/UnsavedChanges';
-import { useEffect, useRef, useState } from 'react';
+import { type Ref, useImperativeHandle, useEffect, useRef, useState } from 'react';
 import { api, fetchApi } from '../../app/api';
 import { AgentReferencePhoto } from './AgentReferencePhoto';
 import './agentReferenceSheets.css';
@@ -74,40 +75,29 @@ export function AgentReferenceSheets(props: Props) {
   const [unsupported, setUnsupported] = useState(false);
   if (unsupported) return <AgentReferencePhoto {...props} />;
   return (
-    <UnsavedChangesProvider discardOnlyMessage="Discard the new sheet reference text? Add or paste an image to save it.">
-      <UploadScope {...props} onUnsupported={() => setUnsupported(true)} />
-    </UnsavedChangesProvider>
-  );
-}
-function UploadScope(props: LibraryProps) {
-  const [newText, setNewText] = useState('');
-  const leaveLibrary = useUnsavedNavigation();
-  useUnsavedChanges({
-    dirty: !!newText.trim(),
-    busy: false,
-    save: async () => false,
-    discard: () => setNewText(''),
-  });
-  return (
     <UnsavedChangesProvider>
-      <SheetLibrary {...props} {...{ newText, setNewText, leaveLibrary }} />
+      <SheetLibrary {...props} onUnsupported={() => setUnsupported(true)} />
     </UnsavedChangesProvider>
   );
 }
-function SheetLibrary({
-  agentId,
-  name,
-  disabled,
-  onBusyChange,
-  newText,
-  setNewText,
-  leaveLibrary,
-  onUnsupported,
-}: LibraryProps & {
-  newText: string;
-  setNewText: (value: string) => void;
-  leaveLibrary: ReturnType<typeof useUnsavedNavigation>;
+// Switching sheets does not leave the new-upload editor. Only closing the library
+// needs to resolve its draft after resolving the selected sheet.
+function UploadActions({
+  leave,
+  draft,
+  invalid,
+}: {
+  leave: Ref<ReturnType<typeof useUnsavedNavigation>>;
+  draft: UnsavedDraft;
+  invalid: boolean;
 }) {
+  const navigate = useUnsavedNavigation();
+  useImperativeHandle(leave, () => navigate, [navigate]);
+  return useGeneralActions(draft, invalid);
+}
+function SheetLibrary({ agentId, name, disabled, onBusyChange, onUnsupported }: LibraryProps) {
+  const [newText, setNewText] = useState('');
+  const [file, setFile] = useState<File>();
   const [open, setOpen] = useState(false);
   const navigate = useUnsavedNavigation();
   const base = `/api/agents/${encodeURIComponent(agentId)}/reference-sheets`;
@@ -134,7 +124,8 @@ function SheetLibrary({
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [legacyBusy, setLegacyBusy] = useState(false);
   const selected = library?.sheets.find((sheet) => sheet.id === selectedId) ?? library?.sheets[0];
-  const defaults = library?.defaultSheetIds ?? [];
+  const [order, setOrder] = useState<string[]>();
+  const defaults = order ?? library?.defaultSheetIds ?? [];
   const defaultSheets = defaults.flatMap(
     (id) => library?.sheets.find((sheet) => sheet.id === id) ?? [],
   );
@@ -165,11 +156,50 @@ function SheetLibrary({
       ...(roleChanged ? { role: 'custom', customRole: sheetRole.trim() || null } : {}),
     });
   }
-  useUnsavedChanges({ dirty, busy: locked, save: saveDetails, discard: () => setEditing(false) });
+  const detailsActions = useGeneralActions(
+    { dirty, busy: locked, save: saveDetails, discard: () => setEditing(false) },
+    !sheetLabel.trim(),
+  );
+  const leaveUpload = useRef<ReturnType<typeof useUnsavedNavigation>>(null);
+  const uploadActions = (
+    <UnsavedChangesProvider
+      discardOnlyMessage={
+        file ? undefined : 'Discard the new sheet reference text? Add or paste an image to save it.'
+      }
+    >
+      <UploadActions
+        leave={leaveUpload}
+        invalid={!file}
+        draft={{
+          dirty: !!file || !!newText.trim(),
+          busy: locked,
+          save: async () => (file ? saveFile(file) : false),
+          discard: () => {
+            setFile(undefined);
+            setNewText('');
+            setError('');
+          },
+        }}
+      />
+    </UnsavedChangesProvider>
+  );
+  const defaultsActions = useGeneralActions({
+    dirty: !!order && JSON.stringify(order) !== JSON.stringify(library?.defaultSheetIds),
+    busy: locked,
+    save: async () => {
+      if (!(await mutate('/defaults', 'PUT', { defaultSheetIds: defaults }))) return false;
+      setOrder(undefined);
+      return true;
+    },
+    discard: () => {
+      setOrder(undefined);
+      setError('');
+    },
+  });
   function close() {
     if (locked) return;
-    navigate(() =>
-      leaveLibrary(() => {
+    navigate(() => {
+      const finish = () => {
         pasteAttempt.current++;
         setOpen(false);
         setPasteOpen(false);
@@ -177,8 +207,10 @@ function SheetLibrary({
         setRemoveId('');
         setNewText('');
         setLegacyOpen(false);
-      }),
-    );
+      };
+      if (leaveUpload.current) leaveUpload.current(finish);
+      else finish();
+    });
   }
   async function load(signal?: AbortSignal) {
     setError('');
@@ -225,7 +257,10 @@ function SheetLibrary({
       });
       accept(result);
       if (method === 'PATCH' || method === 'DELETE') setEditing(false);
-      if (method === 'POST') setNewText('');
+      if (method === 'POST') {
+        setNewText('');
+        setFile(undefined);
+      }
       if (method === 'POST' && !editing)
         setSelectedId(
           result.sheets.find((sheet) => !library?.sheets.some((old) => old.id === sheet.id))?.id ??
@@ -248,7 +283,11 @@ function SheetLibrary({
       setError('Choose a PNG, JPEG or WebP image up to 20 MiB.');
       return;
     }
-    void mutate('', 'POST', async () => ({
+    setFile(file);
+    setError('');
+  }
+  function saveFile(file: File) {
+    return mutate('', 'POST', async () => ({
       fileName: file.name,
       ...(supportsMetadata
         ? {
@@ -292,15 +331,12 @@ function SheetLibrary({
     }
     if (current()) setPasteOpen(true);
   }
-  function saveDefaults(ids: string[]) {
-    void mutate('/defaults', 'PUT', { defaultSheetIds: ids });
-  }
   function move(offset: number) {
     if (!selected) return;
     const index = defaults.indexOf(selected.id);
     const ids = [...defaults];
     [ids[index], ids[index + offset]] = [ids[index + offset], ids[index]];
-    saveDefaults(ids);
+    setOrder(ids);
   }
   const selectedIndex = selected ? defaults.indexOf(selected.id) : -1;
   return (
@@ -416,6 +452,8 @@ function SheetLibrary({
                   />
                 </details>
               )}
+              {file && <p>{file.name}</p>}
+              {uploadActions}
               {pasteOpen && (
                 <label className="field">
                   Paste reference sheet (Ctrl+V or ⌘V)
@@ -510,14 +548,7 @@ function SheetLibrary({
                               />
                             </label>
                             <div className="reference-sheets-toolbar">
-                              <button
-                                type="button"
-                                className="secondary"
-                                disabled={locked || !dirty || !sheetLabel.trim()}
-                                onClick={() => void saveDetails()}
-                              >
-                                Save details
-                              </button>
+                              {detailsActions}
                               <button
                                 type="button"
                                 className="secondary"
@@ -566,7 +597,7 @@ function SheetLibrary({
                           checked={selectedIndex >= 0}
                           disabled={locked}
                           onChange={(event) =>
-                            saveDefaults(
+                            setOrder(
                               event.target.checked
                                 ? [...defaults, selected.id]
                                 : defaults.filter((id) => id !== selected.id),
@@ -575,6 +606,7 @@ function SheetLibrary({
                         />{' '}
                         Use by default
                       </label>
+                      {defaultsActions}
                       {!supportsMetadata && selectedIndex >= 0 && (
                         <>
                           <button

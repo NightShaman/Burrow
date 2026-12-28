@@ -1,7 +1,8 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type ModelConnection } from '../../app/api';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { Field, SettingSection } from './SettingsPrimitives';
 import { ProviderModelFields } from './ProviderModelFields';
 import { minionProviders } from './minionProviders';
@@ -139,6 +140,7 @@ export function MinionSettings({
     owner.current = token;
     const controller = new AbortController();
     setSaved(null);
+    setOverride(undefined);
     setDraft(null);
     setError('');
     setBusy(false);
@@ -254,15 +256,44 @@ export function MinionSettings({
   const saveDepth = async () =>
     !depthDirty || (depthValid && (await write({ maxDepth: draft!.maxDepth }, true)));
   const save = async () => !dirty || (modelsValid && (await write(patch)));
-  useUnsavedChanges({
-    dirty: dirty || depthDirty,
+  const depthActions = useGeneralActions(
+    {
+      dirty: depthDirty,
+      busy,
+      save: saveDepth,
+      discard: () => {
+        change({ maxDepth: saved?.maxDepth });
+        setDepthState('idle');
+        setDepthError('');
+      },
+    },
+    !depthValid,
+  );
+  const actions = useGeneralActions(
+    {
+      dirty,
+      busy,
+      save,
+      discard: () => {
+        setDraft(saved && { ...saved, maxDepth: draft?.maxDepth ?? saved.maxDepth });
+        setError('');
+      },
+    },
+    !modelsValid,
+  );
+  const [override, setOverride] = useState<boolean>();
+  const overrideActions = useGeneralActions({
+    dirty: override !== undefined && override !== saved?.overrideEnabled,
     busy,
-    save: async () => (await saveDepth()) && (await save()),
+    save: async () => {
+      if (override === undefined) return true;
+      if (!(await write({ overrideEnabled: override }))) return false;
+      setOverride(undefined);
+      return true;
+    },
     discard: () => {
-      setDraft(saved);
+      setOverride(undefined);
       setError('');
-      setDepthState('idle');
-      setDepthError('');
     },
   });
   const change = (body: Partial<Defaults>) => setDraft((d) => (d ? { ...d, ...body } : d));
@@ -298,7 +329,10 @@ export function MinionSettings({
     );
   };
   const nativeEditor = (
-    <fieldset disabled={busy || !enabled} className="minion-model-settings">
+    <fieldset
+      disabled={busy || !enabled || override !== undefined}
+      className="minion-model-settings"
+    >
       {nativeHarnesses.map((h) => {
         const label = nativeHarnessLabels[h];
         const harnessEnabled = shown?.[`${h}Enabled`] ?? false;
@@ -335,7 +369,10 @@ export function MinionSettings({
     </fieldset>
   );
   const defaultEditor = (
-    <fieldset disabled={busy || !enabled} className="minion-model-settings">
+    <fieldset
+      disabled={busy || !enabled || override !== undefined}
+      className="minion-model-settings"
+    >
       <Field label="Maximum minion depth">
         <input
           aria-label="Maximum minion depth"
@@ -351,10 +388,6 @@ export function MinionSettings({
             setDepthState('idle');
             setDepthError('');
           }}
-          onBlur={() => void saveDepth()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-          }}
         />
         {enabled && !depthValid && (
           <p id={depthErrorId} role="alert">
@@ -369,16 +402,9 @@ export function MinionSettings({
           <p className="settings-request-error" role="alert">
             {depthError}
           </p>
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy || !depthValid}
-            onClick={() => void saveDepth()}
-          >
-            Retry minion depth
-          </button>
         </>
       )}
+      {depthActions}
       <h3>Burrow defaults</h3>
       <ProviderModelFields
         providers={minionProviders(connections, 'burrow')}
@@ -394,14 +420,7 @@ export function MinionSettings({
       {!modelsValid && enabled && (
         <p role="alert">Choose an enabled eligible provider and model before saving.</p>
       )}
-      <button
-        type="button"
-        className="primary"
-        disabled={busy || !dirty || !modelsValid}
-        onClick={() => void save()}
-      >
-        Save minion defaults
-      </button>
+      {actions}
     </fieldset>
   );
   return (
@@ -420,18 +439,18 @@ export function MinionSettings({
               <label className="minion-default-enabled">
                 <input
                   type="checkbox"
-                  checked={saved.overrideEnabled}
+                  checked={override ?? saved.overrideEnabled}
                   disabled={busy}
                   onChange={(e) => {
                     const next = e.target.checked;
-                    navigate(() => {
-                      void write({ overrideEnabled: next });
-                    });
+                    if (override !== undefined) setOverride(undefined);
+                    else navigate(() => setOverride(next));
                   }}
                 />
                 Override global minion settings
               </label>
             )}
+            {agentId && overrideActions}
             {agentId && !enabled && (
               <p>Inheriting global defaults. Saved overrides are preserved.</p>
             )}

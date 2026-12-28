@@ -35,7 +35,7 @@ it('audit: late save of agent A must not replace agent B schedule inventory', as
   );
   const { rerender } = render(view('a'));
   fireEvent.click(await screen.findByRole('button', { name: /Job a/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
     expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true),
   );
@@ -73,7 +73,7 @@ it('audit: actions after switching to B must not edit agent A jobs', async () =>
   );
   const { rerender } = render(view('a'));
   fireEvent.click(await screen.findByRole('button', { name: /Job a/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
     expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true),
   );
@@ -87,7 +87,7 @@ it('audit: actions after switching to B must not edit agent A jobs', async () =>
   fireEvent.change(screen.getByLabelText('Prompt'), {
     target: { value: 'Intended for selected agent B' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(
       2,

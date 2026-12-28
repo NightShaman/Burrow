@@ -1,7 +1,8 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api, type ProviderPool, type ModelConnection, type RuntimeModel } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import type { SavedProvider } from '../../app/types';
 import { asSavedProvider, isOpenAiOAuthConnection } from '../../app/useRuntimeDashboard';
 import { modelConnectionsApi, type OpenAiOAuthConnection } from './modelConnectionsApi';
@@ -748,64 +749,67 @@ export function useModelConnectionEditor({
     }
   };
 
-  useUnsavedChanges({
-    dirty: draft !== baseline,
-    busy: requestState !== 'idle',
-    save: () => saveProvider(),
-    discard: () => {
-      const [
-        id,
-        name,
-        type,
-        enabled,
-        members,
-        baseUrl,
-        ,
-        ,
-        ,
-        ,
-        models,
-        autoResets,
-        resetPreference,
-        savedRouting,
-      ] = JSON.parse(baseline) as [
-        string | null,
-        string,
-        string,
-        boolean,
-        string[],
-        string,
-        string,
-        string,
-        string,
-        string,
-        RuntimeModel[],
-        boolean,
-        boolean,
-        typeof routing,
-      ];
-      editorGeneration.current += 1;
-      setEditingId(id);
-      setConnectionRecoveryRequired(false);
-      setProvider(name);
-      setApiType(type);
-      setPoolEnabled(enabled);
-      setRouting(savedRouting);
-      setPreferEarlierReset(resetPreference);
-      setMemberConnectionIds(members);
-      setUrl(baseUrl);
-      setAutoUseExpiringResets(autoResets);
-      setAvailableModels(models);
-      setApiKey('');
-      setOauthIdToken('');
-      setOauthAccessToken('');
-      setOauthRefreshToken('');
-      setSelectedModelId(models[0]?.id ?? null);
-      setConnected(Boolean(id && (type !== 'antigravity' || antigravityAuthenticated)));
-      setManualModel('');
-      setRequestError('');
+  const draftActions = useGeneralActions(
+    {
+      dirty: draft !== baseline,
+      busy: requestState !== 'idle',
+      save: () => saveProvider(),
+      discard: () => {
+        const [
+          id,
+          name,
+          type,
+          enabled,
+          members,
+          baseUrl,
+          ,
+          ,
+          ,
+          ,
+          models,
+          autoResets,
+          resetPreference,
+          savedRouting,
+        ] = JSON.parse(baseline) as [
+          string | null,
+          string,
+          string,
+          boolean,
+          string[],
+          string,
+          string,
+          string,
+          string,
+          string,
+          RuntimeModel[],
+          boolean,
+          boolean,
+          typeof routing,
+        ];
+        editorGeneration.current += 1;
+        setEditingId(id);
+        setConnectionRecoveryRequired(false);
+        setProvider(name);
+        setApiType(type);
+        setPoolEnabled(enabled);
+        setRouting(savedRouting);
+        setPreferEarlierReset(resetPreference);
+        setMemberConnectionIds(members);
+        setUrl(baseUrl);
+        setAutoUseExpiringResets(autoResets);
+        setAvailableModels(models);
+        setApiKey('');
+        setOauthIdToken('');
+        setOauthAccessToken('');
+        setOauthRefreshToken('');
+        setSelectedModelId(models[0]?.id ?? null);
+        setConnected(Boolean(id && (type !== 'antigravity' || antigravityAuthenticated)));
+        setManualModel('');
+        setRequestError('');
+      },
     },
-  });
+    !connectionReady,
+  );
 
   const openAntigravityOAuth = (
     open: (target: { connectionId: string } | { provider: string }) => void,
@@ -929,6 +933,7 @@ export function useModelConnectionEditor({
     memberConnectionIds,
     missingPoolMembers,
     togglePoolMember,
+    draftActions,
     connectionReady,
     editingId,
     provider,

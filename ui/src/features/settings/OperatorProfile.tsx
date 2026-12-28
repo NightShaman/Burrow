@@ -1,14 +1,11 @@
 import { optimizeAvatar } from '../../app/avatar';
 export { optimizeAvatar } from '../../app/avatar';
 import { AgentReferencePhoto } from './AgentReferencePhoto';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { api } from '../../app/api';
 
 type Profile = { name: string; avatar: string };
-type ProfileField = keyof Profile;
-type SaveScope = ProfileField | 'profile' | 'failed';
-type SaveFailures = Partial<Record<ProfileField, string>>;
 type Status = 'loading' | 'idle' | 'processing' | 'saving' | 'error';
 
 function SettingSection({ title, children }: { title: string; children: ReactNode }) {
@@ -37,7 +34,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [failedSaves, setFailedSaves] = useState<SaveFailures>({});
   const [retry, setRetry] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const owner = useRef<object | null>(null);
@@ -58,7 +54,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
     setCurrentStatus('loading');
     setError('');
     setNotice('');
-    setFailedSaves({});
     api<{ operator: Profile }>('/api/settings/identities', { signal: controller.signal })
       .then((result) => {
         if (owner.current !== ticket) return;
@@ -92,46 +87,20 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
     };
   }, [retry]);
 
-  const save = async (scope: SaveScope, draft: Profile = { name, avatar }) => {
+  const save = async () => {
     if (statusRef.current !== 'idle' || !owner.current || working.current) return false;
-    const fields: ProfileField[] =
-      scope === 'profile'
-        ? ['name', 'avatar']
-        : scope === 'failed'
-          ? (Object.keys(failedSaves) as ProfileField[])
-          : [scope];
-    const includes = (field: ProfileField) => fields.includes(field);
-    const clearFailures = () =>
-      setFailedSaves((current) => {
-        const remaining = { ...current };
-        fields.forEach((field) => {
-          delete remaining[field];
-        });
-        return remaining;
-      });
-    const normalizedName = draft.name.trim();
-    if (includes('name') && !normalizedName) {
-      setError('Your displayed name cannot be empty.');
+    const normalizedName = name.trim();
+    if (!normalizedName) {
+      setError('');
       setNotice('');
       return false;
     }
 
-    // A field autosave carries the last accepted value of the other field. This
-    // keeps an unrelated in-memory draft out of the mutation and its callback.
-    const next = {
-      name: includes('name') ? normalizedName : baseline.name,
-      avatar: includes('avatar') ? draft.avatar : baseline.avatar,
-    };
-    const changedFields = fields.filter((field) => next[field] !== baseline[field]);
-    if (!changedFields.length) {
-      if (includes('name')) setName(baseline.name);
-      if (includes('avatar')) setAvatar(baseline.avatar);
-      setError('');
-      setNotice('');
-      clearFailures();
+    const next = { name: normalizedName, avatar };
+    if (next.name === baseline.name && avatar === baseline.avatar) {
+      discard();
       return true;
     }
-
     const ticket = owner.current;
     working.current = true;
     setCurrentStatus('saving');
@@ -157,29 +126,16 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
       }
       const accepted = { name: result.operator.name, avatar: result.operator.avatar };
       setBaseline(accepted);
-      setName((current) =>
-        includes('name') || current === baseline.name ? accepted.name : current,
-      );
-      setAvatar((current) =>
-        includes('avatar') || current === baseline.avatar ? accepted.avatar : current,
-      );
-      clearFailures();
-      setNotice(
-        fields.length > 1
-          ? 'Operator profile saved.'
-          : includes('name')
-            ? 'Operator name saved.'
-            : 'Operator avatar saved.',
-      );
+      setName(accepted.name);
+      setAvatar(accepted.avatar);
+      setAvatarFileName('');
+      setNotice('Operator profile saved.');
       onSaved(accepted);
       return true;
     } catch (cause) {
       if (owner.current === ticket) {
         const message = cause instanceof Error ? cause.message : 'Request failed.';
-        setFailedSaves((current) => ({
-          ...current,
-          ...Object.fromEntries(changedFields.map((field) => [field, message])),
-        }));
+        setError(`Could not save operator profile: ${message}`);
       }
     } finally {
       if (owner.current === ticket) {
@@ -189,9 +145,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
     }
     return false;
   };
-
-  const saveRef = useRef(save);
-  saveRef.current = save;
 
   const chooseAvatar = async (file?: File) => {
     if (!file || statusRef.current !== 'idle' || working.current || !owner.current) return;
@@ -209,7 +162,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
       setAvatarFileName(file.name || 'Pasted image');
       working.current = false;
       setCurrentStatus('idle');
-      await saveRef.current('avatar', { name, avatar: nextAvatar });
     } catch (cause) {
       if (ticket === owner.current && avatarOwner.current === processTicket) {
         setError(cause instanceof Error ? cause.message : 'Could not process the avatar image.');
@@ -237,7 +189,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
     setError('');
     setNotice('');
     if (fileInput.current) fileInput.current.value = '';
-    void save('avatar', { name, avatar: '' });
   };
   const discard = () => {
     setName(baseline.name);
@@ -245,20 +196,22 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
     setAvatarFileName('');
     setError('');
     setNotice('');
-    setFailedSaves({});
     if (fileInput.current) fileInput.current.value = '';
   };
-  const invalidName = status === 'idle' && name !== baseline.name && !name.trim();
-  useUnsavedChanges({
-    dirty:
-      status !== 'loading' &&
-      status !== 'error' &&
-      (name !== baseline.name || avatar !== baseline.avatar || Object.keys(failedSaves).length > 0),
-    busy: status === 'saving' || status === 'processing',
-    resumeAfterAutosave: true,
-    save: () => save('profile'),
-    discard,
-  });
+  const invalidName =
+    status === 'idle' && (name !== baseline.name || avatar !== baseline.avatar) && !name.trim();
+  const actions = useGeneralActions(
+    {
+      dirty:
+        status !== 'loading' &&
+        status !== 'error' &&
+        (name !== baseline.name || avatar !== baseline.avatar),
+      busy: status === 'saving' || status === 'processing',
+      save,
+      discard,
+    },
+    invalidName,
+  );
 
   return (
     <SettingSection title="Operator profile">
@@ -271,7 +224,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
             <label className="avatar-file-name">
               Paste or choose image
               <input
-                data-operator-immediate
                 value={avatarFileName}
                 placeholder="Paste an image or choose a file"
                 disabled={status !== 'idle'}
@@ -280,7 +232,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
               />
             </label>
             <button
-              data-operator-immediate
               className="secondary"
               type="button"
               onMouseDown={(event) => event.preventDefault()}
@@ -290,7 +241,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
               Change
             </button>
             <input
-              data-operator-immediate
               ref={fileInput}
               className="avatar-file-input"
               type="file"
@@ -304,7 +254,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
           </div>
           {avatar && (
             <button
-              data-operator-immediate
               className="avatar-remove"
               type="button"
               onMouseDown={(event) => event.preventDefault()}
@@ -325,23 +274,6 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
               setName(event.target.value);
               setError('');
               setNotice('');
-              setFailedSaves((current) => {
-                const remaining = { ...current };
-                delete remaining.name;
-                return remaining;
-              });
-            }}
-            onBlur={(event) => {
-              // Keyboard and touch focus changes do not necessarily fire mouseDown.
-              // Avatar actions must not submit or disable an unrelated name draft.
-              if (
-                isUnsavedChangesModalTarget(event.relatedTarget) ||
-                (event.relatedTarget instanceof Element &&
-                  event.relatedTarget.closest('[data-operator-immediate]'))
-              )
-                return;
-              if (event.currentTarget.value !== baseline.name)
-                void save('name', { name: event.currentTarget.value, avatar });
             }}
             placeholder="Your name"
             disabled={status !== 'idle'}
@@ -353,32 +285,14 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
           Retry operator profile
         </button>
       )}
-      {status === 'idle' &&
-        Object.keys(failedSaves).length > 0 &&
-        (failedSaves.avatar || !invalidName) && (
-          <button
-            data-operator-immediate
-            type="button"
-            className="secondary"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void save('failed')}
-          >
-            Retry saving operator profile
-          </button>
-        )}
+      {invalidName && <p role="alert">Your displayed name cannot be empty.</p>}
+      {actions}
       {status === 'loading' && <p role="status">Loading operator profile…</p>}
       {status === 'processing' && <p role="status">Processing operator avatar…</p>}
       {status === 'saving' && <p role="status">Saving operator profile…</p>}
-      {(error || Object.keys(failedSaves).length > 0) && (
+      {error && (
         <p className="settings-request-error" role="alert">
-          {[
-            error,
-            ...Object.entries(failedSaves).map(
-              ([field, message]) => `Could not save operator profile (${field}): ${message}`,
-            ),
-          ]
-            .filter(Boolean)
-            .join(' ')}
+          {error}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}

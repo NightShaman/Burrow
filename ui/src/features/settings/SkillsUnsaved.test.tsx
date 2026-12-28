@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
@@ -64,7 +65,7 @@ it('guards installed selection and retains failed-save edits', async () => {
   expect(screen.getByLabelText('Content')).toHaveProperty('value', '# Edited');
   expect(document.body.hasAttribute('data-left')).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Leave settings' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect(document.body.getAttribute('data-left')).toBe('yes');
 });
 
@@ -109,7 +110,7 @@ it('guards source edits, preserving failed writes and discard baseline', async (
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('offline'));
   expect(screen.getByRole('textbox', { name: 'Repository' })).toHaveProperty('value', '/repo');
   fireEvent.click(screen.getByRole('button', { name: 'Leave settings' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect(screen.getByRole('textbox', { name: 'Repository' })).toHaveProperty('value', '');
   expect(document.body.getAttribute('data-left')).toBe('yes');
 });

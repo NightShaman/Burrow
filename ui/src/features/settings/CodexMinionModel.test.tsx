@@ -94,17 +94,29 @@ it('changes account with its compatible model, clears with null, and omits Codex
   mount();
   await loaded();
   fireEvent.change(control('Account'), { target: { value: 'b' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Codex model saved.');
   expect(control('Model').value).toBe('b-model');
   expect(writes()).toEqual([{ codexModel: { connectionId: 'b', model: 'b-model' } }]);
   fireEvent.change(control('Account'), { target: { value: '' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() => expect(writes()).toHaveLength(2));
   await loaded();
   expect(writes()[1]).toEqual({ codexModel: null });
   fireEvent.change(control('Default minion type'), { target: { value: 'burrow' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Burrow controls');
   expect(writes()[2]).toEqual({ defaultHarness: 'burrow' });
   fireEvent.change(control('Default minion type'), { target: { value: 'codex' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await loaded();
   expect(control('Account').value).toBe('');
 });
@@ -128,13 +140,18 @@ it('retains failed drafts, shows actionable save errors, retries, and guards nav
   await loaded();
   mock.mockRejectedValueOnce(new Error('Enable/select a model on that connection.'));
   fireEvent.change(control('Account'), { target: { value: 'a' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByRole('alert');
   expect(screen.getByRole('alert').textContent).toContain('Enable/select a model');
   expect(control('Model').value).toBe('a-model');
   fireEvent.change(control('Default minion type'), { target: { value: 'burrow' } });
   expect(screen.getByRole('alertdialog')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry saving Codex model' }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Codex model saved.');
 });
 
@@ -148,6 +165,9 @@ it.each([
   await loaded();
   mock.mockResolvedValueOnce(result);
   fireEvent.change(control('Account'), { target: { value: 'a' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByRole('alert');
   expect(control('Account').value).toBe('a');
   expect(screen.queryByText('Codex model saved.')).toBeNull();
@@ -191,6 +211,9 @@ it('ignores a late save after changing agent', async () => {
       }),
   );
   fireEvent.change(control('Account'), { target: { value: 'a' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   expect(control('Account').disabled).toBe(true);
   view.rerender(
     <UnsavedChangesProvider>
@@ -212,11 +235,20 @@ it('saves an enabled model change and preserves the pair through Burrow and back
   mount();
   await loaded();
   fireEvent.change(control('Model'), { target: { value: 'second' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Codex model saved.');
   expect(writes()).toEqual([{ codexModel: { connectionId: 'a', model: 'second' } }]);
   fireEvent.change(control('Default minion type'), { target: { value: 'burrow' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Burrow controls');
   fireEvent.change(control('Default minion type'), { target: { value: 'codex' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await loaded();
   expect(control('Account').value).toBe('a');
   expect(control('Model').value).toBe('second');
@@ -251,6 +283,9 @@ it('admits only explicitly eligible OpenAI pools and saves the logical pool ID',
     'pool',
   ]);
   fireEvent.change(control('Account'), { target: { value: 'pool' } });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Codex model saved.');
   expect(control('Model').value).toBe('pool-model');
   expect(writes()).toEqual([{ codexModel: { connectionId: 'pool', model: 'pool-model' } }]);

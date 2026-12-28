@@ -247,7 +247,7 @@ export function useSourcesCredentials(
 
   const addSource = async () => {
     const url = selectedSource?.url ?? sourceUrl.trim();
-    if (!url) return;
+    if (!url) return false;
     const resolvedUsername =
       usernameOverride === undefined ? sourceUsername : usernameOverride.trim();
     const secret = sourceSecretRef.current?.value ?? '';
@@ -257,11 +257,11 @@ export function useSourcesCredentials(
         setError(
           'Private repository credentials are supported only for HTTPS Git URLs. Configure SSH access on the Core service account instead.',
         );
-        return;
+        return false;
       }
       if (resolvedUsername && !credential) {
         setError('Enter a password or access token when specifying a private repository username.');
-        return;
+        return false;
       }
     }
     const body = JSON.stringify({
@@ -313,6 +313,7 @@ export function useSourcesCredentials(
     } finally {
       setBusy(null);
     }
+    return submitted;
   };
 
   const selectSource = (source: { id: string; url: string }) => {

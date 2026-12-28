@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
@@ -54,12 +55,12 @@ describe('MCP TLS certificate verification', () => {
     mount();
     await screen.findByText('No MCP servers saved yet.');
     expect(toggle().checked).toBe(true);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/impersonated/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New MCP' } });
     fireEvent.change(screen.getByLabelText('Server URL'), {
       target: { value: connection.baseUrl },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(saved().verifyTls).toBe(true));
     await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe(''));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New MCP' } });
@@ -67,7 +68,7 @@ describe('MCP TLS certificate verification', () => {
       target: { value: connection.baseUrl },
     });
     fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(writes()).toHaveLength(2));
     expect(JSON.parse(String(writes()[1][1]?.body)).verifyTls).toBe(false);
     await waitFor(() => expect(toggle().checked).toBe(true));
@@ -92,7 +93,7 @@ describe('MCP TLS certificate verification', () => {
   it('warns only while off; toggle-only edits use the shared dirty guard and discard restores on', async () => {
     await edit();
     fireEvent.click(toggle());
-    const warning = screen.getByRole('status');
+    const warning = screen.getByText(/impersonated/);
     expect(warning.textContent).toContain('impersonated');
     expect(toggle().getAttribute('aria-describedby')).toBe(warning.id);
     expect(writes()).toHaveLength(0);
@@ -101,9 +102,11 @@ describe('MCP TLS certificate verification', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
     expect(toggle().checked).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+    );
     expect(toggle().checked).toBe(true);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/impersonated/)).toBeNull();
   });
 
   it('saves false, reads it back on reopening, then allows re-enabling verification', async () => {
@@ -116,13 +119,11 @@ describe('MCP TLS certificate verification', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Technitium' }));
     fireEvent.click(toggle());
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Add MCP server' })).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Edit Technitium' }));
     expect(toggle().checked).toBe(false);
     fireEvent.click(toggle());
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/impersonated/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(current.verifyTls).toBe(true));
   });
@@ -164,7 +165,7 @@ describe('MCP TLS certificate verification', () => {
     await edit(false);
     fireEvent.change(screen.getByLabelText('Transport'), { target: { value: 'stdio' } });
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/impersonated/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Transport'), { target: { value: 'http' } });
     expect(toggle().checked).toBe(false);
     fireEvent.change(screen.getByLabelText('Transport'), { target: { value: 'stdio' } });

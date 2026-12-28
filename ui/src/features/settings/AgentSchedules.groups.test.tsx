@@ -86,7 +86,7 @@ describe('scheduled group conversations', () => {
           target: { value: '2027-01-15T08:00' },
         });
       }
-      fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       await waitFor(() => expect(mutations('POST')).toHaveLength(1));
       expect(payload('POST')).toMatchObject({
         agentId: 'smatchet',
@@ -106,7 +106,7 @@ describe('scheduled group conversations', () => {
     expect((screen.getByLabelText('Conversation') as HTMLSelectElement).value).toBe('coffee');
     expect(screen.getByText('Continues the room’s existing conversation.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Conversation'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutations('PATCH')).toHaveLength(1));
     expect(payload('PATCH').groupChannelId).toBeNull();
     expect(payload('PATCH')).not.toHaveProperty('sessionId');
@@ -123,7 +123,7 @@ describe('scheduled group conversations', () => {
     fireEvent.change(screen.getByLabelText('Run'), { target: { value: 'prompt' } });
     expect((screen.getByLabelText('Conversation') as HTMLSelectElement).value).toBe('');
     fillPrompt();
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutations('POST')).toHaveLength(1));
     expect(payload('POST').groupChannelId).toBeNull();
   });
@@ -138,13 +138,13 @@ describe('scheduled group conversations', () => {
       expect((screen.getByLabelText('Conversation') as HTMLSelectElement).value).toBe(
         groupChannelId,
       );
-      expect((screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement).disabled).toBe(
-        true,
-      );
+      expect(
+        (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
       fireEvent.change(screen.getByLabelText('Conversation'), { target: { value: '' } });
-      expect((screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement).disabled).toBe(
-        false,
-      );
+      expect(
+        (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
     },
   );
 
@@ -156,18 +156,18 @@ describe('scheduled group conversations', () => {
     );
     render(view());
     fireEvent.click(await screen.findByRole('button', { name: /^Coffee invitation/ }));
-    expect((screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     // A malformed response must not be treated as an empty successful list.
     await act(async () => pending.resolve({ channels: null as unknown as ScheduleRoom[] }));
     await screen.findByRole('button', { name: 'Retry group chats' });
     expect((screen.getByLabelText('Conversation') as HTMLSelectElement).value).toBe('coffee');
     fireEvent.click(screen.getByRole('button', { name: 'Retry group chats' }));
     await screen.findByRole('option', { name: 'Morning coffee' });
-    expect((screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it('keeps individual scheduling usable when room reads fail', async () => {
@@ -177,7 +177,7 @@ describe('scheduled group conversations', () => {
     render(view());
     await screen.findByText(/Rooms offline/);
     fillPrompt();
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutations('POST')).toHaveLength(1));
     expect(payload('POST').groupChannelId).toBeNull();
   });
@@ -198,9 +198,9 @@ describe('scheduled group conversations', () => {
     expect(picker.selectedOptions[0].textContent).toBe('Morning coffee');
     fireEvent.change(picker, { target: { value: '' } });
     expect(picker.value).toBe('');
-    expect((screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it('keeps individual chat available with an empty or nonparticipant-only room list', async () => {
@@ -232,7 +232,7 @@ describe('scheduled group conversations', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open chat.*Coffee invitation/ }));
     await screen.findByRole('alertdialog');
     expect(open).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Discard' }).at(-1)!);
     expect(open).toHaveBeenCalledWith('group-coffee', 'smatchet', 'Morning coffee');
   });
 
@@ -264,7 +264,7 @@ describe('scheduled group conversations', () => {
     await screen.findByRole('option', { name: 'Morning coffee' });
     fillPrompt();
     fireEvent.change(screen.getByLabelText('Conversation'), { target: { value: 'coffee' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText(/Write failed/);
     expect((screen.getByLabelText('Conversation') as HTMLSelectElement).value).toBe('coffee');
     fireEvent.click(screen.getByRole('button', { name: /^Other job/ }));
@@ -328,7 +328,7 @@ describe('private Mod prompt destinations', () => {
     expect(screen.queryByText('Foreign')).toBeNull();
     fillPrompt();
     fireEvent.change(picker(), { target: { value: id } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(payload('POST')).toMatchObject({
         sessionId: id,
@@ -344,7 +344,7 @@ describe('private Mod prompt destinations', () => {
     expect(picker().value).toBe(id);
     expect(picker().selectedOptions[0].text).toBe('Planning');
     expect(document.body.textContent).not.toContain(id);
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(payload('PATCH')).toMatchObject({
         sessionId: id,
@@ -358,7 +358,7 @@ describe('private Mod prompt destinations', () => {
     withMod([job({ sessionId: missing, groupChannelId: null, name: 'Planning' })]);
     fireEvent.click(await screen.findByRole('button', { name: /^Planning/ }));
     expect(picker().value).toBe(missing);
-    const save = screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement;
+    const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(mutations('PATCH')).toHaveLength(0);
     fireEvent.change(picker(), { target: { value: '' } });

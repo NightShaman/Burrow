@@ -1,3 +1,4 @@
+import { useLocalDraft } from './GeneralDraft';
 import { InnerSelf } from './InnerSelf';
 import { AgentConversationPrivacy } from './AgentConversationPrivacy';
 import { selectableConversationProviders } from '../../app/modelSelectionOptions';
@@ -19,7 +20,7 @@ import { OpenTelemetrySettings } from './OpenTelemetrySettings';
 import { BrowserTabSettings } from './BrowserTabSettings';
 import { GlobalProfileDocuments } from './GlobalProfileDocuments';
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, type ComponentProps, useEffect, useRef, useState } from 'react';
 import type { Agent, PanelId, SavedProvider, SettingsTab } from '../../app/types';
 import { api, type SetupStatus } from '../../app/api';
 import { railLayouts, themes, themeDetails } from '../../app/usePersistedLayout';
@@ -98,6 +99,7 @@ export function Settings({
   setChatSettingsSide,
   theme,
   setTheme,
+  previewTheme,
   agentRailPreferences,
   setAgentRailPreferences,
   previewFirstRun = false,
@@ -136,6 +138,7 @@ export function Settings({
   setChatSettingsSide?: (side: 'left' | 'right') => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  previewTheme?: (theme: Theme | undefined) => void;
   agentRailPreferences: AgentRailPreferences;
   setAgentRailPreferences: (
     next: AgentRailPreferences | ((current: AgentRailPreferences) => AgentRailPreferences),
@@ -143,7 +146,7 @@ export function Settings({
   previewFirstRun?: boolean;
 }) {
   const selectableProviders = selectableConversationProviders(savedProviders);
-  const [forgeEffects, setForgeEffects] = usePersistedForgeEffects();
+
   const navigate = useUnsavedNavigation();
   const [settingsAgentId, setSettingsAgentId] = useState(selected.id);
   const [agentGlobal, setAgentGlobal] = useState(false);
@@ -196,7 +199,6 @@ export function Settings({
       },
     ];
   });
-  const hasAgentsPanel = agentPanelGroups.length > 0;
   const [modNavigationColumn, setModNavigationColumn] = useState<HTMLElement | null>(null);
   const [modSelectorColumn, setModSelectorColumn] = useState<HTMLElement | null>(null);
   const [hasModSelector, setHasModSelector] = useState(false);
@@ -363,9 +365,10 @@ export function Settings({
           <Field label="Panel options">
             <select
               value={railOptions}
-              onChange={(event) =>
-                setRailOptions(event.target.value === 'accounts' ? 'accounts' : 'agents')
-              }
+              onChange={(event) => {
+                const next = event.target.value === 'accounts' ? 'accounts' : 'agents';
+                navigate(() => setRailOptions(next));
+              }}
             >
               <option value="agents">Agents</option>
               <option value="accounts">Accounts</option>
@@ -373,49 +376,18 @@ export function Settings({
           </Field>
           {railOptions === 'accounts' ? (
             <AccountRailSettings providers={savedProviders} />
-          ) : hasAgentsPanel ? (
+          ) : (
             <AgentSidebarSettings
               groups={agentPanelGroups}
-              preferences={agentRailPreferences}
+              preferences={agentRailPreferences ?? { view: 'regular', order: [] }}
               setPreferences={setAgentRailPreferences}
             />
-          ) : null}
+          )}
         </div>
       )}
       {tab === 'general' && generalSection === 'personalization' && (
         <div className="settings-personalization-appearance">
-          <SettingSection title="Appearance">
-            <fieldset className="theme-picker">
-              <legend>Theme</legend>
-              <div>
-                {themes.map((option) => (
-                  <button
-                    type="button"
-                    className={theme === option ? 'active' : ''}
-                    onClick={() => setTheme(option)}
-                    aria-pressed={theme === option}
-                    key={option}
-                  >
-                    <i className={`theme-swatch ${option}`} aria-hidden="true" />
-                    <span>
-                      <b>{themeDetails[option].label}</b>
-                      <small>{themeDetails[option].description}</small>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          </SettingSection>
-          <SettingSection title="Effects">
-            <label className="settings-checkbox-row">
-              <input
-                type="checkbox"
-                checked={forgeEffects}
-                onChange={(event) => setForgeEffects(event.target.checked)}
-              />
-              Forge effects
-            </label>
-          </SettingSection>
+          <AppearanceSettings theme={theme} setTheme={setTheme} previewTheme={previewTheme} />
           <BrowserTabSettings />
         </div>
       )}
@@ -726,48 +698,39 @@ export function Settings({
               <ExportSettings overflowTarget={overflowColumn} />
             )}
             {tab === 'general' && generalSection === 'rail-panels' && (
-              <SettingSection title="Rail Panels">
-                {setChatSettingsSide && (
-                  <label className="field">
-                    Chat Settings rail
-                    <select
-                      value={chatSettingsSide}
-                      onChange={(event) =>
-                        setChatSettingsSide(event.target.value === 'left' ? 'left' : 'right')
-                      }
-                    >
-                      <option value="left">Left</option>
-                      <option value="right">Right</option>
-                    </select>
-                  </label>
-                )}
-                <div className="field-pair compact-fields">
-                  <RailPanelSettings
-                    availablePanels={availablePanels}
-                    side="Left"
-                    layout={leftRailLayout}
-                    setLayout={setLeftRailLayout}
-                    singlePanel={leftSinglePanel}
-                    setSinglePanel={setLeftSinglePanel}
-                    topPanel={leftTopPanel}
-                    setTopPanel={setLeftTopPanel}
-                    bottomPanel={leftBottomPanel}
-                    setBottomPanel={setLeftBottomPanel}
-                  />
-                  <RailPanelSettings
-                    availablePanels={availablePanels}
-                    side="Right"
-                    layout={rightRailLayout}
-                    setLayout={setRightRailLayout}
-                    singlePanel={rightSinglePanel}
-                    setSinglePanel={setRightSinglePanel}
-                    topPanel={rightTopPanel}
-                    setTopPanel={setRightTopPanel}
-                    bottomPanel={rightBottomPanel}
-                    setBottomPanel={setRightBottomPanel}
-                  />
-                </div>
-              </SettingSection>
+              <RailLayoutSettings
+                availablePanels={availablePanels}
+                accepted={{
+                  chatSettingsSide,
+                  leftRailLayout,
+                  leftSinglePanel,
+                  leftTopPanel,
+                  leftBottomPanel,
+                  rightRailLayout,
+                  rightSinglePanel,
+                  rightTopPanel,
+                  rightBottomPanel,
+                }}
+                commit={(next) => {
+                  if (next.chatSettingsSide !== chatSettingsSide)
+                    setChatSettingsSide?.(next.chatSettingsSide);
+                  if (next.leftRailLayout !== leftRailLayout)
+                    setLeftRailLayout(next.leftRailLayout);
+                  if (next.leftSinglePanel !== leftSinglePanel)
+                    setLeftSinglePanel(next.leftSinglePanel);
+                  if (next.leftTopPanel !== leftTopPanel) setLeftTopPanel(next.leftTopPanel);
+                  if (next.leftBottomPanel !== leftBottomPanel)
+                    setLeftBottomPanel(next.leftBottomPanel);
+                  if (next.rightRailLayout !== rightRailLayout)
+                    setRightRailLayout(next.rightRailLayout);
+                  if (next.rightSinglePanel !== rightSinglePanel)
+                    setRightSinglePanel(next.rightSinglePanel);
+                  if (next.rightTopPanel !== rightTopPanel) setRightTopPanel(next.rightTopPanel);
+                  if (next.rightBottomPanel !== rightBottomPanel)
+                    setRightBottomPanel(next.rightBottomPanel);
+                }}
+                showChat={!!setChatSettingsSide}
+              />
             )}
 
             {tab === 'agents' &&
@@ -915,5 +878,133 @@ export function Settings({
         )}
       </main>
     </>
+  );
+}
+
+function AppearanceSettings({
+  theme: accepted,
+  setTheme: commit,
+  previewTheme,
+}: Pick<ComponentProps<typeof Settings>, 'theme' | 'setTheme' | 'previewTheme'>) {
+  const [theme, setTheme, themeActions] = useLocalDraft(accepted, commit);
+  const [effects, commitEffects] = usePersistedForgeEffects();
+  const [forgeEffects, setForgeEffects, effectsActions] = useLocalDraft(effects, commitEffects);
+  useLayoutEffect(() => {
+    if (theme === accepted || !previewTheme) return;
+    previewTheme(theme);
+    return () => previewTheme(undefined);
+  }, [theme, accepted, previewTheme]);
+  return (
+    <>
+      <SettingSection title="Appearance">
+        <fieldset className="theme-picker">
+          <legend>Theme</legend>
+          <div>
+            {themes.map((option) => (
+              <button
+                type="button"
+                className={theme === option ? 'active' : ''}
+                onClick={() => setTheme(option)}
+                aria-pressed={theme === option}
+                key={option}
+              >
+                <i className={`theme-swatch ${option}`} aria-hidden="true" />
+                <span>
+                  <b>{themeDetails[option].label}</b>
+                  <small>{themeDetails[option].description}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        {themeActions}
+      </SettingSection>
+      <SettingSection title="Effects">
+        <label className="settings-checkbox-row">
+          <input
+            type="checkbox"
+            checked={forgeEffects}
+            onChange={(event) => setForgeEffects(event.target.checked)}
+          />
+          Forge effects
+        </label>
+        {effectsActions}
+      </SettingSection>
+    </>
+  );
+}
+type RailDraft = Required<
+  Pick<
+    ComponentProps<typeof Settings>,
+    | 'chatSettingsSide'
+    | 'leftRailLayout'
+    | 'leftSinglePanel'
+    | 'leftTopPanel'
+    | 'leftBottomPanel'
+    | 'rightRailLayout'
+    | 'rightSinglePanel'
+    | 'rightTopPanel'
+    | 'rightBottomPanel'
+  >
+>;
+function RailLayoutSettings({
+  accepted,
+  commit,
+  availablePanels,
+  showChat,
+}: {
+  accepted: RailDraft;
+  commit: (next: RailDraft) => void;
+  availablePanels?: readonly PanelDefinition[];
+  showChat: boolean;
+}) {
+  const [draft, update, actions] = useLocalDraft(accepted, commit);
+  return (
+    <SettingSection title="Rail Panels">
+      {showChat && (
+        <label className="field">
+          Chat Settings rail
+          <select
+            value={draft.chatSettingsSide}
+            onChange={(event) =>
+              update({
+                ...draft,
+                chatSettingsSide: event.target.value === 'left' ? 'left' : 'right',
+              })
+            }
+          >
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+      )}
+      <div className="field-pair compact-fields">
+        <RailPanelSettings
+          availablePanels={availablePanels}
+          side="Left"
+          layout={draft.leftRailLayout}
+          setLayout={(value) => update({ ...draft, leftRailLayout: value })}
+          singlePanel={draft.leftSinglePanel}
+          setSinglePanel={(value) => update({ ...draft, leftSinglePanel: value })}
+          topPanel={draft.leftTopPanel}
+          setTopPanel={(value) => update({ ...draft, leftTopPanel: value })}
+          bottomPanel={draft.leftBottomPanel}
+          setBottomPanel={(value) => update({ ...draft, leftBottomPanel: value })}
+        />
+        <RailPanelSettings
+          availablePanels={availablePanels}
+          side="Right"
+          layout={draft.rightRailLayout}
+          setLayout={(value) => update({ ...draft, rightRailLayout: value })}
+          singlePanel={draft.rightSinglePanel}
+          setSinglePanel={(value) => update({ ...draft, rightSinglePanel: value })}
+          topPanel={draft.rightTopPanel}
+          setTopPanel={(value) => update({ ...draft, rightTopPanel: value })}
+          bottomPanel={draft.rightBottomPanel}
+          setBottomPanel={(value) => update({ ...draft, rightBottomPanel: value })}
+        />
+      </div>
+      {actions}
+    </SettingSection>
   );
 }

@@ -99,7 +99,10 @@ it('scopes watches to the selected agent without fetching or polling recent even
 it('validates then creates an explicit instruction and destination, disabled by default', async () => {
   show();
   await screen.findByRole('button', { name: /Assembly.*Enabled/ });
-  fireEvent.click(screen.getByRole('button', { name: 'Add watch' }));
+  fireEvent.change(screen.getByLabelText('Workflow name', { exact: false }), {
+    target: { value: 'Edited' },
+  });
+  fireEvent.click(screen.getByText('Save changes', { selector: '.schedule-footer button' }));
   expect(screen.getByRole('alert').textContent).toContain('Enter owner/repo');
   fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'kingdom/ui' } });
   fireEvent.change(screen.getByLabelText(/Workflow name/), { target: { value: 'CI exact name' } });
@@ -107,7 +110,7 @@ it('validates then creates an explicit instruction and destination, disabled by 
   fireEvent.change(screen.getByLabelText('Destination session'), {
     target: { value: 'release-review' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Add watch' }));
+  fireEvent.click(screen.getByText('Save changes', { selector: '.schedule-footer button' }));
   await screen.findByText('Watch saved.');
   const call = mock.mock.calls.find(([, init]) => init?.method === 'POST');
   expect(JSON.parse(String(call?.[1]?.body))).toEqual({
@@ -128,7 +131,7 @@ it('edits and disables via upsert, deletes only after confirmation', async () =>
   fireEvent.change(screen.getByLabelText('Instruction'), {
     target: { value: 'Updated instruction' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save watch' }));
+  fireEvent.click(screen.getByText('Save changes', { selector: '.schedule-footer button' }));
   await screen.findByText('Watch saved.');
   expect(
     JSON.parse(String(mock.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body)),
@@ -152,9 +155,10 @@ it('does not confuse read failure with empty state and supports retry', async ()
   show();
   await screen.findByText(/Could not load watches/);
   expect(screen.queryByText('No watches for this agent.')).toBeNull();
-  expect((screen.getByRole('button', { name: 'Add watch' }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(
+    (screen.getByText('Save changes', { selector: '.schedule-footer button' }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
   mock.mockResolvedValue({ ok: true, watches: [], events: [] });
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('No watches for this agent.');
@@ -163,7 +167,10 @@ it('retains editor content and surfaces failed mutations', async () => {
   show();
   fireEvent.click(await screen.findByRole('button', { name: /Assembly.*Enabled/ }));
   mock.mockRejectedValue(new Error('Save unavailable'));
-  fireEvent.click(screen.getByRole('button', { name: 'Save watch' }));
+  fireEvent.change(screen.getByLabelText('Workflow name', { exact: false }), {
+    target: { value: 'Edited' },
+  });
+  fireEvent.click(screen.getByText('Save changes', { selector: '.schedule-footer button' }));
   await screen.findByText('Could not save watch: Save unavailable');
   expect((screen.getByLabelText('Instruction') as HTMLTextAreaElement).value).toBe(
     'Inspect the result',
@@ -207,7 +214,7 @@ it('keeps webhook condition types and omits unchanged source secrets', async () 
     });
     fireEvent.change(screen.getAllByLabelText('Equals (JSON)')[i], { target: { value } });
   }
-  fireEvent.click(screen.getByText('Add watch'));
+  fireEvent.click(screen.getAllByText('Save changes').find((b) => !b.hasAttribute('disabled'))!);
   await screen.findByText('Watch saved.');
   const body = () => JSON.parse(String(mock.mock.calls.at(-1)?.[1]?.body));
   expect(body()).toMatchObject({
@@ -224,13 +231,13 @@ it('keeps webhook condition types and omits unchanged source secrets', async () 
   field('Edit source', 'graf');
   field('Source name', 'Grafana 2');
   await act(async () => {
-    fireEvent.click(screen.getByText('Save source'));
+    fireEvent.click(screen.getAllByText('Save changes').find((b) => !b.hasAttribute('disabled'))!);
   });
   expect(body()).toEqual({ id: 'graf', name: 'Grafana 2' });
   await screen.findByText('Grafana 2', { selector: 'small' });
   field('Cooldown (seconds)', '');
   await act(async () => {
-    fireEvent.click(screen.getByText('Save watch'));
+    fireEvent.click(screen.getAllByText('Save changes').find((b) => !b.hasAttribute('disabled'))!);
   });
   expect(body().cooldownSeconds).toBe(0);
 });

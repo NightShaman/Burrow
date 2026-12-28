@@ -52,7 +52,7 @@ afterEach(() => {
   document.body.removeAttribute('data-left');
 });
 
-it('autosaves a tool toggle as the complete accepted grant set without a Save button', async () => {
+it('explicitly saves a tool toggle as the complete accepted grant set after Save changes', async () => {
   apiMock.mockImplementation((path, init) => {
     if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
     if (init?.method === 'PUT')
@@ -68,6 +68,9 @@ it('autosaves a tool toggle as the complete accepted grant set without a Save bu
   const beta = await screen.findByRole('checkbox', { name: 'beta' });
   expect(screen.queryByRole('button', { name: 'Save MCP tools' })).toBeNull();
   fireEvent.click(beta);
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
 
   await waitFor(() =>
     expect(putBodies()).toEqual([
@@ -82,7 +85,7 @@ it('autosaves a tool toggle as the complete accepted grant set without a Save bu
   await waitFor(() => expect((beta as HTMLInputElement).disabled).toBe(false));
 });
 
-it('keeps a failed grant draft guarded, saves an unrelated toggle from the accepted set, and retries only the failed change', async () => {
+it('keeps a failed grant draft guarded, saves the combined grant draft on retry', async () => {
   let writes = 0;
   apiMock.mockImplementation((path, init) => {
     if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
@@ -106,42 +109,30 @@ it('keeps a failed grant draft guarded, saves an unrelated toggle from the accep
   const alpha = await screen.findByRole('checkbox', { name: 'alpha' });
   const beta = screen.getByRole('checkbox', { name: 'beta' });
   fireEvent.click(alpha);
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Could not save MCP tools: offline');
   expect((alpha as HTMLInputElement).checked).toBe(false);
 
   fireEvent.click(screen.getByText('Leave settings'));
-  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
   expect(document.body.getAttribute('data-left')).toBeNull();
   expect((alpha as HTMLInputElement).checked).toBe(false);
 
   fireEvent.click(beta);
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() => expect(putBodies()).toHaveLength(2));
   expect(putBodies()[1]).toEqual({
-    tools: [
-      { connectionId: 'server', toolName: 'alpha', enabled: true },
-      { connectionId: 'server', toolName: 'beta', enabled: true },
-    ],
-  });
-  await waitFor(() =>
-    expect(
-      screen
-        .getByRole('button', { name: 'Retry failed MCP tool changes' })
-        .getAttribute('disabled'),
-    ).toBeNull(),
-  );
-
-  fireEvent.click(screen.getByRole('button', { name: 'Retry failed MCP tool changes' }));
-  await waitFor(() => expect(putBodies()).toHaveLength(3));
-  expect(putBodies()[2]).toEqual({
     tools: [{ connectionId: 'server', toolName: 'beta', enabled: true }],
   });
-  await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Retry failed MCP tool changes' })).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
 });
 
-it('resumes navigation queued behind an acknowledged grant autosave', async () => {
+it('resumes navigation queued behind an acknowledged grant save', async () => {
   const write = deferred<{
     ok: true;
     agentId: string;
@@ -163,7 +154,7 @@ it('resumes navigation queued behind an acknowledged grant autosave', async () =
   fireEvent.click(await screen.findByRole('checkbox', { name: 'beta' }));
   fireEvent.click(screen.getByText('Leave settings'));
   expect(document.body.getAttribute('data-left')).toBeNull();
-  expect(screen.queryByRole('alertdialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await act(async () =>
     write.resolve({
       ok: true,
@@ -175,7 +166,7 @@ it('resumes navigation queued behind an acknowledged grant autosave', async () =
   expect(putBodies()).toHaveLength(1);
 });
 
-it('does not let an old agent autosave completion take ownership of the current agent draft', async () => {
+it('does not let an old agent save completion take ownership of the current agent draft', async () => {
   const oldSave = deferred<object>();
   apiMock.mockImplementation((path, init) => {
     if (path.endsWith('/tool-reasoning')) return Promise.resolve(emptyPolicy);
@@ -187,6 +178,9 @@ it('does not let an old agent autosave completion take ownership of the current 
   const view = render(<AgentMcpTools agentId="a" />);
   const beta = await screen.findByRole('checkbox', { name: 'beta' });
   fireEvent.click(beta);
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() => expect(putBodies()).toHaveLength(1));
 
   view.rerender(<AgentMcpTools agentId="node-1::b" />);
@@ -251,12 +245,20 @@ it('preserves enabled and disabled undiscovered grants and historical mod grants
   );
   const beta = await screen.findByRole('checkbox', { name: 'beta' });
   fireEvent.click(beta);
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText('Could not save MCP tools: offline');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry failed MCP tool changes' }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: 'Retry failed MCP tool changes' })).toBeNull(),
   );
   fireEvent.click(screen.getByRole('checkbox', { name: /Clear all/ }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() => expect(putBodies()).toHaveLength(3));
   expect(putBodies()[0]).toEqual({
     tools: [
@@ -342,15 +344,24 @@ it.each([
     );
     const beta = await screen.findByRole('checkbox', { name: 'beta' });
     fireEvent.click(beta);
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await screen.findByText(
       'Could not save MCP tools: Invalid MCP tool save acknowledgement. Retry the change.',
     );
     expect((beta as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByText('Leave settings'));
-    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
     expect(document.body.getAttribute('data-left')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry failed MCP tool changes' }));
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(putBodies()).toEqual([
       { tools: [{ connectionId: 'server', toolName: 'beta', enabled: true }] },
@@ -377,18 +388,19 @@ it('does not advance the accepted set after a malformed acknowledgement before a
   });
   render(<AgentMcpTools agentId="smatchet" />);
   fireEvent.click(await screen.findByRole('checkbox', { name: 'alpha' }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('checkbox', { name: 'beta' }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() => expect(putBodies()).toHaveLength(2));
   expect(putBodies()[1]).toEqual({
-    tools: [
-      { connectionId: 'server', toolName: 'alpha', enabled: true },
-      { connectionId: 'server', toolName: 'beta', enabled: true },
-    ],
+    tools: [{ connectionId: 'server', toolName: 'beta', enabled: true }],
   });
-  await screen.findByText(
-    'Could not save some MCP tool changes. Retry them before leaving settings.',
-  );
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 });
 
 it('accepts the backend resource agent ID for a qualified agent and rejects acknowledgements dropping preserved rows', async () => {
@@ -413,8 +425,13 @@ it('accepts the backend resource agent ID for a qualified agent and rejects ackn
   });
   render(<AgentMcpTools agentId="node-1::smatchet" />);
   fireEvent.click(await screen.findByRole('checkbox', { name: 'beta' }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByRole('alert');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry failed MCP tool changes' }));
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(putBodies()).toEqual(
     Array(2).fill({ tools: [hidden, { connectionId: 'server', toolName: 'beta', enabled: true }] }),
@@ -459,6 +476,11 @@ it('persists exact global minimums independently of agent grants, including Mod 
   const select = () => screen.getByLabelText('Minimum effort for alpha') as HTMLSelectElement;
   const set = async (effort: string) => {
     fireEvent.change(select(), { target: { value: effort } });
+    fireEvent.click(
+      screen
+        .getAllByText('Save changes')
+        .find((button) => !(button as HTMLButtonElement).disabled)!,
+    );
     await waitFor(() => expect(select().disabled).toBe(false));
     expect(select().value).toBe(effort);
   };
@@ -515,6 +537,9 @@ it('never presents an unacknowledged policy write as saved or breaks grants on p
   fireEvent.change(await screen.findByLabelText('Minimum effort for alpha'), {
     target: { value: 'high' },
   });
+  fireEvent.click(
+    screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   await screen.findByText(/Could not verify/);
   expect((screen.getByLabelText('Minimum effort for alpha') as HTMLSelectElement).value).toBe(
     'high',
@@ -522,7 +547,9 @@ it('never presents an unacknowledged policy write as saved or breaks grants on p
   expect((screen.getByRole('checkbox', { name: 'alpha' }) as HTMLInputElement).disabled).toBe(
     false,
   );
-  fireEvent.click(screen.getByText('Discard minimum change'));
+  fireEvent.click(
+    screen.getAllByText('Discard').find((button) => !(button as HTMLButtonElement).disabled)!,
+  );
   expect(
     ((await screen.findByLabelText('Minimum effort for alpha')) as HTMLSelectElement).value,
   ).toBe('');

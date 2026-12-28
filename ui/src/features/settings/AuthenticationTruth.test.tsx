@@ -31,7 +31,7 @@ it('describes blank TTL as 12 hours and reconciles the normalized saved TTL', as
   expect(ttl.value).toBe('1.5');
   expect(ttl.placeholder).toBe('Leave blank for 12 hours');
   fireEvent.change(ttl, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save authentication' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(ttl.value).toBe('12'));
   expect(
     JSON.parse(vi.mocked(api).mock.calls[1][1]?.body as string).basic.sessionTtlSeconds,
@@ -41,9 +41,9 @@ it('owns only authentication without mounting browser origin settings', async ()
   vi.mocked(api).mockResolvedValue({ auth: { mode: 'none' } });
   const view = render(<AuthenticationSettings />);
   await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Save authentication' }).hasAttribute('disabled'),
-    ).toBe(false),
+    expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(
+      true,
+    ),
   );
   expect(view.container.querySelectorAll('.setting-section')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Save browser origin' })).toBeNull();

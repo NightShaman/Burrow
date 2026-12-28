@@ -1,7 +1,8 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 
 export type GitSkillSource = {
@@ -176,16 +177,26 @@ export function SkillSourceSettings({
       if (mounted.current) setBusy(false);
     }
   };
-  useUnsavedChanges({
-    dirty: loaded && JSON.stringify(editable(draft)) !== JSON.stringify(editable(baseline.current)),
-    busy,
-    save,
-    discard: () => {
-      setDraft(baseline.current);
-      dirty.current = false;
-      setError('');
+  const draftActions = useGeneralActions(
+    {
+      dirty:
+        loaded && JSON.stringify(editable(draft)) !== JSON.stringify(editable(baseline.current)),
+      busy,
+      save,
+      discard: () => {
+        setDraft(baseline.current);
+        dirty.current = false;
+        setError('');
+      },
     },
-  });
+    !draft.repository.trim() ||
+      !draft.ref.trim() ||
+      !draft.path.trim() ||
+      (draft.enabled && !draft.cron?.trim()) ||
+      !Number.isInteger(draft.fetchTimeoutMs) ||
+      draft.fetchTimeoutMs <= 0 ||
+      draft.fetchTimeoutMs > 2147483647,
+  );
   const detach = async () => {
     if (busy || !loaded) return;
     if (
@@ -290,27 +301,15 @@ export function SkillSourceSettings({
             credentials are not configured here.
           </p>
           <div className="model-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={
-                !draft.repository.trim() ||
-                !draft.ref.trim() ||
-                !draft.path.trim() ||
-                (draft.enabled && !draft.cron?.trim()) ||
-                !Number.isInteger(draft.fetchTimeoutMs) ||
-                draft.fetchTimeoutMs <= 0 ||
-                draft.fetchTimeoutMs > 2147483647
-              }
-              onClick={() => void save()}
-            >
-              {source ? 'Save source' : 'Connect Git source'}
-            </button>
+            {draftActions}
             {source && (
               <button
                 type="button"
                 className="danger"
-                disabled={skill.storage === 'filesystem'}
+                disabled={
+                  skill.storage === 'filesystem' ||
+                  JSON.stringify(editable(draft)) !== JSON.stringify(editable(baseline.current))
+                }
                 onClick={() => void detach()}
               >
                 Remove source

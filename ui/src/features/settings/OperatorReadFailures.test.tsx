@@ -79,10 +79,10 @@ it('curator fails closed including radios, then retries loaded local selection',
   expect((screen.getByRole('radio', { name: 'Local GGUF' }) as HTMLInputElement).disabled).toBe(
     true,
   );
-  expect(
-    (screen.getByRole('button', { name: 'Save Tiddle Settings' }) as HTMLButtonElement).disabled,
-  ).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Save Tiddle Settings' }));
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Retry Tiddle Settings' }));
   await waitFor(() =>

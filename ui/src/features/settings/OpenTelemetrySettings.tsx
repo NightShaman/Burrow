@@ -1,9 +1,10 @@
+import { useGeneralActions } from './GeneralDraft';
 import { apiErrorMessage } from '../../app/apiError';
 import { useEffect, useState } from 'react';
 import './telemetryWorkspace.css';
 import { createPortal } from 'react-dom';
 import { api, jsonMutation } from '../../app/api';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field, SettingSection } from './SettingsPrimitives';
 
 type Provider = {
@@ -335,16 +336,19 @@ export function OpenTelemetrySettings({
       setBusy(false);
     }
   }
-  useUnsavedChanges({
-    dirty,
-    busy,
-    save,
-    discard: () => {
-      if (saved) accept(saved);
-      setError('');
-      setNotice('');
+  const draftActions = useGeneralActions(
+    {
+      dirty,
+      busy,
+      save,
+      discard: () => {
+        if (saved) accept(saved);
+        setError('');
+        setNotice('');
+      },
     },
-  });
+    !saved,
+  );
   const disabled = !saved || busy;
   const traceOnly =
     current &&
@@ -824,16 +828,7 @@ export function OpenTelemetrySettings({
             )}
           </>
         )}
-        <div className="telemetry-actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={disabled || !dirty}
-            onClick={() => void save()}
-          >
-            {busy ? 'Saving…' : 'Save changes'}
-          </button>
-        </div>
+        <div className="telemetry-actions">{draftActions}</div>
         {!saved && !error && <p role="status">Loading OpenTelemetry settings…</p>}
         {error && (
           <p className="settings-request-error" role="alert">

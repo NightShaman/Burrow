@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react';
+import { useLocalDraft } from './GeneralDraft';
+import { useMemo } from 'react';
 import type { Agent } from '../../app/types';
 import {
   completeAgentOrder,
@@ -17,24 +18,26 @@ type SetPreferences = (
 
 export function AgentSidebarSettings({
   groups,
-  preferences,
-  setPreferences,
+  preferences: accepted,
+  setPreferences: commit,
 }: {
   groups: AgentPanelGroup[];
   preferences: AgentRailPreferences;
   setPreferences: SetPreferences;
 }) {
-  useEffect(() => {
-    const agents = groups.flatMap((group) => group.agents);
-    const next = completeAgentOrder(agents, preferences.order);
-    if (next.length !== preferences.order.length) {
-      setPreferences((current) => ({
-        ...current,
-        order: completeAgentOrder(agents, current.order),
-      }));
-    }
-  }, [groups, preferences.order, setPreferences]);
-
+  const [preferences, setPreferences, actions, dirty] = useLocalDraft<AgentRailPreferences>(
+    {
+      ...accepted,
+      order: completeAgentOrder(
+        groups.flatMap((group) => group.agents),
+        accepted.order,
+      ),
+    },
+    commit,
+  );
+  // Saving the separate layout can hide the last active agent panel. Keep any
+  // staged view/order available to save or discard instead of unmounting it.
+  if (!groups.length && !dirty) return null;
   const title =
     groups.length === 1
       ? groups[0].id === 'agents'
@@ -68,6 +71,7 @@ export function AgentSidebarSettings({
           />
         ))}
       </div>
+      {actions}
     </SettingSection>
   );
 }

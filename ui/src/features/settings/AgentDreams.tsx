@@ -1,5 +1,6 @@
+import { useGeneralActions } from './GeneralDraft';
 import { createPortal } from 'react-dom';
-import { isUnsavedChangesModalTarget, useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { ProviderModelFields } from './ProviderModelFields';
 import { useEffect, useRef, useState } from 'react';
 import type { SavedProvider } from '../../app/types';
@@ -180,19 +181,17 @@ export function AgentDreams({
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [failedKeys, setFailedKeys] = useState<EditableDreamKey[]>([]);
   const [effectiveModel, setEffectiveModel] = useState<DreamModel | null>(null);
   const [modelResolutionError, setModelResolutionError] = useState<string | null>(null);
   const requestVersion = useRef(0);
   const accepted = useRef<DreamSettings | null>(null);
   const draft = useRef(settings);
   const saving = useRef(false);
-  const emphasisInteraction = useRef(false);
+
   const changeSettings = (changes: Partial<EditableDreamSettings>) => {
     draft.current = { ...draft.current, ...changes };
     setSettings((current) => ({ ...current, ...changes }));
     setNotice('');
-    setFailedKeys((current) => current.filter((key) => !(key in changes)));
   };
   const previewVersion = useRef(0);
   const [preview, setPreview] = useState<MemoryPreview | null>(null);
@@ -259,7 +258,7 @@ export function AgentDreams({
     const version = ++requestVersion.current;
     const controller = new AbortController();
     saving.current = false;
-    emphasisInteraction.current = false;
+
     accepted.current = null;
     const empty: DreamSettings = {
       enabled: false,
@@ -275,7 +274,6 @@ export function AgentDreams({
     setState('loading');
     setError('');
     setNotice('');
-    setFailedKeys([]);
     setSettings(empty);
     setBaseline('');
     setEffectiveModel(null);
@@ -330,7 +328,6 @@ export function AgentDreams({
     if (keys.every((key) => editableSettings(accepted.current!)[key] === payload[key])) {
       setError('');
       setNotice('');
-      setFailedKeys((current) => current.filter((key) => !keys.includes(key)));
       return true;
     }
     const version = requestVersion.current;
@@ -338,7 +335,6 @@ export function AgentDreams({
     setState('saving');
     setError('');
     setNotice('');
-    setFailedKeys((current) => current.filter((key) => !keys.includes(key)));
     try {
       const result = await request<DreamSettingsResponse>(
         `/api/agents/${encodeURIComponent(resourceId)}/dream-settings`,
@@ -376,7 +372,6 @@ export function AgentDreams({
       return true;
     } catch (cause) {
       if (version === requestVersion.current) {
-        setFailedKeys((current) => [...new Set([...current, ...keys])]);
         setError(
           cause instanceof Error
             ? `Could not save dream settings: ${cause.message}`
@@ -393,43 +388,24 @@ export function AgentDreams({
   };
   const save = () =>
     saveChanges(editableSettings(draft.current), [...editableKeys], 'Dream settings saved.');
-  const retryFailed = () => {
-    const current = editableSettings(draft.current);
-    const changes = Object.fromEntries(
-      failedKeys.map((key) => [key, current[key]]),
-    ) as Partial<EditableDreamSettings>;
-    void saveChanges(changes, failedKeys);
-  };
-  useUnsavedChanges({
+  const actions = useGeneralActions({
     dirty:
       state !== 'loading' &&
       state !== 'error' &&
       baseline !== '' &&
       settingsBaseline(settings) !== baseline,
     busy: state === 'saving',
-    resumeAfterAutosave: true,
+
     save,
     discard: () => {
       if (!accepted.current) return;
-      emphasisInteraction.current = false;
+
       draft.current = accepted.current;
       setSettings(accepted.current);
       setError('');
       setNotice('');
-      setFailedKeys([]);
     },
   });
-  const commitEmphasis = () => {
-    if (!emphasisInteraction.current) return;
-    emphasisInteraction.current = false;
-    void saveChanges({ memoryEmphasis: draft.current.memoryEmphasis ?? 50 }, ['memoryEmphasis']);
-  };
-  // Focus moves before click/change. Do not let a blur save disable an
-  // independent action (or turn a no-save preview into an implicit write).
-  // relatedTarget also covers keyboard navigation and touch-generated focus.
-  const commitsOnBlur = (relatedTarget: EventTarget | null) =>
-    !isUnsavedChangesModalTarget(relatedTarget) &&
-    !(relatedTarget instanceof Element && relatedTarget.closest('[data-dream-independent-action]'));
   const disabled = state !== 'idle';
   const memoryControls = (
     <SettingSection title="Dream memory">
@@ -443,7 +419,6 @@ export function AgentDreams({
           onChange={(event) => {
             const promoteToMemory = event.target.checked;
             changeSettings({ promoteToMemory });
-            void saveChanges({ promoteToMemory }, ['promoteToMemory']);
           }}
         />
         <span>Promote Dreams to memory</span>
@@ -472,49 +447,7 @@ export function AgentDreams({
             value={settings.memoryEmphasis ?? 50}
             disabled={disabled}
             aria-valuetext={`${settings.memoryEmphasis ?? 50} · ${(settings.memoryEmphasis ?? 50) === 50 ? 'Balanced' : (settings.memoryEmphasis ?? 50) < 50 ? 'Analytical' : 'Meaning-focused'}`}
-            onPointerDown={(event) => {
-              emphasisInteraction.current = true;
-              event.currentTarget.setPointerCapture?.(event.pointerId);
-            }}
-            onPointerUp={commitEmphasis}
-            onPointerCancel={commitEmphasis}
-            onLostPointerCapture={commitEmphasis}
-            onKeyDown={(event) => {
-              if (
-                [
-                  'ArrowLeft',
-                  'ArrowRight',
-                  'ArrowUp',
-                  'ArrowDown',
-                  'Home',
-                  'End',
-                  'PageUp',
-                  'PageDown',
-                ].includes(event.key)
-              )
-                emphasisInteraction.current = true;
-            }}
-            onKeyUp={(event) => {
-              if (
-                [
-                  'ArrowLeft',
-                  'ArrowRight',
-                  'ArrowUp',
-                  'ArrowDown',
-                  'Home',
-                  'End',
-                  'PageUp',
-                  'PageDown',
-                ].includes(event.key)
-              )
-                commitEmphasis();
-            }}
-            onBlur={(event) => {
-              if (commitsOnBlur(event.relatedTarget)) commitEmphasis();
-              else emphasisInteraction.current = false;
-            }}
             onChange={(event) => {
-              emphasisInteraction.current = true;
               changeSettings({ memoryEmphasis: Number(event.target.value) });
             }}
           />
@@ -539,7 +472,6 @@ export function AgentDreams({
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               changeSettings({ memoryPromptOverride: null });
-              void saveChanges({ memoryPromptOverride: null }, ['memoryPromptOverride']);
             }}
           >
             Revert to default
@@ -552,13 +484,6 @@ export function AgentDreams({
             value={settings.memoryPromptOverride ?? settings.defaultMemoryPrompt ?? ''}
             disabled={disabled}
             onChange={(event) => changeSettings({ memoryPromptOverride: event.target.value })}
-            onBlur={(event) => {
-              if (commitsOnBlur(event.relatedTarget))
-                void saveChanges(
-                  { memoryPromptOverride: draft.current.memoryPromptOverride ?? null },
-                  ['memoryPromptOverride'],
-                );
-            }}
           />
         </Field>
         <div className="dream-memory-preview">
@@ -663,7 +588,6 @@ export function AgentDreams({
                   onChange={(event) => {
                     const enabled = event.target.checked;
                     changeSettings({ enabled });
-                    void saveChanges({ enabled }, ['enabled']);
                   }}
                 />
                 <span>Enable scheduled dreaming</span>
@@ -675,10 +599,6 @@ export function AgentDreams({
                     value={settings.cron}
                     disabled={disabled}
                     onChange={(event) => changeSettings({ cron: event.target.value })}
-                    onBlur={(event) => {
-                      if (commitsOnBlur(event.relatedTarget))
-                        void saveChanges({ cron: draft.current.cron }, ['cron']);
-                    }}
                   />
                 </Field>
                 <small className="field-hint">
@@ -698,7 +618,6 @@ export function AgentDreams({
                   onChange={(event) => {
                     const quietDayDreams = event.target.checked;
                     changeSettings({ quietDayDreams });
-                    void saveChanges({ quietDayDreams }, ['quietDayDreams']);
                   }}
                 />
                 <span>Dream on quiet days</span>
@@ -718,8 +637,6 @@ export function AgentDreams({
               disabled={disabled}
               onChange={(modelConnectionId, model) => {
                 changeSettings({ modelConnectionId, model });
-                if ((!modelConnectionId && !model) || (modelConnectionId && model))
-                  void saveChanges({ modelConnectionId, model }, ['modelConnectionId', 'model']);
               }}
             />
           </div>
@@ -746,27 +663,11 @@ export function AgentDreams({
               value={settings.prompt}
               disabled={disabled}
               onChange={(event) => changeSettings({ prompt: event.target.value })}
-              onBlur={(event) => {
-                if (commitsOnBlur(event.relatedTarget))
-                  void saveChanges({ prompt: draft.current.prompt }, ['prompt']);
-              }}
             />
           </Field>
         </div>
         {state === 'saving' && <p role="status">Saving dream settings…</p>}
-        {state === 'idle' && failedKeys.length > 0 && (
-          <div className="dream-actions">
-            <button
-              className="secondary"
-              type="button"
-              data-dream-independent-action
-              disabled={state !== 'idle'}
-              onClick={retryFailed}
-            >
-              Retry saving dream settings
-            </button>
-          </div>
-        )}
+        {state !== 'loading' && state !== 'error' && actions}
         {error && (
           <p className="settings-request-error" role="alert">
             {error}

@@ -152,7 +152,7 @@ describe('AgentSchedules integration', () => {
       (screen.getByLabelText('Extra instructions (optional)') as HTMLTextAreaElement).value,
     ).toBe('');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('POST')).toHaveLength(1));
     const payload = bodyOf(mutationCalls('POST')[0]);
     expect(payload).toMatchObject({
@@ -203,7 +203,7 @@ describe('AgentSchedules integration', () => {
     fireEvent.change(screen.getByLabelText('Schedule'), { target: { value: 'once' } });
     fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2026-08-04T09:15' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('POST')).toHaveLength(1));
     const payload = bodyOf(mutationCalls('POST')[0]);
     expect(payload).toMatchObject({
@@ -239,7 +239,7 @@ describe('AgentSchedules integration', () => {
     fireEvent.change(screen.getByLabelText('Schedule'), { target: { value: 'cron' } });
     fireEvent.change(screen.getByLabelText('Cron'), { target: { value: '15 7 * * 1' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('POST')).toHaveLength(1));
     expect(bodyOf(mutationCalls('POST')[0])).toMatchObject({
       jobKind: 'prompt',
@@ -283,7 +283,7 @@ describe('AgentSchedules integration', () => {
     // datetime-local canonicalizes a zero-seconds value without the optional :00 in jsdom.
     expect((screen.getByLabelText('Run at') as HTMLInputElement).value).toBe('2026-07-15T08:05');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('PATCH')).toHaveLength(1));
     expect(bodyOf(mutationCalls('PATCH')[0])).toMatchObject({
       scheduleKind: 'once',
@@ -293,7 +293,7 @@ describe('AgentSchedules integration', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /DST-safe one-time job/ }));
     fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2026-07-15T09:45' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('PATCH')).toHaveLength(2));
     const edited = bodyOf(mutationCalls('PATCH')[1]);
     expect(edited).toMatchObject({ scheduleKind: 'once', cron: null, runAt: '2026-07-15T09:45' });
@@ -325,7 +325,7 @@ describe('AgentSchedules integration', () => {
 
     mountSchedules();
     fireEvent.click(await screen.findByRole('button', { name: /Legacy weekly briefing/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('PATCH')).toHaveLength(1));
     const payload = bodyOf(mutationCalls('PATCH')[0]);
     expect(payload).toMatchObject({
@@ -400,7 +400,7 @@ describe('AgentSchedules integration', () => {
       expect(screen.getByRole('option', { name: 'Eligible replacement' })).toBeTruthy();
 
       fireEvent.click(screen.getByRole('checkbox', { name: 'Enabled' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       await waitFor(() => expect(mutationCalls('PATCH')).toHaveLength(1));
       expect(bodyOf(mutationCalls('PATCH')[0])).toMatchObject({
         jobKind: 'task',
@@ -689,9 +689,9 @@ describe('AgentSchedules integration', () => {
       'Could not load operator timezone.',
     );
     expect(runAt.disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Add job' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry timezone' }));
     await waitFor(() => expect(runAt.disabled).toBe(false));
@@ -703,7 +703,7 @@ describe('AgentSchedules integration', () => {
       target: { value: 'Run after zone recovery.' },
     });
     fireEvent.change(runAt, { target: { value: '2026-08-04T09:15' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(mutationCalls('POST')).toHaveLength(1));
     expect(bodyOf(mutationCalls('POST')[0])).toMatchObject({
       scheduleKind: 'once',
@@ -759,11 +759,11 @@ describe('AgentSchedules integration', () => {
     await screen.findByText('No scheduled jobs for this agent.');
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Morning briefing' } });
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Saved once.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByText(
       'Schedule saved, but refreshing jobs failed. Reload jobs before another save.',
     );
-    const save = screen.getByRole('button', { name: 'Add job' }) as HTMLButtonElement;
+    const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
     expect(save.closest('fieldset')?.disabled).toBe(true);
     fireEvent.click(save);
     expect(mutationCalls('POST')).toHaveLength(1);
@@ -793,7 +793,7 @@ describe('AgentSchedules integration', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Morning briefing/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Refresh jobs' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated job' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await act(async () => {
       stale.resolve({ jobs: [initial] });
       await stale.promise;

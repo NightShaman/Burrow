@@ -1,5 +1,7 @@
 import type { useModsManagement } from './useModsManagement';
-import { useId } from 'react';
+import { useGeneralActions } from './GeneralDraft';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useState, useId } from 'react';
 import { createPortal } from 'react-dom';
 import type { ModRecord } from './modManagementApi';
 function statusLabel(mod: ModRecord, available: string) {
@@ -35,6 +37,23 @@ export function InstalledModsView({
   const { state, selectedModId, setSelectedModId, busy, selectedMod, install, lifecycle } = model;
   const autoUpdateReasonId = useId();
   const autoUpdateOn = selectedMod?.autoUpdateEnabled === true;
+  const navigate = useUnsavedNavigation();
+  const [pending, setPending] = useState<boolean>();
+  const actions = useGeneralActions({
+    dirty: pending !== undefined,
+    busy: busy !== null,
+    discard: () => setPending(undefined),
+    save: async () => {
+      if (
+        !selectedMod ||
+        pending === undefined ||
+        !(await model.changeAutoUpdate(selectedMod, pending))
+      )
+        return false;
+      setPending(undefined);
+      return true;
+    },
+  });
   const autoUpdateAvailable = selectedMod?.autoUpdateAvailable === true;
   const issue =
     typeof selectedMod?.autoUpdateReason === 'string' ? selectedMod.autoUpdateReason : undefined;
@@ -53,7 +72,7 @@ export function InstalledModsView({
       className="secondary"
       type="button"
       disabled={busy !== null}
-      onClick={model.refreshSources}
+      onClick={() => navigate(model.refreshSources)}
     >
       {busy === 'refresh' ? 'Refreshing…' : label}
     </button>
@@ -72,7 +91,7 @@ export function InstalledModsView({
               aria-label={`Manage ${mod.name}`}
               aria-pressed={mod.id === selectedModId}
               disabled={busy !== null}
-              onClick={() => setSelectedModId(mod.id)}
+              onClick={() => mod.id !== selectedModId && navigate(() => setSelectedModId(mod.id))}
             >
               <strong>
                 {mod.name}
@@ -166,15 +185,18 @@ export function InstalledModsView({
                 <input
                   type="checkbox"
                   role="switch"
-                  checked={autoUpdateOn}
+                  checked={pending ?? autoUpdateOn}
                   disabled={busy !== null || (!autoUpdateAvailable && !autoUpdateOn)}
                   aria-describedby={autoUpdateReason ? autoUpdateReasonId : undefined}
                   onChange={(event) =>
-                    void model.changeAutoUpdate(selectedMod, event.target.checked)
+                    setPending(
+                      event.target.checked === autoUpdateOn ? undefined : event.target.checked,
+                    )
                   }
                 />
                 <span>Update automatically</span>
               </label>
+              {actions}
               {autoUpdateReason && (
                 <p className="settings-auth-warning" id={autoUpdateReasonId} role="status">
                   {autoUpdateReason}
@@ -185,7 +207,7 @@ export function InstalledModsView({
                   Saving automatic updates…
                 </p>
               )}
-              {model.autoUpdateError?.id === selectedMod.id && (
+              {pending !== undefined && model.autoUpdateError?.id === selectedMod.id && (
                 <p className="settings-request-error" role="alert">
                   {model.autoUpdateError.message}
                 </p>
@@ -198,7 +220,7 @@ export function InstalledModsView({
                 className="danger"
                 type="button"
                 disabled={busy !== null}
-                onClick={() => lifecycle(selectedMod, 'uninstall')}
+                onClick={() => navigate(() => lifecycle(selectedMod, 'uninstall'))}
               >
                 {busy === selectedMod.id ? 'Working…' : 'Uninstall'}
               </button>
@@ -208,7 +230,9 @@ export function InstalledModsView({
                 className="secondary"
                 type="button"
                 disabled={busy !== null}
-                onClick={() => lifecycle(selectedMod, selectedMod.enabled ? 'disable' : 'enable')}
+                onClick={() =>
+                  navigate(() => lifecycle(selectedMod, selectedMod.enabled ? 'disable' : 'enable'))
+                }
               >
                 {busy === selectedMod.id ? 'Working…' : selectedMod.enabled ? 'Disable' : 'Enable'}
               </button>
@@ -217,7 +241,7 @@ export function InstalledModsView({
               className={selectedMod.status === 'installed' ? 'secondary' : 'primary'}
               type="button"
               disabled={busy !== null || selectedMod.canInstall === false}
-              onClick={() => install(selectedMod)}
+              onClick={() => navigate(() => install(selectedMod))}
             >
               {busy === selectedMod.id ? 'Working…' : actionLabel(selectedMod)}
             </button>

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { within, act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
@@ -67,9 +67,9 @@ async function mount(bytes: number | null, enabled = false) {
   };
 }
 async function saveBytes() {
-  if ((screen.getByRole('button', { name: 'Apply policy' }) as HTMLButtonElement).disabled)
+  if ((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled)
     fireEvent.change(screen.getByLabelText('Run every (minutes)'), { target: { value: '60' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Retention policy applied. Managed trace cleanup is disabled.');
   const call = [...vi.mocked(api).mock.calls]
     .reverse()
@@ -106,7 +106,7 @@ it('loads small legacy limits without rounding and discards edits', async () => 
   expect(input.value).toBe('0.009765625');
   fireEvent.change(input, { target: { value: '2' } });
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect(input.value).toBe('0.009765625');
   expect(await saveBytes()).toBe(10240);
 });
@@ -133,7 +133,7 @@ it.each(['0', '-1', '0.00000001', '99999999999999'])(
   async (value) => {
     const { input } = await mount(null);
     fireEvent.change(input, { target: { value } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(
       vi.mocked(api).mock.calls.filter(([, options]) => options?.method === 'PUT'),
     ).toHaveLength(0);
@@ -155,7 +155,7 @@ it('keeps enabled edits local until explicit Apply without adding a destructive 
   expect(
     (screen.getByRole('button', { name: 'Preview cleanup' }) as HTMLButtonElement).disabled,
   ).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText(
     'Retention policy applied. Scheduled deletion is active; preview is not required for automatic cleanup.',
   );
@@ -178,7 +178,7 @@ it('failed guarded Save preserves the enabled draft and applied schedule', async
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
   expect(screen.getByText('Disabled')).toBeTruthy();
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
   expect(leave).toHaveBeenCalledOnce();
 });
@@ -188,7 +188,7 @@ it('shows the applied enabled schedule while disabling is still a draft, then ex
   fireEvent.click(screen.getByRole('checkbox'));
   expect(screen.getByText('Next scheduler check')).toBeTruthy();
   expect(writes()).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Retention policy applied. Managed trace cleanup is disabled.');
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(writes()).toHaveLength(1);
@@ -217,7 +217,7 @@ it('requires preview and explicit Run; edits invalidate even a reverted preview'
 it.each(['', '14', '15.5', '10081'])('rejects invalid cadence %s before PUT', async (value) => {
   await mount(10240);
   fireEvent.change(screen.getByLabelText('Run every (minutes)'), { target: { value } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(writes()).toHaveLength(0);
   expect(
     screen.getAllByText('Cadence must be a whole number between 15 minutes and 7 days.').length,
@@ -227,7 +227,7 @@ it.each(['', '14', '15.5', '10081'])('rejects invalid cadence %s before PUT', as
 it.each(['0', '1.5', '36501'])('rejects invalid maximum age %s before PUT', async (value) => {
   await mount(10240);
   fireEvent.change(screen.getByLabelText('Maximum age (days)'), { target: { value } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(writes()).toHaveLength(0);
   expect(
     screen.getAllByText('Maximum age must be a whole number between 1 and 36500 days.').length,
@@ -238,7 +238,7 @@ it('changing limits on an enabled policy still requires explicit Apply, not conf
   const { input } = await mount(10240, true);
   fireEvent.change(input, { target: { value: '1' } });
   expect(writes()).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText(
     'Retention policy applied. Scheduled deletion is active; preview is not required for automatic cleanup.',
   );
@@ -263,8 +263,8 @@ it('locks controls and navigation while Apply is in flight and accepts only one 
         resolve = done;
       }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
-  const applying = screen.getByRole('button', { name: 'Applying…' }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  const applying = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
   expect(input.disabled).toBe(true);
   expect(applying.disabled).toBe(true);
   fireEvent.click(applying);
@@ -287,7 +287,7 @@ it('ignores an Apply completion after unmount', async () => {
         resolve = done;
       }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   cleanup();
   resolve({ ok: true, policy: initialPolicy(1048576), state: {} });
   await Promise.resolve();
@@ -336,7 +336,7 @@ it.each(malformedPolicyAcks)(
     await screen.findByText(/Could not load retention settings: Invalid retention response/);
     expect((screen.getByLabelText('Maximum storage') as HTMLInputElement).disabled).toBe(true);
     expect(
-      (screen.getByRole('button', { name: 'Apply policy' }) as HTMLButtonElement).disabled,
+      (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     const retry = screen.getByRole('button', { name: 'Retry' });
     expect(retry.classList.contains('secondary')).toBe(true);
@@ -367,7 +367,9 @@ it.each(malformedPolicyAcks)(
       (screen.getByRole('button', { name: 'Preview cleanup' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     fireEvent.click(screen.getByText('Leave'));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
+    );
     expect(input.value).toBe('0.009765625');
     expect(leave).toHaveBeenCalledOnce();
   },
@@ -458,7 +460,7 @@ it('loads policy and enables editing without requesting a filesystem preview', a
   expect(screen.getByRole('button', { name: 'Preview cleanup' })).toHaveProperty('disabled', false);
   expect(screen.getByRole('button', { name: 'Run now' })).toHaveProperty('disabled', true);
   fireEvent.change(screen.getByLabelText('Run every (minutes)'), { target: { value: '60' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply policy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText(
     'Retention policy applied. Scheduled deletion is active; preview is not required for automatic cleanup.',
   );

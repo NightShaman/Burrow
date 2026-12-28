@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, fetchApi } from '../../app/api';
+import { GeneralActions } from './GeneralDraft';
 import { useUnsavedChanges } from '../../app/UnsavedChanges';
 
 type ReferenceImage = {
@@ -62,7 +63,7 @@ function readFile(file: File): Promise<string> {
   });
 }
 
-// AgentDetails keys this independent autosave scope to the selected API owner.
+// AgentDetails keys this independent draft scope to the selected API owner.
 export function AgentReferencePhoto({
   agentId,
   name,
@@ -74,6 +75,7 @@ export function AgentReferencePhoto({
   disabled: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const operator = agentId === undefined;
   const endpoint = `${agentId === undefined ? '/api/operator' : `/api/agents/${encodeURIComponent(agentId)}`}/reference-image`;
   const [pasteOpen, setPasteOpen] = useState(false);
   const pasteTarget = useRef<HTMLTextAreaElement>(null);
@@ -131,6 +133,12 @@ export function AgentReferencePhoto({
   useEffect(() => {
     setPreview('');
     setPreviewError(false);
+    if (pending !== undefined) {
+      if (!pending) return;
+      const url = URL.createObjectURL(pending);
+      setPreview(url);
+      return () => URL.revokeObjectURL(url);
+    }
     if (!image) return;
     const controller = new AbortController();
     let url = '';
@@ -153,7 +161,7 @@ export function AgentReferencePhoto({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [image, previewAttempt]);
+  }, [image, previewAttempt, pending]);
   const save = async (file: File | null) => {
     const ticket = owner.current;
     if (!ticket || working.current || disabled || !loaded) return false;
@@ -197,19 +205,22 @@ export function AgentReferencePhoto({
       setNotice('');
       return;
     }
-    void save(file);
+    setPending(file);
+    setError('');
+    setNotice('');
   };
-  useUnsavedChanges({
+  const draft = {
     dirty: pending !== undefined,
     busy,
-    resumeAfterAutosave: true,
     save: () => (pending === undefined ? Promise.resolve(true) : save(pending)),
     discard: () => {
+      clipboardAttempt.current++;
       setPending(undefined);
       setError('');
       setNotice('');
     },
-  });
+  };
+  useUnsavedChanges(draft);
   useEffect(() => {
     if (pasteOpen) pasteTarget.current?.focus();
   }, [pasteOpen]);
@@ -246,7 +257,7 @@ export function AgentReferencePhoto({
   };
   const locked = disabled || busy || !loaded;
   return (
-    <div data-agent-immediate data-operator-immediate>
+    <div data-operator-photo={operator || undefined} data-agent-immediate data-operator-immediate>
       <div className="operator-profile agent-profile">
         <div
           className="agent-avatar-preview agent-reference-preview"
@@ -280,7 +291,13 @@ export function AgentReferencePhoto({
               <input
                 aria-label="Reference photo file"
                 readOnly
-                value={pending instanceof File ? pending.name : (image?.fileName ?? '')}
+                value={
+                  pending === null
+                    ? ''
+                    : pending instanceof File
+                      ? pending.name
+                      : (image?.fileName ?? '')
+                }
                 placeholder={loading ? 'Loading…' : 'Paste an image or choose a file'}
                 title={pending instanceof File ? pending.name : image?.fileName}
                 disabled={disabled || busy}
@@ -317,7 +334,7 @@ export function AgentReferencePhoto({
               }}
             />
           </div>
-          {image && (
+          {image && pending !== null && (
             <button
               className="avatar-remove"
               type="button"
@@ -325,7 +342,9 @@ export function AgentReferencePhoto({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 clipboardAttempt.current += 1;
-                void save(null);
+                setPending(null);
+                setError('');
+                setNotice('');
               }}
             >
               Remove reference photo
@@ -390,17 +409,7 @@ export function AgentReferencePhoto({
           Retry loading reference photo
         </button>
       )}
-      {pending !== undefined && !busy && (
-        <button
-          className="secondary"
-          type="button"
-          disabled={disabled}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => void save(pending)}
-        >
-          Retry saving reference photo
-        </button>
-      )}
+      <GeneralActions draft={draft} invalid={locked} />
       {previewError && (
         <>
           <p className="settings-request-error" role="alert">

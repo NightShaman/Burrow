@@ -1,7 +1,7 @@
+import { useGeneralActions } from './GeneralDraft';
 import { Field } from './SettingsPrimitives';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
 
 type Tool = { connectionId: string | null; toolName: string };
 type Override = Tool & { effort: string };
@@ -25,7 +25,7 @@ export function useToolReasoning() {
   const [policy, setPolicy] = useState<ReturnType<typeof readPolicy>>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [draft, setDraft] = useState<Override>();
+  const [draft, setDraft] = useState<Record<string, Override>>({});
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   useEffect(() => {
@@ -41,13 +41,13 @@ export function useToolReasoning() {
     return () => controller.abort();
   }, [retry]);
   const discard = () => {
-    setDraft(undefined);
+    setDraft({});
     setError('');
   };
   const save = async (row: Override) => {
     if (saving.current) return false;
     saving.current = true;
-    setDraft(row);
+
     setBusy(true);
     setError('');
     try {
@@ -61,7 +61,11 @@ export function useToolReasoning() {
       if ((updated.values.get(toolKey(row)) ?? '') !== row.effort)
         throw new Error('Minimum not acknowledged.');
       setPolicy(updated);
-      setDraft(undefined);
+      setDraft((current) => {
+        const next = { ...current };
+        delete next[toolKey(row)];
+        return next;
+      });
       return true;
     } catch {
       setError(`Could not verify the minimum for ${row.toolName}.`);
@@ -71,24 +75,38 @@ export function useToolReasoning() {
       setBusy(false);
     }
   };
-  useUnsavedChanges({
-    dirty: !!draft,
+  const actions = useGeneralActions({
+    dirty: Object.keys(draft).length > 0,
     busy,
-    resumeAfterAutosave: true,
-    save: () => (draft ? save(draft) : Promise.resolve(true)),
+
+    save: async () => {
+      for (const row of Object.values(draft)) {
+        if (!(await save(row))) return false;
+      }
+      return true;
+    },
     discard,
   });
   const control = (connectionId: string | null, toolName: string) => {
     if (!policy) return null;
     const key = toolKey({ connectionId, toolName });
-    const value = draft && key === toolKey(draft) ? draft.effort : (policy.values.get(key) ?? '');
+    const value = draft[key]?.effort ?? policy.values.get(key) ?? '';
     return (
       <Field label="Minimum effort">
         <select
           aria-label={`Minimum effort for ${toolName}`}
-          disabled={!!draft}
+          disabled={busy}
           value={value}
-          onChange={(e) => void save({ connectionId, toolName, effort: e.target.value })}
+          onChange={(e) => {
+            const effort = e.target.value;
+            setDraft((current) => {
+              const next = { ...current };
+              if (effort === (policy.values.get(key) ?? '')) delete next[key];
+              else next[key] = { connectionId, toolName, effort };
+              return next;
+            });
+            setError('');
+          }}
         >
           <option value="">Inherit · {connectionId === null ? 'None' : 'Medium'}</option>
           {policy.efforts.map((e) => (
@@ -100,26 +118,25 @@ export function useToolReasoning() {
       </Field>
     );
   };
-  const status = error ? (
-    <div role="alert" className="settings-request-error">
-      {error}{' '}
-      {draft ? (
-        <>
-          <button type="button" className="secondary" onClick={() => void save(draft)}>
-            Retry minimum
-          </button>
-          <button type="button" className="secondary" onClick={discard}>
-            Discard minimum change
-          </button>
-        </>
-      ) : (
-        <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
-          Reload minimums
-        </button>
+  const status = (
+    <>
+      {policy && (
+        <div aria-label="Global tool minimums" role="group">
+          {actions}
+        </div>
       )}
-    </div>
-  ) : !policy || draft ? (
-    <p role="status">{draft ? 'Saving minimum…' : 'Loading minimums…'}</p>
-  ) : null;
+      {error && (
+        <div role="alert">
+          {error}
+          {!policy && (
+            <button type="button" onClick={() => setRetry((n) => n + 1)}>
+              Reload minimums
+            </button>
+          )}
+        </div>
+      )}
+      {busy && <p role="status">Saving minimum…</p>}
+    </>
+  );
   return { control, status, nativeTools: policy?.nativeTools ?? [] };
 }

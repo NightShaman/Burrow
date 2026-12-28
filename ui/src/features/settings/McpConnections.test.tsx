@@ -197,13 +197,13 @@ describe('MCP inventory failures', () => {
     fireEvent.change(screen.getByLabelText('Server URL'), {
       target: { value: 'https://example.test/mcp' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('saved, but could not refresh'),
     );
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Draft');
     expect(
-      (screen.getByRole('button', { name: 'Add MCP server' }) as HTMLButtonElement).disabled,
+      (screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Retry loading' }));
     await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe(''));
@@ -262,7 +262,7 @@ describe('MCP save lifecycle audit', () => {
       .mockResolvedValue({ connections: [{ ...connection, name: 'Changed MCP' }] });
     await editReference();
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    const saving = screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement;
+    const saving = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
     expect(saving.disabled).toBe(true);
     expect((screen.getByLabelText('Name') as HTMLInputElement).disabled).toBe(true);
     expect(

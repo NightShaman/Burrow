@@ -73,7 +73,7 @@ describe('agent settings sections', () => {
     expect(screen.queryByRole('checkbox', { name: 'Use operator timezone' })).toBeNull();
     expect(screen.queryByLabelText('Timezone')).toBeNull();
     expect(screen.queryByDisplayValue('Europe/London')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(apiMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true),
     );
@@ -105,6 +105,7 @@ describe('agent settings sections', () => {
       target: { value: 'Updated Dream prompt' },
     });
     fireEvent.blur(screen.getByLabelText('Dream prompt'));
+    fireEvent.click(screen.getByText('Save changes'));
     await waitFor(() =>
       expect(apiMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true),
     );
@@ -157,7 +158,7 @@ describe('agent settings sections', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), {
       target: { value: 'model-1' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(
@@ -197,7 +198,7 @@ describe('agent settings sections', () => {
     await screen.findByText('No scheduled jobs for this agent.');
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Briefing' } });
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Prepare it.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add job' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(
@@ -253,7 +254,7 @@ describe('agent settings sections', () => {
       'gone',
     );
     expect(
-      screen.getByRole('button', { name: 'Save job' }).getAttribute('disabled'),
+      screen.getByRole('button', { name: 'Save changes' }).getAttribute('disabled'),
     ).not.toBeNull();
   });
 
@@ -290,7 +291,7 @@ describe('agent settings sections', () => {
       expect(selector.getAttribute('aria-pressed')).toBe('true');
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Briefing');
       expect(document.activeElement).toBe(screen.getByLabelText('Name'));
-      expect(screen.getByRole('button', { name: 'Save job' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
     } finally {
       overflow.remove();
     }
@@ -327,7 +328,7 @@ describe('agent settings sections', () => {
     expect((screen.getByLabelText('Prompt') as HTMLTextAreaElement).value).toBe('Collect');
     expect((screen.getByLabelText('Prompt') as HTMLTextAreaElement).readOnly).toBe(true);
     expect(document.activeElement).toBe(screen.getByLabelText('Name'));
-    expect(screen.queryByRole('button', { name: 'Save job' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Back to new job' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Delete job' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Run now' }));
@@ -380,7 +381,7 @@ describe('agent settings sections', () => {
     await act(async () => {
       deletion.resolve({ ok: true });
     });
-    expect(screen.getByRole('button', { name: 'Add job' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
     expect(screen.queryByText('Managed by lore-master')).toBeNull();
   });
 
@@ -525,6 +526,7 @@ describe('agent settings sections', () => {
       target: { value: 'Updated Dream prompt' },
     });
     fireEvent.blur(screen.getByLabelText('Dream prompt'));
+    fireEvent.click(screen.getByText('Save changes'));
     expect(screen.getByLabelText('Dream prompt').getAttribute('disabled')).not.toBeNull();
     expect(apiMock.mock.calls.find(([, init]) => init?.method === 'PUT')?.[0]).toBe(
       '/api/agents/smatchet/dream-settings',
@@ -631,6 +633,7 @@ describe('agent settings sections', () => {
       ),
     );
     fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: '' } });
+    fireEvent.click(screen.getByText('Save changes'));
 
     await waitFor(() =>
       expect(apiMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true),
@@ -708,6 +711,9 @@ describe('agent settings sections', () => {
     expect(screen.queryByRole('checkbox', { name: /search|private/ })).toBeNull();
     const write = screen.getByRole('checkbox', { name: /write/ });
     fireEvent.click(write);
+    fireEvent.click(
+      screen.getAllByText('Save changes').find((btn) => !(btn as HTMLButtonElement).disabled)!,
+    );
     await waitFor(() =>
       expect(
         apiMock.mock.calls.filter(
@@ -731,6 +737,9 @@ describe('agent settings sections', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect((write as HTMLInputElement).checked).toBe(false);
     fireEvent.click(write);
+    fireEvent.click(
+      screen.getAllByText('Save changes').find((btn) => !(btn as HTMLButtonElement).disabled)!,
+    );
     await waitFor(() =>
       expect(
         apiMock.mock.calls.filter(

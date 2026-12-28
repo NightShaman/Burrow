@@ -1,3 +1,6 @@
+import { useGeneralActions } from './GeneralDraft';
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { useState } from 'react';
 import type { useModsManagement } from './useModsManagement';
 import { createPortal } from 'react-dom';
 import { Field } from './SettingsPrimitives';
@@ -105,12 +108,36 @@ export function SourcesCredentialsView({
     removeStoredCredential,
     addSource,
   } = model;
+  const navigate = useUnsavedNavigation();
+  const [typedSecret, setTypedSecret] = useState(false);
+  const dirty = Boolean(
+    (!selectedSource && sourceUrl) || sourceUsername || typedSecret || selectedSecretReference,
+  );
+  const actions = useGeneralActions(
+    {
+      dirty,
+      busy: busy !== null,
+      save: async () => {
+        if (!(await addSource())) return false;
+        setTypedSecret(false);
+        return true;
+      },
+      discard: () => {
+        setSourceUrl(selectedSource?.url ?? '');
+        setSourceUsername(undefined);
+        setSelectedSecretReference(null);
+        setTypedSecret(false);
+        if (sourceSecretRef.current) sourceSecretRef.current.value = '';
+      },
+    },
+    !selectedSource && !sourceUrl.trim(),
+  );
   const refreshSourcesAction = (label: string) => (
     <button
       className="secondary"
       type="button"
       disabled={busy !== null}
-      onClick={model.refreshSources}
+      onClick={() => navigate(model.refreshSources)}
     >
       {busy === 'refresh' ? 'Refreshing…' : label}
     </button>
@@ -129,7 +156,7 @@ export function SourcesCredentialsView({
               aria-label={`Edit ${sourceModName(source, state.mods)}`}
               aria-pressed={source.id === selectedSourceId}
               onClick={() => {
-                selectSource(source);
+                navigate(() => selectSource(source));
               }}
             >
               <strong>{sourceModName(source, state.mods)}</strong>
@@ -145,7 +172,7 @@ export function SourcesCredentialsView({
               <button
                 className="danger memory-edit"
                 type="button"
-                disabled={busy !== null}
+                disabled={busy !== null || dirty}
                 onClick={() =>
                   void run(
                     source.id,
@@ -206,6 +233,7 @@ export function SourcesCredentialsView({
       </p>
       <Field label="Git repository URL">
         <input
+          disabled={busy !== null}
           value={selectedSource?.url ?? sourceUrl}
           readOnly={!!selectedSource}
           onChange={(event) => setSourceUrl(event.target.value)}
@@ -214,6 +242,7 @@ export function SourcesCredentialsView({
       </Field>
       <Field label="Private repository username (optional)">
         <input
+          disabled={busy !== null}
           value={sourceUsername}
           onChange={(event) => setSourceUsername(event.target.value)}
           autoComplete="off"
@@ -233,7 +262,7 @@ export function SourcesCredentialsView({
             type="button"
             aria-label="Remove stored credential"
             disabled={busy !== null}
-            onClick={() => void removeStoredCredential()}
+            onClick={() => navigate(() => void removeStoredCredential())}
           >
             {busy === 'source-credential' ? 'Removing…' : 'Remove'}
           </button>
@@ -244,6 +273,7 @@ export function SourcesCredentialsView({
           <label htmlFor="mod-source-secret">Password or access token (optional)</label>
           <div className="credential-entry">
             <input
+              disabled={busy !== null}
               id="mod-source-secret"
               ref={sourceSecretRef}
               type="password"
@@ -254,6 +284,7 @@ export function SourcesCredentialsView({
                   : 'Paste a credential or type {{gss:…}}'
               }
               onChange={(event) => {
+                setTypedSecret(Boolean(event.target.value));
                 const exact =
                   secretReferences.find((item) => item.reference === event.target.value) || null;
                 setSelectedSecretReference(exact);
@@ -293,10 +324,12 @@ export function SourcesCredentialsView({
             </span>
             <button
               type="button"
+              disabled={busy !== null}
               aria-label={`Clear ${selectedSecretReference.label}`}
               onClick={() => {
                 setSelectedSecretReference(null);
                 if (sourceSecretRef.current) {
+                  setTypedSecret(false);
                   sourceSecretRef.current.value = '';
                   sourceSecretRef.current.focus();
                 }
@@ -344,7 +377,9 @@ export function SourcesCredentialsView({
                   key={item.reference}
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActiveCredentialIndex(index)}
-                  onClick={() => chooseSecretReference(item)}
+                  onClick={() => {
+                    if (busy === null) chooseSecretReference(item);
+                  }}
                 >
                   <span aria-hidden="true">🔒</span>
                   <span>
@@ -415,20 +450,12 @@ export function SourcesCredentialsView({
       </p>
       <div className="model-actions">
         {refreshSourcesAction('Refresh sources')}
-        <button
-          className="primary"
-          type="button"
-          disabled={(!selectedSource && !sourceUrl.trim()) || busy !== null}
-          onClick={() => void addSource()}
-        >
-          {busy === 'source'
-            ? selectedSource
-              ? 'Updating…'
-              : 'Adding…'
-            : selectedSource
-              ? 'Update source'
-              : 'Add source'}
-        </button>
+        {selectedSource && (
+          <button type="button" disabled={busy !== null || dirty} onClick={() => void addSource()}>
+            Recheck source
+          </button>
+        )}
+        {actions}
       </div>
     </section>
   );

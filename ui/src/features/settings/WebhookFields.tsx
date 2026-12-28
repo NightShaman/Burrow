@@ -1,7 +1,8 @@
+import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
-import { useUnsavedChanges } from '../../app/UnsavedChanges';
+
 import { Field } from './SettingsPrimitives';
 
 type Source = { id: string; name: string; secretConfigured: boolean };
@@ -255,7 +256,12 @@ function SourceEditor({
       lock(false);
     }
   }
-  useUnsavedChanges({ busy, dirty, save: () => mutate(), discard: () => choose(current) });
+  const draftActions = useGeneralActions({
+    busy,
+    dirty,
+    save: () => mutate(),
+    discard: () => choose(current),
+  });
   return (
     <details className="workflow-setup">
       <summary>Manage webhook sources · global</summary>
@@ -304,22 +310,7 @@ function SourceEditor({
               Delete source
             </button>
           )}
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => choose(current)}
-          >
-            Discard changes
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={busy || !dirty}
-            onClick={() => void mutate()}
-          >
-            Save source
-          </button>
+          {draftActions}
         </div>
         {error && (
           <p role="alert" className="settings-request-error">
