@@ -1,3 +1,4 @@
+import { uncertainLaunch } from './subagent-contracts.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
@@ -75,6 +76,7 @@ export async function finishSubagentChildSession({ dataRoot, sessionId, id, work
     });
   }
   const details = {
+    ...uncertainLaunch(result),
     status,
     ok: Boolean(result.ok),
     evidence: Array.isArray(result.evidence) ? result.evidence.length : 0,

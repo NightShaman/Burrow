@@ -220,7 +220,9 @@ export function summarizeToolResults(toolResults = []) {
     spawnRequestKey: toolResult.spawnRequestKey || undefined,
     reused: toolResult.reused === true || undefined,
     status: toolResult.status || undefined,
-    spawned: toolResult.spawned === true || undefined,
+    ...(toolResult.launchStatus === 'unknown' && toolResult.spawned === null
+      ? { spawned: null, launchStatus: 'unknown', launchWarning: toolResult.launchWarning }
+      : { spawned: toolResult.spawned === true || undefined }),
     sideEffectsApplied: toolResult.sideEffectsApplied === true || undefined,
     senderAgentId: toolResult.senderAgentId || undefined,
     recipientAgentId: toolResult.recipientAgentId || undefined,

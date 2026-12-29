@@ -1,3 +1,4 @@
+import { uncertainLaunch } from './subagent-contracts.mjs';
 import { traceDatabase } from './postgres-trace-store.mjs';
 import { subagentDatabase, childTraceKey } from './postgres-subagent-store.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
@@ -120,6 +121,7 @@ function reusedSubagentResult({ record, task, target, request } = {}) {
     harness: record.harness || 'burrow',
     ok: Boolean(result.ok),
     spawned: false,
+    ...uncertainLaunch(result),
     reused: true,
     id: record.id,
     task,
@@ -223,8 +225,18 @@ export async function executeSpawnSubagentTool({
   childRunner = null,
   abortSignal = executionContext?.abortSignal || null,
 } = {}) {
-  abortSignal?.throwIfAborted();
   const activityId = compactString(args.activityId) || null;
+  // An abort during toolStart must close the reviewed action without throwing
+  // caller-controlled AbortSignal.reason into the proposal's failure trace.
+  const cancelledBeforeLaunch = async () => {
+    const result = { tool: 'spawn_subagent', ok: false, spawned: false, status: 'cancelled',
+      blockers: ['antigravity_cancelled'], warnings: [], evidence: [], record: null,
+      summary: 'Antigravity Minion cancelled before launch.' };
+    await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...result, ...(activityId ? { activityId } : {}) });
+    return result;
+  };
+  if (abortSignal?.aborted && args.harness === 'antigravity') return cancelledBeforeLaunch();
+  abortSignal?.throwIfAborted();
   const parentDepth = executionContext?.minionDepth || await resolveTurnMinionDepth({
     metadata: executionContext?.stores?.metadata,
     conversations: executionContext?.conversationStore || executionContext?.stores?.conversations,
@@ -360,6 +372,7 @@ export async function executeSpawnSubagentTool({
     }
   }
 
+  if (abortSignal?.aborted && harness === 'antigravity') return cancelledBeforeLaunch();
   if (blockers.length) {
     const failed = {
       tool: 'spawn_subagent',
@@ -476,7 +489,7 @@ export async function executeSpawnSubagentTool({
   });
   if (claim.existing) {
     const reused = reusedSubagentResult({ record: claim.existing, task, target, request: spawnRequest });
-    await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'spawn_subagent', ...(activityId ? { activityId } : {}), ok: reused.ok, id: reused.id, childSessionId: reused.childSessionId, status: reused.status, reused: true, spawnRequestKey: spawnRequest.key, record: reused.record });
+    await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'spawn_subagent', ...(activityId ? { activityId } : {}), ok: reused.ok, id: reused.id, childSessionId: reused.childSessionId, status: reused.status, ...uncertainLaunch(reused), reused: true, spawnRequestKey: spawnRequest.key, record: reused.record });
     return reused;
   }
   const { queued, running, admittedId, admittedSessionId, admittedTraceDir } = claim;
@@ -533,17 +546,20 @@ export async function executeSpawnSubagentTool({
       ? { ok: true, spawned: true, exitCode: 0, durationMs: null, result: await childRunner({ id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, parentExecutionContext: childParentExecutionContext, signal: abortSignal }) }
       : await runSubagentProcess({ args: { traceMount, subagentScope:persistence?.scope, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, executionBoundaries: executionContext?.executionBoundaries || null, traceContext: parentTraceContext, otelConfiguration: executionContext?.telemetry?.remoteConfiguration?.(parentRunId) || null }, signal: abortSignal });
   } catch (error) {
-    const code = compactString(error?.code || error?.message || 'subagent_child_dispatch_failed').split(':')[0];
+    // AbortSignal.reason is caller-supplied, not a safe diagnostic code.
+    const cancelledOpen = remoteExecution && harness === 'antigravity' && abortSignal?.aborted;
+    const blocker = cancelledOpen ? 'antigravity_cancelled'
+      : `subagent_child_dispatch_failed:${compactString(error?.code || error?.message || 'subagent_child_dispatch_failed').split(':')[0]}`;
     childRun = {
       ok: false,
       spawned: remoteExecution,
       exitCode: null,
       durationMs: null,
-      result: { ok: false, summary: 'Minion child failed to start or dispatch.', blockers: [`subagent_child_dispatch_failed:${code}`], warnings: [], evidence: [], artifacts: [], changedFiles: [], memoryWrites: [], sideEffectsApplied: false },
+      result: { ok: false, summary: 'Minion child failed to start or dispatch.', blockers: [blocker], warnings: [], evidence: [], artifacts: [], changedFiles: [], memoryWrites: [], sideEffectsApplied: false },
     };
   }
   if (NATIVE_HARNESSES.includes(harness)) {
-    childRun.spawned = Boolean(childRun.result?.spawned);
+    childRun.spawned = childRun.result?.spawned;
     childRun.cancelled = Boolean(childRun.result?.cancelled);
   }
   let childResult = childRun.result || { ok: false, summary: 'Minion returned no result.', blockers: ['subagent_result_missing'], warnings: [], evidence: [], artifacts: [], changedFiles: [], memoryWrites: [], sideEffectsApplied: false };
@@ -560,9 +576,11 @@ export async function executeSpawnSubagentTool({
       evidenceTraceDir: childTrace, warnings: [...(childResult.warnings || []), ...(evidence.length ? ['subagent_evidence_salvaged_from_trace'] : [])] };
   }
   const status = abortSignal?.aborted || childRun.cancelled ? 'cancelled' : childRun.ok && childResult.ok ? 'succeeded' : 'failed';
+  const launch = uncertainLaunch(childResult);
+  const spawnFields = launch.launchStatus ? { ...launch, blockers: childResult.blockers } : { spawned: Boolean(childRun.spawned) };
   const receiptRef = childTrace ? path.join(childTrace, 'receipt.json') : null;
   if (receiptRef) {
-    const receipt = { id: childId, harness, parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, status, target: childTarget, model: childModelSelection, spawned: Boolean(childRun.spawned), exitCode: childRun.exitCode ?? null, ...minionOmissions(childResult), evidenceCount: childResult.evidence?.length || 0 };
+    const receipt = { id: childId, harness, parentSessionId, parentConversationId, parentRunId, childSessionId: childSession, status, target: childTarget, model: childModelSelection, ...spawnFields, exitCode: childRun.exitCode ?? null, ...minionOmissions(childResult), evidenceCount: childResult.evidence?.length || 0 };
     if (persistence) await persistence.put(traceKey, 'receipt', receipt);
     else {
       await fs.mkdir(path.dirname(receiptRef), { recursive: true });
@@ -573,6 +591,7 @@ export async function executeSpawnSubagentTool({
   const result = {
     ok: status === 'succeeded',
     ...projectModelRecoveryMetadata(childResult),
+    ...launch,
     summary: childResult.summary || (status === 'succeeded' ? 'Minion completed.' : 'Minion failed.'),
     blockers: childResult.blockers || [],
     warnings: [...targetWarnings, ...(childResult.warnings || [])],
@@ -595,13 +614,13 @@ export async function executeSpawnSubagentTool({
   await finishSubagentChildSession({ dataRoot, sessionId: childSession, id: childId, workerProfile: 'spawn_subagent',
     owner: childOwner, trace: { runId: childId, childSessionId: childSession, traceDir: childTrace }, status, result,
     model: childModelSelection, finalReplyPersisted: native && childResult.ok === true, conversationStore });
-  await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'spawn_subagent', ...(activityId ? { activityId } : {}), ok: result.ok, harness, id: childId, childSessionId: childSession, status, spawned: Boolean(childRun.spawned), exitCode: childRun.exitCode ?? null, spawnRequestKey: spawnRequest.key, record: subagentVisibilitySummary(finished.record) });
+  await (traceLogger?.toolEnd || traceLogger?.tool)?.({ tool: 'spawn_subagent', ...(activityId ? { activityId } : {}), ok: result.ok, harness, id: childId, childSessionId: childSession, status, ...spawnFields, exitCode: childRun.exitCode ?? null, spawnRequestKey: spawnRequest.key, record: subagentVisibilitySummary(finished.record) });
 
   return {
     tool: 'spawn_subagent',
     harness,
     ok: result.ok,
-    spawned: Boolean(childRun.spawned),
+    ...spawnFields,
     reused: false,
     id: childId,
     task: childTask,

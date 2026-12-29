@@ -510,7 +510,9 @@ export async function runSpawnSubagentChild(options = {}) {
       : await runRegisteredSpawnSubagentChild({ ...options, parentExecutionContext: childExecutionContext, signal });
     return result;
   } catch (error) {
-    result = { ok: false, error: error?.message || String(error), cancelled: error?.name === 'AbortError' };
+    result = options.harness === 'antigravity' && signal?.aborted
+      ? { ok: false, error: 'antigravity_cancelled', cancelled: true }
+      : { ok: false, error: error?.message || String(error), cancelled: error?.name === 'AbortError' };
     throw error;
   } finally {
     // Never end an OS-initialized run: its process wrapper is the sole owner.

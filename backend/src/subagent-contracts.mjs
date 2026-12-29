@@ -211,12 +211,18 @@ function normalizeVerification(verification = null) {
   };
 }
 
+export function uncertainLaunch(result) {
+  return result?.launchStatus === 'unknown' && result.spawned === null
+    ? { spawned: null, launchStatus: 'unknown', launchWarning: result.launchWarning } : {};
+}
+
 function normalizeResult(result = null) {
   if (!result || typeof result !== 'object') return null;
   const verification = normalizeVerification(result.verification);
   return {
     ok: Boolean(result.ok),
     ...projectModelRecoveryMetadata(result),
+    ...uncertainLaunch(result),
     summary: compactString(result.summary),
     ...(['completed', 'incomplete', 'failed'].includes(result.outcome) ? { outcome: result.outcome } : {}),
     blockers: safeArray(result.blockers),

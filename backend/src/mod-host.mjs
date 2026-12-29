@@ -1,3 +1,4 @@
+import { beginAntigravityAdmission } from './codex-remote-process.mjs';
 import { observeMod, recordMod, modScope, childObservation } from './mod-observability.mjs';
 import { executionHostRows, validRemoteTargetId } from './execution-host-identity.mjs';
 import { checkPromptEnvelope } from './request-resource-budgets.mjs';
@@ -975,8 +976,10 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         });
       },
       async codexRpc(request) {
+        const opening = request?.method === 'antigravity.open' ? beginAntigravityAdmission(request) : null;
         if (!modAuthority) throw hostError('mod_authority_forbidden');
         await modAuthority.assertAllowed(mod.id, 'execution-provider-v1');
+        opening?.signal?.throwIfAborted();
         if (admissionsPaused || !systemControllerReady || closing || stopped || !child.connected) throw hostError('codex_controller_unavailable');
         if (!['codex.open', 'codex.write', 'codex.read', 'codex.close', 'claude.open', 'claude.write', 'claude.read', 'claude.close', 'gemini.open', 'gemini.write', 'gemini.read', 'gemini.close', 'antigravity.open', 'antigravity.login', 'antigravity.read', 'antigravity.write', 'antigravity.close', 'antigravity.status', 'antigravity.clear-sign-in'].includes(request?.method)) throw hostError('codex_method_invalid');
         const requestId = randomUUID();
@@ -1002,6 +1005,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
           }, Math.min(finiteTimeout(routeTimeoutMs, DEFAULT_MOD_ROUTE_TIMEOUT_MS),
             action === 'read' && entry.proofMatches ? 5000 : Infinity));
           pendingCodex.set(requestId, entry);
+          if (opening) opening.dispatched = true;
           child.send({ type: 'system-controller-codex', protocol: systemCapability, controllerInstanceId, requestId, request }, error => {
             if (!error || pendingCodex.get(requestId) !== entry) return;
             entry.clientSettled = true;
