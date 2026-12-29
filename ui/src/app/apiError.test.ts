@@ -41,3 +41,26 @@ describe('API diagnostics presentation', () => {
     expect(message).not.toContain('another-secret');
   });
 });
+it('uses explicit deletion counts, not ID prefixes, only for import apply errors', async () => {
+  const item = 'model-connections:delete:alpha';
+  const response = (completed: unknown[], deleted: string[] = []) =>
+    Response.json({ error: 'offline', completed, deleted }, { status: 400 });
+  const path = '/api/export/import';
+  await expect(parseApiResponse(response([item]), path)).rejects.toMatchObject({
+    importReceipt: { completed: [{ item, deleted: false }] },
+  });
+  await expect(
+    parseApiResponse(response([item, item], ['model-connections:alpha']), path),
+  ).rejects.toMatchObject({
+    importReceipt: {
+      completed: [
+        { item, deleted: true },
+        { item, deleted: false },
+      ],
+    },
+  });
+  await expect(parseApiResponse(response([item]), path + '/preview')).rejects.not.toHaveProperty(
+    'importReceipt',
+  );
+  await expect(parseApiResponse(response([{}]), path)).rejects.not.toHaveProperty('importReceipt');
+});

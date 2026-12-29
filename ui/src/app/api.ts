@@ -1079,13 +1079,27 @@ export type ExportImportRequest = {
 export function importReceipt(value: unknown) {
   const data = value as {
     completed?: unknown;
+    deleted?: unknown;
     failed?: { item?: unknown };
     skipped?: unknown;
   } | null;
   if (!Array.isArray(data?.completed) || !data.completed.every((item) => typeof item === 'string'))
     return null;
+  // A saved ID may itself begin with "delete:". Consume one matching
+  // completion per explicit deletion, even when the labels collide.
+  const deletions = new Map<string, number>();
+  if (Array.isArray(data.deleted))
+    for (const item of data.deleted) {
+      if (typeof item !== 'string' || !item.startsWith('model-connections:')) continue;
+      const key = item.replace(/^model-connections:/, 'model-connections:delete:');
+      deletions.set(key, (deletions.get(key) ?? 0) + 1);
+    }
   return {
-    completed: data.completed as string[],
+    completed: (data.completed as string[]).map((item) => {
+      const count = deletions.get(item) ?? 0;
+      if (count) deletions.set(item, count - 1);
+      return { item, deleted: count > 0 };
+    }),
     failed: typeof data.failed?.item === 'string' ? data.failed.item : null,
     skipped: Array.isArray(data.skipped) ? data.skipped.length : 0,
   };

@@ -188,7 +188,11 @@ it('replaces the last receipt on each apply and keeps success after reset', asyn
   vi.mocked(api).mockResolvedValue(catalog);
   const failure = (completed: string[]) =>
     Object.assign(new Error('503'), {
-      importReceipt: { completed, failed: 'model-connections:logical', skipped: 0 },
+      importReceipt: {
+        completed: completed.map((item) => ({ item, deleted: false })),
+        failed: 'model-connections:logical',
+        skipped: 0,
+      },
     });
   vi.mocked(importExport)
     .mockResolvedValueOnce({ categories: [] })
@@ -204,6 +208,11 @@ it('replaces the last receipt on each apply and keeps success after reset', asyn
   }
   apply();
   await screen.findByText('Refreshed model catalog: a');
+  vi.mocked(downloadExport).mockRejectedValueOnce(new Error('download failed'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Scheduled jobs/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Download export' }));
+  await screen.findByText('download failed');
+  expect(screen.getByText(/Could not import export: 503/)).toBeTruthy();
   expect(screen.getByText(/Failed: Model connection: logical/)).toBeTruthy();
   apply();
   await screen.findByText(/No changes reported/);

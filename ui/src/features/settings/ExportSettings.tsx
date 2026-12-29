@@ -1,8 +1,7 @@
-import { importReceipt } from '../../app/api';
 import './exportWorkspace.css';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, downloadExport, importExport } from '../../app/api';
+import { api, downloadExport, importExport, importReceipt } from '../../app/api';
 import { useConfirm } from '../../app/ConfirmDialog';
 import { Field, SettingSection } from './SettingsPrimitives';
 
@@ -67,6 +66,7 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
   const [state, setState] = useState<'idle' | 'loading' | 'exporting'>('loading');
   type Receipt = ReturnType<typeof importReceipt>;
   const [attempt, setAttempt] = useState<{ success: boolean; receipt: Receipt } | null>(null);
+  const [exportError, setExportError] = useState('');
   const [error, setError] = useState('');
   const [importPayload, setImportPayload] = useState('');
   const [importName, setImportName] = useState('');
@@ -88,7 +88,7 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
         setState('idle');
       })
       .catch((reason) => {
-        setError(reason instanceof Error ? reason.message : 'Could not load export options.');
+        setExportError(reason instanceof Error ? reason.message : 'Could not load export options.');
         setState('idle');
       });
   }, []);
@@ -99,8 +99,7 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
   const exportBundle = async () => {
     if (!selected.length || (sensitive && password.length < 12)) return;
     setState('exporting');
-    setAttempt(null);
-    setError('');
+    setExportError('');
     try {
       const result = await downloadExport(selected, sensitive ? password : undefined);
       const url = URL.createObjectURL(result.blob);
@@ -111,7 +110,7 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
       URL.revokeObjectURL(url);
       setPassword('');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create export.');
+      setExportError(reason instanceof Error ? reason.message : 'Could not create export.');
     } finally {
       setState('idle');
     }
@@ -293,6 +292,11 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
             {state === 'exporting' ? 'Creating export…' : 'Download export'}
           </button>
         </div>
+        {exportError && (
+          <p className="settings-error" role="alert">
+            {exportError}
+          </p>
+        )}
       </SettingSection>
       {(() => {
         const importSection = (
@@ -400,12 +404,13 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
                       <>
                         Saved this attempt:
                         <ul>
-                          {attempt.receipt.completed.map((item, index) => (
+                          {attempt.receipt.completed.map(({ item, deleted }, index) => (
                             <li key={index}>
-                              {item
-                                .replace(/^model-catalog-refresh:/, 'Refreshed model catalog: ')
-                                .replace(/^model-connections:delete:/, 'Deleted connection: ')
-                                .replace(/^model-connections:/, 'Model connection: ')}
+                              {deleted
+                                ? item.replace(/^model-connections:delete:/, 'Deleted connection: ')
+                                : item
+                                    .replace(/^model-catalog-refresh:/, 'Refreshed model catalog: ')
+                                    .replace(/^model-connections:/, 'Model connection: ')}
                             </li>
                           ))}
                         </ul>
