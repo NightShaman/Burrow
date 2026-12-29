@@ -646,7 +646,13 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       return;
     }
     if (message?.type === 'store-request') {
-      serviceStoreRequest(message);
+      const write = serviceStoreRequest(message);
+      const writes = pending.get(message.parentInvocationId)?.threadLifecycle?.writes;
+      if (writes && message.scope === 'settings' && ['set', 'compareAndSet'].includes(message.method)) {
+        writes.add(write);
+        const done = () => writes.delete(write);
+        write.then(done, done);
+      }
       return;
     }
     if (message?.type === 'mod-observation') {
@@ -832,6 +838,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     if (message?.type !== 'result') return;
     const entry = pending.get(message.requestId);
     if (!entry) return;
+    if (entry.threadLifecycle) entry.threadLifecycle.awaitingReply = false;
     pending.delete(message.requestId);
     cancelInvocationCapabilities(message.requestId);
     clearTimeout(entry.timer);
@@ -1180,7 +1187,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
     const phase = routeId?.startsWith('tool:') ? 'host.tool' : routeId?.startsWith('route-') ? 'host.route' : 'host.invoke';
     return observeMod(modId, phase, () => invokeObserved(routeId, request, options));
   }
-  async function invokeObserved(routeId, request, { abortSignal = null, onContinuityRecall = null } = {}) {
+  async function invokeObserved(routeId, request, { abortSignal = null, threadLifecycle, onContinuityRecall = null } = {}) {
     if (admissionsPaused) throw Object.assign(hostError('mod_busy'), { statusCode: 409 });
     if (abortSignal?.aborted) throw hostError('mod_tool_cancelled');
     if (stopped || closing || !child.connected) throw hostError('mod_host_unavailable', mod.id);
@@ -1213,8 +1220,9 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
       const contextRecipient = routeId === 'shared-context' && typeof request?.agentId === 'string' && request.agentId
         ? Object.freeze({ agentId: request.agentId, sessionId: typeof request?.sessionId === 'string' ? request.sessionId : null })
         : null;
-      pending.set(requestId, { observation: modScope(), resolve: succeed, reject: fail, completed, timer, routeId, abortSignal, cancel, onContinuityRecall, contextRecipient, trustedCaller: routeId?.startsWith('tool:') ? Object.freeze({ ...(request?.caller || {}) }) : null });
+      pending.set(requestId, { threadLifecycle, observation: modScope(), resolve: succeed, reject: fail, completed, timer, routeId, abortSignal, cancel, onContinuityRecall, contextRecipient, trustedCaller: routeId?.startsWith('tool:') ? Object.freeze({ ...(request?.caller || {}) }) : null });
       if (abortSignal?.aborted) { cancel(); return; }
+      if (threadLifecycle) threadLifecycle.awaitingReply = true;
       child.send({ type: 'invoke', requestId, routeId, request }, (error) => {
         if (!error || !pending.has(requestId)) return;
         pending.delete(requestId);

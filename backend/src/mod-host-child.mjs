@@ -143,7 +143,7 @@ function storeRequest(scope, method, args) {
   const requestId = `store-${process.pid}-${++sequence}`;
   return new Promise((resolve, reject) => {
     pendingStore.set(requestId, { resolve, reject });
-    send({ type: 'store-request', requestId, scope, method, args }, (error) => {
+    send({ type: 'store-request', requestId, parentInvocationId: invocationScope.getStore()?.invocationId, scope, method, args }, (error) => {
       if (!error || !pendingStore.has(requestId)) return;
       pendingStore.delete(requestId);
       reject(new Error('mod_store_unavailable'));

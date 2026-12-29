@@ -39,7 +39,7 @@ export function modToolConnections() {
   return [...providers.entries()].flatMap(([id, mod]) => activeModToolConnection(id) === mod
     ? [{ id, name: `Mod: ${mod.name}`, transport: 'mod', enabled: true, tools: mod.tools, mod, resolveProtectedReference: (name, reference, caller) => mod.host.resolveProtectedReference(name, reference, caller), invoke: (name, args, caller) => {
       requireBoundModTool(id, mod, name);
-      return mod.host.invokeTool(name, args, caller.context, { abortSignal: caller.abortSignal });
+      return mod.host.invokeTool(name, args, caller.context, { abortSignal: caller.abortSignal, threadLifecycle: caller.threadLifecycle });
     } }]
     : []);
 }
