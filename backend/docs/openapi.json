@@ -10604,6 +10604,9 @@
           "404": {
             "description": "Invalid request, unavailable owner, or missing gallery image/folder"
           },
+          "409": {
+            "description": "Anchor is not a destination sibling."
+          },
           "503": {
             "description": "Invalid request, unavailable owner, or missing gallery image/folder"
           }
@@ -10613,29 +10616,53 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200,
-                    "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
-                    "description": "Nonblank folder name, trimmed before storage."
-                  },
-                  "parent": {
-                    "type": [
-                      "string",
-                      "null"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                        "description": "Nonblank folder name, trimmed before storage."
+                      }
+                    },
+                    "required": [
+                      "name"
                     ],
-                    "minLength": 1,
-                    "maxLength": 200,
-                    "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
-                    "description": "Existing destination folder ID, or null for root."
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "parent": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                        "description": "Existing destination folder ID, or null for root."
+                      },
+                      "beforeId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                        "description": "Insert before this destination sibling; null appends."
+                      }
+                    },
+                    "required": [
+                      "parent"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "additionalProperties": false,
-                "minProperties": 1,
-                "maxProperties": 1
+                ]
               }
             }
           }
@@ -10708,6 +10735,155 @@
             }
           }
         ]
+      }
+    },
+    "/api/forge/gallery/images": {
+      "put": {
+        "tags": [
+          "Forge"
+        ],
+        "operationId": "moveForgeGalleryImages",
+        "summary": "Move Gallery media atomically; optional expectedFolderId checks current placement",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "moves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "jobId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S"
+                        },
+                        "artifactId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S"
+                        },
+                        "folderId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                          "description": "Existing destination folder ID, or null for root."
+                        },
+                        "expectedFolderId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                          "description": "Required current placement if supplied; null means unfiled."
+                        }
+                      },
+                      "required": [
+                        "jobId",
+                        "artifactId",
+                        "folderId"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "moves"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed placements only, in request order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "jobId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S"
+                          },
+                          "artifactId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S"
+                          },
+                          "folderId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                            "description": "Existing destination folder ID, or null for root."
+                          },
+                          "previousFolderId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S",
+                            "description": "Previous placement; null means unfiled."
+                          }
+                        },
+                        "required": [
+                          "jobId",
+                          "artifactId",
+                          "folderId",
+                          "previousFolderId"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "changes"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or duplicate move"
+          },
+          "404": {
+            "description": "Missing media or folder"
+          },
+          "409": {
+            "description": "Placement conflict; no changes applied"
+          },
+          "503": {
+            "description": "Unavailable owner"
+          }
+        }
       }
     },
     "/api/forge/gallery/images/{jobId}/{artifactId}": {

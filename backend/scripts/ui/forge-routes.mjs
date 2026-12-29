@@ -25,6 +25,7 @@ export function createForgeRoutes({ store, room, readJsonBody, sendJson }) {
         const id = galleryFolderId(url);
         sendJson(res, 200, { ok: true, ...await forge.deleteGalleryFolder(id) });
       }
+      else if (req.method === 'PUT' && url.pathname === '/api/forge/gallery/images') sendJson(res, 200, { ok: true, ...await forge.moveGalleryImages(await readJsonBody(req)) });
       else if (req.method === 'PUT' && /^\/api\/forge\/gallery\/images\/[^/]+\/[^/]+$/.test(url.pathname)) {
         const [, , , , , jobId, artifactId] = url.pathname.split('/');
         sendJson(res, 200, { ok: true, ...await forge.moveGalleryImage(decodeURIComponent(jobId), decodeURIComponent(artifactId), await readJsonBody(req)) });

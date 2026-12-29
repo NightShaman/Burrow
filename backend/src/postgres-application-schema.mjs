@@ -676,4 +676,7 @@ ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destin
   { version: 162, name: 'execution-evidence', sql: traceSchema + subagentSchema },
   { version: 163, name: 'evidence-integrity', sql: childSchema + traceTypedSchema },
   { version: 164, name: 'execution-output-metadata', sql: chunkProvenance + previewSchema },
+  { version: 165, name: 'forge-gallery-sibling-order', sql: `
+ALTER TABLE forge_gallery_folders ADD COLUMN sibling_order BIGINT NOT NULL DEFAULT 0;
+` },
 ]);

@@ -6,7 +6,7 @@ import { recordObservedWork, MODEL_USAGE_RECORDER } from './model-usage-recordin
 import { ledgerUsageValues } from './model-adapters/provider-responsiveness.mjs';
 import { forgeMediaContract } from './model-adapters/forge-media-contract.mjs';
 import { createForgeMediaAdapter } from './model-adapters/forge-media.mjs';
-import { readForgeGallery, listForgeGalleryFolders, listForgeGalleryImages, createForgeGalleryFolder, updateForgeGalleryFolder, deleteForgeGalleryFolder, moveForgeGalleryImage, publishModForgeImage, eligibleGalleryJob, eligibleGalleryArtifact } from './postgres-forge-gallery.mjs';
+import { readForgeGallery, listForgeGalleryFolders, listForgeGalleryImages, createForgeGalleryFolder, updateForgeGalleryFolder, deleteForgeGalleryFolder, moveForgeGalleryImage, moveForgeGalleryImages, publishModForgeImage, eligibleGalleryJob, eligibleGalleryArtifact } from './postgres-forge-gallery.mjs';
 import { createForgeVideoAdapter } from './model-adapters/forge-video.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { PostgresAlbdruckStore } from './postgres-albdruck-store.mjs';
@@ -486,6 +486,7 @@ export class PostgresForgeStore {
   async createGalleryFolder(body) { return createForgeGalleryFolder(this, body); }
   async updateGalleryFolder(id, body) { return updateForgeGalleryFolder(this, id, body); }
   async deleteGalleryFolder(id) { return deleteForgeGalleryFolder(this, id); }
+  async moveGalleryImages(body) { return moveForgeGalleryImages(this, body); }
   async moveGalleryImage(jobId, artifactId, body) { return moveForgeGalleryImage(this, jobId, artifactId, body); }
   async deleteGalleryImage(jobId, artifactId) {
     await this.owner();
