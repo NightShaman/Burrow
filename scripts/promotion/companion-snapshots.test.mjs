@@ -87,7 +87,8 @@ test('frozen snapshot staging publishes only the mod loader payload and date-bou
         '.gitattributes': 'connectors/outlook-calendar.json export-ignore\n',
         'server/result-pages.mjs': 'export const page = 1;\n',
         'server/legacy.mjs': "import './telemetry.mjs';\nimport './result-pages.mjs';\nexport const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/NightShaman/Burrow-Plug-Connectors/v2026.11.25/catalog/index.json';\n",
-        'server/index.mjs': "export { DEFAULT_CATALOG_URL } from './legacy.mjs';\nexport function activate() {}\n",
+        'server/action-pages.mjs': 'export const discoverySchema = {};\n',
+        'server/index.mjs': "import './action-pages.mjs';\nexport { DEFAULT_CATALOG_URL } from './legacy.mjs';\nexport function activate() {}\n",
         'ui/settings.js': 'export function mountSettings() {}\nexport const title = "Burrow Plug-ins";',
         'connectors/outlook-calendar.json': connector, 'catalog/index.json': catalog
       });

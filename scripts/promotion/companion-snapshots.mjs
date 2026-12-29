@@ -21,7 +21,7 @@ export const COMPANION_SNAPSHOTS = {
   },
   burrowPlug: {
     paths: [...publicFiles, 'catalog/index.json', 'connectors/outlook-calendar.json',
-      'server/broker-catalog.mjs', 'server/broker-logos.mjs', 'server/broker.mjs', 'server/composio.mjs',
+      'server/action-pages.mjs', 'server/broker-catalog.mjs', 'server/broker-logos.mjs', 'server/broker.mjs', 'server/composio.mjs',
       'server/eligibility.mjs', 'server/errors.mjs', 'server/http.mjs', 'server/index.mjs',
       'server/legacy.mjs', 'server/manifest.mjs', 'server/microsoft.mjs', 'server/result-pages.mjs', 'server/telemetry.mjs',
       'server/vendor/ajv-formats.LICENSE', 'server/vendor/ajv.LICENSE', 'server/vendor/schema-validator.mjs',
