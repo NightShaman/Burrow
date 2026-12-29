@@ -347,6 +347,13 @@ export class PostgresModelSettingsStore {
     return id;
   }
   async save(input = {}, discoveryOptions = {}) {
+    return this.#saveConnection(input, discoveryOptions, null);
+  }
+  async replaceImportedConnection(input, existingId) {
+    if (!existingId || !String(input.id ?? '').trim()) throw new Error('model_connection_id_required');
+    return this.#saveConnection(input, {}, existingId);
+  }
+  async #saveConnection(input, discoveryOptions, replaceId) {
     // Provider I/O must complete before acquiring connection-write/SQL locks.
     if (isProviderPool(input)) {
       const connection = assertConnection(input);
@@ -365,6 +372,15 @@ export class PostgresModelSettingsStore {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
       const existing = await client.query('SELECT id,provider,api_type,pool_json FROM model_connections WHERE id=$1 FOR UPDATE', [id]);
+      // A conflict discovered before acquiring the write lock may be stale.
+      // Never delete a renamed connection, or merge into a third connection.
+      if (replaceId !== null) {
+        const old = await client.query('SELECT provider FROM model_connections WHERE id=$1 FOR UPDATE', [replaceId]);
+        if (existing.rowCount || !old.rowCount || old.rows[0].provider.toLowerCase() !== String(input.provider).toLowerCase()) {
+          throw new Error('model_connection_conflict_changed');
+        }
+        await this.#removeWithLegacyMapping(client, replaceId);
+      }
       const priorAuth = existing.rows[0] ? await this.authWithClient(client, id, existing.rows[0].provider) : null;
       if (input.oauthTokens !== undefined && (input.auth !== undefined || input.apiKey)) throw new Error('model_oauth_tokens_conflicting_auth');
       const supplied = input.oauthTokens !== undefined
@@ -823,11 +839,14 @@ export class PostgresModelSettingsStore {
   async remove(id) { return withPostgresTransaction(this.pool, async (client) => {
     const connectionId = String(id ?? '').trim();
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CONNECTION_WRITE_LOCK]);
+    return this.#removeWithLegacyMapping(client, connectionId);
+  }); }
+  async #removeWithLegacyMapping(client, connectionId) {
     if (await this.legacyAntigravityIdWithClient(client) === connectionId) {
       await client.query('DELETE FROM model_settings_cache WHERE cache_key=$1', [LEGACY_ANTIGRAVITY_CONNECTION]);
     }
     return this.removeConnectionWithClient(client, connectionId);
-  }); }
+  }
   async removeConnectionWithClient(client, connectionId) {
     const refs = await client.query("SELECT id FROM model_connections WHERE pool_json->'memberConnectionIds' ? $1 AND id<>$1", [connectionId]);
     if (refs.rows.length) throw new Error('provider_pool_member_in_use');

@@ -229,10 +229,14 @@ export function createImportExportApplication({ stores, runtime, metadataStore: 
         if (connection.auth?.apiKey === '[redacted]' || connection.auth?.token === '[redacted]') continue;
         const connectionConflicts = conflicts.filter((conflict) => conflict.category === 'model-connections' && conflict.id === connection.id);
         if (conflictPolicy === 'skip' && connectionConflicts.length) continue;
-        for (const conflict of connectionConflicts) {
-          if (conflict.reason === 'provider' && conflict.existingId && conflict.existingId !== connection.id) { await write(`model-connections:delete:${conflict.existingId}`, () => store.remove(conflict.existingId)); deleted.push(`model-connections:${conflict.existingId}`); }
+        const replacement = connectionConflicts.find(conflict => conflict.reason === 'provider');
+        await write(`model-connections:${connection.id}`, () => replacement
+          ? store.replaceImportedConnection(connection, replacement.existingId)
+          : store.save(connection));
+        if (replacement) {
+          completed.push(`model-connections:delete:${replacement.existingId}`);
+          deleted.push(`model-connections:${replacement.existingId}`);
         }
-        await write(`model-connections:${connection.id}`, () => store.save(connection));
         imported.push(`model-connections:${connection.id}`);
       }
     }
