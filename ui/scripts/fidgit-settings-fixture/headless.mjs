@@ -698,12 +698,72 @@ try {
   await wait(
     "document.querySelector('.settings-personalization-profile .agent-reference-preview img')?.naturalWidth===64",
   );
+  const checkSettingsBar = async (dirty) => {
+    for (const width of [3840, 390]) {
+      await c('Emulation.setDeviceMetricsOverride', {
+        width,
+        height: 1000,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await pause();
+      const bar = await evaluate(`(() => {
+        const tabs = document.querySelector('.settings-prototype-menu-items');
+        const actions = document.querySelector('.settings-draft-actions');
+        const nav = tabs.closest('.settings-navigation-card').getBoundingClientRect();
+        const extra = [];
+        const previous = tabs.scrollLeft;
+        try {
+          // Simulate a Mod-heavy installation without registering real extensions.
+          while (tabs.children.length < 14) {
+            const tab = tabs.lastElementChild.cloneNode(true);
+            extra.push(tab);
+            tabs.append(tab);
+          }
+          tabs.scrollLeft = 0;
+          const first = tabs.firstElementChild.getBoundingClientRect();
+          const last = tabs.lastElementChild.getBoundingClientRect();
+          const strip = tabs.getBoundingClientRect();
+          const buttons = actions.getBoundingClientRect();
+          tabs.scrollLeft = tabs.scrollWidth;
+          return { width: innerWidth, dirty: !!actions.querySelector('button.primary:enabled'),
+            center: (first.left + last.right) / 2, target: (nav.left + nav.right) / 2,
+            gap: buttons.left - strip.right, inset: nav.right - buttons.right,
+            scroll: tabs.scrollLeft, usable: first.left >= strip.left - 1 && strip.width > 0 &&
+              tabs.lastElementChild.getBoundingClientRect().right <= strip.right + 1 &&
+              getComputedStyle(tabs).overflowX === 'auto' };
+        } finally {
+          extra.forEach(tab => tab.remove());
+          tabs.scrollLeft = previous;
+        }
+      })()`);
+      results.push({ settingsBar: bar });
+      if (
+        bar.dirty !== dirty ||
+        !bar.usable ||
+        bar.gap < 0 ||
+        bar.inset < 0 ||
+        bar.inset > 16 ||
+        (width === 3840 ? Math.abs(bar.center - bar.target) > 1 || bar.scroll : !bar.scroll)
+      )
+        recordGeometry(new Error('Settings bar alignment ' + JSON.stringify(bar)));
+    }
+    await c('Emulation.setDeviceMetricsOverride', {
+      width: 1600,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await pause();
+  };
+  await checkSettingsBar(false);
   await evaluate(
     `(async()=>{const image=await (await fetch('/api/operator/reference-image/content?revision=1')).blob();const file=new File([image],'operator-reference-updated.png',{type:'image/png'});const transfer=new DataTransfer();transfer.items.add(file);const input=document.querySelector('.settings-personalization-profile input[aria-label="Upload reference photo"]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`,
   );
   await click('Connections', '.settings-prototype-menu button');
   await click('General', '.settings-prototype-menu button');
   await wait(`!!document.querySelector('.settings-draft-actions button.primary:enabled')`);
+  await checkSettingsBar(true);
   await click('Save changes', '.settings-draft-actions button');
   await wait("document.body.textContent.includes('Reference photo saved.')");
   await click('Trace retention', '.settings-prototype-section-items button');

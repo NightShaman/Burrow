@@ -14,13 +14,16 @@
   display: none !important;
 }
 .settings-navigation-card .settings-prototype-menu.settings-blank-column {
-  display: flex;
+  display: grid;
+  /* Equal side tracks until the actions need space; then shrink the scrollable tabs. */
+  grid-template-columns: 1fr minmax(0, max-content) 1fr;
   align-items: center;
   gap: 12px;
   width: 100%;
   overflow: hidden;
 }
 .settings-navigation-card .settings-prototype-menu-items {
+  grid-column: 2;
   min-width: 0;
   overflow-x: auto;
 }
