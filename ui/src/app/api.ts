@@ -959,7 +959,7 @@ export async function api<T>(
   try {
     const response = await fetch(path, browserRequestInit({ ...init, signal }));
     options.onResponse?.(response);
-    return await parseApiResponse<T>(response);
+    return await parseApiResponse<T>(response, path);
   } finally {
     window.clearTimeout(timeout);
   }
@@ -970,7 +970,7 @@ function boundedApiDiagnostic(value: string): string {
   return trimmed.length > 500 ? `${trimmed.slice(0, 500)}…` : trimmed;
 }
 
-export async function parseApiResponse<T>(response: Response): Promise<T> {
+export async function parseApiResponse<T>(response: Response, path?: string): Promise<T> {
   if (response.status === 204) return undefined as T;
 
   // A 401 only represents an expired UI session when this tab has established Basic credentials.
@@ -1039,6 +1039,10 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
         maxImages: structured?.maxImages,
       };
     }
+    if (path === '/api/export/import') {
+      const receipt = importReceipt(body);
+      if (receipt) Object.assign(error, { importReceipt: receipt });
+    }
     error.status = response.status;
     throw error;
   }
@@ -1071,6 +1075,21 @@ export type ExportImportRequest = {
   confirm?: boolean;
   conflictPolicy?: 'error' | 'skip' | 'replace';
 };
+
+export function importReceipt(value: unknown) {
+  const data = value as {
+    completed?: unknown;
+    failed?: { item?: unknown };
+    skipped?: unknown;
+  } | null;
+  if (!Array.isArray(data?.completed) || !data.completed.every((item) => typeof item === 'string'))
+    return null;
+  return {
+    completed: data.completed as string[],
+    failed: typeof data.failed?.item === 'string' ? data.failed.item : null,
+    skipped: Array.isArray(data.skipped) ? data.skipped.length : 0,
+  };
+}
 
 export async function importExport(
   request: ExportImportRequest,

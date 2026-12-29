@@ -5,7 +5,12 @@ import { api, downloadExport, importExport } from '../../app/api';
 import { ExportSettings } from './ExportSettings';
 import catalog from '../../../scripts/export-settings-fixture/catalog.json';
 
-vi.mock('../../app/api', () => ({ api: vi.fn(), importExport: vi.fn(), downloadExport: vi.fn() }));
+vi.mock('../../app/api', async (original) => ({
+  ...(await original<typeof import('../../app/api')>()),
+  api: vi.fn(),
+  importExport: vi.fn(),
+  downloadExport: vi.fn(),
+}));
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -178,4 +183,36 @@ it('places import in the provided third column', async () => {
   } finally {
     column.remove();
   }
+});
+it('replaces the last receipt on each apply and keeps success after reset', async () => {
+  vi.mocked(api).mockResolvedValue(catalog);
+  const failure = (completed: string[]) =>
+    Object.assign(new Error('503'), {
+      importReceipt: { completed, failed: 'model-connections:logical', skipped: 0 },
+    });
+  vi.mocked(importExport)
+    .mockResolvedValueOnce({ categories: [] })
+    .mockRejectedValueOnce(failure(['model-catalog-refresh:a']))
+    .mockRejectedValueOnce(failure([]))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ completed: ['model-catalog-refresh:b'] });
+  render(<ExportSettings />);
+  await choose();
+  function apply() {
+    fireEvent.click(screen.getByRole('button', { name: 'Import export' }));
+    fireEvent.click(screen.getByRole('alertdialog').querySelector('button.danger')!);
+  }
+  apply();
+  await screen.findByText('Refreshed model catalog: a');
+  expect(screen.getByText(/Failed: Model connection: logical/)).toBeTruthy();
+  apply();
+  await screen.findByText(/No changes reported/);
+  expect(screen.queryByText('Refreshed model catalog: a')).toBeNull();
+  apply();
+  await screen.findByText(/Could not import export: offline/);
+  expect(screen.queryByText(/Last import attempt/)).toBeNull();
+  apply();
+  await screen.findByText('Import complete');
+  expect(screen.getByText('Refreshed model catalog: b')).toBeTruthy();
+  expect(screen.queryByText('Export preview')).toBeNull();
 });
