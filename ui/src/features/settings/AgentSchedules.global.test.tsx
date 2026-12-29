@@ -83,3 +83,84 @@ it('keeps private global targeting isolated and preserves unavailable selections
   );
   expect(apiMock.mock.calls.some(([p]) => String(p).includes('group-channels'))).toBe(false);
 });
+
+for (const global of [false, true]) {
+  it.each([
+    ['scheduler_restart_missed_schedule', false, 'Missed · Never claimed'],
+    ['scheduler_restart_before_completion', false, 'Interrupted · No dispatch recorded'],
+    ['scheduler_restart_before_completion', true, 'Dispatched · Outcome unknown'],
+    [null, true, 'Completed'],
+  ] as const)(
+    `reports ${global ? 'global' : 'agent'} restart outcomes: %s, dispatched %s`,
+    async (error, dispatched, label) => {
+      const run = {
+        id: 'r',
+        status: error ? 'missed' : 'completed',
+        error,
+        scheduledFor: '2026-12-29T12:00:00Z',
+        completedAt: '2026-12-29T12:10:00Z',
+        dispatchedAt: dispatched ? '2026-12-29T12:05:00Z' : null,
+      };
+      const trigger = vi.fn();
+      apiMock.mockImplementation(async (path, init) => {
+        if (path === '/api/scheduled-jobs/s/trigger') {
+          trigger(init?.method);
+          return { ok: true };
+        }
+        if (path.endsWith('/runs')) return { runs: [run] };
+        return {
+          timezone: 'UTC',
+          sessions: [],
+          channels: [],
+          projects: [],
+          tasks: [],
+          jobs: [
+            {
+              id: 's',
+              name: 'Probe',
+              enabled: true,
+              agentId: global ? null : 'a',
+              jobKind: global ? 'global_prompt' : 'prompt',
+              targetMode: 'all',
+              targetAgentIds: [],
+              cron: '0 12 * * *',
+              prompt: 'Test',
+              lastRun: run,
+            },
+          ],
+        };
+      });
+      render(
+        <ConfirmProvider>
+          <UnsavedChangesProvider>
+            <AgentSchedules
+              agentId={global ? null : 'a'}
+              targets={[{ id: 'a', name: 'Demo' }]}
+              savedProviders={[]}
+            />
+          </UnsavedChangesProvider>
+        </ConfirmProvider>,
+      );
+      const button = await screen.findByRole('button', { name: 'Run now' });
+      expect(
+        screen.getByText(`Last · ${label} · ${error ? 'Recorded at' : 'Ended at'}`, {
+          exact: false,
+        }),
+      ).toBeTruthy();
+      const warning = screen.queryByText(/could repeat work/);
+      expect(Boolean(warning)).toBe(Boolean(dispatched && error));
+      expect(button.getAttribute('aria-describedby')).toBe(warning?.id ?? null);
+      if (global) {
+        fireEvent.click(screen.getByText('Run history'));
+        expect(
+          await screen.findByText(`${label} · ${dispatched ? 'Dispatched at' : 'Scheduled for'}`, {
+            exact: false,
+          }),
+        ).toBeTruthy();
+      }
+      fireEvent.click(button);
+      expect(trigger.mock.calls).toEqual([['POST']]);
+      await screen.findByText('Run now');
+    },
+  );
+}

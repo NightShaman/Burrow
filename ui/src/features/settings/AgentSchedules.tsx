@@ -1,7 +1,7 @@
 import { useGeneralActions } from './GeneralDraft';
 import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { ProviderModelFields } from './ProviderModelFields';
-import { useEffect, useRef, useState } from 'react';
+import { useId, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { sessionDisplayLabel } from '../chat/modSessionLabels';
 import { api, jsonMutation, type SessionSummary } from '../../app/api';
@@ -473,6 +473,7 @@ export function AgentSchedules({
       if (!global) void loadRooms(undefined, version);
     }
   };
+  const warningPrefix = useId();
   const runNow = async (job: ScheduledJob) => {
     if (triggeringId || state !== 'idle') return;
     setTriggeringId(job.id);
@@ -568,6 +569,8 @@ export function AgentSchedules({
           {jobs.map((job) => {
             const overrideValue = selectedModelValue(job);
             const last = job.lastRun;
+            const warningId =
+              last?.dispatchedAt && restartOutcome(last) ? `${warningPrefix}-${job.id}` : undefined;
             const task = tasks.find((item) => item.id === job.taskId);
             const selected = job.id === (editingId ?? viewingManagedId);
             return (
@@ -615,14 +618,9 @@ export function AgentSchedules({
                   </button>
                   <div className="schedule-last-run">
                     <small>
-                      Last ·{' '}
-                      {last
-                        ? scheduleRunLabel(last.status)
-                        : job.lastRunAt
-                          ? 'Recorded run'
-                          : 'Not run'}
+                      Last · {last ? runSummary(last) : job.lastRunAt ? 'Recorded run' : 'Not run'}
                       {last?.completedAt || job.lastRunAt
-                        ? ` · ${scheduleTime(last?.completedAt || job.lastRunAt, zoneFor(job))}`
+                        ? ` · ${last?.completedAt ? endLabel(last) : 'Last run at'} ${scheduleTime(last?.completedAt || job.lastRunAt, zoneFor(job))}`
                         : ''}
                     </small>
                     {global && (
@@ -632,6 +630,11 @@ export function AgentSchedules({
                       <small className={last.status === 'failed' ? 'schedule-result-error' : ''}>
                         {last.error}
                       </small>
+                    )}
+                    {warningId && (
+                      <p id={warningId} className="schedule-task-warning">
+                        Run now starts a new run and could repeat work already done.
+                      </p>
                     )}
                     {onOpenChat &&
                       last?.sessionId &&
@@ -660,6 +663,7 @@ export function AgentSchedules({
                   <button
                     className="secondary"
                     type="button"
+                    aria-describedby={warningId}
                     onClick={() => void runNow(job)}
                     disabled={triggeringId !== null || state !== 'idle'}
                   >
@@ -1133,6 +1137,29 @@ export function AgentSchedules({
     </>
   );
 }
+function restartOutcome(run: ScheduleRun) {
+  if (run.status !== 'missed') return null;
+  if (run.error === 'scheduler_restart_missed_schedule' && !run.dispatchedAt)
+    return 'Missed · Never claimed';
+  if (run.error !== 'scheduler_restart_before_completion') return null;
+  return run.dispatchedAt ? 'Dispatched · Outcome unknown' : 'Interrupted · No dispatch recorded';
+}
+
+function runSummary(run: ScheduleRun) {
+  return restartOutcome(run) ?? scheduleRunLabel(run.status);
+}
+
+function endLabel(run: ScheduleRun) {
+  return run.status === 'missed' ? 'Recorded at' : 'Ended at';
+}
+
+function historyTime(run: ScheduleRun, zone: string) {
+  if (run.dispatchedAt) return `Dispatched at ${scheduleTime(run.dispatchedAt, zone)}`;
+  if (run.scheduledFor) return `Scheduled for ${scheduleTime(run.scheduledFor, zone)}`;
+  if (run.createdAt) return `Created at ${scheduleTime(run.createdAt, zone)}`;
+  return `${endLabel(run)} ${scheduleTime(run.completedAt, zone)}`;
+}
+
 function counts(result: NonNullable<ScheduleRun['result']>) {
   return `${result.targeted} targeted · ${result.completed} completed · ${result.failed} failed · ${result.skipped} skipped · ${result.cancelled} cancelled`;
 }
@@ -1177,11 +1204,7 @@ function GlobalHistory({
         {runs.map((run) => (
           <div key={run.id}>
             <strong>
-              {scheduleTime(
-                run.dispatchedAt ?? run.scheduledFor ?? run.createdAt ?? run.completedAt,
-                zone,
-              )}{' '}
-              · {scheduleRunLabel(run.status)}
+              {runSummary(run)} · {historyTime(run, zone)}
             </strong>
             {run.error && <small className="schedule-result-error">{run.error}</small>}
             {run.result && (
