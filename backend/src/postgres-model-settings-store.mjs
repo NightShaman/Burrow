@@ -349,9 +349,9 @@ export class PostgresModelSettingsStore {
   async save(input = {}, discoveryOptions = {}) {
     return this.#saveConnection(input, discoveryOptions, null);
   }
-  async replaceImportedConnection(input, existingId) {
+  async replaceImportedConnection(input, existingId, discoveryOptions = {}) {
     if (!existingId || !String(input.id ?? '').trim()) throw new Error('model_connection_id_required');
-    return this.#saveConnection(input, {}, existingId);
+    return this.#saveConnection(input, discoveryOptions, existingId);
   }
   async #saveConnection(input, discoveryOptions, replaceId) {
     // Provider I/O must complete before acquiring connection-write/SQL locks.
@@ -746,6 +746,7 @@ export class PostgresModelSettingsStore {
         const members = parent.pool.memberConnectionIds.map(id => rows.rows.map(publicConnection).find(member => member.id === id)).filter(Boolean);
         await client.query('UPDATE model_connections SET models_json=$2,updated_at=$3 WHERE id=$1', [parent.id, JSON.stringify(providerPoolModels(members)), stamp]);
       }
+      return true;
     });
   }
   async discoverModels(options = {}) {
@@ -772,7 +773,10 @@ export class PostgresModelSettingsStore {
         ON CONFLICT(cache_key) DO UPDATE SET value_json=model_settings_cache.value_json::jsonb || EXCLUDED.value_json::jsonb,updated_at=EXCLUDED.updated_at`, [`model_catalog:${connection.id}`, JSON.stringify({ ticket }), this.clock()]);
     });
     const models = await discoverModels({ ...options, baseUrl: options.baseUrl || connection.baseUrl, provider: options.provider || connection.provider, apiType: options.apiType || connection.apiType, auth, apiKey: token, fetchImpl: options.fetchImpl || fetch, catalogFetchImpl: options.catalogFetchImpl || options.fetchImpl || fetch, store: options.store || this });
-    if (auth.type === 'oauth') await this.persistDiscoveredModels(connection.id, models, { ticket, connection });
+    // Stale discovery tickets can return models without committing a catalog.
+    if (auth.type === 'oauth' && await this.persistDiscoveredModels(connection.id, models, { ticket, connection })) {
+      options.onCatalogCommitted?.(connection.id);
+    }
     return models;
   }
 
