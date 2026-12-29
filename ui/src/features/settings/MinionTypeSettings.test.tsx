@@ -24,11 +24,14 @@ const renderSettings = (id = 'agent') =>
       </MinionTypeSettings>
     </UnsavedChangesProvider>,
   );
-const setup = (harness?: string) => {
+const setup = (harness?: string, save?: () => unknown, id = 'agent') => {
   let saved = harness;
   mock.mockImplementation(async (path, init) => {
     if (path.endsWith('/minion-model-selection')) return { ok: true, selection: null };
-    if (init?.method === 'PUT') saved = JSON.parse(String(init.body)).defaultHarness;
+    if (path === `/api/agents/${id}/minion-settings` && init?.method === 'PUT') {
+      if (save) return save();
+      saved = JSON.parse(String(init.body)).defaultHarness;
+    }
     return { ok: true, maxDepth: 2, ...(saved !== undefined ? { defaultHarness: saved } : {}) };
   });
 };
@@ -70,41 +73,47 @@ describe('default minion type', () => {
     { ok: false, defaultHarness: 'codex' },
     null,
   ])('rejects unacknowledged writes and keeps saved Burrow editor (%j)', async (response) => {
-    setup('burrow');
+    const save = vi
+      .fn()
+      .mockReturnValueOnce(response)
+      .mockReturnValue({ ok: true, defaultHarness: 'codex' });
+    setup('burrow', save);
     renderSettings();
     await screen.findByLabelText('Default minion provider');
-    mock.mockResolvedValueOnce(response);
     fireEvent.change(select(), { target: { value: 'codex' } });
     fireEvent.click(
       screen
         .getAllByText('Save changes')
         .find((button) => !(button as HTMLButtonElement).disabled)!,
     );
-    await screen.findByRole('alert');
+    expect(save).toHaveBeenCalledTimes(1);
+    const reason =
+      response?.defaultHarness === 'burrow'
+        ? 'Minion type was not acknowledged.'
+        : 'Invalid minion type response.';
+    const error = await screen.findByText(`Could not save default minion type: ${reason}`);
+    expect(error.getAttribute('role')).toBe('alert');
     expect(select().value).toBe('codex');
     expect(screen.getByLabelText('Default minion provider')).toBeTruthy();
     expect(screen.queryByText('Default minion type saved.')).toBeNull();
-    mock.mockResolvedValueOnce({ ok: true, defaultHarness: 'codex' });
     fireEvent.click(
       screen
         .getAllByText('Save changes')
         .find((button) => !(button as HTMLButtonElement).disabled)!,
     );
     await screen.findByText('Default minion type saved.');
+    expect(save).toHaveBeenCalledTimes(2);
     expect(screen.queryByLabelText('Default minion provider')).toBeNull();
   });
 
   it('disables during save, does not hide editor before ack, ignores late completion on another owner', async () => {
-    setup('burrow');
+    let resolve!: (value: unknown) => void;
+    const pending = new Promise((r) => {
+      resolve = r;
+    });
+    setup('burrow', () => pending, 'first');
     const view = renderSettings('first');
     await screen.findByLabelText('Default minion provider');
-    let resolve!: (value: unknown) => void;
-    mock.mockImplementationOnce(
-      () =>
-        new Promise((r) => {
-          resolve = r;
-        }),
-    );
     fireEvent.change(select(), { target: { value: 'codex' } });
     fireEvent.click(
       screen
