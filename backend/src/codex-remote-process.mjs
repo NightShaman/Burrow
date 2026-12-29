@@ -23,7 +23,7 @@ export const openRemoteAntigravityProcess = (controller, targetId, cwd, { profil
   openRemoteProcess(controller, targetId, { cwd, profileKey, credential }, 'antigravity');
 
 async function openRemoteProcess(controller, targetId, options, runtime) {
-  let readProof;
+  let readProof, continuousReader = false;
   const redact = value => {
     if (runtime === 'antigravity') return /^antigravity_[a-z0-9_]+$/.test(value) ? value : '';
     for (const secret of [options.token, options.apiKey, readProof].filter(Boolean)) value = value.split(secret).join('[redacted]');
@@ -33,7 +33,7 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
     { code: error?.code == null ? `${runtime}_remote_${stage}_failed` : diagnosticText(String(error.code), redact), stage });
   const operationId = `${runtime}-${randomUUID()}`;
   const rpc = (method, params = {}) => controller.codexRpc({ targetId, method: `${runtime}.${method}`,
-    ...(method === 'open' ? { readProtocol: 1 } : {}), params: { operationId, ...params } });
+    ...(method === 'open' ? { readProtocol: 1, continuousReader: true } : {}), params: { operationId, ...params } });
   try {
     // Negotiate outside invocation parameters so old gateways (including
     // strict Antigravity argument validation) retain destructive reads.
@@ -42,6 +42,7 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
       if (opened.readProtocol !== 1 || opened.operationId !== operationId || typeof opened.readProof !== 'string'
         || !/^[0-9a-f-]{36}\.[0-9a-f-]{36}$/.test(opened.readProof)) throw new Error('native_read_protocol_invalid');
       readProof = opened.readProof;
+      continuousReader = opened.continuousReader === true;
     }
   } catch (error) {
     // Open can time out after spawning; reconcile its operation ID without leaking login output.
@@ -49,6 +50,7 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
     throw transportError('open', error);
   }
   const child = new EventEmitter();
+  child.continuousReader = continuousReader;
   child.stdout = new PassThrough(); child.stderr = new PassThrough();
   let closed = false;
   const finish = result => { if (closed) return; closed = true; child.stdout.end(); child.stderr.end(); child.emit('close', result?.exitCode ?? null, result?.signal ?? null); };
@@ -119,13 +121,8 @@ async function openRemoteProcess(controller, targetId, options, runtime) {
         await new Promise(resolve => setTimeout(resolve, 20));
       }
     } catch (error) {
-      if (!closed) {
-        child.emit('error', transportError('read', error));
-        if (runtime === 'antigravity') {
-          await rpc('close', { signal: 'SIGTERM' }).catch(() => {});
-          finish(null);
-        }
-      }
+      // The process owner escalates shutdown. A signal ACK is not an exit.
+      if (!closed) child.emit('error', transportError('read', error));
     }
   })(); };
   return child;

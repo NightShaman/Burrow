@@ -157,6 +157,7 @@ export async function runAntigravityAcp({
     } else request.resolve(message.result);
   };
 
+  const exitDetails = () => ({ exitCode, exitSignal, ...(openProcess && !closed ? { cleanupUnconfirmed: true } : {}) });
   // A disconnected transport may be unable to deliver a final close event.
   const waitForClose = async () => {
     if (!closePromise || closed) return;
@@ -257,9 +258,10 @@ export async function runAntigravityAcp({
     shutdownTimer = setTimeout(stop, 1000);
     shutdownTimer.unref();
     await waitForClose();
-    if (signal?.aborted) return failure('antigravity_acp_cancelled', true, { exitCode, exitSignal });
+    if (signal?.aborted) return failure('antigravity_acp_cancelled', true, exitDetails());
+    if (runError && openProcess) return failure(runError.code, false, exitDetails());
     if (runError) throw runError;
-    if (!closed || exitCode !== 0 || exitSignal) return failure('antigravity_acp_process_failed', false, { exitCode, exitSignal });
+    if (!closed || exitCode !== 0 || exitSignal) return failure('antigravity_acp_process_failed', false, exitDetails());
     return { ok: true, sessionId: receivedSessionId, text, stopReason: promptResponse.stopReason,
       exitCode, exitSignal, model };
   } catch (error) {
@@ -268,7 +270,7 @@ export async function runAntigravityAcp({
     const code = signal?.aborted ? 'antigravity_acp_cancelled' : error?.code || 'antigravity_acp_failed';
     return failure(code, code === 'antigravity_acp_cancelled', {
       ...(code === 'antigravity_acp_authentication_required' ? { nativeError: { code: error.rpcCode, message: 'Authentication required' } } : {}),
-      ...(child ? { exitCode, exitSignal } : {}),
+      ...(child ? exitDetails() : {}),
       // stderr and arbitrary native error text are deliberately never returned.
     });
   } finally {
