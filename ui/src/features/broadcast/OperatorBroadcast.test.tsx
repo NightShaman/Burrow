@@ -47,14 +47,18 @@ it('loads on demand, preserves hidden selections and retries only failed recipie
   fireEvent.click(screen.getByText('Send to 2'));
   await screen.findByText(/One: Busy/);
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
+    sendId: expect.any(String),
     recipientIds: ['r', 'a'],
     mode: 'message',
     message: 'hello',
   });
+  const firstId = JSON.parse(request.mock.calls[1][1].body).sendId;
   fireEvent.click(screen.getByText('Announcement'));
   fireEvent.click(screen.getByText('Send to 1'));
   await screen.findByText('Sent to 1 of 1.');
+  expect(JSON.parse(request.mock.calls[2][1].body).sendId).not.toBe(firstId);
   expect(JSON.parse(request.mock.calls[2][1].body)).toEqual({
+    sendId: expect.any(String),
     recipientIds: ['a'],
     mode: 'announcement',
     message: 'hello',
@@ -79,4 +83,72 @@ it('hides Residents without eligible residents and collapses the picker for Agen
   screen.getByText('Send to 1');
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByRole('searchbox')).toBeNull();
+});
+it('keeps one identity through response loss and partial retry but not a new identical send', async () => {
+  const recipients = ['a', 'b'].map((id) => ({ id, name: id, kind: 'agent' }));
+  const success = () => Response.json({ results: recipients.map(({ id }) => ({ id, ok: true })) });
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ recipients }))
+    .mockRejectedValueOnce(new Error('lost'))
+    .mockResolvedValueOnce(
+      Response.json({
+        results: [
+          { id: 'a', ok: true },
+          { id: 'b', ok: false, error: 'Busy' },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ results: [{ id: 'b', ok: true }] }))
+    .mockResolvedValueOnce(success());
+  vi.stubGlobal('fetch', request);
+  render(<OperatorBroadcast />);
+  fireEvent.click(screen.getByRole('button', { name: 'Broadcast' }));
+  await waitFor(() =>
+    expect((screen.getByText('Everyone') as HTMLButtonElement).disabled).toBe(false),
+  );
+  function compose() {
+    fireEvent.click(screen.getByText('Everyone'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByText('Send to 2'));
+  }
+  compose();
+  await screen.findByText(/Delivery not confirmed/);
+  fireEvent.click(screen.getByText('Send to 2'));
+  await screen.findByText(/Busy/);
+  fireEvent.click(screen.getByText('Send to 1'));
+  await screen.findByText('Sent to 1 of 1.');
+  compose();
+  await screen.findByText('Sent to 2 of 2.');
+  const [first, replay, retry, next] = request.mock.calls
+    .slice(1)
+    .map(([, init]) => JSON.parse(init.body));
+  expect(first.sendId).toMatch(
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+  );
+  expect(replay).toEqual(first);
+  expect(retry).toEqual({ ...first, recipientIds: ['b'] });
+  expect(next.sendId).not.toBe(first.sendId);
+});
+it('starts a new send even for a trailing space after an uncertain response', async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ recipients: [{ id: 'a', name: 'One', kind: 'agent' }] }))
+    .mockRejectedValueOnce(new Error('lost'))
+    .mockResolvedValueOnce(Response.json({ results: [{ id: 'a', ok: true }] }));
+  vi.stubGlobal('fetch', request);
+  render(<OperatorBroadcast />);
+  fireEvent.click(screen.getByRole('button', { name: 'Broadcast' }));
+  await waitFor(() =>
+    expect((screen.getByText('Everyone') as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(screen.getByText('Everyone'));
+  for (const value of ['hello', 'hello ']) {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value } });
+    fireEvent.click(screen.getByText('Send to 1'));
+    await screen.findByText(value === 'hello' ? /Delivery not confirmed/ : /Sent to 1 of 1/);
+  }
+  const [first, edited] = request.mock.calls.slice(1).map(([, init]) => JSON.parse(init.body));
+  expect(edited.message).toBe('hello ');
+  expect(edited.sendId).not.toBe(first.sendId);
 });

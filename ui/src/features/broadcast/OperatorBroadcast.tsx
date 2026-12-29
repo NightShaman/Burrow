@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibleModal } from '../../app/AccessibleModal';
 import { api, jsonMutation } from '../../app/api';
+import { secureUuid } from '../../app/secureUuid';
 import './broadcast.css';
 
 const endpoint = '/api/operator/broadcast';
@@ -50,6 +51,12 @@ function BroadcastDialog({ close }: { close: () => void }) {
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<'message' | 'announcement'>('message');
   const [message, setMessage] = useState('');
+  const pending = useRef<{
+    sendId: string;
+    mode: typeof mode;
+    text: string;
+    recipients: Set<string>;
+  } | null>(null);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState('');
   useEffect(() => {
@@ -87,16 +94,29 @@ function BroadcastDialog({ close }: { close: () => void }) {
     setSending(true);
     setNotice('');
     try {
+      // Retain the original audience across uncertain responses and subset retries.
+      const prior = pending.current;
+      const intent =
+        prior &&
+        prior.mode === mode &&
+        prior.text === message &&
+        selected.every((id) => prior.recipients.has(id))
+          ? prior
+          : { sendId: secureUuid(), mode, text: message, recipients: new Set(selected) };
+      pending.current = intent;
       const { results } = await api<{ results: Result[] }>(
         endpoint,
-        jsonMutation('POST', { recipientIds: selected, message, mode }),
+        jsonMutation('POST', { recipientIds: selected, message, mode, sendId: intent.sendId }),
       );
       const byId = new Map(results.map((r) => [r.id, r]));
       const remaining = selected.filter((id) => byId.get(id)?.ok !== true);
       setSelected(remaining);
       if (!remaining.length || audience !== 'Individuals') setAudience(undefined);
       setQuery('');
-      if (!remaining.length) setMessage('');
+      if (!remaining.length) {
+        pending.current = null;
+        setMessage('');
+      }
       const failures = remaining.map(
         (id) =>
           `${people?.find((r) => r.id === id)?.name ?? id}: ${byId.get(id)?.error || 'Delivery not confirmed'}`,
