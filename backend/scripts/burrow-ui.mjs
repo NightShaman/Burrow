@@ -685,7 +685,7 @@ async function createAgent(body = {}) {
     // Materialize the normal identity documents before Inner Self can reserve
     // orientation. A new agent must answer alongside a complete profile, not
     // race profile setup with a catalog-default model.
-    await postgresApplication.stores.profiles.ensure(agent);
+    await postgresApplication.stores.profiles.ensure(agent.id);
     postgresApplication.stores.innerSelf.wake();
     return { ok: true, agent, context: { agentWorkspaceRoot: context.agentWorkspaceRoot, agentDataRoot: context.agentDataRoot, skillsRoot: context.skillsRoot } };
   } catch (error) {
