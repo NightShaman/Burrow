@@ -40,7 +40,7 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, '__modSettingsTestMount');
 });
 
-it('protects a real mod subsection and category boundary in Settings via the same registration', async () => {
+it('retains a real mod draft through subsection and category changes in Settings via the same registration', async () => {
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/api/settings/identities') return { operator: { name: 'Operator', avatar: '' } };
     if (path === '/api/settings/browser-tab') return { suffix: '' };
@@ -106,11 +106,14 @@ it('protects a real mod subsection and category boundary in Settings via the sam
   fireEvent.click(screen.getByRole('button', { name: 'One' }));
   expect(screen.queryByRole('alertdialog')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Two' }));
-  expect(screen.getByRole('alertdialog', { name: 'Unsaved changes' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
-  expect(screen.getByRole('heading', { name: 'Mod one' })).toBeTruthy();
+  await screen.findByRole('heading', { name: 'Mod two' });
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'One' }));
+  expect(screen.getByRole('textbox', { name: 'Mod draft' })).toBe(input);
+  expect((input as HTMLInputElement).value).toBe('changed');
   fireEvent.click(within(top).getByRole('button', { name: 'General' }));
-  expect(screen.getByRole('alertdialog', { name: 'Unsaved changes' })).toBeTruthy();
+  expect(discard).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   await screen.findByRole('heading', { name: 'Operator profile' });
   expect(discard).toHaveBeenCalledOnce();

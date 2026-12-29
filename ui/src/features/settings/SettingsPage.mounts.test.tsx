@@ -1,3 +1,5 @@
+import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
+import type { ModSettingsContext } from './ModSettingsHost';
 import { useState, type ComponentProps } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -160,7 +162,7 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
     vi.mocked(api).mock.calls.filter(([path]) => path === '/api/settings/browser-origin'),
   ).toHaveLength(0);
 });
-it('shows agent options from active rail selections without focusing a dropdown', () => {
+it('shows agent options from active rail selections without focusing a dropdown', async () => {
   vi.mocked(api).mockImplementation(async (path) =>
     path === '/api/settings/browser-tab'
       ? { suffix: '' }
@@ -209,20 +211,18 @@ it('shows agent options from active rail selections without focusing a dropdown'
   fireEvent.change(screen.getByLabelText('Left · panel'), {
     target: { value: 'none' },
   });
-  const saveLayout = () =>
-    fireEvent.click(
-      within(screen.getByText('Rail Panels').closest<HTMLElement>('.setting-section')!).getByText(
-        'Save changes',
-      ),
-    );
+  const saveLayout = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByRole('button', { name: 'Save changes' });
+  };
   expect(screen.getByText('Agent panel options')).toBeTruthy();
-  saveLayout();
+  await saveLayout();
   expect(screen.queryByText('Agent panel options')).toBeNull();
   expect(selector.closest('.settings-prototype-overflow')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Left · layout'), {
     target: { value: 'divided' },
   });
-  saveLayout();
+  await saveLayout();
   expect(screen.getByText('Agent panel options')).toBeTruthy();
   expect(
     screen.getByText('Agent panel options').closest('[data-composition="paired"]'),
@@ -307,14 +307,12 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   expect(openAI.classList.contains('drop-target')).toBe(true);
   fireEvent.drop(openAI, { dataTransfer });
   expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', 'claude');
-  const saveAccounts = () =>
-    fireEvent.click(
-      within(
-        screen.getByText('Account panel options').closest<HTMLElement>('.setting-section')!,
-      ).getByText('Save changes'),
-    );
+  const saveAccounts = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByRole('button', { name: 'Save changes' });
+  };
   expect(railOrder()[0][0]).toBe('Personal OpenAI');
-  saveAccounts();
+  await saveAccounts();
   expect(railOrder()).toEqual(
     Array.from({ length: 2 }, () => ['Personal Claude', 'Personal OpenAI', 'Work OpenAI']),
   );
@@ -328,13 +326,13 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   expect(document.activeElement).toBe(claude);
   expect(announcement.textContent).toBe('Personal Claude moved to position 1 of 3.');
   fireEvent.keyDown(claude, { altKey: true, key: 'ArrowDown' });
-  saveAccounts();
+  await saveAccounts();
   expect(railOrder()).toEqual(
     Array.from({ length: 2 }, () => ['Personal OpenAI', 'Personal Claude', 'Work OpenAI']),
   );
   expect(readAccountRailPreferences().order).toEqual(['open-a', 'remote', 'claude', 'open-b']);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Show Personal Claude' }));
-  saveAccounts();
+  await saveAccounts();
   expect(railOrder()).toEqual(Array.from({ length: 2 }, () => ['Personal OpenAI', 'Work OpenAI']));
   expect(readAccountRailPreferences().hiddenIds).toEqual(['claude']);
   expect(claude.getAttribute('aria-label')).toContain('position 2 of 3');
@@ -349,7 +347,7 @@ it('shares visibility and cross-provider order from the column 3 selector with b
     (screen.getByRole('checkbox', { name: 'Show Personal Claude' }) as HTMLInputElement).checked,
   ).toBe(false);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Show Personal Claude' }));
-  saveAccounts();
+  await saveAccounts();
   await waitFor(() =>
     expect(reloaded.container.querySelectorAll('.account-top b')).toHaveLength(6),
   );
@@ -360,7 +358,7 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   ).toEqual(['Personal OpenAI', 'Personal Claude', 'Work OpenAI']);
   for (const checkbox of screen.getAllByRole('checkbox', { name: /^Show / }))
     fireEvent.click(checkbox);
-  saveAccounts();
+  await saveAccounts();
   expect(screen.getAllByText('All accounts are hidden in Rail panels settings.')).toHaveLength(2);
 });
 
@@ -688,10 +686,10 @@ it('navigates between separate Models and Load Balancing editors without leaking
       .closest('[data-composition="inventory"]'),
   ).toBeTruthy();
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('OpenAI LB');
-  expect(screen.queryByLabelText('API type')).toBeNull();
-  expect(screen.queryByLabelText('URL')).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'API type' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'URL' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Models' }));
-  expect((screen.getByLabelText('Provider') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Provider') as HTMLInputElement).value).toBe('Direct draft');
   expect((screen.getByLabelText('API type') as HTMLSelectElement).value).toBe(
     'openai-chat-completions',
   );
@@ -840,9 +838,7 @@ it('combines identity and appearance in Personalization and preserves suffix pre
   expect(screen.getByText('Burrow — Test lab')).toBeTruthy();
   fireEvent.blur(input);
   expect(suffix).toBe('Dev');
-  fireEvent.click(
-    within(input.closest<HTMLElement>('.setting-section')!).getByText('Save changes'),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Browser tab suffix saved.');
   expect(suffix).toBe('Test lab');
   expect(api).toHaveBeenCalledWith(
@@ -1054,3 +1050,107 @@ it.each(['owner-only', 'mixed', 'agents-only', 'empty'] as const)(
     expect(roster('Menagerie')).toEqual(hasResidents ? ['Gerald', 'Kerning'] : null);
   },
 );
+
+it('keeps native and Mod drafts across sections, guards departure, and retries only the failed slot', async () => {
+  loadModSettingsContributions.mockResolvedValue([
+    { modId: 'sample', name: 'Sample', settingsUrl: './ModSettingsHostFixture' },
+  ]);
+  const write = vi.fn();
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path === '/api/settings/browser-tab') {
+      if (init?.method === 'PUT') {
+        write();
+        return { suffix: 'New' };
+      }
+      return { suffix: 'Dev' };
+    }
+    if (path === '/api/settings/identities') return { operator: { name: 'Test', avatar: '' } };
+    if (path === '/api/settings/timezone') return { timezone: 'America/Chicago' };
+    return { wizardStep: 'ready' };
+  });
+  const modSave = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  const secondarySave = vi.fn();
+  mountModSettings.mockImplementation((ctx: ModSettingsContext) => {
+    const edit = document.createElement('button');
+    edit.textContent = `Edit ${ctx.section}`;
+    edit.onclick = () => {
+      expect(ctx.sharedActions).toBe(true);
+      const extra = ctx.createDraft!();
+      extra.setDraft({
+        dirty: true,
+        busy: false,
+        save: async () => {
+          secondarySave();
+          extra.setDraft(null);
+          return true;
+        },
+        discard: () => extra.setDraft(null),
+      });
+      ctx.setDraft({
+        dirty: true,
+        busy: false,
+        save: async () => {
+          if (!(await modSave())) return false;
+          ctx.setDraft(null);
+          return true;
+        },
+        discard: () => ctx.setDraft(null),
+      });
+    };
+    ctx.primary.replace(edit);
+  });
+  const leave = vi.fn();
+  function Parent() {
+    const [tab, setTab] = useState<SettingsTab>('general');
+    const navigate = useUnsavedNavigation();
+    return (
+      <>
+        <button onClick={() => navigate(leave)}>Leave</button>
+        <Settings
+          {...({
+            tab,
+            setTab,
+            agents: [],
+            selected: { id: '', name: '' },
+            savedProviders: [],
+            onOperatorProfileChanged: vi.fn(),
+            agentRailPreferences: { view: 'regular', order: [] },
+          } as unknown as ComponentProps<typeof Settings>)}
+        />
+      </>
+    );
+  }
+  render(
+    <ConfirmProvider>
+      <UnsavedChangesProvider>
+        <Parent />
+      </UnsavedChangesProvider>
+    </ConfirmProvider>,
+  );
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  await screen.findByDisplayValue('Dev');
+  expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.change(screen.getByLabelText('Browser tab suffix'), { target: { value: 'New' } });
+  click('Sample');
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit controller' }));
+  click('Gateways');
+  await screen.findByRole('button', { name: 'Edit gateways' });
+  click('General');
+  expect(screen.getByDisplayValue('New')).toBeTruthy();
+  expect(write).not.toHaveBeenCalled();
+  expect(modSave).not.toHaveBeenCalled();
+  click('Leave');
+  click('Stay');
+  expect(leave).not.toHaveBeenCalled();
+  click('Save changes');
+  await screen.findByText('Save failed');
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(secondarySave).toHaveBeenCalledTimes(1);
+  expect(modSave).toHaveBeenCalledTimes(1);
+  click('Leave');
+  click('Save');
+  await waitFor(() => expect(leave).toHaveBeenCalledTimes(1));
+  expect(modSave).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(secondarySave).toHaveBeenCalledTimes(1);
+});

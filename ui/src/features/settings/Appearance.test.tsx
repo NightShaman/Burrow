@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { cleanup, within, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { usePersistedTheme } from '../../app/usePersistedLayout';
@@ -55,13 +55,13 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   fireEvent.click(screen.getByRole('button', { name: 'Personalization' }));
   const effects = screen.getByRole('checkbox', { name: 'Forge effects' }) as HTMLInputElement;
   expect(effects.checked).toBe(true);
-  const saveSection = (node: HTMLElement) =>
-    fireEvent.click(
-      within(node.closest<HTMLElement>('.setting-section')!).getByText('Save changes'),
-    );
+  const saveSection = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByRole('button', { name: 'Save changes' });
+  };
   fireEvent.click(effects);
   expect(JSON.parse(localStorage.getItem('hc.forgeEffects') ?? '{}').value).not.toBe(false);
-  saveSection(effects);
+  await saveSection();
   await waitFor(() =>
     expect(JSON.parse(localStorage.getItem('hc.forgeEffects') ?? '{}').value).toBe(false),
   );
@@ -71,12 +71,10 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   fireEvent.click(violetGrove);
   expect(screen.getByTestId('palette').dataset.theme).toBe('violet-grove');
   expect(JSON.parse(localStorage.getItem('hc.theme')!).value).toBe('midnight');
-  fireEvent.click(
-    within(violetGrove.closest<HTMLElement>('.setting-section')!).getByText('Discard'),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   expect(midnight.getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(violetGrove);
-  saveSection(violetGrove);
+  await saveSection();
   expect(violetGrove.getAttribute('aria-pressed')).toBe('true');
   await waitFor(() =>
     expect(JSON.parse(localStorage.getItem('hc.theme') ?? '{}').value).toBe('violet-grove'),
@@ -85,7 +83,7 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   expect(midnight.getAttribute('aria-pressed')).toBe('false');
   expect(halloween.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(halloween);
-  saveSection(halloween);
+  await saveSection();
   expect(halloween.getAttribute('aria-pressed')).toBe('true');
   expect(midnight.getAttribute('aria-pressed')).toBe('false');
   await waitFor(() =>
@@ -95,7 +93,7 @@ it('offers Halloween separately from Midnight and persists the selected palette 
     }),
   );
   fireEvent.click(midnight);
-  saveSection(midnight);
+  await saveSection();
   expect(midnight.getAttribute('aria-pressed')).toBe('true');
   await waitFor(() =>
     expect(JSON.parse(localStorage.getItem('hc.theme') ?? '{}')).toEqual({

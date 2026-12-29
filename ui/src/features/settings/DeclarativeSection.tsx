@@ -1,3 +1,4 @@
+import { useSharedSettingsActions } from './SettingsDrafts';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useConfirm } from '../../app/ConfirmDialog';
@@ -54,6 +55,7 @@ export function DeclarativeSection({
   } | null>(null);
   const confirm = useConfirm();
   const navigate = useUnsavedNavigation();
+  const shared = useSharedSettingsActions();
   const actionPending = useRef(false);
   const actionOwner = useRef<object | null>(null);
   const hasFormGroups = definition?.items?.some((item) => item.formGroups?.length);
@@ -344,7 +346,8 @@ export function DeclarativeSection({
                     setEditingId(item.id);
                     setActionState(null);
                   };
-                  navigate(select);
+                  if (shared) select();
+                  else navigate(select);
                 }}
               >
                 <strong>{item.label}</strong>
@@ -581,7 +584,9 @@ export function DeclarativeSection({
                 className={item.id === selected?.id ? 'active' : ''}
                 aria-current={item.id === selected?.id ? 'page' : undefined}
                 disabled={busy}
-                onClick={() => navigate(() => setSelectedId(item.id))}
+                onClick={() =>
+                  shared ? setSelectedId(item.id) : navigate(() => setSelectedId(item.id))
+                }
                 key={item.id}
               >
                 {item.label}

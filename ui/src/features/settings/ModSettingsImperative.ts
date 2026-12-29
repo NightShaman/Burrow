@@ -49,6 +49,7 @@ export function mountImperativeSettings({
   confirm,
   navigate,
   createDraft,
+  sharedActions,
   setEntitySelector,
   setSection,
   setError,
@@ -68,6 +69,7 @@ export function mountImperativeSettings({
   onSectionChangeRef: { current: ((sectionId: string) => void) | undefined };
   confirm: ReturnType<typeof useConfirm>;
   navigate: ReturnType<typeof useUnsavedNavigation>;
+  sharedActions?: boolean;
   createDraft: ReturnType<typeof useImperativeUnsavedChanges>;
   setEntitySelector: (value: ModEntitySelector | null) => void;
   setSection: (value: string) => void;
@@ -93,6 +95,7 @@ export function mountImperativeSettings({
   let disposed = false;
   let cleanup: (() => void) | undefined;
   const draft = createDraft();
+  const slots = new Set<ReturnType<typeof createDraft>>();
   const navigationCancellations = new Set<() => void>();
   const lifetime = new AbortController();
   const context: ModSettingsContext = {
@@ -147,12 +150,34 @@ export function mountImperativeSettings({
     },
     navigateSection: (sectionId, beforeNavigate) => {
       if (disposed || !sections.some((item) => item.id === sectionId)) return;
+      if (sharedActions && onSectionChangeRef.current) {
+        beforeNavigate?.();
+        onSectionChangeRef.current(sectionId);
+        return;
+      }
       context.navigate(() => {
         beforeNavigate?.();
         setSection(sectionId);
         onSectionChangeRef.current?.(sectionId);
       });
     },
+    ...(sharedActions
+      ? {
+          sharedActions: true as const,
+          createDraft: () => {
+            const slot = createDraft();
+            if (disposed) slot.dispose();
+            else slots.add(slot);
+            return {
+              setDraft: slot.setDraft,
+              dispose: () => {
+                slots.delete(slot);
+                slot.dispose();
+              },
+            };
+          },
+        }
+      : {}),
     setDraft: draft.setDraft,
     api: modApi(modId),
     fetchContent: (path, init = {}) => {
@@ -207,6 +232,8 @@ export function mountImperativeSettings({
     // header between same-owner sections while their data loads.
     navigationCancellations.forEach((cancel) => cancel());
     draft.dispose();
+    slots.forEach((slot) => slot.dispose());
+    slots.clear();
     node.remove();
     overflowNode?.remove();
     disposeSafely(cleanup);

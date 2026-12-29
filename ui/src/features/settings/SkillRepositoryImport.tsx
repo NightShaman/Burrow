@@ -141,6 +141,7 @@ export function SkillRepositoryImport({
     return false;
   };
   useUnsavedChanges({
+    operation: true,
     dirty,
     busy: Boolean(busy),
     save: () => run(true),

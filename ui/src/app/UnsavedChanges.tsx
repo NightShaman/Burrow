@@ -15,12 +15,13 @@ export type UnsavedDraft = {
   save: () => Promise<boolean>;
   discard: () => void;
 };
-type Draft = UnsavedDraft & { resumeAfterAutosave?: boolean };
-type Registration = { current: Draft; imperative?: boolean };
+type Draft = UnsavedDraft & { resumeAfterAutosave?: boolean; operation?: boolean };
+export type Registration = { current: Draft; imperative?: boolean };
 type Navigation = (proceed: () => void) => () => void;
 const Context = createContext<{
   register: (draft: Registration) => () => void;
   changed: () => void;
+  publish?: () => void;
   navigate: Navigation;
 }>({
   register: () => () => {},
@@ -36,9 +37,11 @@ const Context = createContext<{
 export function UnsavedChangesProvider({
   children,
   discardOnlyMessage,
+  observe,
 }: {
   children: ReactNode;
   discardOnlyMessage?: string;
+  observe?: (registrations: ReadonlySet<Registration>) => void;
 }) {
   const active = useRef(new Set<Registration>());
   const pending = useRef<(() => void) | null>(null);
@@ -50,28 +53,34 @@ export function UnsavedChangesProvider({
   const queuedResumeNeedsOptIn = useRef(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const register = useCallback((draft: Registration) => {
-    active.current.add(draft);
-    return () => {
-      active.current.delete(draft);
-      if (
-        draft.imperative &&
-        pending.current &&
-        (pendingImperative.current.has(draft) || draft.current.dirty || draft.current.busy)
-      ) {
-        pending.current = null;
-        pendingImperative.current.clear();
-        waiting.current = false;
-        queuedResumeNeedsOptIn.current = false;
-        setOpen(false);
-        if (!saving.current) setBusy(false);
-      }
-    };
-  }, []);
+  const register = useCallback(
+    (draft: Registration) => {
+      active.current.add(draft);
+      observe?.(active.current);
+      return () => {
+        active.current.delete(draft);
+        observe?.(active.current);
+        if (
+          draft.imperative &&
+          pending.current &&
+          (pendingImperative.current.has(draft) || draft.current.dirty || draft.current.busy)
+        ) {
+          pending.current = null;
+          pendingImperative.current.clear();
+          waiting.current = false;
+          queuedResumeNeedsOptIn.current = false;
+          setOpen(false);
+          if (!saving.current) setBusy(false);
+        }
+      };
+    },
+    [observe],
+  );
   // Blur may start an autosave before a navigation button receives its click.
   // Retain the first destination and observe the committed draft state instead
   // of dropping the click or calling save again while that mutation is running.
   const changed = useCallback(() => {
+    observe?.(active.current);
     if (!waiting.current || !pending.current) return;
     const drafts = [...active.current];
     drafts
@@ -99,7 +108,7 @@ export function UnsavedChangesProvider({
     pendingImperative.current.clear();
     queuedResumeNeedsOptIn.current = false;
     if (canResume) proceed();
-  }, []);
+  }, [observe]);
   const navigate = useCallback<Navigation>(
     (proceed) => {
       if (pending.current || saving.current) return () => {};
@@ -214,7 +223,9 @@ export function UnsavedChangesProvider({
     proceed();
   };
   return (
-    <Context.Provider value={{ register, changed, navigate }}>
+    <Context.Provider
+      value={{ register, changed, navigate, publish: observe && (() => observe(active.current)) }}
+    >
       {children}
       {open && (
         <AccessibleModal
@@ -268,12 +279,13 @@ export function useUnsavedNavigation() {
   return useContext(Context).navigate;
 }
 export function useUnsavedChanges(draft: Draft) {
-  const { register, changed } = useContext(Context);
+  const { register, changed, publish } = useContext(Context);
   const latest = useRef(draft);
   // Read all registrations only after sibling layout effects have published
   // their state, so a partial commit cannot prematurely resume navigation.
   useLayoutEffect(() => {
     latest.current = draft;
+    publish?.();
     queueMicrotask(changed);
   });
   useLayoutEffect(() => register(latest), [register]);

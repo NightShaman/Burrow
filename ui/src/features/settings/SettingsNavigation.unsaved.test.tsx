@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
-import { UnsavedChangesProvider } from '../../app/UnsavedChanges';
+import { UnsavedChangesProvider, useUnsavedNavigation } from '../../app/UnsavedChanges';
 import type { SettingsTab } from '../../app/types';
 import { Settings } from './SettingsPage';
 
@@ -85,19 +85,25 @@ function mount(form: 'profile' | 'MCP' | 'Mods', portal = false) {
     const [tab, setTab] = useState<SettingsTab>(
       form === 'profile' ? 'general' : form === 'Mods' ? 'mods' : 'connections',
     );
+    const navigate = useUnsavedNavigation();
+    const [left, setLeft] = useState(false);
+    if (left) return <h2>Left Settings</h2>;
     return (
-      <Settings
-        {...({
-          navigationTarget,
-          tab,
-          setTab,
-          agents: [],
-          selected: { id: '', name: '' },
-          savedProviders: [],
-          onOperatorProfileChanged: onProfileSaved,
-          agentRailPreferences: { view: 'regular', order: [] },
-        } as unknown as ComponentProps<typeof Settings>)}
-      />
+      <>
+        <button onClick={() => navigate(() => setLeft(true))}>Leave</button>
+        <Settings
+          {...({
+            navigationTarget,
+            tab,
+            setTab,
+            agents: [],
+            selected: { id: '', name: '' },
+            savedProviders: [],
+            onOperatorProfileChanged: onProfileSaved,
+            agentRailPreferences: { view: 'regular', order: [] },
+          } as unknown as ComponentProps<typeof Settings>)}
+        />
+      </>
     );
   }
   const result = render(
@@ -117,7 +123,10 @@ function mount(form: 'profile' | 'MCP' | 'Mods', portal = false) {
 }
 const click = (name: string) =>
   fireEvent.click(
-    (name === 'Discard' ? within(screen.getByRole('alertdialog')) : screen).getByRole('button', {
+    (name === 'Discard' && screen.queryByRole('alertdialog')
+      ? within(screen.getByRole('alertdialog'))
+      : screen
+    ).getByRole('button', {
       name,
     }),
   );
@@ -178,52 +187,32 @@ it.each(cases)(
     if (target) fireEvent.click(within(target).getByRole('button', { name: destination.button }));
     else click(destination.button);
 
+    await screen.findByRole('heading', { name: destination.heading });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(mutations()).toHaveLength(0);
+    click('Leave');
     const dialog = screen.getByRole('alertdialog', { name: 'Unsaved changes' });
     expect(
       screen.getByDisplayValue(`${form === 'profile' ? 'Profile' : 'MCP'} draft`),
     ).toBeTruthy();
-    expect(
-      screen.getByRole('button', { name: originalCategory }).getAttribute('aria-current'),
-    ).toBe('page');
-    expect(screen.getByRole('button', { name: originalSection }).getAttribute('aria-current')).toBe(
-      'page',
-    );
-    expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
-    expect(mutations()).toHaveLength(0);
-
     if (choice === 'Stay') {
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Stay' }));
-      expect(screen.queryByRole('alertdialog')).toBeNull();
+      click('Stay');
+      if (kind === 'category') click(originalCategory);
+      click(originalSection);
       expect(
-        screen.getByDisplayValue(`${form === 'profile' ? 'Profile' : 'MCP'} draft`),
-      ).toBeTruthy();
-      expect(
-        screen.getByRole('button', { name: originalSection }).getAttribute('aria-current'),
-      ).toBe('page');
-      // A new request must replace, not accidentally resume, the cancelled destination.
-      const other = destinations[form][kind === 'category' ? 'subsection' : 'category'];
-      click(other.button);
+        screen
+          .getByDisplayValue(`${form === 'profile' ? 'Profile' : 'MCP'} draft`)
+          .closest('[hidden]'),
+      ).toBeNull();
       click('Discard');
-      await screen.findByRole('heading', { name: other.heading });
-      expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
+      expect(
+        screen.queryByDisplayValue(`${form === 'profile' ? 'Profile' : 'MCP'} draft`),
+      ).toBeNull();
       expect(mutations()).toHaveLength(0);
     } else if (choice === 'Discard') {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
-      await screen.findByRole('heading', { name: destination.heading });
-      expect(screen.queryByRole('alertdialog')).toBeNull();
+      await screen.findByText('Left Settings');
       expect(mutations()).toHaveLength(0);
-      if (destination.heading === 'Managed trace retention')
-        await waitFor(() =>
-          expect(screen.getByLabelText('Maximum storage')).toHaveProperty('disabled', false),
-        );
-      // Returning mounts the saved baseline, not the discarded in-memory draft.
-      if (kind === 'category') click(originalCategory);
-      click(originalSection);
-      if (form === 'profile') await screen.findByDisplayValue('Operator');
-      else {
-        fireEvent.click(await screen.findByRole('button', { name: 'Edit Alpha' }));
-        expect(screen.getByDisplayValue('Alpha')).toBeTruthy();
-      }
     } else {
       const write = deferred();
       const refresh = deferred();
@@ -239,7 +228,7 @@ it.each(cases)(
         return normalApi(path, options);
       });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-      expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'Left Settings' })).toBeNull();
       expect(within(dialog).getByRole('button', { name: 'Discard' })).toHaveProperty(
         'disabled',
         true,
@@ -264,10 +253,10 @@ it.each(cases)(
       );
       if (form === 'MCP') {
         expect(screen.getByRole('alertdialog')).toBeTruthy();
-        expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'Left Settings' })).toBeNull();
         await act(async () => refresh.resolve({ connections: [{ ...alpha, name: 'MCP draft' }] }));
       } else expect(onProfileSaved).toHaveBeenCalledWith({ name: 'Profile draft', avatar: '' });
-      await screen.findByRole('heading', { name: destination.heading });
+      await screen.findByRole('heading', { name: 'Left Settings' });
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(mutations()).toHaveLength(1);
     }
@@ -319,7 +308,8 @@ it.each(['category', 'subsection'] as const)(
     const input = await focusDraft('profile');
     clickWithFocus(screen.getByRole('button', { name: blurDestination('profile', kind).button }));
     expect(mutations()).toHaveLength(0);
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Stay'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    click(kind === 'category' ? 'General' : 'Personalization');
     expect(input).toHaveProperty('value', 'Blur draft');
   },
 );
@@ -352,10 +342,11 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
     const destination = blurDestination(form, kind);
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
     expect(mutations()).toHaveLength(0);
+    click('Leave');
     click('Save');
     expect(mutations()).toHaveLength(1);
     expect(screen.queryByRole('alertdialog')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Left Settings' })).toBeNull();
     // Repeated or competing requests must not duplicate the write or replace the
     // first destination while the guard save is still in flight.
     clickWithFocus(screen.getByRole('button', { name: 'Skills' }));
@@ -367,7 +358,7 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
           : { sourceRefresh: { enabled: false, intervalMs: 7_200_000, staleMs: 60_000 } },
       ),
     );
-    await screen.findByRole('heading', { name: destination.heading });
+    await screen.findByRole('heading', { name: 'Left Settings' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(mutations()).toHaveLength(1);
     if (form === 'profile') expect(onProfileSaved).toHaveBeenCalledOnce();
@@ -387,6 +378,9 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
       else write.resolve({});
     });
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
+    if (kind === 'category') click('Mods');
+    click('Automatic source checks');
+    click('Leave');
     const dialog = await screen.findByRole('alertdialog', { name: 'Unsaved changes' });
     expect(
       screen
@@ -394,7 +388,7 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
         .some((alert) => /offline|invalid saved/.test(alert.textContent ?? '')),
     ).toBe(true);
     expect(input).toHaveProperty('value', form === 'profile' ? 'Blur draft' : '2');
-    expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Left Settings' })).toBeNull();
     expect(mutations()).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stay' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -404,7 +398,7 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
     click('Skills');
     click('Discard');
     await screen.findByRole('button', { name: 'Installed skills' });
-    expect(screen.queryByRole('heading', { name: destination.heading })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Left Settings' })).toBeNull();
     expect(mutations()).toHaveLength(1);
   },
 );
@@ -413,20 +407,20 @@ it('Mods subsection validation failure supports Stay, Save retry and Discard thr
   const input = await focusDraft('Mods');
   fireEvent.change(input, { target: { value: '0' } });
   clickWithFocus(screen.getByRole('button', { name: 'Mod sources' }));
-  expect(screen.getByRole('alertdialog')).toBeTruthy();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  click('Leave');
   expect(mutations()).toHaveLength(0);
   click('Stay');
+  click('Automatic source checks');
   expect(input).toHaveProperty('value', '0');
   fireEvent.change(input, { target: { value: '2' } });
   // Focus is on the navigation button, so this tests explicit modal Save,
   // not an implicit write.
   click('Mod sources');
   const write = deferMutation();
-  click('Save');
+  click('Save changes');
   expect(mutations()).toHaveLength(1);
-  expect(
-    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }),
-  ).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Discard' })).toHaveProperty('disabled', true);
   await act(async () =>
     write.resolve({ sourceRefresh: { enabled: false, intervalMs: 7_200_000, staleMs: 60_000 } }),
   );
@@ -449,9 +443,10 @@ it.each(['Save', 'Discard'] as const)(
     const write = deferMutation();
     clickWithFocus(screen.getByRole('button', { name: 'Mod sources' }));
     expect(mutations()).toHaveLength(0);
+    click('Leave');
     click('Save');
     await act(async () => write.reject(new Error('offline')));
-    click('Mod sources');
+    click('Leave');
     const dialog = await screen.findByRole('alertdialog');
     expect(input).toHaveProperty('value', '2');
     expect(mutations()).toHaveLength(1);
@@ -459,14 +454,14 @@ it.each(['Save', 'Discard'] as const)(
     fireEvent.click(within(dialog).getByRole('button', { name: choice }));
     if (retry) {
       expect(mutations()).toHaveLength(2);
-      expect(screen.queryByRole('heading', { name: 'Mod sources' })).toBeNull();
+      expect(screen.queryByText('Left Settings')).toBeNull();
       await act(async () =>
         retry.resolve({
           sourceRefresh: { enabled: false, intervalMs: 7_200_000, staleMs: 60_000 },
         }),
       );
     }
-    await screen.findByRole('heading', { name: 'Mod sources' });
+    await screen.findByText('Left Settings');
     expect(mutations()).toHaveLength(choice === 'Save' ? 2 : 1);
   },
 );
@@ -479,23 +474,22 @@ it('Mods active subsection is a no-op for an unblurred dirty draft', async () =>
   expect(input).toHaveProperty('value', '2');
   expect(mutations()).toHaveLength(0);
 });
-it('saves only the selected General form, leaving the other draft guarded', async () => {
+it('saves both General forms with one explicit action', async () => {
   mount('profile');
   await dirty('profile');
   const suffix = screen.getByLabelText('Browser tab suffix');
   fireEvent.change(suffix, { target: { value: 'Prod' } });
   fireEvent.blur(suffix);
   expect(mutations()).toHaveLength(0);
-  expect(screen.getAllByText('Unsaved changes')).toHaveLength(2);
-  vi.mocked(api).mockResolvedValueOnce({ suffix: 'Prod' });
-  fireEvent.click(
-    within(suffix.closest<HTMLElement>('.setting-section')!).getByText('Save changes'),
+  expect(screen.getAllByText('Unsaved changes')).toHaveLength(1);
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/api/settings/browser-tab'
+      ? { suffix: 'Prod' }
+      : { ok: true, operator: { ...profile, name: 'Profile draft' } },
   );
+  click('Save changes');
   await screen.findByText('Browser tab suffix saved.');
-  expect(mutations()).toHaveLength(1);
+  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  expect(mutations()).toHaveLength(2);
   expect(screen.getByDisplayValue('Profile draft')).toBeTruthy();
-  click('Trace retention');
-  click('Discard');
-  await screen.findByRole('heading', { name: 'Managed trace retention' });
-  expect(mutations()).toHaveLength(1);
 });

@@ -34,8 +34,8 @@ input; closed-state checkpoints require its opener's center to pass hit testing,
 so neither the opener nor the agent arrow may cover the other's click target.
 Native keyboard input verifies ArrowLeft/Right,
 Home/End focus movement and Enter/Space activation. Selection remains revealed
-after resizing and toggling Statistics. Dirty Profile documents verify Stay and
-Discard for agent, Global and New Agent navigation, while scrolling alone never
+after resizing and toggling Statistics. Dirty Profile documents verify retention and shared
+Discard across agent, Global and New Agent navigation, while scrolling alone never
 opens the guard. Four representative screenshots cover one agent, the old
 8/9-agent boundary and 17 agents; the existing MCP density captures remain.
 The synthetic count hook restores 17 agents before the wider Settings audits.

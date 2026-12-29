@@ -190,9 +190,9 @@ it('loads every built-in subsection against isolated realistic fixture data', as
         );
         await click('Installed skills', '.settings-prototype-section-items button');
         await waitFor(() =>
-          expect(document.querySelector('[data-unsaved-changes-modal]')).toBeTruthy(),
+          expect(document.querySelector('[data-unsaved-changes-modal]')).toBeNull(),
         );
-        await click('Discard', '[data-unsaved-changes-modal] button');
+        await click('Discard', '.settings-draft-actions button');
         await click('Import from repository', '.settings-prototype-section-items button');
       }
       if (section === 'Continuity') {
@@ -242,7 +242,10 @@ it('loads every built-in subsection against isolated realistic fixture data', as
       },
     });
   });
-  await click('Save changes', '[data-operator-photo] button');
+  await click('Connections', '.settings-prototype-menu button');
+  await click('General', '.settings-prototype-menu button');
+  expect(referenceUpload.isConnected).toBe(true);
+  await click('Save changes', '.settings-draft-actions button');
   await waitFor(() => expect(document.body.textContent).toContain('Reference photo saved.'));
   await click('Trace retention', '.settings-prototype-section-items button');
   await click('Personalization', '.settings-prototype-section-items button');
@@ -252,7 +255,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     ).toBe('operator-reference-updated.png'),
   );
   await click('Remove reference photo', 'button');
-  await click('Save changes', '[data-operator-photo] button');
+  await click('Save changes', '.settings-draft-actions button');
   await waitFor(() => expect(document.body.textContent).toContain('Reference photo removed.'));
   expect(document.querySelector('.agent-reference-preview img')).toBeNull();
 
@@ -285,7 +288,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     fireEvent.blur(suffix);
   });
   expect(document.body.textContent).not.toContain('Browser tab suffix saved.');
-  await click('Save changes', '.settings-personalization-appearance button.primary:enabled');
+  await click('Save changes', '.settings-draft-actions button');
   await waitFor(() => expect(document.body.textContent).toContain('Browser tab suffix saved.'));
   await click('Trace retention', '.settings-prototype-section-items button');
   expect(document.querySelector('input[placeholder="Dev, Test, or Prod"]')).toBeNull();
@@ -301,14 +304,14 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     });
   });
   await click('Trace retention', '.settings-prototype-section-items button');
-  await waitFor(() => expect(document.querySelector('[data-unsaved-changes-modal]')).toBeTruthy());
-  await click('Stay', '[data-unsaved-changes-modal] button');
+  await waitFor(() => expect(document.querySelector('[data-unsaved-changes-modal]')).toBeNull());
+  await click('Personalization', '.settings-prototype-section-items button');
   expect(
     document.querySelector<HTMLInputElement>('input[placeholder="Dev, Test, or Prod"]')?.value,
   ).toBe('Unsaved personalization');
   await click('Trace retention', '.settings-prototype-section-items button');
-  await waitFor(() => expect(document.querySelector('[data-unsaved-changes-modal]')).toBeTruthy());
-  await click('Discard', '[data-unsaved-changes-modal] button');
+  await waitFor(() => expect(document.querySelector('[data-unsaved-changes-modal]')).toBeNull());
+  await click('Discard', '.settings-draft-actions button');
   await click('Personalization', '.settings-prototype-section-items button');
   await waitFor(() =>
     expect(
@@ -341,7 +344,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
   await act(async () => {
     fireEvent.click(document.querySelector('.model-option:nth-child(2) .model-option-check')!);
   });
-  await click('Save changes', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.settings-draft-actions button');
   await click(
     'Synthetic contract discovery',
     '.models-provider-inventory .provider-card-select strong',
@@ -362,7 +365,7 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     fireEvent.click(document.querySelector('.model-option-check')!);
   });
   controls.fixtureFailNextModelSave();
-  await click('Save changes', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.settings-draft-actions button');
   await waitFor(() => expect(document.body.textContent).toContain('Synthetic save unavailable'));
   expect(fields().hidden).toBe(true);
   controls.fixtureQueueDiscovery(['fail']);

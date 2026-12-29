@@ -1,3 +1,4 @@
+import { useSharedSettingsActions } from './SettingsDrafts';
 import type { InstructionSnapshot } from './instructionLayers';
 import { InstructionPicker } from './InstructionPicker';
 import { SettingsEntitySelector, type SettingsEntityItem } from './SettingsEntitySelector';
@@ -60,6 +61,10 @@ export type ModSettingsContext = {
   navigate: (proceed: () => void) => void;
   navigateSection: (sectionId: string, beforeNavigate?: () => void) => void;
   setDraft: (draft: UnsavedDraft | null) => void;
+  /** True only when Settings owns Save/Discard. Keep local controls on older hosts. */
+  sharedActions?: true;
+  /** Independent mount-owned draft slots, e.g. one per edited entity. */
+  createDraft?: () => { setDraft: (draft: UnsavedDraft | null) => void; dispose: () => void };
   api: <T = unknown>(path: string, init?: RequestInit) => Promise<T>;
   fetchContent: (path: string, init?: RequestInit) => Promise<Response>;
   accessApi: <T = unknown>(init?: RequestInit) => Promise<T>;
@@ -143,6 +148,7 @@ function SettingsOwner({
   selectorTarget,
   onSelectorVisibilityChange,
   selectedSectionId,
+  onResolveDefault,
   onSectionChange,
 }: {
   selectedAgentId?: string;
@@ -155,6 +161,7 @@ function SettingsOwner({
   selectorTarget?: HTMLElement | null;
   onSelectorVisibilityChange?: (visible: boolean) => void;
   selectedSectionId?: string;
+  onResolveDefault?: (first: string) => void;
   onSectionChange?: (sectionId: string) => void;
 }) {
   type Request = { signal: AbortSignal; finish: (result: InstructionSnapshot | null) => void };
@@ -187,6 +194,7 @@ function SettingsOwner({
 
   const primaryRef = useRef<HTMLDivElement>(null);
   const confirm = useConfirm();
+  const sharedActions = useSharedSettingsActions();
   const navigate = useUnsavedNavigation();
   const createDraft = useImperativeUnsavedChanges();
   const [module, setModule] = useState<ModSettingsModule | null>(null);
@@ -239,7 +247,9 @@ function SettingsOwner({
           throw new Error(
             'The mod settings entry does not implement the Burrow settings contract.',
           );
-        const initialSection = next.find((item) => item.id === selectedSectionId)?.id ?? next[0].id;
+        const match = next.find((item) => item.id === selectedSectionId);
+        if (!match) onResolveDefault?.(next[0].id);
+        const initialSection = match?.id ?? next[0].id;
         // A module namespace can be reused across remounts. Wrap it so every
         // load has a distinct React state identity, even when its URL is unchanged.
         setModule({ ...loaded });
@@ -263,6 +273,7 @@ function SettingsOwner({
 
   const selectSection = (sectionId: string) => {
     if (sectionId === section) return;
+    if (sharedActions && onSectionChange) return onSectionChange(sectionId);
     navigate(() => {
       setSection(sectionId);
       onSectionChange?.(sectionId);
@@ -298,6 +309,7 @@ function SettingsOwner({
       confirm,
       navigate,
       createDraft,
+      sharedActions,
       setEntitySelector,
       setSection,
       setError,
@@ -312,6 +324,7 @@ function SettingsOwner({
     confirm,
     navigate,
     createDraft,
+    sharedActions,
   ]);
 
   // Semantic layout metadata, not a new surface: imperative portal targets must

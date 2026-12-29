@@ -319,7 +319,7 @@ export async function auditAgentToolbar({ c, evaluate, wait, pause, click, scree
     },
   });
 
-  // Dirty document navigation exercises the actual guard for agents, Global and New Agent.
+  // Dirty document navigation retains edits for agents, Global and New Agent.
   const documentSelector = '.profile-document-overflow textarea';
   const newAgentSelector = '.agent-toolbar > button';
   const globalSelector = '.agent-toolbar-selector > button';
@@ -345,20 +345,8 @@ export async function auditAgentToolbar({ c, evaluate, wait, pause, click, scree
         fail('Scrolling alone opened the unsaved guard', destination);
     }
     await nativeClick(target);
-    await wait(`!!document.querySelector('[data-unsaved-changes-modal]')`);
-    await click('Stay', '[data-unsaved-changes-modal] button');
-    if (
-      !(await evaluate(
-        `document.querySelector('${documentSelector}')?.value===${JSON.stringify(draft)}&&document.querySelector('[data-agent-id="hatchet"]').getAttribute('aria-pressed')==='true'`,
-      ))
-    )
-      fail('Stay lost the draft or changed the selected agent', destination);
-    // Dismissing the modal may reveal the selected agent; scroll the intended target back into view.
-    if (destination === 'agent') await scrollToEdge('right', { guard: destination, retry: true });
-    await nativeClick(target);
-    await wait(`!!document.querySelector('[data-unsaved-changes-modal]')`);
-    await click('Discard', '[data-unsaved-changes-modal] button');
-    await wait(`!document.querySelector('[data-unsaved-changes-modal]')`);
+    if (await evaluate(`!!document.querySelector('[data-unsaved-changes-modal]')`))
+      fail('Settings navigation prompted', destination);
     if (destination === 'agent') await assertSelected('thistle', 'Discard agent');
     else if (destination === 'global')
       await wait(
@@ -368,9 +356,13 @@ export async function auditAgentToolbar({ c, evaluate, wait, pause, click, scree
       await wait(`!!document.querySelector('[aria-label="Close new agent"]')`);
       await nativeClick('[aria-label="Close new agent"]');
     }
-    results.push({
-      agentUnsavedGuard: { destination, stayRetainsDraft: true, discardNavigates: true },
-    });
+    await evaluate(`document.querySelector('[data-agent-id="hatchet"]').click()`);
+    await assertSelected('hatchet', destination);
+    await wait(
+      `document.querySelector('.settings-content-workspace:not([hidden]) ${documentSelector}')?.value===${JSON.stringify(draft)}`,
+    );
+    await click('Discard', '.settings-draft-actions button');
+    results.push({ agentUnsavedGuard: { destination, retained: true } });
   }
 
   await evaluate(`document.querySelector('[data-agent-id="hatchet"]').click()`);

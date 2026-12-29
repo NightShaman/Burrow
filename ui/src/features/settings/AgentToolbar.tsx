@@ -17,13 +17,15 @@ export type AgentToolbarProps = {
   onSetupComplete?: () => Promise<void>;
   firstRun?: boolean;
   globalSelected?: boolean;
+  retainDrafts?: boolean;
   onSelectGlobal?: () => void;
 };
 
 /** Setup state is explicit; an empty registry is not a first-run signal. */
 export function AgentToolbar(props: AgentToolbarProps) {
   const { agents, selectedId, onSelect, firstRun = false } = props;
-  const navigate = useUnsavedNavigation();
+  const guard = useUnsavedNavigation();
+  const navigate = props.retainDrafts ? (proceed: () => void) => proceed() : guard;
   const [showNewAgent, setShowNewAgent] = useState(false);
   // Setup status becomes ready before the existing five-second finale ends.
   // Retain that owner until its completion callback, not merely while status is fresh.

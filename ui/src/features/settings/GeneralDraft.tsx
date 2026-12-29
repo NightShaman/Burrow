@@ -1,9 +1,11 @@
+import { useSharedSettingsActions } from './SettingsDrafts';
 import './GeneralDraft.css';
 import { useState, type SetStateAction } from 'react';
 import { useUnsavedChanges, type UnsavedDraft } from '../../app/UnsavedChanges';
 
 export function useGeneralActions(draft: UnsavedDraft, invalid = false, allowInitialSave = false) {
-  useUnsavedChanges(draft);
+  const shared = useSharedSettingsActions();
+  useUnsavedChanges(shared && invalid ? { ...draft, save: async () => false } : draft);
   return <GeneralActions draft={draft} invalid={invalid} allowInitialSave={allowInitialSave} />;
 }
 export function GeneralActions({
@@ -15,6 +17,7 @@ export function GeneralActions({
   invalid?: boolean;
   allowInitialSave?: boolean;
 }) {
+  if (useSharedSettingsActions()) return null;
   return (
     <div className="general-draft-actions">
       {draft.dirty && <span role="status">Unsaved changes</span>}

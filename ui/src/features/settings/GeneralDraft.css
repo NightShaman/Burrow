@@ -10,3 +10,51 @@
 .general-draft-actions > span {
   margin-right: auto;
 }
+.settings-content-workspace[hidden] {
+  display: none !important;
+}
+.settings-navigation-card .settings-prototype-menu.settings-blank-column {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  overflow: hidden;
+}
+.settings-navigation-card .settings-prototype-menu-items {
+  min-width: 0;
+  overflow-x: auto;
+}
+.settings-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.settings-draft-actions button {
+  height: 38px;
+  min-height: 38px;
+}
+.settings-draft-actions span {
+  font-size: 12px;
+  color: var(--accent);
+}
+@media (max-width: 900px) {
+  .settings-draft-actions span:not(:empty) {
+    font-size: 0;
+    background: var(--accent);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+}
+@media (max-width: 600px) {
+  .settings-draft-actions button {
+    padding: 0 7px;
+    font-size: 11px;
+    min-width: 0;
+  }
+  .settings-draft-actions {
+    gap: 4px;
+  }
+}

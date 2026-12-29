@@ -127,7 +127,7 @@ try {
     const continuity = await evaluate(
       `(()=>{const commands=document.querySelector('.continuity-embedding-actions');if(!commands)return null;
       const measure=row=>({width:row?.clientWidth??0,gap:row?parseFloat(getComputedStyle(row).columnGap)||0:0,buttons:[...(row?.querySelectorAll('button')??[])].map(e=>{const r=e.getBoundingClientRect();return {top:r.top,width:r.width,label:e.textContent.trim()}})});
-      return [measure(commands),measure(document.querySelector('.continuity-embedding-actions + .general-draft-actions'))]})()`,
+      return [measure(commands),measure(document.querySelector('.settings-draft-actions'))]})()`,
     );
     if (continuity) {
       const expected = [
@@ -542,10 +542,11 @@ try {
   };
   const categoryBand = async () => {
     const band = await evaluate(
-      `(()=>{const nav=document.querySelector('.settings-navigation-card'),items=[...nav.querySelectorAll('button')].map(e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top}});return {height:nav.getBoundingClientRect().height,items,shell:!!document.querySelector('.cockpit.settings-mode.settings-top-navigation > .app-navigation-stack > .settings-navigation-card'),workspace:!!document.querySelector('.cockpit > .workspace.settings-workspace > .settings-blank-slate')}})()`,
+      `(()=>{const nav=document.querySelector('.settings-navigation-card'),items=[...nav.querySelectorAll('.settings-prototype-menu-items button')].map(e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top}});const actions=[...nav.querySelectorAll('.settings-draft-actions button')].map(b=>b.getBoundingClientRect());return {actionsVisible:actions.length===2&&actions.every(r=>r.left>=0&&r.right<=innerWidth&&r.height>0&&r.width>0)&&actions[0].right<=actions[1].left,height:nav.getBoundingClientRect().height,items,shell:!!document.querySelector('.cockpit.settings-mode.settings-top-navigation > .app-navigation-stack > .settings-navigation-card'),workspace:!!document.querySelector('.cockpit > .workspace.settings-workspace > .settings-blank-slate')}})()`,
     );
     results.push({ categoryBand: band });
     if (
+      !band.actionsVisible ||
       !band.shell ||
       !band.workspace ||
       band.height > 90 ||
@@ -700,7 +701,10 @@ try {
   await evaluate(
     `(async()=>{const image=await (await fetch('/api/operator/reference-image/content?revision=1')).blob();const file=new File([image],'operator-reference-updated.png',{type:'image/png'});const transfer=new DataTransfer();transfer.items.add(file);const input=document.querySelector('.settings-personalization-profile input[aria-label="Upload reference photo"]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`,
   );
-  await click('Save changes', '[data-operator-photo] button');
+  await click('Connections', '.settings-prototype-menu button');
+  await click('General', '.settings-prototype-menu button');
+  await wait(`!!document.querySelector('.settings-draft-actions button.primary:enabled')`);
+  await click('Save changes', '.settings-draft-actions button');
   await wait("document.body.textContent.includes('Reference photo saved.')");
   await click('Trace retention', '.settings-prototype-section-items button');
   await click('Personalization', '.settings-prototype-section-items button');
@@ -729,7 +733,7 @@ try {
   )
     throw new Error('Browser tab preview did not follow suffix');
   await evaluate('document.querySelector(\'input[placeholder="Dev, Test, or Prod"]\').blur()');
-  await click('Save changes', '.settings-personalization-appearance button.primary:enabled');
+  await click('Save changes', '.settings-draft-actions button.primary:enabled');
   await wait(
     "document.querySelector('.settings-content-workspace').textContent.includes('Browser tab suffix saved.')",
   );
@@ -745,22 +749,19 @@ try {
   );
   await pause();
   await click('Trace retention', '.settings-prototype-section-items button');
-  await wait("!!document.querySelector('[data-unsaved-changes-modal]')");
-  await click('Stay', '[data-unsaved-changes-modal] button');
-  if (
-    !(await evaluate(
-      "document.querySelector('input[placeholder=\"Dev, Test, or Prod\"]')?.value==='Unsaved personalization'",
-    ))
-  )
-    throw new Error('Personalization Stay lost draft');
-  await click('Trace retention', '.settings-prototype-section-items button');
-  await wait("!!document.querySelector('[data-unsaved-changes-modal]')");
-  await click('Discard', '[data-unsaved-changes-modal] button');
+  if (await evaluate("!!document.querySelector('[data-unsaved-changes-modal]')"))
+    throw new Error('Settings subsection prompted');
   await click('Personalization', '.settings-prototype-section-items button');
   await wait(
-    "document.querySelector('input[placeholder=\"Dev, Test, or Prod\"]')?.value==='Fixture appearance'",
+    `document.querySelector('input[placeholder="Dev, Test, or Prod"]')?.value==='Unsaved personalization'`,
   );
-  results.push({ personalizationNavigationStay: true, personalizationNavigationDiscard: true });
+  await click('Trace retention', '.settings-prototype-section-items button');
+  await click('Discard', '.settings-draft-actions button');
+  await click('Personalization', '.settings-prototype-section-items button');
+  await wait(
+    `document.querySelector('input[placeholder="Dev, Test, or Prod"]')?.value==='Fixture appearance'`,
+  );
+  results.push({ personalizationNavigationRetained: true, personalizationNavigationDiscard: true });
   const personalizationGeometry = async (width, statistics) => {
     const g = await evaluate(
       `(()=>{const box=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};const w=document.querySelector('.settings-content-workspace'),p=document.querySelector('.settings-personalization-profile'),a=document.querySelector('.settings-personalization-appearance'),style=getComputedStyle(w),panel=document.querySelector('.settings-utility-panel');return {contentWidth:w.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),profile:box(p),appearance:box(a),workspace:box(w),stats:box(panel),statsVisible:getComputedStyle(panel).visibility==='visible'&&Number(getComputedStyle(panel).opacity)>0,fields:[...p.querySelectorAll('input:not([type=file]),select'),...a.querySelectorAll('input:not([type=file])')].map(box),profileHasSuffix:!!p.querySelector('input[placeholder="Dev, Test, or Prod"]'),appearanceHasSuffix:!!a.querySelector('input[placeholder="Dev, Test, or Prod"]'),appearanceHasThemes:!!a.querySelector('.theme-picker')}})()`,
@@ -889,16 +890,12 @@ try {
   await click('Profile documents', '.settings-prototype-section-items button');
   await wait("!!document.querySelector('.profile-document-overflow textarea:not(:disabled)')");
   await clickSelector('.profile-global-controls input');
-  await wait(
-    `!!document.querySelector('.profile-global-controls .general-draft-actions [role=status]')`,
-  );
-  await clickSelector('.profile-global-controls button.secondary');
+  await wait(`!!document.querySelector('.settings-draft-actions [role=status]:not(:empty)')`);
+  await clickSelector('.settings-draft-actions button.secondary');
   await wait(`document.querySelector('.profile-global-controls input').checked`);
   await clickSelector('.profile-global-controls input');
-  await clickSelector('.profile-global-controls button.primary');
-  await wait(
-    `!document.querySelector('.profile-global-controls .general-draft-actions [role=status]')`,
-  );
+  await clickSelector('.settings-draft-actions button.primary');
+  await wait(`!document.querySelector('.settings-draft-actions [role=status]:not(:empty)')`);
   await screenshot('profile-documents');
   await dimensions('profile-documents', 1600);
   await familyGeometry('profile-documents', 1600);
@@ -1137,16 +1134,14 @@ try {
     await evaluate(
       `(()=>{const e=document.querySelector('${minionDepth}');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'7');e.dispatchEvent(new Event('input',{bubbles:true}));e.blur()})()`,
     );
-    await wait(
-      `!!document.querySelector('fieldset.minion-model-settings .general-draft-actions [role=status]')`,
-    );
+    await wait(`!!document.querySelector('.settings-draft-actions [role=status]:not(:empty)')`);
   };
   await editDepth();
   await screenshot('minion-depth-draft');
-  await clickSelector('fieldset.minion-model-settings .general-draft-actions .secondary:enabled');
+  await clickSelector('.settings-draft-actions .secondary:enabled');
   await wait(`document.querySelector('${minionDepth}').value==='1'`);
   await editDepth();
-  await clickSelector('fieldset.minion-model-settings .general-draft-actions .primary:enabled');
+  await clickSelector('.settings-draft-actions .primary:enabled');
   await wait(`document.body.innerText.includes('Minion depth saved.')`);
   await click('MCP tools', '.settings-prototype-section-items button');
   await wait("document.querySelectorAll('.mcp-tool-options > .mcp-tool-row').length===45");
@@ -1156,15 +1151,13 @@ try {
   await wait("document.querySelectorAll('.mcp-tool-options > .mcp-tool-row').length===45");
   const commitGrants = async () => {
     await wait(
-      `document.querySelector('.settings-prototype-overflow .general-draft-actions [role=status]')?.textContent==='Unsaved changes'`,
+      `document.querySelector('.settings-draft-actions [role=status]:not(:empty)')?.textContent==='Unsaved changes'`,
     );
-    await clickSelector('.settings-prototype-overflow .general-draft-actions .primary');
-    await wait(
-      `!document.querySelector('.settings-prototype-overflow .general-draft-actions [role=status]')`,
-    );
+    await clickSelector('.settings-draft-actions .primary');
+    await wait(`!document.querySelector('.settings-draft-actions [role=status]:not(:empty)')`);
   };
   await clickSelector('.mcp-tool-options > .mcp-tool-row:nth-child(2) input');
-  await clickSelector('.settings-prototype-overflow .general-draft-actions .secondary');
+  await clickSelector('.settings-draft-actions .secondary');
   await wait(
     `!document.querySelector('.mcp-tool-options > .mcp-tool-row:nth-child(2) input').checked`,
   );
@@ -1263,10 +1256,7 @@ try {
     "(()=>{const rows=[...document.querySelectorAll('.agent-sidebar-order-list > div')],dt=new DataTransfer();rows[16].dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));rows[0].dispatchEvent(new DragEvent('dragover',{bubbles:true,dataTransfer:dt}));rows[0].dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));rows[16].dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));})()",
   );
   await wait("document.querySelector('.agent-sidebar-order-list > div b').textContent==='Thistle'");
-  await click(
-    'Save changes',
-    '.settings-family-rails .settings-prototype-overflow button.primary:enabled',
-  );
+  await click('Save changes', '.settings-draft-actions button.primary:enabled');
   for (const width of [1600, 1000, 768, 390]) {
     await c('Emulation.setDeviceMetricsOverride', {
       width,
@@ -1495,7 +1485,11 @@ try {
                 await wait("!!document.querySelector('.auth-mode-fields')");
                 await screenshot('audit-authentication-' + mode + '-1910-statistics');
                 await dimensions('audit-authentication-' + mode, 1910);
-                await revealAndCheck('.auth-actions button', 'auth-save-action', 1910);
+                await revealAndCheck(
+                  '.settings-draft-actions button.primary',
+                  'auth-save-action',
+                  1910,
+                );
               }
               await evaluate(
                 "(()=>{const s=document.querySelector('.settings-prototype-configuration select');s.value='none';s.dispatchEvent(new Event('change',{bubbles:true}));})()",
@@ -1517,8 +1511,7 @@ try {
               await screenshot('audit-skill-repository-preview-1910-statistics');
               await dimensions('audit-skill-repository-preview', 1910);
               await click('Installed skills', '.settings-prototype-section-items button');
-              await wait("!!document.querySelector('[data-unsaved-changes-modal]')");
-              await click('Discard', '[data-unsaved-changes-modal] button');
+              await click('Discard', '.settings-draft-actions button');
               await click('Import from repository', '.settings-prototype-section-items button');
               results.push({ syntheticRepositoryPreview: true, skillNotInstalled: true });
             }
@@ -1800,11 +1793,7 @@ try {
             await screenshot(family + '-first-' + width + (stats ? '-statistics' : ''));
           await scheduleSelect(family, 12, width);
           await screenshot(family + '-last-' + width + (stats ? '-statistics' : ''));
-          await revealAndCheck(
-            '.settings-prototype-configuration .setting-actions button.primary',
-            family + '-save',
-            width,
-          );
+          await revealAndCheck('.settings-draft-actions button.primary', family + '-save', width);
           if ([1600, 390].includes(width))
             await screenshot(family + '-actions-' + width + (stats ? '-statistics' : ''));
         } else {
@@ -2164,11 +2153,11 @@ try {
   await clickSelector('[aria-label="Delete manually added model synthetic-manual-added"]');
   await wait("document.querySelectorAll('.model-option').length===10");
   await revealAndCheck(
-    '.models-connection-editor .model-actions button:last-child',
+    '.settings-draft-actions button.primary:enabled',
     'model-connection-save',
     1900,
   );
-  await click('Save changes', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.settings-draft-actions button');
   await wait(
     "[...document.querySelectorAll('.models-provider-inventory .provider-card-select strong')].some(e=>e.textContent==='Synthetic discovery ten')",
   );
@@ -2258,7 +2247,7 @@ try {
   };
   await clickSelector('.model-option-check');
   await evaluate('window.fixtureFailNextModelSave()');
-  await click('Save changes', '.models-connection-editor .model-actions button');
+  await click('Save changes', '.settings-draft-actions button');
   await wait("document.body.textContent.includes('Synthetic save unavailable')");
   await assertRecovery('unrelated-save-error', false);
   const beforeFailure = await recoverySnapshot();

@@ -1,3 +1,4 @@
+import { useSharedSettingsActions } from './SettingsDrafts';
 import { useUnsavedChanges } from '../../app/UnsavedChanges';
 import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useState } from 'react';
@@ -172,13 +173,14 @@ function ListenerEditor({
       setBusy(false);
     }
   }
+  const shared = useSharedSettingsActions();
   const draftActions = useGeneralActions({ dirty, busy, save, discard: () => edit(saved) });
   return (
     <form
       className="sql-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (dirty && !busy) void save();
+        if (!shared && dirty && !busy) void save();
       }}
     >
       <label>
@@ -284,6 +286,7 @@ function Accounts({ managed, initial }: { managed: boolean; initial: Settings['r
     return false;
   }
   useUnsavedChanges({
+    operation: true,
     dirty: !!name,
     busy,
     save: () => change('create'),

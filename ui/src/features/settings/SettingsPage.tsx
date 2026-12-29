@@ -1,3 +1,4 @@
+import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { useLocalDraft } from './GeneralDraft';
 import { InnerSelf } from './InnerSelf';
 import { AgentConversationPrivacy } from './AgentConversationPrivacy';
@@ -15,7 +16,7 @@ import {
   operationalAgents,
   settingsAgents,
 } from '../../app/agentCatalog';
-import { useUnsavedNavigation } from '../../app/UnsavedChanges';
+import { SettingsEditors, SettingsWorkspace, useSettingsDrafts } from './SettingsDrafts';
 import { OpenTelemetrySettings } from './OpenTelemetrySettings';
 import { BrowserTabSettings } from './BrowserTabSettings';
 import { GlobalProfileDocuments } from './GlobalProfileDocuments';
@@ -147,7 +148,12 @@ export function Settings({
 }) {
   const selectableProviders = selectableConversationProviders(savedProviders);
 
-  const navigate = useUnsavedNavigation();
+  const leaveSettings = useUnsavedNavigation();
+  const drafts = useSettingsDrafts();
+  const initialSections = useRef(new Map<string, string>());
+  const navigate = (proceed: () => void) => {
+    if (!drafts.saving) proceed();
+  };
   const [settingsAgentId, setSettingsAgentId] = useState(selected.id);
   const [agentGlobal, setAgentGlobal] = useState(false);
   const [globalSection, setGlobalSection] = useState<
@@ -208,7 +214,7 @@ export function Settings({
     : discoveredContributions;
   const setupFinished = useRef(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
-  const [overflowColumn, setOverflowColumn] = useState<HTMLElement | null>(null);
+
   const [utilityPanelOpen, setUtilityPanelOpen] = useState(() =>
     readStoredValue({
       key: settingsUtilityPanelStorageKey,
@@ -348,51 +354,22 @@ export function Settings({
       : workspaceLayout;
   const isModelsWorkspace = tab === 'connections' && connectionSection === 'model-providers';
   const hasSupporting = workspaceLayout !== 'single';
-  const supporting = hasSupporting ? (
-    <section
-      key="supporting"
-      className="settings-blank-column settings-prototype-overflow"
-      ref={setOverflowColumn}
-      aria-label="Additional settings"
-    >
-      {tab === 'general' && generalSection === 'brain-memory' && (
-        <div className="settings-overflow-content">
-          <CuratorSettings savedProviders={selectableProviders} />
-        </div>
-      )}
-      {tab === 'general' && generalSection === 'rail-panels' && (
-        <div className="settings-overflow-content">
-          <Field label="Panel options">
-            <select
-              value={railOptions}
-              onChange={(event) => {
-                const next = event.target.value === 'accounts' ? 'accounts' : 'agents';
-                navigate(() => setRailOptions(next));
-              }}
-            >
-              <option value="agents">Agents</option>
-              <option value="accounts">Accounts</option>
-            </select>
-          </Field>
-          {railOptions === 'accounts' ? (
-            <AccountRailSettings providers={savedProviders} />
-          ) : (
-            <AgentSidebarSettings
-              groups={agentPanelGroups}
-              preferences={agentRailPreferences ?? { view: 'regular', order: [] }}
-              setPreferences={setAgentRailPreferences}
-            />
-          )}
-        </div>
-      )}
-      {tab === 'general' && generalSection === 'personalization' && (
-        <div className="settings-personalization-appearance">
-          <AppearanceSettings theme={theme} setTheme={setTheme} previewTheme={previewTheme} />
-          <BrowserTabSettings />
-        </div>
-      )}
-    </section>
-  ) : null;
+  const editorId = JSON.stringify([
+    tab,
+    tab === 'general'
+      ? generalSection
+      : tab === 'connections'
+        ? connectionSection
+        : tab === 'agents'
+          ? agentGlobal
+            ? ['global', globalSection]
+            : [settingsSelected?.id, agentSection]
+          : tab === 'skills'
+            ? skillsSection
+            : tab === 'mods'
+              ? modsSection
+              : selectedContribution?.version,
+  ]);
   const settingsNavigation = (
     <nav className="settings-blank-column settings-prototype-menu" aria-label="Settings sections">
       <div className="settings-prototype-menu-items">
@@ -434,6 +411,7 @@ export function Settings({
           );
         })}
       </div>
+      {drafts.actions}
     </nav>
   );
   return (
@@ -441,6 +419,7 @@ export function Settings({
       {navigationTarget && createPortal(settingsNavigation, navigationTarget)}
       <main
         className={`settings-blank-slate settings-fidgit${navigationTarget ? ' has-top-navigation' : ''}${tab === 'agents' || (selectedContribution?.settingsUrl && hasModSelector) ? ' has-agent-selector' : ''}${utilityPanelOpen ? ' has-utility-panel' : ''}`}
+        inert={drafts.saving}
         aria-label="Settings workspace"
       >
         {!navigationTarget && settingsNavigation}
@@ -448,6 +427,7 @@ export function Settings({
         {tab === 'agents' && (
           <div className="settings-prototype-agent-selector">
             <AgentToolbar
+              retainDrafts
               agents={agents}
               selectedId={settingsSelected?.id ?? ''}
               onSelect={(id) => {
@@ -459,7 +439,7 @@ export function Settings({
               onAgentsChanged={onAgentsChanged}
               onModelConnectionsChanged={onModelConnectionsChanged}
               onOperatorProfileChanged={onOperatorProfileChanged}
-              onFirstRunComplete={onFirstRunComplete}
+              onFirstRunComplete={() => leaveSettings(onFirstRunComplete)}
               onSetupComplete={completeFirstRun}
               firstRun={
                 previewFirstRun ||
@@ -667,187 +647,262 @@ export function Settings({
             selectedContribution && <span>Extension settings</span>
           )}
         </section>
-        <div
-          className={`settings-content-workspace settings-content-${workspaceLayout}${tab === 'connections' && connectionSection === 'model-providers' ? ' settings-content-models' : selectedContribution ? ' settings-content-extension' : ' settings-content-standard'}${boundedFamily ? ` settings-content-bounded settings-family-${boundedFamily}` : ''}${schedulingFamily ? ` settings-content-scheduling settings-family-${schedulingFamily}` : ''}${!isModelsWorkspace ? ' settings-content-normalized' : ''}`}
-          data-layout={workspaceLayout}
-          data-family={boundedFamily ?? schedulingFamily}
-          data-composition={isModelsWorkspace ? undefined : composition}
-        >
-          {workspaceLayout === 'inventory' && supporting}
-          <section
-            key="configuration"
-            className="settings-blank-column settings-prototype-configuration"
-          >
-            {tab === 'connections' && connectionSection === 'sql-reporting' && (
-              <ReportingSettings />
-            )}
-            {tab === 'connections' && connectionSection === 'opentelemetry' && (
-              <OpenTelemetrySettings overflowTarget={overflowColumn} />
-            )}
-            {tab === 'general' && generalSection === 'personalization' && (
-              <div className="settings-personalization-profile">
-                <OperatorProfile onSaved={onOperatorProfileChanged} />
-                <OperatorTimezone />
-              </div>
-            )}
-            {tab === 'general' && generalSection === 'trace-retention' && <RetentionSettings />}
-            {tab === 'general' && generalSection === 'brain-memory' && (
-              <BrainEmbeddingSettings savedProviders={selectableProviders} />
-            )}
-            {tab === 'general' && generalSection === 'export' && (
-              <ExportSettings overflowTarget={overflowColumn} />
-            )}
-            {tab === 'general' && generalSection === 'rail-panels' && (
-              <RailLayoutSettings
-                availablePanels={availablePanels}
-                accepted={{
-                  chatSettingsSide,
-                  leftRailLayout,
-                  leftSinglePanel,
-                  leftTopPanel,
-                  leftBottomPanel,
-                  rightRailLayout,
-                  rightSinglePanel,
-                  rightTopPanel,
-                  rightBottomPanel,
-                }}
-                commit={(next) => {
-                  if (next.chatSettingsSide !== chatSettingsSide)
-                    setChatSettingsSide?.(next.chatSettingsSide);
-                  if (next.leftRailLayout !== leftRailLayout)
-                    setLeftRailLayout(next.leftRailLayout);
-                  if (next.leftSinglePanel !== leftSinglePanel)
-                    setLeftSinglePanel(next.leftSinglePanel);
-                  if (next.leftTopPanel !== leftTopPanel) setLeftTopPanel(next.leftTopPanel);
-                  if (next.leftBottomPanel !== leftBottomPanel)
-                    setLeftBottomPanel(next.leftBottomPanel);
-                  if (next.rightRailLayout !== rightRailLayout)
-                    setRightRailLayout(next.rightRailLayout);
-                  if (next.rightSinglePanel !== rightSinglePanel)
-                    setRightSinglePanel(next.rightSinglePanel);
-                  if (next.rightTopPanel !== rightTopPanel) setRightTopPanel(next.rightTopPanel);
-                  if (next.rightBottomPanel !== rightBottomPanel)
-                    setRightBottomPanel(next.rightBottomPanel);
-                }}
-                showChat={!!setChatSettingsSide}
-              />
-            )}
+        <SettingsWorkspace drafts={drafts} id={editorId}>
+          {({ overflowColumn, setOverflowColumn, hidden }) => {
+            const supporting = hasSupporting ? (
+              <section
+                key="supporting"
+                className="settings-blank-column settings-prototype-overflow"
+                ref={setOverflowColumn}
+                aria-label="Additional settings"
+              >
+                {tab === 'general' && generalSection === 'brain-memory' && (
+                  <div className="settings-overflow-content">
+                    <CuratorSettings savedProviders={selectableProviders} />
+                  </div>
+                )}
+                {tab === 'general' && generalSection === 'rail-panels' && (
+                  <div className="settings-overflow-content">
+                    <Field label="Panel options">
+                      <select
+                        value={railOptions}
+                        onChange={(event) => {
+                          const next = event.target.value === 'accounts' ? 'accounts' : 'agents';
+                          navigate(() => setRailOptions(next));
+                        }}
+                      >
+                        <option value="agents">Agents</option>
+                        <option value="accounts">Accounts</option>
+                      </select>
+                    </Field>
+                    <SettingsEditors selected={railOptions}>
+                      {railOptions === 'accounts' ? (
+                        <AccountRailSettings providers={savedProviders} />
+                      ) : (
+                        <AgentSidebarSettings
+                          groups={agentPanelGroups}
+                          preferences={agentRailPreferences ?? { view: 'regular', order: [] }}
+                          setPreferences={setAgentRailPreferences}
+                        />
+                      )}
+                    </SettingsEditors>
+                  </div>
+                )}
+                {tab === 'general' && generalSection === 'personalization' && (
+                  <div className="settings-personalization-appearance">
+                    <AppearanceSettings
+                      theme={theme}
+                      setTheme={setTheme}
+                      previewTheme={previewTheme}
+                    />
+                    <BrowserTabSettings />
+                  </div>
+                )}
+              </section>
+            ) : null;
+            return (
+              <div
+                hidden={hidden}
+                className={`settings-content-workspace settings-content-${workspaceLayout}${tab === 'connections' && connectionSection === 'model-providers' ? ' settings-content-models' : selectedContribution ? ' settings-content-extension' : ' settings-content-standard'}${boundedFamily ? ` settings-content-bounded settings-family-${boundedFamily}` : ''}${schedulingFamily ? ` settings-content-scheduling settings-family-${schedulingFamily}` : ''}${!isModelsWorkspace ? ' settings-content-normalized' : ''}`}
+                data-layout={workspaceLayout}
+                data-family={boundedFamily ?? schedulingFamily}
+                data-composition={isModelsWorkspace ? undefined : composition}
+              >
+                {workspaceLayout === 'inventory' && supporting}
+                <section
+                  key="configuration"
+                  className="settings-blank-column settings-prototype-configuration"
+                >
+                  {tab === 'connections' && connectionSection === 'sql-reporting' && (
+                    <ReportingSettings />
+                  )}
+                  {tab === 'connections' && connectionSection === 'opentelemetry' && (
+                    <OpenTelemetrySettings overflowTarget={overflowColumn} />
+                  )}
+                  {tab === 'general' && generalSection === 'personalization' && (
+                    <div className="settings-personalization-profile">
+                      <OperatorProfile onSaved={onOperatorProfileChanged} />
+                      <OperatorTimezone />
+                    </div>
+                  )}
+                  {tab === 'general' && generalSection === 'trace-retention' && (
+                    <RetentionSettings />
+                  )}
+                  {tab === 'general' && generalSection === 'brain-memory' && (
+                    <BrainEmbeddingSettings savedProviders={selectableProviders} />
+                  )}
+                  {tab === 'general' && generalSection === 'export' && (
+                    <ExportSettings overflowTarget={overflowColumn} />
+                  )}
+                  {tab === 'general' && generalSection === 'rail-panels' && (
+                    <RailLayoutSettings
+                      availablePanels={availablePanels}
+                      accepted={{
+                        chatSettingsSide,
+                        leftRailLayout,
+                        leftSinglePanel,
+                        leftTopPanel,
+                        leftBottomPanel,
+                        rightRailLayout,
+                        rightSinglePanel,
+                        rightTopPanel,
+                        rightBottomPanel,
+                      }}
+                      commit={(next) => {
+                        if (next.chatSettingsSide !== chatSettingsSide)
+                          setChatSettingsSide?.(next.chatSettingsSide);
+                        if (next.leftRailLayout !== leftRailLayout)
+                          setLeftRailLayout(next.leftRailLayout);
+                        if (next.leftSinglePanel !== leftSinglePanel)
+                          setLeftSinglePanel(next.leftSinglePanel);
+                        if (next.leftTopPanel !== leftTopPanel) setLeftTopPanel(next.leftTopPanel);
+                        if (next.leftBottomPanel !== leftBottomPanel)
+                          setLeftBottomPanel(next.leftBottomPanel);
+                        if (next.rightRailLayout !== rightRailLayout)
+                          setRightRailLayout(next.rightRailLayout);
+                        if (next.rightSinglePanel !== rightSinglePanel)
+                          setRightSinglePanel(next.rightSinglePanel);
+                        if (next.rightTopPanel !== rightTopPanel)
+                          setRightTopPanel(next.rightTopPanel);
+                        if (next.rightBottomPanel !== rightBottomPanel)
+                          setRightBottomPanel(next.rightBottomPanel);
+                      }}
+                      showChat={!!setChatSettingsSide}
+                    />
+                  )}
 
-            {tab === 'agents' &&
-              (agentGlobal ? (
-                globalSection === 'inner-self' ? (
-                  <InnerSelf overflowTarget={overflowColumn} />
-                ) : globalSection === 'privacy' ? (
-                  <AgentConversationPrivacy />
-                ) : globalSection === 'crons' ? (
-                  <AgentSchedules
-                    agentId={null}
-                    targets={enabledAgents(
-                      operationalAgents(catalog, activeModOwners ?? new Set()),
-                    )}
-                    savedProviders={selectableProviders}
-                    overflowTarget={overflowColumn}
-                  />
-                ) : globalSection === 'minions' ? (
-                  <MinionSettings key="global-minions" overflowTarget={overflowColumn} />
-                ) : globalSection === 'global-documents' ? (
-                  <GlobalProfileDocuments overflowTarget={overflowColumn} />
-                ) : (
-                  <ExecutionBoundaries overflowTarget={overflowColumn} />
-                )
-              ) : !settingsSelected ? (
-                <SettingSection title="Agent setup">
-                  <p className="hint">
-                    No agents configured yet. Create your first agent to unlock the rest of the
-                    agent settings.
-                  </p>
-                </SettingSection>
-              ) : agentSection === 'skills' ? (
-                <SkillsSettings
-                  agentView
-                  agents={agents}
-                  agentId={settingsSelected?.id ?? ''}
-                  overflowTarget={overflowColumn}
-                />
-              ) : agentSection === 'mcp-tools' ? (
-                <AgentMcpTools
-                  agentId={settingsSelected?.id ?? ''}
-                  overflowTarget={overflowColumn}
-                />
-              ) : (
-                <AgentSettings
-                  onOpenChat={onOpenChat}
-                  selected={settingsSelected}
-                  savedProviders={agentSection === 'details' ? savedProviders : selectableProviders}
-                  onAgentsChanged={onAgentsChanged}
-                  section={agentSection}
-                  overflowTarget={overflowColumn}
-                />
-              ))}
-            {tab === 'skills' && (
-              <SkillsSettings
-                agents={enabledAgents(agents)}
-                agentId={settingsSelected?.id ?? ''}
-                section={skillsSection}
-                onSectionChange={setSkillsSection}
-                overflowTarget={overflowColumn}
-              />
-            )}
-            {tab === 'connections' && connectionSection === 'authentication' && (
-              <AuthenticationSettings />
-            )}
-            {tab === 'connections' && connectionSection === 'model-providers' && (
-              <ModelConnections
-                key="models"
-                savedProviders={savedProviders}
-                onModelConnectionsChanged={onModelConnectionsChanged}
-                mcpConnections={null}
-                overflowTarget={overflowColumn}
-              />
-            )}
-            {tab === 'connections' && connectionSection === 'load-balancing' && (
-              <ModelConnections
-                key="load-balancing"
-                loadBalancing
-                savedProviders={savedProviders}
-                onModelConnectionsChanged={onModelConnectionsChanged}
-                mcpConnections={null}
-                overflowTarget={overflowColumn}
-              />
-            )}
-            {tab === 'connections' && connectionSection === 'mcp-servers' && (
-              <McpConnections overflowTarget={overflowColumn} />
-            )}
-            {tab === 'connections' && connectionSection === 'mcp-apps' && <McpAppsSettings />}
-            {tab === 'connections' && connectionSection === 'api-tokens' && (
-              <ApiTokensSettings overflowTarget={overflowColumn} />
-            )}
-            {tab === 'mods' && (
-              <ModsSettings section={modsSection} overflowTarget={overflowColumn} />
-            )}
-            {selectedContribution?.settingsUrl && (
-              <ModSettingsHost
-                key={`${selectedContribution.modId}:${selectedContribution.version ?? ''}`}
-                modId={selectedContribution.modId}
-                settingsUrl={`${selectedContribution.settingsUrl}${selectedContribution.version ? `?v=${encodeURIComponent(selectedContribution.version)}` : ''}`}
-                agents={enabledAgents(agents)}
-                onAgentsChanged={onAgentsChanged}
-                navigationTarget={modNavigationColumn}
-                overflowTarget={overflowColumn}
-                selectorTarget={modSelectorColumn}
-                onSelectorVisibilityChange={setHasModSelector}
-                selectedAgentId={selectedAgentId}
-                selectedSectionId={selectedModSettings?.id}
-                onSectionChange={
-                  selectedContribution.settings?.length
-                    ? (sectionId) => setTab(modSettingsTab(selectedContribution.modId, sectionId))
-                    : undefined
-                }
-              />
-            )}
-          </section>
-          {workspaceLayout !== 'inventory' && supporting}
-        </div>
+                  {tab === 'agents' &&
+                    (agentGlobal ? (
+                      globalSection === 'inner-self' ? (
+                        <InnerSelf overflowTarget={overflowColumn} />
+                      ) : globalSection === 'privacy' ? (
+                        <AgentConversationPrivacy />
+                      ) : globalSection === 'crons' ? (
+                        <AgentSchedules
+                          agentId={null}
+                          targets={enabledAgents(
+                            operationalAgents(catalog, activeModOwners ?? new Set()),
+                          )}
+                          savedProviders={selectableProviders}
+                          overflowTarget={overflowColumn}
+                        />
+                      ) : globalSection === 'minions' ? (
+                        <MinionSettings key="global-minions" overflowTarget={overflowColumn} />
+                      ) : globalSection === 'global-documents' ? (
+                        <GlobalProfileDocuments overflowTarget={overflowColumn} />
+                      ) : (
+                        <ExecutionBoundaries overflowTarget={overflowColumn} />
+                      )
+                    ) : !settingsSelected ? (
+                      <SettingSection title="Agent setup">
+                        <p className="hint">
+                          No agents configured yet. Create your first agent to unlock the rest of
+                          the agent settings.
+                        </p>
+                      </SettingSection>
+                    ) : agentSection === 'skills' ? (
+                      <SkillsSettings
+                        agentView
+                        agents={agents}
+                        agentId={settingsSelected?.id ?? ''}
+                        overflowTarget={overflowColumn}
+                      />
+                    ) : agentSection === 'mcp-tools' ? (
+                      <AgentMcpTools
+                        agentId={settingsSelected?.id ?? ''}
+                        overflowTarget={overflowColumn}
+                      />
+                    ) : (
+                      <AgentSettings
+                        onOpenChat={
+                          onOpenChat
+                            ? (...args) => leaveSettings(() => onOpenChat(...args))
+                            : undefined
+                        }
+                        selected={settingsSelected}
+                        savedProviders={
+                          agentSection === 'details' ? savedProviders : selectableProviders
+                        }
+                        onAgentsChanged={onAgentsChanged}
+                        section={agentSection}
+                        overflowTarget={overflowColumn}
+                      />
+                    ))}
+                  {tab === 'skills' && (
+                    <SkillsSettings
+                      agents={enabledAgents(agents)}
+                      agentId={settingsSelected?.id ?? ''}
+                      section={skillsSection}
+                      onSectionChange={setSkillsSection}
+                      overflowTarget={overflowColumn}
+                    />
+                  )}
+                  {tab === 'connections' && connectionSection === 'authentication' && (
+                    <AuthenticationSettings />
+                  )}
+                  {tab === 'connections' && connectionSection === 'model-providers' && (
+                    <ModelConnections
+                      key="models"
+                      savedProviders={savedProviders}
+                      onModelConnectionsChanged={onModelConnectionsChanged}
+                      mcpConnections={null}
+                      overflowTarget={overflowColumn}
+                    />
+                  )}
+                  {tab === 'connections' && connectionSection === 'load-balancing' && (
+                    <ModelConnections
+                      key="load-balancing"
+                      loadBalancing
+                      savedProviders={savedProviders}
+                      onModelConnectionsChanged={onModelConnectionsChanged}
+                      mcpConnections={null}
+                      overflowTarget={overflowColumn}
+                    />
+                  )}
+                  {tab === 'connections' && connectionSection === 'mcp-servers' && (
+                    <McpConnections overflowTarget={overflowColumn} />
+                  )}
+                  {tab === 'connections' && connectionSection === 'mcp-apps' && <McpAppsSettings />}
+                  {tab === 'connections' && connectionSection === 'api-tokens' && (
+                    <ApiTokensSettings overflowTarget={overflowColumn} />
+                  )}
+                  {tab === 'mods' && (
+                    <ModsSettings section={modsSection} overflowTarget={overflowColumn} />
+                  )}
+                  {selectedContribution?.settingsUrl && (
+                    <ModSettingsHost
+                      key={`${selectedContribution.modId}:${selectedContribution.version ?? ''}`}
+                      modId={selectedContribution.modId}
+                      settingsUrl={`${selectedContribution.settingsUrl}${selectedContribution.version ? `?v=${encodeURIComponent(selectedContribution.version)}` : ''}`}
+                      agents={enabledAgents(agents)}
+                      onAgentsChanged={onAgentsChanged}
+                      navigationTarget={hidden ? null : modNavigationColumn}
+                      overflowTarget={overflowColumn}
+                      selectorTarget={hidden ? null : modSelectorColumn}
+                      onSelectorVisibilityChange={hidden ? undefined : setHasModSelector}
+                      selectedAgentId={selectedAgentId}
+                      selectedSectionId={nativeSettingMatch?.[2]}
+                      onResolveDefault={(first) =>
+                        initialSections.current.set(selectedContribution.modId, first)
+                      }
+                      onSectionChange={(sectionId) => {
+                        const owner = selectedContribution.modId;
+                        // A dynamic extension can expose only a placeholder manifest ID.
+                        // Route its first section back to the same retained editor.
+                        const id =
+                          sectionId === initialSections.current.get(owner)
+                            ? (selectedContribution.settings?.[0]?.id ?? '__default__')
+                            : sectionId;
+                        setTab(modSettingsTab(owner, id));
+                      }}
+                    />
+                  )}
+                </section>
+                {workspaceLayout !== 'inventory' && supporting}
+              </div>
+            );
+          }}
+        </SettingsWorkspace>
         <aside
           className="settings-utility-panel"
           aria-label="System statistics"

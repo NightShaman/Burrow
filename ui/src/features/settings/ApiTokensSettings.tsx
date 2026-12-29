@@ -101,6 +101,7 @@ export function ApiTokensSettings({
     }
   };
   useUnsavedChanges({
+    operation: true,
     dirty: draftDirty,
     busy: busy !== 'idle',
     save: async () => {
