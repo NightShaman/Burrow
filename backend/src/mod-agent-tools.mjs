@@ -1,3 +1,8 @@
+// Only Core's pre-dispatch guards identify unavailable bindings, never host error text.
+export class ModProviderUnavailableError extends Error {
+  constructor() { super('mcp_provider_not_available'); }
+}
+
 const providers = new Map();
 const providerKey = (id) => id;
 export const modToolConnectionId = (id) => `mod.${id}`;
@@ -24,10 +29,16 @@ export function activeModToolConnection(id) {
   return mod?.status === 'loaded' && mod.host ? mod : null;
 }
 
+export function requireBoundModTool(id, mod, name) {
+  const tool = mod && activeModToolConnection(id) === mod && mod.tools.find(item => item.name === name);
+  if (!tool) throw new ModProviderUnavailableError();
+  return tool;
+}
+
 export function modToolConnections() {
   return [...providers.entries()].flatMap(([id, mod]) => activeModToolConnection(id) === mod
     ? [{ id, name: `Mod: ${mod.name}`, transport: 'mod', enabled: true, tools: mod.tools, mod, resolveProtectedReference: (name, reference, caller) => mod.host.resolveProtectedReference(name, reference, caller), invoke: (name, args, caller) => {
-      if (activeModToolConnection(id) !== mod || !mod.tools.some((tool) => tool.name === name)) throw new Error('mcp_provider_not_available');
+      requireBoundModTool(id, mod, name);
       return mod.host.invokeTool(name, args, caller.context, { abortSignal: caller.abortSignal });
     } }]
     : []);

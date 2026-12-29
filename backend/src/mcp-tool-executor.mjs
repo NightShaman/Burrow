@@ -8,7 +8,7 @@ import { redactProtectedText } from './redaction.mjs';
 import { persistMcpImages } from './mcp-image-content.mjs';
 import { invokeMcpTool, publicMcpError, publicMcpFailureDetail } from './mcporter-adapter.mjs';
 import { grantedMcpTool, mcpCapabilitiesReceipt, mcpProvidersReceipt } from './mcp-menu.mjs';
-import { activeModToolConnection } from './mod-agent-tools.mjs';
+import { requireBoundModTool, ModProviderUnavailableError } from './mod-agent-tools.mjs';
 import { credentialProducer, protectMcpOutput, protectToolOutput } from './protected-values.mjs';
 
 // burrow_api_request returns the Core HTTP response inside a successful MCP call.
@@ -86,11 +86,14 @@ export async function executeMcpTool({ action, modelConfig = null, executionCont
       // when a queued action executes later in the same turn.
       const mcp = executionContext?.stores?.mcp;
       if (!mcp) throw new Error('mcp_store_required');
-      const liveMod = activeModToolConnection(selected.connection.id);
-      const connection = await mcp.get(selected.connection.id);
-      if (!liveMod || liveMod !== selected.connection.mod || !liveMod.tools.some((tool) => tool.name === action.mcpToolName) || !connection?.enabled) throw new Error('mcp_provider_not_available');
+      const { id, mod } = selected.connection;
+      const connection = await mcp.get(id);
+      if (!connection?.enabled) throw new ModProviderUnavailableError();
+      requireBoundModTool(id, mod, action.mcpToolName);
       const grants = await mcp.agentTools(agentId, {availableOnly:true});
-      if (liveMod.tools.find((tool) => tool.name === action.mcpToolName)?.availability !== 'mod-authorized' && !grants.some((grant) => grant.connectionId === selected.connection.id && grant.toolName === action.mcpToolName && grant.enabled)) throw new Error('mcp_tool_not_granted');
+      // A replacement can remove the tool from available grants during lookup.
+      const tool = requireBoundModTool(id, mod, action.mcpToolName);
+      if (tool.availability !== 'mod-authorized' && !grants.some((grant) => grant.connectionId === selected.connection.id && grant.toolName === action.mcpToolName && grant.enabled)) throw new Error('mcp_tool_not_granted');
     } else if (agentId && executionContext?.stores?.mcp?.appAccess) {
       // The turn snapshot constrains what can be used; a live recheck may
       // revoke it but cannot add new authority. Visibility may change during
@@ -168,6 +171,7 @@ export async function executeMcpTool({ action, modelConfig = null, executionCont
       if (mcpApp) result[mcpAppActivity] = mcpApp;
     }
   } catch (error) {
+    if (error instanceof ModProviderUnavailableError) accessError = 'mcp_provider_not_available';
     const overflow = !accessError && selected.connection?.transport === 'mod' && isCoreResponseOverflow(error);
     const sensitiveProducer = credentialProducer({ provider: selected.connection?.name || action.mcpProvider, toolName: action.mcpToolName, mcpArguments: action.mcpArguments });
     result = {
