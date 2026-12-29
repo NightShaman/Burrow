@@ -217,6 +217,16 @@
           },
           "401": {
             "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "description": "Agent ID already exists (agent_id_exists).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -14112,7 +14122,8 @@
                   "sendId": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "UUID v4. Use a fresh ID for each intentional send, including identical text."
+                    "description": "UUID v4. Use a fresh ID for each intentional send, including identical text.",
+                    "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89aAbB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
                   }
                 },
                 "required": [
@@ -15085,7 +15096,27 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/AgentCreate"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentCreate"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "not": {
+                        "enum": [
+                          "global",
+                          ".",
+                          ".."
+                        ]
+                      },
+                      "description": "The shared skill catalog reserves global (400 agent_id_reserved); . and .. are invalid (400 agent_id_invalid)."
+                    }
+                  }
+                }
+              ]
             }
           }
         }
