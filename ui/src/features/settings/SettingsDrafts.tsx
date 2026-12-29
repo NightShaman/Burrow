@@ -13,6 +13,7 @@ import {
   UnsavedChangesProvider,
   useUnsavedChanges,
   type Registration,
+  type ReportWrite,
 } from '../../app/UnsavedChanges';
 
 const Shared = createContext(false);
@@ -64,6 +65,7 @@ export function useSettingsDrafts() {
   // reading live validation/dirty flags or advancing the leave guard.
   const [checkpoint, setCheckpoint] = useState<{ resolve: () => void }>();
   useLayoutEffect(() => checkpoint?.resolve(), [checkpoint]);
+  const [receipt, setReceipt] = useState('');
   const [failed, setFailed] = useState(false);
   const observe = useCallback<Observe>((id, slots) => {
     if (slots && [...slots].some(({ current }) => current.dirty || current.busy))
@@ -92,6 +94,13 @@ export function useSettingsDrafts() {
     lock.current = true;
     setSaving(true);
     setFailed(false);
+    setReceipt('');
+    const writes: string[] = [];
+    let uncertain = false;
+    const record: ReportWrite = (label, outcome) => {
+      writes.push(`${outcome}: ${label}.`);
+      if (outcome === 'Unverified') uncertain = true;
+    };
     let ok = true;
     try {
       // Serial saves let dependent forms see earlier acknowledgements. A failed
@@ -99,7 +108,12 @@ export function useSettingsDrafts() {
       for (const slot of entries().filter((r) => r.current.dirty && !r.current.operation)) {
         if (!entries().includes(slot) || !slot.current.dirty) continue;
         try {
-          if (slot.current.busy || !(await slot.current.save())) ok = false;
+          const editor = slot.current;
+          if (
+            editor.busy ||
+            !(await (editor.saveWithReport ? editor.saveWithReport(record) : editor.save()))
+          )
+            ok = false;
         } catch {
           ok = false;
         }
@@ -107,6 +121,8 @@ export function useSettingsDrafts() {
       }
       if (entries().some((r) => !r.current.operation && (r.current.dirty || r.current.busy)))
         ok = false;
+      if (uncertain) writes.push('Retrying may repeat an unverified write.');
+      if (writes.length) setReceipt(`Last save: ${writes.join(' ')}`);
       setFailed(!ok);
       return ok && !entries().some((r) => r.current.dirty);
     } finally {
@@ -117,6 +133,7 @@ export function useSettingsDrafts() {
   const discard = () => {
     if (lock.current || busy) return;
     setFailed(false);
+    setReceipt('');
     for (const slot of entries()) if (slot.current.dirty) slot.current.discard();
   };
   useUnsavedChanges({ dirty, busy, save, discard });
@@ -128,10 +145,17 @@ export function useSettingsDrafts() {
         .filter(Boolean)
         .join(' ')
     : '';
-  const report =
+  const issues =
     feedback && outstanding.some((r) => !r.current.saveFeedback)
       ? `${feedback} Other settings also remain unsaved.`
       : feedback;
+  const report = [
+    receipt,
+    issues,
+    receipt && failed && !issues ? 'Some changes remain unsaved.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const actions = (
     <div className="settings-draft-actions">
       <div className="sr-only" role="status">
@@ -139,12 +163,20 @@ export function useSettingsDrafts() {
       </div>
       {report ? (
         <>
-          <span>Unsaved changes</span>
+          <span>
+            {hasChanges
+              ? failed && !issues
+                ? 'Save incomplete'
+                : 'Unsaved changes'
+              : dirty
+                ? 'Pending action'
+                : 'Saved'}
+          </span>
           <button
             type="button"
             className="secondary"
             popoverTarget={reportId}
-            aria-label="Review save issues"
+            aria-label={issues ? 'Review save issues' : 'Review last save'}
           >
             Review
           </button>

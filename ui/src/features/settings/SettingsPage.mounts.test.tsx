@@ -1143,7 +1143,7 @@ it('keeps native and Mod drafts across sections, guards departure, and retries o
   click('Stay');
   expect(leave).not.toHaveBeenCalled();
   click('Save changes');
-  await screen.findByText('Save failed');
+  await screen.findByText('Save incomplete');
   expect(write).toHaveBeenCalledTimes(1);
   expect(secondarySave).toHaveBeenCalledTimes(1);
   expect(modSave).toHaveBeenCalledTimes(1);

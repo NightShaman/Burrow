@@ -1,3 +1,4 @@
+import type { ReportWrite } from '../../app/UnsavedChanges';
 import { useGeneralActions } from './GeneralDraft';
 import { Field } from './SettingsPrimitives';
 import { useEffect, useRef, useState } from 'react';
@@ -7,6 +8,8 @@ type Tool = { connectionId: string | null; toolName: string };
 type Override = Tool & { effort: string };
 type Policy = { ok: boolean; nativeTools: string[]; efforts: string[]; overrides: Override[] };
 const path = '/api/settings/tool-reasoning';
+const label = (row: Tool) =>
+  row.connectionId ? `${row.connectionId} / ${row.toolName}` : row.toolName;
 const toolKey = ({ connectionId, toolName }: Tool) => JSON.stringify([connectionId, toolName]);
 function readPolicy(data: Policy) {
   if (
@@ -44,7 +47,7 @@ export function useToolReasoning() {
     setDraft({});
     setError('');
   };
-  const save = async (row: Override) => {
+  const save = async (row: Override, report?: ReportWrite) => {
     if (saving.current) return false;
     saving.current = true;
 
@@ -62,12 +65,25 @@ export function useToolReasoning() {
         throw new Error('Minimum not acknowledged.');
       setPolicy(updated);
       setDraft((current) => {
+        if (current[toolKey(row)] !== row) return current;
         const next = { ...current };
         delete next[toolKey(row)];
         return next;
       });
+      report?.(label(row), 'Acknowledged');
       return true;
-    } catch {
+    } catch (cause) {
+      const rejected =
+        cause instanceof Error &&
+        'status' in cause &&
+        cause.status === 400 &&
+        'code' in cause &&
+        cause.code === 'tool_reasoning_override_invalid';
+      report?.(label(row), rejected ? 'Rejected' : 'Unverified');
+      if (rejected) {
+        setError(`Minimum rejected for ${row.toolName}.`);
+        return false;
+      }
       setError(`Could not verify the minimum for ${row.toolName}.`);
       return false;
     } finally {
@@ -75,16 +91,21 @@ export function useToolReasoning() {
       setBusy(false);
     }
   };
+  const saveRows = async (report?: ReportWrite) => {
+    const rows = Object.values(draft);
+    for (const [index, row] of rows.entries()) {
+      if (!(await save(row, report))) {
+        for (const skipped of rows.slice(index + 1)) report?.(label(skipped), 'Not attempted');
+        return false;
+      }
+    }
+    return true;
+  };
   const actions = useGeneralActions({
     dirty: Object.keys(draft).length > 0,
     busy,
-
-    save: async () => {
-      for (const row of Object.values(draft)) {
-        if (!(await save(row))) return false;
-      }
-      return true;
-    },
+    save: saveRows,
+    saveWithReport: saveRows,
     discard,
   });
   const control = (connectionId: string | null, toolName: string) => {

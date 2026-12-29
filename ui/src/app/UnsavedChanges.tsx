@@ -9,7 +9,12 @@ import {
 } from 'react';
 import { AccessibleModal } from './AccessibleModal';
 
+export type ReportWrite = (
+  label: string,
+  outcome: 'Acknowledged' | 'Unverified' | 'Rejected' | 'Not attempted',
+) => void;
 export type UnsavedDraft = {
+  saveWithReport?: (report: ReportWrite) => Promise<boolean>;
   saveFeedback?: string;
   dirty: boolean;
   busy: boolean;

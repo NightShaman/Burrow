@@ -167,6 +167,7 @@ it.each([
 it.each([
   ['null', null],
   ['empty ACK', {}],
+  ['mismatched string', { suffix: 'Dev' }],
   ['wrong type', { suffix: 42 }],
   ['untrimmed string', { suffix: ' Prod ' }],
   ['overlong string', { suffix: 'x'.repeat(81) }],

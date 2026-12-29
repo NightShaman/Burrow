@@ -5,7 +5,9 @@ import { useUnsavedChanges, type UnsavedDraft } from '../../app/UnsavedChanges';
 
 export function useGeneralActions(draft: UnsavedDraft, invalid = false, allowInitialSave = false) {
   const shared = useSharedSettingsActions();
-  useUnsavedChanges(shared && invalid ? { ...draft, save: async () => false } : draft);
+  useUnsavedChanges(
+    shared && invalid ? { ...draft, saveWithReport: undefined, save: async () => false } : draft,
+  );
   return <GeneralActions draft={draft} invalid={invalid} allowInitialSave={allowInitialSave} />;
 }
 export function GeneralActions({

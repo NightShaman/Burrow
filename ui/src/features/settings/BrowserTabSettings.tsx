@@ -1,3 +1,4 @@
+import type { ReportWrite } from '../../app/UnsavedChanges';
 import { apiErrorMessage } from '../../app/apiError';
 import { useEffect, useRef, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
@@ -50,10 +51,10 @@ export function BrowserTabSettings() {
     };
   }, [retry]);
 
-  const save = async (draft = suffix) => {
+  const save = async (report?: ReportWrite) => {
     if (!loaded || !owner.current || saving.current) return false;
     const ticket = owner.current;
-    const normalized = draft.trim();
+    const normalized = suffix.trim();
     if (Array.from(normalized).length > suffixLimit) return false;
     if (normalized === baseline) {
       setSuffix(baseline);
@@ -71,15 +72,17 @@ export function BrowserTabSettings() {
       );
       if (owner.current !== ticket) return false;
       // Do not publish a title event or accept malformed response values.
-      if (!result || !validSuffix(result.suffix))
+      if (!result || result.suffix !== normalized)
         throw new Error('Invalid browser tab save response.');
-      setSuffix(result.suffix);
+      setSuffix((current) => (current === suffix ? result.suffix : current));
       setBaseline(result.suffix);
+      report?.('Browser tab suffix', 'Acknowledged');
       window.dispatchEvent(new CustomEvent(browserTabChanged, { detail: result.suffix }));
       setNotice('Browser tab suffix saved.');
       return true;
     } catch (cause) {
       if (owner.current !== ticket) return false;
+      report?.('Browser tab suffix', 'Unverified');
       setError(apiErrorMessage(cause, 'Could not save browser tab suffix.'));
       return false;
     } finally {
@@ -96,6 +99,7 @@ export function BrowserTabSettings() {
       dirty: loaded && suffix !== baseline,
       busy,
       save,
+      saveWithReport: save,
       discard: () => {
         setSuffix(baseline);
         setError('');
