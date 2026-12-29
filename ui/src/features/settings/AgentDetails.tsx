@@ -11,6 +11,7 @@ import { optimizeAvatar } from '../../app/avatar';
 import { AgentReferenceSheets } from './AgentReferenceSheets';
 import { Field, SettingSection } from './SettingsPrimitives';
 
+const missingName = 'An agent needs a display name.';
 type Details = { name: string; avatar: string; enabled: boolean };
 type DetailField = keyof Details;
 
@@ -82,6 +83,7 @@ export function AgentDetails({
   );
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [saveFeedback, setSaveFeedback] = useState('');
   const [failed, setFailed] = useState<Failures>({});
   const [refreshError, setRefreshError] = useState('');
   const accepted = useRef<Accepted>({
@@ -137,6 +139,7 @@ export function AgentDetails({
   };
   const save = async () => {
     if (!owner.current || working.current) return false;
+    setSaveFeedback('');
     const values = latest.current.draft;
     const fields = (['name', 'avatar', 'enabled'] as DetailField[]).filter(
       (field) => values[field] !== latest.current.baseline[field] || latest.current.failed[field],
@@ -144,7 +147,7 @@ export function AgentDetails({
     const includes = (field: DetailField) => fields.includes(field);
     const next = { ...values, name: includes('name') ? values.name.trim() : values.name };
     if (includes('name') && !next.name) {
-      setError('An agent needs a display name.');
+      setError(missingName);
       setNotice('');
       return false;
     }
@@ -230,12 +233,17 @@ export function AgentDetails({
         delete failures[field];
       });
       const baselineNext = { ...latest.current.baseline };
+      const rejected = new Map<string, string>();
       let anyAccepted = false;
       results.forEach((result, index) => {
         const request = requests[index];
         if (result.status === 'rejected') {
           const message =
             result.reason instanceof Error ? result.reason.message : 'Request failed.';
+          rejected.set(
+            message,
+            `${request.endpoint === 'agent' ? 'Agent' : 'Identity'}: ${message}`,
+          );
           request.fields.forEach((field) => {
             failures[field] = message;
           });
@@ -276,7 +284,27 @@ export function AgentDetails({
         latest.current.draft = updated;
         return updated;
       });
-      const messages = [...new Set(Object.values(failures))];
+      if (results.some((result) => result.status === 'rejected')) {
+        const describe = (status: 'fulfilled' | 'rejected') =>
+          requests
+            .flatMap(({ endpoint, fields }, index) =>
+              results[index].status !== status
+                ? []
+                : fields.map((field) =>
+                    field === 'name'
+                      ? `displayed name (${endpoint === 'agent' ? 'agent' : 'identity'})`
+                      : field === 'enabled'
+                        ? 'Enabled'
+                        : 'avatar',
+                  ),
+            )
+            .join(', ');
+        const savedFields = describe('fulfilled');
+        setSaveFeedback(
+          `Last attempt: ${savedFields ? `Saved: ${savedFields}. ` : 'No saves confirmed. '}Pending: ${describe('rejected')}. Discard clears pending edits only; it does not undo saved changes.`,
+        );
+      }
+      const messages = rejected.size > 1 ? [...rejected.values()] : [...rejected.keys()];
       setError(messages.length ? `Could not save agent: ${messages.join('; ')}` : '');
       const succeeded = !fields.some((field) => failures[field]);
       if (succeeded && requests.length) setNotice('Agent details saved.');
@@ -356,6 +384,10 @@ export function AgentDetails({
     }
   };
   const actions = useGeneralActions({
+    saveFeedback:
+      saveFeedback || error === missingName
+        ? `Agent details (${resourceId}): ${[saveFeedback, error].filter(Boolean).join(' ')}`
+        : undefined,
     dirty:
       draft.name !== baseline.name ||
       draft.avatar !== baseline.avatar ||
@@ -368,6 +400,7 @@ export function AgentDetails({
     // Keep endpoint baselines separate. Future Save-all scopes only dirty fields,
     // so an abandoned partial rename is not replayed by an unrelated edit.
     discard: () => {
+      setSaveFeedback('');
       setDraft(latest.current.baseline);
       setAvatarFileName('');
       setError('');
@@ -518,6 +551,7 @@ export function AgentDetails({
             </button>
           </>
         )}
+        {saveFeedback && <p role="status">{saveFeedback}</p>}
         {error && (
           <p className="settings-request-error" role="alert">
             {error}

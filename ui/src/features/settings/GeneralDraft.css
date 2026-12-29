@@ -61,3 +61,13 @@
     gap: 4px;
   }
 }
+.settings-save-report {
+  max-width: min(28rem, 85vw);
+  padding: 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

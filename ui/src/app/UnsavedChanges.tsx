@@ -10,6 +10,7 @@ import {
 import { AccessibleModal } from './AccessibleModal';
 
 export type UnsavedDraft = {
+  saveFeedback?: string;
   dirty: boolean;
   busy: boolean;
   save: () => Promise<boolean>;

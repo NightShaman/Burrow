@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -73,6 +74,7 @@ export function useSettingsDrafts() {
       [...group].some((r) => r.current.dirty),
       [...group].some((r) => r.current.dirty && !r.current.operation),
       [...group].some((r) => r.current.busy),
+      [...group].map((r) => r.current.saveFeedback).filter(Boolean),
     ]);
     const next = JSON.stringify(snapshot);
     if (next !== previous.current) {
@@ -118,14 +120,52 @@ export function useSettingsDrafts() {
     for (const slot of entries()) if (slot.current.dirty) slot.current.discard();
   };
   useUnsavedChanges({ dirty, busy, save, discard });
+  const reportId = useId();
+  const outstanding = entries().filter((r) => r.current.dirty && !r.current.operation);
+  const feedback = failed
+    ? outstanding
+        .map((r) => r.current.saveFeedback)
+        .filter(Boolean)
+        .join(' ')
+    : '';
+  const report =
+    feedback && outstanding.some((r) => !r.current.saveFeedback)
+      ? `${feedback} Other settings also remain unsaved.`
+      : feedback;
   const actions = (
     <div className="settings-draft-actions">
-      <span
-        role="status"
-        title={failed ? 'Some changes could not be saved. Review and retry.' : undefined}
-      >
-        {dirty ? (failed ? 'Save failed' : hasChanges ? 'Unsaved changes' : 'Pending action') : ''}
-      </span>
+      <div className="sr-only" role="status">
+        {report}
+      </div>
+      {report ? (
+        <>
+          <span>Unsaved changes</span>
+          <button
+            type="button"
+            className="secondary"
+            popoverTarget={reportId}
+            aria-label="Review save issues"
+          >
+            Review
+          </button>
+          <div id={reportId} popover="auto" className="settings-save-report">
+            {report}
+          </div>
+        </>
+      ) : (
+        <span
+          role="status"
+          title={failed ? 'Some changes could not be saved. Review and retry.' : undefined}
+        >
+          {dirty
+            ? failed
+              ? 'Save failed'
+              : hasChanges
+                ? 'Unsaved changes'
+                : 'Pending action'
+            : ''}
+        </span>
+      )}
       <button type="button" className="secondary" disabled={!dirty || busy} onClick={discard}>
         Discard
       </button>

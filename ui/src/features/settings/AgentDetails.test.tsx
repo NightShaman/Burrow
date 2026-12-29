@@ -238,6 +238,11 @@ it('keeps failed drafts guarded through Stay, a failed guard retry, and a succes
   fireEvent.blur(name());
   fireEvent.click(detailsSave());
   await screen.findByText('Could not save agent: denied');
+  expect(
+    screen.getByText(
+      /No saves confirmed. Pending: displayed name \(agent\), displayed name \(identity\)/,
+    ),
+  ).toBeTruthy();
   fireEvent.click(screen.getByText('Leave'));
   fireEvent.click(screen.getByText('Stay'));
   expect(name().value).toBe('Beta');
@@ -415,6 +420,16 @@ it('publishes accepted baselines before refresh and retries only the latest cata
   expect(api).toHaveBeenCalledTimes(2);
 });
 
+it('keeps both error reasons when the same displayed name fails twice', async () => {
+  vi.mocked(api).mockImplementation((_, init) =>
+    Promise.reject(new Error(`${init?.method} denied`)),
+  );
+  render(<Form leave={vi.fn()} />);
+  fireEvent.change(name(), { target: { value: 'Beta' } });
+  fireEvent.click(detailsSave());
+  await screen.findByText('Could not save agent: Agent: PATCH denied; Identity: PUT denied');
+});
+
 for (const rejectedMethod of ['PATCH', 'PUT']) {
   it(`retries only the failed ${rejectedMethod} after a partial name save`, async () => {
     vi.mocked(api).mockImplementation((path, init) =>
@@ -429,6 +444,13 @@ for (const rejectedMethod of ['PATCH', 'PUT']) {
     fireEvent.blur(name());
     fireEvent.click(detailsSave());
     await screen.findByText('Could not save agent: partial');
+    const [saved, pending] =
+      rejectedMethod === 'PATCH' ? ['identity', 'agent'] : ['agent', 'identity'];
+    expect(
+      screen.getByText(
+        `Last attempt: Saved: displayed name (${saved}). Pending: displayed name (${pending}). Discard clears pending edits only; it does not undo saved changes.`,
+      ),
+    ).toBeTruthy();
     expect(changed).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByText('Leave'));
     expect(screen.getAllByText('Unsaved changes')[0]).toBeTruthy();
@@ -605,9 +627,15 @@ it('discard after a mixed guard Save retains accepted name/enabled changes but a
   fireEvent.click(screen.getByText('Leave'));
   fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
   await screen.findByText('Could not save agent: identity denied');
+  expect(
+    screen.getByText(
+      /Saved: displayed name \(agent\), Enabled. Pending: displayed name \(identity\), avatar/,
+    ),
+  ).toBeTruthy();
   expect(leave).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Leave'));
   fireEvent.click(screen.getAllByText('Discard').at(-1)!);
+  expect(screen.queryByText(/Last attempt:/)).toBeNull();
   expect(leave).toHaveBeenCalledOnce();
   expect(name().value).toBe('Beta');
   expect(screen.getByRole('checkbox', { name: 'Enabled' })).toHaveProperty('checked', false);
