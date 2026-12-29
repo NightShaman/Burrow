@@ -218,6 +218,7 @@ export class PostgresChatInputStore {
     const capturedSnapshot = (() => { try { return { value: args.snapshot == null ? null : jsonClone(args.snapshot, 'snapshot') }; } catch (error) { return { error }; } })();
     return withPostgresTransaction(this.pool, async client => {
       const now = nowIso(this.clock), current = await sessionLock(client, ids, now, true);
+      if (args.claimBroadcast && !await args.claimBroadcast(client)) return null;
       if (generation != null && generation !== current) throw bad('chat_input_generation_conflict', 409);
       const prior = (await client.query(`SELECT * FROM chat_inputs WHERE agent_id=$1 AND session_id=$2 AND generation=$3 AND idempotency_key=$4`, [...ids, current, idempotencyKey])).rows[0];
       if (prior) {

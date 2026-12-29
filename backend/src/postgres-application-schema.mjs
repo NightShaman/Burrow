@@ -679,4 +679,15 @@ ALTER TABLE scheduled_jobs ADD COLUMN destination_mod_id TEXT, ADD COLUMN destin
   { version: 165, name: 'forge-gallery-sibling-order', sql: `
 ALTER TABLE forge_gallery_folders ADD COLUMN sibling_order BIGINT NOT NULL DEFAULT 0;
 ` },
+  { version: 166, name: 'operator-broadcast-replay', sql: `
+CREATE TABLE operator_broadcast_sends (
+  sender_key TEXT NOT NULL, send_id UUID NOT NULL, payload TEXT NOT NULL, audience TEXT[] NOT NULL, label TEXT NOT NULL,
+  PRIMARY KEY(sender_key, send_id)
+);
+CREATE TABLE operator_broadcast_receipts (
+  sender_key TEXT NOT NULL, send_id UUID NOT NULL, recipient_key TEXT NOT NULL,
+  PRIMARY KEY(sender_key, send_id, recipient_key),
+  FOREIGN KEY(sender_key, send_id) REFERENCES operator_broadcast_sends(sender_key, send_id)
+);
+` },
 ]);

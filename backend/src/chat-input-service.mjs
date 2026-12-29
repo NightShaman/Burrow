@@ -9,14 +9,14 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
     if (!run || run.sessionId !== sessionId || run.lane === 'side_question' || run.controller.signal.aborted) fail('chat_input_target_not_active');
     return run;
   }
-  async function submit(body, operatorLinks = false, broadcast = null) {
+  async function submit(body, operatorLinks = false, broadcast = null, claimBroadcast = null) {
     const runtime = await resolveAgentRuntime(body.agentId);
     // Cover snapshot capture through durable admission. Once queued the
     // pending input itself prevents switching until execution finishes.
-    const admit = () => submitForAgent(runtime, body, operatorLinks, broadcast);
+    const admit = () => submitForAgent(runtime, body, operatorLinks, broadcast, claimBroadcast);
     return stores.memoryEras ? stores.memoryEras.during(runtime.agentId, admit) : admit();
   }
-  async function submitForAgent(runtime, body, operatorLinks, broadcast) {
+  async function submitForAgent(runtime, body, operatorLinks, broadcast, claimBroadcast) {
     const normalized = chatTurnInputFromBody({ body });
     const identity = { agentId: runtime.agentId, sessionId: normalized.sessionId };
     const input = { ...identity, intent: body.intent, generation: body.generation, idempotencyKey: body.idempotencyKey,
@@ -39,7 +39,8 @@ export function createChatInputService({ stores, activeRuns, runner, resolveAgen
       if (!side || side.intent !== 'side_question' || side.status !== 'succeeded') fail('chat_input_promotion_source_invalid', 400);
       input.generation ??= side.generation;
     }
-    const accepted = await stores.chatInputs.submit({ ...input, snapshot });
+    const accepted = await stores.chatInputs.submit({ ...input, snapshot, claimBroadcast });
+    if (claimBroadcast && accepted === null) return { ok: true, replay: true };
     void runner.wake().catch(() => {});
     return { ok: true, input: accepted };
   }

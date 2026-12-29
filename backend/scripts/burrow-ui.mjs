@@ -868,6 +868,7 @@ async function authorizeRequest(req, res, url) {
   const runtime = await runtimeConfig();
   const auth = runtime.ui || {};
   const mode = auth.authMode || 'none';
+  if (url.pathname === '/api/operator/broadcast') req.broadcastRealm = [mode, mode === 'oidc' ? auth.oidc?.issuer : null];
   const scopedRequest = url.pathname === '/api/mod-management/secret-reference-pages'
     || url.pathname === '/api/mod-management/operations' || url.pathname.startsWith('/api/mod-management/operations/');
   if (scopedRequest && mode === 'none') req.referenceScope = [mode];

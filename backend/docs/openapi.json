@@ -14037,7 +14037,7 @@
         ],
         "operationId": "sendOperatorBroadcast",
         "summary": "Send individual private operator messages",
-        "description": "Operator UI only. Messages enter each selected default session queue independently, respecting Stop holds. Success means admission, not completed inference. Announcements append user history without waking. Duplicate IDs deliver once.",
+        "description": "Operator UI only. Messages enter each selected default session queue independently, respecting Stop holds. Success means admission, not completed inference. Announcements append user history without waking. Duplicate IDs deliver once. Optional sendId deduplicates across requests for the same operator. Retry the same mode and exact message for the original set or a subset; changed content, mode or additional recipients return 409 broadcast_send_conflict. Results cover only requested recipients and eligibility is checked on each request. Without sendId each request is independent.",
         "responses": {
           "200": {
             "description": "Success",
@@ -14080,6 +14080,9 @@
           },
           "403": {
             "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
           }
         },
         "requestBody": {
@@ -14105,6 +14108,11 @@
                       "message",
                       "announcement"
                     ]
+                  },
+                  "sendId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "UUID v4. Use a fresh ID for each intentional send, including identical text."
                   }
                 },
                 "required": [

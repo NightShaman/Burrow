@@ -303,7 +303,7 @@ export class PostgresSessionStore {
     }, { signal });
   }
 
-  async append({ agentId: rawAgentId, sessionId: rawSessionId, entry, idempotencyKey = null } = {}) {
+  async append({ agentId: rawAgentId, sessionId: rawSessionId, entry, idempotencyKey = null, claimBroadcast } = {}) {
     const agentId = required(rawAgentId, 'agentId'); const sid = required(rawSessionId, 'sessionId');
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('session_entry_required');
     const now = this.clock();
@@ -311,6 +311,7 @@ export class PostgresSessionStore {
       await client.query(`INSERT INTO conversation_sessions(agent_id,session_id,metadata,created_at,updated_at) VALUES($1,$2,'{}'::jsonb,$3,$3) ON CONFLICT(agent_id,session_id) DO NOTHING`, [agentId, sid, now]);
       // Row lock serializes appenders before identity allocation, making commit-order paging complete.
       await client.query('SELECT 1 FROM conversation_sessions WHERE agent_id=$1 AND session_id=$2 FOR UPDATE', [agentId, sid]);
+      if (claimBroadcast && !await claimBroadcast(client)) return null;
       return this.appendLocked(client, { agentId, sid, entry, idempotencyKey, now });
     });
   }
