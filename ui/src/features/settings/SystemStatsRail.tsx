@@ -1,25 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { api, type RuntimeHealth, type RuntimeMetrics } from '../../app/api';
-
-type DetailedRuntimeHealth = RuntimeHealth & {
-  runtime?: string;
-  ui?: { authEnabled?: boolean; authMode?: string; authSource?: string };
-  memory?: { configured?: boolean; owner?: string };
-  model?: {
-    configured?: boolean;
-    providerName?: string;
-    provider?: string;
-    model?: string;
-    reasoningEffort?: string;
-    contextWindow?: number;
-    temperature?: number;
-  };
-  policy?: { packs?: number; enabledHardBlockCount?: number; hardBlockCount?: number };
-  traces?: RuntimeHealth['traces'] & {
-    rateLastHour?: { runs?: number; allocatedBytes?: number };
-    retention?: { retention?: { traceMaxAgeDays?: number; traceMaxBytes?: number } };
-  };
-};
+import { useMemo } from 'react';
+import { useSystemStats } from '../../app/useSystemStats';
 
 function formatBytes(bytes?: number | null) {
   if (bytes === undefined || bytes === null || !Number.isFinite(bytes)) return 'Unavailable';
@@ -88,37 +68,7 @@ function BuildStat({ label, value }: { label: string; value: string }) {
 }
 
 export function SystemStatsRail({ active }: { active: boolean }) {
-  const [health, setHealth] = useState<DetailedRuntimeHealth | null>(null);
-  const [metrics, setMetrics] = useState<RuntimeMetrics | null>(null);
-  const [error, setError] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-
-  useEffect(() => {
-    if (!active) return;
-    let alive = true;
-    const load = () => {
-      void Promise.all([
-        api<DetailedRuntimeHealth>('/api/health'),
-        api<RuntimeMetrics>('/api/metrics'),
-      ])
-        .then(([nextHealth, nextMetrics]) => {
-          if (!alive) return;
-          setHealth(nextHealth);
-          setMetrics(nextMetrics);
-          setError(false);
-          setUpdatedAt(new Date());
-        })
-        .catch(() => {
-          if (alive) setError(true);
-        });
-    };
-    load();
-    const timer = window.setInterval(load, 10_000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [active]);
+  const { health, metrics, error, updatedAt } = useSystemStats(active);
 
   const diskUsed = percent(metrics?.filesystem.usedBytes, metrics?.filesystem.totalBytes);
   const heapUsed = percent(metrics?.process.heapUsedBytes, metrics?.process.heapTotalBytes);

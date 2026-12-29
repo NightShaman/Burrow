@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../app/api';
 import { SystemPanel } from '../workspace/WorkspaceRail';
@@ -40,4 +40,37 @@ it('renders both system rails when metrics omit the retired settings database fo
   expect(screen.getByText('UI').nextElementSibling?.textContent).toBe('development');
   expect(screen.getByText('Local runtime')).toBeTruthy();
   expect(screen.queryByText('Settings database')).toBeNull();
+});
+
+it('shares one pending refresh until the last active slot leaves and retries after timeout', async () => {
+  vi.useFakeTimers();
+  try {
+    let fail!: () => void;
+    const mock = vi
+      .mocked(api)
+      .mockReset()
+      .mockImplementation(async (path) =>
+        path === '/api/health'
+          ? { ok: true }
+          : new Promise((_, reject) => {
+              fail = () => reject(new DOMException('Deadline', 'TimeoutError'));
+            }),
+      );
+    const first = render(<SystemStatsRail active />);
+    const second = render(<SystemPanel provider="Test" providerConnectionStatus="connected" />);
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(mock.mock.calls.map(([path]) => path)).toEqual(['/api/health', '/api/metrics']);
+    second.unmount();
+    expect(mock.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    await act(async () => fail());
+    expect(mock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(mock).toHaveBeenCalledTimes(4);
+    first.rerender(<SystemStatsRail active={false} />);
+    expect(mock.mock.calls[3][1]?.signal?.aborted).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(mock).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });

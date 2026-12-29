@@ -4,7 +4,7 @@ import { nativeMinionLabels } from '../../app/minionLabels';
 import { useEffect, useId, useState, type PointerEvent, type ReactNode } from 'react';
 import type { Agent, PanelId } from '../../app/types';
 import type { RailLayout } from '../../app/usePersistedLayout';
-import { api, type RuntimeHealth, type RuntimeMetrics } from '../../app/api';
+import { useSystemStats } from '../../app/useSystemStats';
 import type { ProviderConnectionStatus } from '../../app/useRuntimeDashboard';
 import { getPanelTitle, type PanelDefinition } from '../../app/panelRegistry';
 import { orderAgents, type AgentRailView } from '../../app/useAgentRailPreferences';
@@ -190,41 +190,19 @@ export function SystemPanel({
   providerConnectionStatus: ProviderConnectionStatus;
 }) {
   const [now, setNow] = useState(() => new Date());
-  const [runtimeStatus, setRuntimeStatus] = useState<ProviderConnectionStatus>('checking');
-  const [health, setHealth] = useState<RuntimeHealth | null>(null);
-  const [metrics, setMetrics] = useState<RuntimeMetrics | null>(null);
+  const statsSnapshot = useSystemStats(true);
+  const health = statsSnapshot.error ? null : statsSnapshot.health;
+  const metrics = statsSnapshot.error ? null : statsSnapshot.metrics;
+  const runtimeStatus: ProviderConnectionStatus = statsSnapshot.error
+    ? 'disconnected'
+    : !health
+      ? 'checking'
+      : health.ok
+        ? 'connected'
+        : 'disconnected';
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
-  useEffect(() => {
-    let active = true;
-    setRuntimeStatus('checking');
-    setHealth(null);
-    setMetrics(null);
-    const load = () => {
-      void Promise.all([api<RuntimeHealth>('/api/health'), api<RuntimeMetrics>('/api/metrics')])
-        .then(([nextHealth, nextMetrics]) => {
-          if (active) {
-            setHealth(nextHealth);
-            setMetrics(nextMetrics);
-            setRuntimeStatus(nextHealth.ok ? 'connected' : 'disconnected');
-          }
-        })
-        .catch(() => {
-          if (active) {
-            setHealth(null);
-            setMetrics(null);
-            setRuntimeStatus('disconnected');
-          }
-        });
-    };
-    load();
-    const timer = window.setInterval(load, 10000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
   }, []);
   const traces = health?.traces;
   const process = metrics?.process;
