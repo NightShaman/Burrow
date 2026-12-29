@@ -1,3 +1,4 @@
+import { useGalleryDrag } from './useGalleryDrag';
 import { apiErrorMessage } from '../../app/apiError';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useConfirm } from '../../app/ConfirmDialog';
@@ -16,6 +17,12 @@ type Artifact = {
   downloadUrl: string;
 };
 type Picture = { id: string; name: string; artifact: Artifact; jobId: string; artifactId: string };
+type Move = {
+  jobId: string;
+  artifactId: string;
+  folderId: string | null;
+  expectedFolderId: string | null;
+};
 type Folder = { id: string; name: string; parentId: string | null };
 type Catalog = {
   folders: Folder[];
@@ -51,7 +58,13 @@ export function ForgeGallery({
     owned
       .api<Catalog>('/api/forge/gallery')
       .then((data) => {
-        if (active) setCatalog(data);
+        if (active) {
+          setCatalog(data);
+          setSelected([]);
+          setUndo([]);
+          anchor.current = null;
+          setCurrent((id) => (data.folders.some((f) => f.id === id) ? id : null));
+        }
       })
       .catch((cause) => {
         if (active) setLoadError(apiErrorMessage(cause, 'Could not load the gallery.'));
@@ -75,6 +88,7 @@ export function ForgeGallery({
   const [selected, setSelected] = useState<string[]>([]);
   const navigate = (folderId: string | null) => {
     if (busy) return;
+    anchor.current = null;
     setCurrent(folderId);
     setSelected([]);
   };
@@ -144,17 +158,115 @@ export function ForgeGallery({
   };
   const updateFolder = async (
     folder: Folder,
-    changes: { name: string } | { parent: string | null },
+    changes: { name: string } | { parent: string | null; beforeId?: string | null },
   ) => {
     const result = await owned.api<{ ok: true; folder: Folder }>(folderEndpoint(folder.id), {
       method: 'PATCH',
       body: JSON.stringify(changes),
     });
-    setCatalog((data) => ({
-      ...data,
-      folders: data.folders.map((item) => (item.id === folder.id ? result.folder : item)),
-    }));
+    setCatalog((data) => {
+      if ('name' in changes)
+        return {
+          ...data,
+          folders: data.folders.map((item) => (item.id === folder.id ? result.folder : item)),
+        };
+      const rest = data.folders.filter((item) => item.id !== folder.id);
+      const at = rest.findIndex((item) => item.id === changes.beforeId);
+      rest.splice(at < 0 ? rest.length : at, 0, result.folder);
+      return { ...data, folders: rest };
+    });
   };
+  const anchor = useRef<string | null>(null);
+  const selection = new Set(selected);
+  const select = (id: string, range: boolean, add: boolean) => {
+    const start = visible.findIndex((p) => p.id === anchor.current),
+      end = visible.findIndex((p) => p.id === id);
+    if (range && start >= 0) {
+      const span = visible.slice(Math.min(start, end), Math.max(start, end) + 1).map((p) => p.id);
+      setSelected(add ? [...new Set([...selected, ...span])] : span);
+      return;
+    }
+    anchor.current = id;
+    setSelected(selection.has(id) ? selected.filter((key) => key !== id) : [...selected, id]);
+  };
+  const [undo, setUndo] = useState<Move[]>([]);
+  async function place(moves: Move[], reverse = false) {
+    setBusy(true);
+    setError('');
+    try {
+      const { changes } = await owned.api<{
+        changes: (Move & { previousFolderId: string | null })[];
+      }>('/api/forge/gallery/images', { method: 'PUT', body: JSON.stringify({ moves }) });
+      const placements = new Map(moves.map((m) => [`${m.jobId}:${m.artifactId}`, m.folderId]));
+      setCatalog((data) => ({
+        ...data,
+        images: data.images.map((image) => {
+          const folderId = placements.get(`${image.jobId}:${image.artifactId}`);
+          return folderId === undefined ? image : { ...image, folderId };
+        }),
+      }));
+      setSelected((ids) => ids.filter((id) => !placements.has(id)));
+      anchor.current = null;
+      setUndo(
+        reverse
+          ? []
+          : changes.map(({ jobId, artifactId, folderId, previousFolderId }) => ({
+              jobId,
+              artifactId,
+              folderId: previousFolderId,
+              expectedFolderId: folderId,
+            })),
+      );
+      closeMove();
+    } catch (cause) {
+      setError(
+        `${reverse ? 'Could not undo the move.' : moves.length === 1 ? 'Could not move the image. Please try again.' : 'Could not move the selection.'} ${apiErrorMessage(cause, '')}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  const movePictures = (pictures: Picture[], folderId: string | null) =>
+    place(
+      pictures.map(({ jobId, artifactId }) => ({
+        jobId,
+        artifactId,
+        folderId,
+        expectedFolderId: current,
+      })),
+    );
+  async function relocate(folder: Folder, parent: string | null, beforeId: string | null) {
+    setBusy(true);
+    setError('');
+    try {
+      await updateFolder(folder, { parent, beforeId });
+    } catch (cause) {
+      setError(apiErrorMessage(cause, 'Could not move folder.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const drag = useGalleryDrag(busy, (source, target, side) => {
+    if ('pictures' in source) {
+      if (target !== current) {
+        const ids = new Set(source.pictures);
+        void movePictures(
+          visible.filter((p) => ids.has(p.id)),
+          target,
+        );
+      }
+      return;
+    }
+    const folder = children.find((f) => f.id === source.folder);
+    if (!folder) return;
+    if (side === 'inside') {
+      if (target !== current) void relocate(folder, target, null);
+      return;
+    }
+    const index = children.findIndex((f) => f.id === target);
+    const before = children[index + (side === 'after' ? 1 : 0)]?.id ?? null;
+    if (before !== folder.id) void relocate(folder, current, before);
+  });
   const deleteFolder = async (folder: Folder) => {
     if (busy || confirmingFolderDeletion.current) return;
     confirmingFolderDeletion.current = true;
@@ -174,6 +286,7 @@ export function ForgeGallery({
         folderEndpoint(folder.id),
         { method: 'DELETE' },
       );
+      if (undo.some((m) => m.folderId === id || m.expectedFolderId === id)) setUndo([]);
       setCatalog((data) => ({
         ...data,
         folders: data.folders
@@ -191,7 +304,31 @@ export function ForgeGallery({
     }
   };
   return (
-    <section className="forge-gallery" aria-label="Media gallery">
+    <section
+      className="forge-gallery"
+      aria-label="Media gallery"
+      onKeyDown={(event) => {
+        if (
+          busy ||
+          viewing ||
+          creating ||
+          renaming ||
+          moving ||
+          movingFolder ||
+          !event.currentTarget.contains(event.target as Node)
+        )
+          return;
+        if (event.key === 'Escape') {
+          drag.stop();
+          anchor.current = null;
+          setSelected([]);
+        }
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+          event.preventDefault();
+          setSelected(visible.map((p) => p.id));
+        }
+      }}
+    >
       {viewing && (
         <MediaViewer
           video={viewing.artifact.kind === 'video'}
@@ -214,6 +351,8 @@ export function ForgeGallery({
         <nav aria-label="Gallery folders">
           <button
             disabled={busy}
+            {...drag.target(null)}
+            title="Gallery root · Drop here to unfile"
             onClick={() => navigate(null)}
             aria-current={current === null ? 'page' : undefined}
           >
@@ -224,6 +363,7 @@ export function ForgeGallery({
               <span aria-hidden="true"> / </span>
               <button
                 disabled={busy}
+                {...drag.target(folder.id)}
                 onClick={() => navigate(folder.id)}
                 aria-current={folder.id === current ? 'page' : undefined}
               >
@@ -245,10 +385,18 @@ export function ForgeGallery({
       </header>
       <div className="forge-gallery-selection" aria-label="Gallery selection">
         <span role="status">{selected.length} selected</span>
+        {undo.length > 0 && (
+          <>
+            <small role="status">Moved {undo.length}</small>
+            <button disabled={busy} onClick={() => void place(undo, true)}>
+              Undo
+            </button>
+          </>
+        )}
         <button
           disabled={loading || busy || !selected.length}
           onClick={() => {
-            setMoving(visible.filter((picture) => selected.includes(picture.id)));
+            setMoving(visible.filter((picture) => selection.has(picture.id)));
             setBatchMove(true);
             setDestination(current ?? '');
             setError('');
@@ -256,7 +404,13 @@ export function ForgeGallery({
         >
           Move selected
         </button>
-        <button disabled={busy || !selected.length} onClick={() => setSelected([])}>
+        <button
+          disabled={busy || !selected.length}
+          onClick={() => {
+            anchor.current = null;
+            setSelected([]);
+          }}
+        >
           Clear selection
         </button>
       </div>
@@ -284,6 +438,7 @@ export function ForgeGallery({
       )}
       <div
         className="forge-gallery-scroll"
+        {...drag.scroll}
         role="region"
         aria-label="Gallery contents"
         tabIndex={0}
@@ -295,10 +450,33 @@ export function ForgeGallery({
             {children.length > 0 && (
               <div className="forge-gallery-folders">
                 {children.map((folder) => (
-                  <article className="forge-gallery-folder" key={folder.id}>
+                  <article
+                    className="forge-gallery-folder"
+                    key={folder.id}
+                    {...drag.draggable({ folder: folder.id })}
+                    {...drag.target(folder.id, true)}
+                  >
                     <button
+                      title="Drop at an edge to reorder or in the center to nest · Alt + Left or Right to reorder"
+                      onKeyDown={(event) => {
+                        if (
+                          busy ||
+                          !event.altKey ||
+                          !['ArrowLeft', 'ArrowRight'].includes(event.key)
+                        )
+                          return;
+                        event.preventDefault();
+                        const i = children.indexOf(folder);
+                        const left = event.key === 'ArrowLeft';
+                        if (left ? i > 0 : i < children.length - 1)
+                          void relocate(
+                            folder,
+                            current,
+                            children[left ? i - 1 : i + 2]?.id ?? null,
+                          );
+                      }}
                       className="forge-gallery-folder-open"
-                      disabled={busy}
+                      aria-disabled={busy}
                       onClick={() => navigate(folder.id)}
                     >
                       <span aria-hidden="true">▱</span>
@@ -347,21 +525,32 @@ export function ForgeGallery({
             <div className="forge-gallery-pictures">
               {visible.map((picture) => (
                 <article
-                  className={`forge-gallery-picture${selected.includes(picture.id) ? ' is-selected' : ''}`}
+                  className={`forge-gallery-picture${selection.has(picture.id) ? ' is-selected' : ''}`}
                   key={picture.id}
+                  {...drag.draggable({
+                    pictures: selection.has(picture.id) ? selected : [picture.id],
+                  })}
+                  onClickCapture={(event) => {
+                    if (
+                      busy ||
+                      !(event.ctrlKey || event.metaKey || event.shiftKey) ||
+                      (event.target as Element).closest('footer,label')
+                    )
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    select(picture.id, event.shiftKey, event.ctrlKey || event.metaKey);
+                  }}
                 >
                   <label className="forge-gallery-select">
                     <input
                       type="checkbox"
                       aria-label={`Select ${picture.name}`}
-                      checked={selected.includes(picture.id)}
+                      checked={selection.has(picture.id)}
                       disabled={busy}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setSelected((ids) =>
-                          checked ? [...ids, picture.id] : ids.filter((id) => id !== picture.id),
-                        );
-                      }}
+                      onChange={(event) =>
+                        select(picture.id, (event.nativeEvent as MouseEvent).shiftKey, true)
+                      }
                     />
                     Select
                   </label>
@@ -409,6 +598,13 @@ export function ForgeGallery({
                             { method: 'DELETE' },
                           );
                           setSelected((ids) => ids.filter((id) => id !== picture.id));
+                          if (
+                            undo.some(
+                              (m) =>
+                                m.jobId === picture.jobId && m.artifactId === picture.artifactId,
+                            )
+                          )
+                            setUndo([]);
                           setCatalog((data) => ({
                             ...data,
                             images: data.images.filter(
@@ -527,9 +723,9 @@ export function ForgeGallery({
                 event.preventDefault();
                 if (busy || (!moving && !movingFolder) || (movingFolder && !validFolderDestination))
                   return;
-                setBusy(true);
-                setError('');
                 if (movingFolder) {
+                  setBusy(true);
+                  setError('');
                   try {
                     await updateFolder(movingFolder, { parent: folderDestination });
                     closeMove();
@@ -543,51 +739,7 @@ export function ForgeGallery({
                   return;
                 }
                 if (!moving) return;
-                const results = await Promise.allSettled(
-                  moving.map((picture) =>
-                    owned.api(
-                      `/api/forge/gallery/images/${encodeURIComponent(picture.jobId)}/${encodeURIComponent(picture.artifactId)}`,
-                      { method: 'PUT', body: JSON.stringify({ folderId: destination || null }) },
-                    ),
-                  ),
-                );
-                const succeeded = new Set(
-                  moving
-                    .filter((_, index) => results[index].status === 'fulfilled')
-                    .map((picture) => picture.id),
-                );
-                const failed = moving.filter((picture) => !succeeded.has(picture.id));
-                setCatalog((data) => ({
-                  ...data,
-                  images: data.images.map((image) =>
-                    succeeded.has(`${image.jobId}:${image.artifactId}`)
-                      ? { ...image, folderId: destination || null }
-                      : image,
-                  ),
-                }));
-                setSelected((ids) => ids.filter((id) => !succeeded.has(id)));
-                if (failed.length) {
-                  setMoving(failed);
-                  setError(
-                    [
-                      batchMove
-                        ? `${succeeded.size} moved; ${failed.length} could not be moved. Retry will move only the remaining items.`
-                        : 'Could not move the image. Please try again.',
-                      ...Array.from(
-                        new Set(
-                          results.flatMap((result) =>
-                            result.status === 'rejected'
-                              ? [apiErrorMessage(result.reason, '').trim()]
-                              : [],
-                          ),
-                        ),
-                      ),
-                    ].join(' '),
-                  );
-                } else {
-                  setMoving(null);
-                }
-                setBusy(false);
+                await movePictures(moving, folderDestination);
               }}
             >
               <h2>

@@ -256,3 +256,46 @@
 .forge-gallery-toolbar > button:enabled:hover {
   background: var(--accent-muted);
 }
+.forge-gallery [draggable='true'],
+.forge-gallery .forge-gallery-folder-open {
+  cursor: grab;
+  user-select: none;
+}
+.forge-gallery-picture img {
+  -webkit-user-drag: none;
+}
+.forge-gallery [data-gallery-drop='inside'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+}
+.forge-gallery [data-gallery-drop='before'] {
+  box-shadow: inset 4px 0 var(--accent);
+}
+.forge-gallery [data-gallery-drop='after'] {
+  box-shadow: inset -4px 0 var(--accent);
+}
+.forge-gallery-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  color: var(--accent);
+  padding: 6px 12px 6px 6px;
+  border: 2px solid;
+  border-radius: 8px;
+  box-shadow:
+    4px 4px var(--panel),
+    6px 6px var(--accent);
+  font-weight: bold;
+}
+.forge-gallery-ghost img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+}

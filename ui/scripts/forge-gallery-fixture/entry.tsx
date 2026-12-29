@@ -122,6 +122,43 @@ window.fetch = async (input, init) => {
     );
     return json({ folder }, 201);
   }
+  const save = () =>
+    sessionStorage.setItem(
+      references ? 'gallery-reference-fixture' : 'gallery-fixture',
+      JSON.stringify(catalog),
+    );
+  if (path === '/api/forge/gallery/images' && method === 'PUT') {
+    const { moves } = JSON.parse(String(init?.body));
+    const changes = [];
+    for (const move of moves) {
+      const item = catalog.images.find(
+        (p: { artifactId: string }) => p.artifactId === move.artifactId,
+      );
+      if (item.folderId !== move.expectedFolderId) return json({ error: 'conflict' }, 409);
+      if (item.folderId !== move.folderId)
+        changes.push({ ...move, previousFolderId: item.folderId });
+    }
+    for (const change of changes)
+      catalog.images.find(
+        (p: { artifactId: string }) => p.artifactId === change.artifactId,
+      ).folderId = change.folderId;
+    save();
+    return json({ ok: true, changes });
+  }
+  if (path.startsWith('/api/forge/gallery/folders/') && method === 'PATCH') {
+    const body = JSON.parse(String(init?.body));
+    const folders = catalog.folders;
+    const folder = folders.find((f: { id: string }) => f.id === path.split('/').pop());
+    if ('name' in body) folder.name = body.name;
+    if ('parent' in body) {
+      folder.parentId = body.parent;
+      folders.splice(folders.indexOf(folder), 1);
+      const at = folders.findIndex((f: { id: string }) => f.id === body.beforeId);
+      folders.splice(at < 0 ? folders.length : at, 0, folder);
+    }
+    save();
+    return json({ ok: true, folder });
+  }
   if (path.startsWith('/api/forge/gallery/images/')) {
     const id = path.split('/').pop();
     if (method === 'DELETE') {

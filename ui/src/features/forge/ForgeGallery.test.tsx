@@ -41,9 +41,9 @@ it('persists folders/subfolders and moves; remount reads saved placement', async
       data.folders.push(folder);
       return { folder };
     }
-    expect(path).toBe('/api/forge/gallery/images/job/art');
-    data.images[0].folderId = body.folderId;
-    return { ok: true };
+    expect(path).toBe('/api/forge/gallery/images');
+    data.images[0].folderId = body.moves[0].folderId;
+    return { changes: [{ ...body.moves[0], previousFolderId: null }] };
   });
   const view = renderGallery();
   await screen.findByAltText('Portrait');
@@ -197,40 +197,41 @@ it('selects with checkboxes, cancels without writes and clears selection on navi
   expect(screen.getByText('0 selected')).toBeTruthy();
 });
 
-it('moves a selection, retains only failed items and retries without replaying successes', async () => {
-  let fail = true;
-  api.mockImplementation(async (path, init) => {
-    if (!init?.method) return { folders: batchFolders, images: batchImages };
-    if (path.endsWith('/second') && fail) throw Error('offline');
-    return { ok: true };
-  });
+it('keeps the entire batch on failure, retries atomically and undoes conditionally', async () => {
+  const moves = batchImages.map(({ jobId, artifactId }) => ({
+    jobId,
+    artifactId,
+    folderId: 'folder',
+    expectedFolderId: null,
+  }));
+  api
+    .mockResolvedValueOnce({ folders: batchFolders, images: batchImages })
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValueOnce({ changes: moves.map((m) => ({ ...m, previousFolderId: null })) })
+    .mockResolvedValueOnce({ changes: [] });
   renderGallery();
-  await screen.findByAltText('Portrait');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Portrait' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Landscape' }));
+  fireEvent.click(await screen.findByAltText('Portrait'), { ctrlKey: true });
+  fireEvent.click(screen.getByAltText('Landscape'), { shiftKey: true });
   fireEvent.click(screen.getByRole('button', { name: 'Move selected' }));
   fireEvent.change(screen.getByLabelText('Destination'), { target: { value: 'folder' } });
-  fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
-  await screen.findByText(
-    /1 moved; 1 could not be moved\. Retry will move only the remaining items\./,
-  );
+  const form = screen.getByRole('dialog').querySelector('form')!;
+  fireEvent.submit(form);
+  await screen.findByText(/Could not move the selection/);
+  expect(screen.getByText('2 selected')).toBeTruthy();
+  fireEvent.submit(form);
+  const undo = await screen.findByText('Undo');
   expect(screen.queryByAltText('Portrait')).toBeNull();
-  expect(screen.getByAltText('Landscape')).toBeTruthy();
-  expect(screen.getByText('1 selected')).toBeTruthy();
-  fail = false;
-  fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(screen.queryByAltText('Landscape')).toBeNull();
-  const writes = api.mock.calls.filter(([, init]) => init?.method === 'PUT');
-  expect(writes.map(([path]) => path)).toEqual([
-    '/api/forge/gallery/images/job/art',
-    '/api/forge/gallery/images/job/second',
-    '/api/forge/gallery/images/job/second',
-  ]);
-  expect(writes.every(([, init]) => JSON.parse(init.body).folderId === 'folder')).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: /^Saved/ }));
+  fireEvent.click(undo);
   await screen.findByAltText('Portrait');
   expect(screen.getByAltText('Landscape')).toBeTruthy();
+  const writes = api.mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(writes.map(([path]) => path)).toEqual(Array(3).fill('/api/forge/gallery/images'));
+  expect(writes.map(([, init]) => JSON.parse(init.body).moves)).toEqual([
+    moves,
+    moves,
+    moves.map((m) => ({ ...m, folderId: null, expectedFolderId: 'folder' })),
+  ]);
 });
 
 it('locks batch controls while pending and supports moving back to the gallery root', async () => {
@@ -255,11 +256,16 @@ it('locks batch controls while pending and supports moving back to the gallery r
   expect(screen.getByRole('button', { name: 'Moving…' }).hasAttribute('disabled')).toBe(true);
   expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
   expect(screen.getByLabelText('Destination').hasAttribute('disabled')).toBe(true);
-  resolve({ ok: true });
+  resolve({ changes: [] });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(api).toHaveBeenCalledWith(
-    '/api/forge/gallery/images/job/art',
-    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ folderId: null }) }),
+    '/api/forge/gallery/images',
+    expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({
+        moves: [{ jobId: 'job', artifactId: 'art', folderId: null, expectedFolderId: 'folder' }],
+      }),
+    }),
   );
 });
 
@@ -397,4 +403,38 @@ it('confirms folder deletion, preserves failed deletes, and promotes direct cont
   fireEvent.click(screen.getByRole('button', { name: /^Drafts/ }));
   expect(screen.getByAltText('Landscape')).toBeTruthy();
   expect(screen.getByRole('button', { name: /^Revisions/ })).toBeTruthy();
+});
+
+it('reorders siblings by keyboard and keeps the persisted insertion order', async () => {
+  const folders = [...batchFolders, { id: 'other', name: 'Other', parentId: null }];
+  api.mockResolvedValueOnce({ folders, images: [] }).mockResolvedValueOnce({ folder: folders[1] });
+  renderGallery();
+  const other = await screen.findByRole('button', { name: /^Other/ });
+  fireEvent.keyDown(other, { key: 'ArrowLeft', altKey: true });
+  await waitFor(() => expect(document.querySelector('.forge-gallery-folder-open')).toBe(other));
+  expect(api).toHaveBeenCalledWith(
+    '/api/forge/gallery/folders/other',
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ parent: null, beforeId: 'folder' }),
+    }),
+  );
+});
+
+it('drops the current selection together and never accepts an outside drag', async () => {
+  api
+    .mockResolvedValueOnce({ folders: batchFolders, images: batchImages })
+    .mockResolvedValueOnce({ changes: [] });
+  renderGallery();
+  const saved = await screen.findByText('Saved');
+  const img = screen.getByAltText('Portrait');
+  const dataTransfer = { clearData: vi.fn(), setData: vi.fn(), setDragImage: vi.fn() };
+  fireEvent.drop(saved, { dataTransfer });
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(img, { key: 'a', ctrlKey: true });
+  fireEvent.dragStart(img, { dataTransfer });
+  fireEvent.dragOver(saved, { dataTransfer });
+  fireEvent.drop(saved, { dataTransfer });
+  await waitFor(() => expect(screen.queryByAltText('Landscape')).toBeNull());
+  expect(JSON.parse(api.mock.calls[1][1].body).moves).toHaveLength(2);
 });
