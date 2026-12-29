@@ -117,3 +117,5 @@ export async function revalidateConversation<T>(
     if (current()) throw error;
   }
 }
+
+export const conversationReset = 'burrow:conversation-reset';

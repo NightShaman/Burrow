@@ -630,6 +630,8 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     activeRunForSelection,
     activeRunSessions = [],
     activeRunId,
+    recoveryNotice,
+    dismissRecoveryNotice,
     sendMessage,
     cancelRun,
     liveProgress,
@@ -1261,8 +1263,11 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
                   onLoadOlder={loadOlder}
                   hasOlder={hasOlder}
                   isLoadingOlder={isLoadingOlder}
-                  error={chatError}
-                  onDismissError={clearError}
+                  error={[chatError, recoveryNotice].filter(Boolean).join(' ')}
+                  onDismissError={() => {
+                    clearError();
+                    dismissRecoveryNotice();
+                  }}
                   isSending={Boolean(displayedRun)}
                   steeringReady={Boolean(
                     displayedRun &&

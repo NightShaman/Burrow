@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type ToolActivityItem } from '../../app/api';
 import { streamChat } from './chatStream';
 import { conversationCacheInvalidated } from './chatConversationCache';
-import { conversationAccessRevoked } from './conversationLifecycle';
+import { conversationReset, conversationAccessRevoked } from './conversationLifecycle';
 import { trimStreamedAnswer, useChatRun } from './useChatRun';
 
 vi.mock('../../app/api', async (importOriginal) => ({
@@ -37,7 +37,7 @@ function createSession() {
 
 beforeEach(() => {
   streamChatMock.mockReset();
-  vi.mocked(api).mockReset();
+  vi.mocked(api).mockReset().mockResolvedValue(undefined);
 });
 
 describe('useChatRun', () => {
@@ -391,7 +391,7 @@ describe('useChatRun', () => {
       'session-1',
       expect.objectContaining({ role: 'assistant', content: 'Context compacted.' }),
     );
-    expect(session.refreshConversation).toHaveBeenCalledWith('nigel', 'session-1');
+    expect(session.refreshConversation.mock.calls[0]?.slice(0, 2)).toEqual(['nigel', 'session-1']);
   });
 
   it('preserves normal message persistence and reconciliation', async () => {
@@ -905,7 +905,10 @@ describe('Stop retirement', () => {
         runId: oldRunId,
       });
       expect(streamChatMock.mock.calls[0][0].signal.aborted).toBe(true);
-      expect(session.refreshConversation).toHaveBeenCalledWith('nigel', 'session-1');
+      expect(session.refreshConversation.mock.calls[0]?.slice(0, 2)).toEqual([
+        'nigel',
+        'session-1',
+      ]);
       expect(session.reportError).not.toHaveBeenCalled();
       let nextCompletion!: Promise<void>;
       act(() => {
@@ -1308,11 +1311,7 @@ it('reports a truncated stream as transport error without fabricating an assista
     await result.current.sendMessage();
   });
   expect(session.appendTurn).toHaveBeenCalledTimes(1);
-  expect(session.reportError).toHaveBeenCalledWith(
-    'Message failed: The stream ended without a terminal event.',
-    'nigel',
-    'session-1',
-  );
+  expect(result.current.recoveryNotice).toContain('Resending could repeat work');
 });
 
 it.each(['saved', 'missing-connection', 'missing-model', 'unconfigured'])(
@@ -1475,13 +1474,9 @@ describe('UI01/UI02 interrupted-stream ownership', () => {
       await result.current.sendMessage();
     });
     expect(session.appendTurn).toHaveBeenCalledTimes(1);
-    expect(session.refreshConversation).toHaveBeenCalledWith('nigel', 'session-1');
+    expect(session.refreshConversation.mock.calls[0]?.slice(0, 2)).toEqual(['nigel', 'session-1']);
     expect(session.refreshSessions).toHaveBeenCalledWith('nigel');
-    expect(session.reportError).toHaveBeenCalledWith(
-      'Message failed: The stream ended without a terminal event.',
-      'nigel',
-      'session-1',
-    );
+    expect(result.current.recoveryNotice).toContain('Resending could repeat work');
   });
 
   it('scopes an attachment-only pending bubble to its origin and drops it on rejection', async () => {
@@ -1527,7 +1522,7 @@ describe('UI01/UI02 interrupted-stream ownership', () => {
     rerender('one');
     expect(result.current.activeRunForSelection).toBe(pending);
     await act(async () => {
-      reject(new Error('HTTP 503'));
+      reject(Object.assign(new Error('HTTP 503'), { status: 503 }));
       await completion;
     });
     expect(result.current.activeRunForSelection).toBeNull();
@@ -1536,7 +1531,7 @@ describe('UI01/UI02 interrupted-stream ownership', () => {
   });
 
   it('does not reconcile a request rejected before acceptance', async () => {
-    streamChatMock.mockRejectedValue(new Error('HTTP 503'));
+    streamChatMock.mockRejectedValue(Object.assign(new Error('HTTP 503'), { status: 503 }));
     const session = createSession();
     const { result } = renderHook(() =>
       useChatRun({
@@ -1593,12 +1588,10 @@ describe('UI01/UI02 interrupted-stream ownership', () => {
       reject(new Error('lost connection'));
       await pending;
     });
-    expect(session.reportError).toHaveBeenCalledWith(
-      'Message failed: lost connection',
-      'nigel',
-      'session-1',
-    );
-    expect(session.refreshConversation).toHaveBeenCalledWith('nigel', 'session-1');
+    expect(result.current.recoveryNotice).toBeUndefined();
+    rerender({ agent: 'nigel' });
+    expect(result.current.recoveryNotice).toContain('Resending could repeat work');
+    expect(session.refreshConversation.mock.calls[0]?.slice(0, 2)).toEqual(['nigel', 'session-1']);
   });
 });
 
@@ -1770,3 +1763,79 @@ it.each([true, false])(
       });
   },
 );
+
+describe('lost POST response', () => {
+  function setup() {
+    const session = createSession();
+    streamChatMock.mockRejectedValue(new TypeError('network'));
+    const { result } = renderHook(() =>
+      useChatRun({
+        selectedAgentId: 'nigel',
+        selected: undefined,
+        savedProviders: [],
+        session,
+        setAgentActivity: vi.fn(),
+      }),
+    );
+    return { session, result };
+  }
+  it.each(['agentId', 'sessionId', 'runId', 'none'])(
+    'accepts only exact Proof (mismatch: %s)',
+    async (field) => {
+      const { session, result } = setup();
+      vi.mocked(api).mockImplementation(async (path) => ({
+        run: {
+          agentId: 'nigel',
+          sessionId: session.sessionId,
+          runId: path.split('?')[0].split('/').pop(),
+          execution: { status: 'completed' },
+          [field]: 'other',
+        },
+      }));
+      session.refreshConversation.mockImplementation(async (_a, _s, observe) => observe([]));
+      await act(async () => {
+        await result.current.sendMessage();
+      });
+      expect(session.setDraft).toHaveBeenCalledTimes(field === 'none' ? 1 : 0);
+      expect(result.current.recoveryNotice).toContain(
+        field === 'none' ? 'Run completed' : 'Outcome unknown',
+      );
+      act(() => result.current.dismissRecoveryNotice());
+      expect(result.current.recoveryNotice).toBeUndefined();
+      expect(streamChatMock).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(['reset', 'replacement'])('ignores late proof after %s', async (action) => {
+    const { session, result } = setup();
+    let finish!: () => void;
+    vi.mocked(api).mockImplementationOnce(
+      (path) =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              run: {
+                agentId: 'nigel',
+                sessionId: session.sessionId,
+                runId: path.split('?')[0].split('/').pop(),
+                execution: { status: 'completed' },
+              },
+            });
+        }),
+    );
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    await act(async () => {
+      if (action === 'reset')
+        window.dispatchEvent(
+          new CustomEvent(conversationReset, {
+            detail: { agentId: 'nigel', sessionId: session.sessionId },
+          }),
+        );
+      else await result.current.sendMessage('again');
+      finish();
+    });
+    expect(session.setDraft).not.toHaveBeenCalled();
+    expect(Boolean(result.current.recoveryNotice)).toBe(action === 'replacement');
+  });
+});

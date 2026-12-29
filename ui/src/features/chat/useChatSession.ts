@@ -1,7 +1,11 @@
 import { useConversationAuthority } from './useConversationAuthority';
 import { useConversationSelection } from './useConversationSelection';
 import { useConversationRevalidation } from './useConversationRevalidation';
-import { conversationAccessLost, revalidateConversation } from './conversationLifecycle';
+import {
+  conversationReset,
+  conversationAccessLost,
+  revalidateConversation,
+} from './conversationLifecycle';
 import { shareChatRows } from './chatValueEquality';
 import { useChatRecovery } from './useChatRecovery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -388,7 +392,12 @@ export function useChatSession(selectedAgentId: string, inventoryVisible = false
   }, [isNewSession, selectedAgentId, sessionId, sessionRepository, ownerGeneration]);
 
   const refreshConversation = useCallback(
-    async (agentId = selectedAgentId, targetSessionId = sessionId) => {
+    async (
+      agentId = selectedAgentId,
+      targetSessionId = sessionId,
+      observe?: (turns: SessionTurn[]) => void,
+      signal?: AbortSignal,
+    ) => {
       if (
         !agentId ||
         !targetSessionId ||
@@ -400,6 +409,12 @@ export function useChatSession(selectedAgentId: string, inventoryVisible = false
       const generationAtRequestStart = conversationCacheGeneration;
       const turnsAtRequestStart = conversationCacheRef.current[cacheKey];
       const session = await loadSession(agentId, targetSessionId);
+      if (
+        signal?.aborted ||
+        (observe &&
+          (session.id !== targetSessionId || ('agentId' in session && session.agentId !== agentId)))
+      )
+        return;
       // A refresh started before a direct send may resolve after appendTurn has
       // added the optimistic user message. That older server snapshot must not
       // erase newer local turns; the run's terminal refresh will reconcile once
@@ -422,6 +437,7 @@ export function useChatSession(selectedAgentId: string, inventoryVisible = false
       });
       rememberLiveSnapshot(cacheKey, session.metadata?.updatedAt ?? '');
       commitSnapshot(cacheKey, nextTurns);
+      observe?.(session.turns ?? []);
       showOlderState(agentId, targetSessionId, session);
       const current = selectedChatRef.current;
       if (current.agentId === agentId && current.sessionId === targetSessionId) setTurns(nextTurns);
@@ -473,6 +489,11 @@ export function useChatSession(selectedAgentId: string, inventoryVisible = false
       else await sessionRepository.resetSession(selectedAgentId, resetSessionId);
       if (ownerGeneration !== conversationOwnerGeneration || conversationAuthBlocked) return false;
       const cacheKey = conversationCacheKey(selectedAgentId, resetSessionId);
+      window.dispatchEvent(
+        new CustomEvent(conversationReset, {
+          detail: { agentId: selectedAgentId, sessionId: resetSessionId },
+        }),
+      );
       resetSnapshot(cacheKey);
       if (!isAttachmentScopeCurrent()) return false;
       noteComposerReset();
@@ -618,6 +639,9 @@ export function useChatSession(selectedAgentId: string, inventoryVisible = false
       for (const agent of ids) {
         navigationReads.current.delete(
           JSON.stringify([conversationCacheGeneration, agent, 'default']),
+        );
+        window.dispatchEvent(
+          new CustomEvent(conversationReset, { detail: { agentId: agent, sessionId: 'default' } }),
         );
         sessionRepository.invalidateSession(agent, 'default');
         const key = conversationCacheKey(agent, 'default');

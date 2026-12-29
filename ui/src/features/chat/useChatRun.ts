@@ -8,7 +8,12 @@ import {
 import { contextReportFromResult } from './contextReport';
 import { chatToolIdentity } from './chatToolIdentity';
 import { conversationAuthBlocked, conversationCacheInvalidated } from './chatConversationCache';
-import { conversationAccessRevoked, type ConversationAccessScope } from './conversationLifecycle';
+import { reconcileLostChat } from './chatRecovery';
+import {
+  conversationReset,
+  conversationAccessRevoked,
+  type ConversationAccessScope,
+} from './conversationLifecycle';
 import { useEffect, useRef, useState } from 'react';
 import {
   api,
@@ -81,7 +86,12 @@ type ChatRunSession = {
   toolActivityForRun: (runId: string) => { items?: ToolActivityItem[] } | undefined;
   clearRunState: (agentId: string, sessionId: string, runId: string) => void;
   refreshSessions: (agentId?: string) => Promise<void>;
-  refreshConversation: (agentId?: string, sessionId?: string) => Promise<void>;
+  refreshConversation: (
+    agentId?: string,
+    sessionId?: string,
+    observe?: (turns: SessionTurn[]) => void,
+    signal?: AbortSignal,
+  ) => Promise<void>;
 };
 
 type UseChatRunOptions = {
@@ -145,10 +155,19 @@ export function useChatRun({
   const [activeRuns, setActiveRuns] = useState<Record<string, ActiveRun>>({});
   const [liveProgressByRun, setLiveProgressByRun] = useState<Record<string, ProgressEntry[]>>({});
   const [liveAnswerByRun, setLiveAnswerByRun] = useState<Record<string, string>>({});
+  const [notices, setNotices] = useState<Record<string, string>>({});
+  const dismissed = useRef(new WeakSet<AbortController>());
+  const recoveries = useRef(new Map<string, AbortController>());
   const streamAbortRef = useRef<Record<string, AbortController>>({});
   const cancelController = useRef<{ key: string; controller: AbortController } | null>(null);
   useEffect(() => {
+    const stopReads = () => {
+      for (const controller of recoveries.current.values()) controller.abort();
+      recoveries.current.clear();
+    };
     const invalidate = () => {
+      stopReads();
+      setNotices({});
       for (const stream of Object.values(streamAbortRef.current)) stream.abort();
       streamAbortRef.current = {};
       cancelController.current?.controller.abort();
@@ -159,6 +178,9 @@ export function useChatRun({
     const revoke = (event: Event) => {
       const { agentId, sessionId } = (event as CustomEvent<ConversationAccessScope>).detail;
       const key = runKey(agentId, sessionId);
+      recoveries.current.get(key)?.abort();
+      recoveries.current.delete(key);
+      setNotices((current) => removeRunKey(current, key));
       streamAbortRef.current[key]?.abort();
       delete streamAbortRef.current[key];
       if (cancelController.current?.key === key) cancelController.current.controller.abort();
@@ -167,9 +189,13 @@ export function useChatRun({
       setLiveAnswerByRun((current) => removeRunKey(current, key));
     };
     window.addEventListener(conversationCacheInvalidated, invalidate);
+    window.addEventListener(conversationReset, revoke);
     window.addEventListener(conversationAccessRevoked, revoke);
     return () => {
       window.removeEventListener(conversationCacheInvalidated, invalidate);
+      stopReads();
+      for (const controller of Object.values(streamAbortRef.current)) controller.abort();
+      window.removeEventListener(conversationReset, revoke);
       window.removeEventListener(conversationAccessRevoked, revoke);
     };
   }, []);
@@ -264,6 +290,9 @@ export function useChatRun({
     };
     const abortController = new AbortController();
     const targetKey = runKey(target.agentId, target.sessionId);
+    recoveries.current.get(targetKey)?.abort();
+    recoveries.current.delete(targetKey);
+    setNotices((current) => removeRunKey(current, targetKey));
     streamAbortRef.current[targetKey] = abortController;
     const submission = composerSubmission(
       message,
@@ -275,6 +304,13 @@ export function useChatRun({
     const appendVisibleTurn = transientContextCommand
       ? session.appendTransientTurn
       : session.appendTurn;
+    const acceptDraft = () => {
+      if (!onAccepted || onAccepted() === false) {
+        session.setDraft('', submission.draft);
+        session.clearAttachment(submission.attachments);
+      }
+      session.leaveNewSessionForMessage();
+    };
     const send = beginComposerSend(
       () =>
         !abortController.signal.aborted && streamAbortRef.current[targetKey] === abortController,
@@ -289,11 +325,7 @@ export function useChatRun({
           },
         })),
       () => {
-        if (!onAccepted || onAccepted() === false) {
-          session.setDraft('', submission.draft);
-          session.clearAttachment(submission.attachments);
-        }
-        session.leaveNewSessionForMessage();
+        acceptDraft();
         appendVisibleTurn(target.agentId, target.sessionId, pendingTurn);
         setActiveRuns((current) => {
           const owner = current[targetKey];
@@ -568,9 +600,44 @@ export function useChatRun({
     } catch (error) {
       if (
         streamAbortRef.current[targetKey] === abortController &&
-        !abortController.signal.aborted &&
-        !(error instanceof DOMException && error.name === 'AbortError')
+        !abortController.signal.aborted
       ) {
+        const rejected =
+          error instanceof Error &&
+          (error.message === 'reply_target_not_found' ||
+            ('code' in error && error.code === 'reply_target_not_found') ||
+            ('status' in error &&
+              typeof error.status === 'number' &&
+              (error.status >= 400 ||
+                (error.status === 202 && error.message !== 'invalid_json_response'))));
+        if (!transientContextCommand && (send.accepted || !rejected)) {
+          const read = new AbortController();
+          recoveries.current.set(targetKey, read);
+          const notice = (message: string) =>
+            setNotices((current) =>
+              read.signal.aborted || dismissed.current.has(read)
+                ? current
+                : message
+                  ? { ...current, [targetKey]: message }
+                  : removeRunKey(current, targetKey),
+            );
+          notice('Checking message status. Resending could repeat work.');
+          void session.refreshSessions(target.agentId).catch(() => {});
+          void reconcileLostChat({
+            agentId: target.resourceAgentId,
+            sessionId: target.sessionId,
+            runId,
+            signal: read.signal,
+            accepted: send.accepted,
+            accept: acceptDraft,
+            notice,
+            refresh: (observe) =>
+              session.refreshConversation(target.agentId, target.sessionId, observe, read.signal),
+          }).finally(() => {
+            if (recoveries.current.get(targetKey) === read) recoveries.current.delete(targetKey);
+          });
+          return;
+        }
         session.reportError(
           reply &&
             error instanceof Error &&
@@ -704,6 +771,13 @@ export function useChatRun({
   };
 
   return {
+    dismissRecoveryNotice: () => {
+      const key = runKey(selectedAgentId, session.sessionId);
+      const read = recoveries.current.get(key);
+      if (read) dismissed.current.add(read);
+      setNotices((current) => removeRunKey(current, key));
+    },
+    recoveryNotice: notices[runKey(selectedAgentId, session.sessionId)],
     liveStage: activeRunForSelection?.stage,
     activeRunForSelection,
     activeAgentIds: [...new Set(Object.values(activeRuns).map((run) => run.agentId))],
