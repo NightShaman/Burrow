@@ -1,3 +1,4 @@
+import { useSettingsDrafts, SettingsWorkspace } from './SettingsDrafts';
 import { within } from '@testing-library/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -229,3 +230,48 @@ it('canonicalizes an origin trailing slash and default port before the strict ba
     sandboxPublicOrigin: 'https://sandbox.example.com',
   });
 });
+function GlobalSettings() {
+  const d = useSettingsDrafts();
+  return (
+    <>
+      {d.actions}
+      <SettingsWorkspace drafts={d} id="mcp">
+        {() => <McpAppsSettings />}
+      </SettingsWorkspace>
+    </>
+  );
+}
+it.each(['port', 'origin', 'enabled', 'transport', 'invalid', 'confirmed'])(
+  'global MCP Apps receipt: %s',
+  async (mode) => {
+    const reply = {
+      ...response(mode === 'enabled'),
+      settings: {
+        enabled: mode === 'enabled',
+        sandboxPort: mode === 'port' ? 4300 : 4301,
+        sandboxPublicOrigin: mode === 'origin' ? null : 'https://example.org/',
+      },
+    };
+    vi.mocked(api).mockResolvedValueOnce(response());
+    if (mode === 'transport') vi.mocked(api).mockRejectedValueOnce(new Error('offline'));
+    else vi.mocked(api).mockResolvedValueOnce(reply);
+    render(<GlobalSettings />);
+    const port = await screen.findByLabelText<HTMLInputElement>('Sandbox port');
+    const draft = mode === 'invalid' ? '70000' : '4301';
+    fireEvent.change(port, { target: { value: draft } });
+    fireEvent.change(screen.getByLabelText('Sandbox public origin'), {
+      target: { value: ' https://EXAMPLE.ORG:443/ ' },
+    });
+    fireEvent.click(screen.getByText('Save changes'));
+    const status =
+      mode === 'invalid' ? 'Not attempted' : mode === 'confirmed' ? 'Acknowledged' : 'Unverified';
+    await waitFor(() =>
+      expect(document.body.textContent).toContain(status + ': MCP Apps settings.'),
+    );
+    expect(api).toHaveBeenCalledTimes(mode === 'invalid' ? 1 : 2);
+    expect(port.value).toBe(draft);
+    expect(document.body.textContent?.includes('Retrying may repeat')).toBe(
+      status === 'Unverified',
+    );
+  },
+);

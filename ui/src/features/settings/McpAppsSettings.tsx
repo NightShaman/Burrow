@@ -93,7 +93,12 @@ export function McpAppsSettings() {
     };
   }, [retry]);
 
-  const write = async (settings: Settings, acceptSandbox: boolean, acceptEnabled = true) => {
+  const write = async (
+    settings: Settings,
+    acceptSandbox: boolean,
+    acceptEnabled = true,
+    verify = false,
+  ) => {
     if (!owner.current || saving.current) return false;
     const ticket = owner.current;
     saving.current = true;
@@ -104,6 +109,17 @@ export function McpAppsSettings() {
       const response = await api<unknown>('/api/settings/mcp-apps', jsonMutation('PUT', settings));
       if (owner.current !== ticket) return false;
       if (!validResponse(response)) throw new Error('Invalid MCP Apps save response.');
+      const saved = response.settings;
+      const savedOrigin =
+        saved.sandboxPublicOrigin === null ? null : new URL(saved.sandboxPublicOrigin).origin;
+      if (
+        verify &&
+        (saved.enabled !== settings.enabled ||
+          saved.sandboxPort !== settings.sandboxPort ||
+          savedOrigin !== settings.sandboxPublicOrigin)
+      ) {
+        throw new Error('MCP Apps settings were not confirmed.');
+      }
       setResult(response);
       if (acceptEnabled) setEnabled(response.settings.enabled);
       if (acceptSandbox) {
@@ -139,7 +155,7 @@ export function McpAppsSettings() {
     (port !== (result.settings.sandboxPort?.toString() ?? '') ||
       origin !== (result.settings.sandboxPublicOrigin ?? ''));
   const enabledDirty = !!result && enabled !== result.settings.enabled;
-  const save = async (includeEnabled = true) => {
+  const save = async (includeEnabled = true, verify = false) => {
     if (!result || invalidPort || invalidOrigin) return false;
     return write(
       {
@@ -149,6 +165,7 @@ export function McpAppsSettings() {
       },
       true,
       includeEnabled,
+      verify,
     );
   };
   const discardEnable = () => {
@@ -167,6 +184,15 @@ export function McpAppsSettings() {
     dirty: sandboxDirty || enabledDirty,
     busy,
     save,
+    saveWithReport: async (report) => {
+      if (!result || invalidPort || invalidOrigin || !owner.current || saving.current) {
+        report('MCP Apps settings', 'Not attempted');
+        return false;
+      }
+      const confirmed = await save(true, true);
+      report('MCP Apps settings', confirmed ? 'Acknowledged' : 'Unverified');
+      return confirmed;
+    },
     discard: () => {
       discardEnable();
       discardSandbox();
