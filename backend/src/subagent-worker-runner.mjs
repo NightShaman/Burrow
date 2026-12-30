@@ -11,9 +11,8 @@ import { CHAT_TOOL_RESULT_HISTORY_LIMIT, CHAT_TOOL_CALL_HISTORY_LIMIT, compactTo
 import { accumulateToolConsequences } from './runtime-result-shapes.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createModelAdapter } from './model-adapter.mjs';
-import { createModelRequestRecovery } from './model-request-recovery.mjs';
-import { modelFailureResult, providerErrorSecrets } from './model-failure.mjs';
+import { createModelRequestAdapter } from './model-request-adapter.mjs';
+import { modelFailureResult } from './model-failure.mjs';
 import { projectModelRecoveryMetadata, projectModelRecoveryRecord } from './model-recovery-projection.mjs';
 import { actionFromNativeToolCall, nativeToolSchemas } from './action-proposal.mjs';
 import { reviewProposalActions } from './action-safety.mjs';
@@ -646,9 +645,8 @@ async function runRegisteredSpawnSubagentChild({
   // echoed inputs on error. Do not record them for private reviewer input.
   const providerTrace = reviewerView ? { ...modelTrace, artifact: undefined, model: undefined } : modelTrace;
   let modelCall = 0;
-  const adapter = createModelRequestRecovery(modelAdapter || createModelAdapter({ config: modelConfig }), {
+  const adapter = createModelRequestAdapter({ adapter: modelAdapter, config: modelConfig }, {
     ...modelRecoveryOptions,
-    protectedValues: providerErrorSecrets(modelConfig || {}),
     onAttempt: () => ++modelCall,
   });
   const withRecovery = (result, source = {}) => ({

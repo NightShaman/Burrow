@@ -1,3 +1,4 @@
+import { waitForDeferred } from './deferred-operation.mjs';
 import { privateDestination, privateDialogue } from './postgres-session-retrieval.mjs';
 import { fingerprint } from './postgres-brain-embeddings.mjs';
 import { boundaryDiagnostic } from './diagnostic-boundary.mjs';
@@ -124,11 +125,8 @@ function failure(error) {
 // the detached promise cannot persist a vector and rejection stays observed.
 function abortable(work,signal) {
  signal.throwIfAborted();
- return new Promise((resolve,reject)=>{
-  const abort=()=>{signal.removeEventListener('abort',abort);reject(signal.reason);};
-  signal.addEventListener('abort',abort,{once:true});
-  Promise.resolve().then(work).then(value=>{signal.removeEventListener('abort',abort);resolve(value);},error=>{signal.removeEventListener('abort',abort);reject(error);});
- });
+ // Already queued work retains its own signal and persistence checks.
+ return waitForDeferred(work,signal);
 }
 
 /** SQL-only vector ranking. The dimension is validated and interpolated so the

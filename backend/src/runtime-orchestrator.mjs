@@ -9,9 +9,8 @@ import { accumulateCompletionEvidence } from './completion-addendum.mjs';
 import { compactSkippedToolActions, executedToolResultPrompt } from './tool-continuation-prompt.mjs';
 import { nativeToolSchemas, parseActionProposal } from './action-proposal.mjs';
 import { reviewProposalActions } from './action-safety.mjs';
-import { createModelAdapter } from './model-adapter.mjs';
-import { createModelRequestRecovery } from './model-request-recovery.mjs';
-import { modelFailureResult, providerErrorSecrets } from './model-failure.mjs';
+import { createModelRequestAdapter } from './model-request-adapter.mjs';
+import { modelFailureResult } from './model-failure.mjs';
 import { executeReviewedProposalActions } from './proposal-executor.mjs';
 import { createRuntimeTurnResult, assertRuntimeTurnContract } from './chat-runtime-contracts.mjs';
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
@@ -354,10 +353,11 @@ export async function runPlainModelTurn({
     if (!modelAdapter && modelConfig?.api === 'antigravity' && modelConfig.runtimeId === 'antigravity-acp') {
       chatHarness = createAntigravityChat({ config: modelConfig, executionContext, dataRoot });
     }
-    recoveryAdapter = createModelRequestRecovery(modelAdapter || chatHarness || createModelAdapter({ config: persistentTurn ? {...modelConfig,persistentTurn} : modelConfig }), {
+    recoveryAdapter = createModelRequestAdapter({
+      adapter: modelAdapter || chatHarness, config: modelConfig, persistentTurn,
+    }, {
       ...modelRecoveryOptions,
       ...(chatHarness ? { maxAttempts: 1 } : {}),
-      protectedValues: providerErrorSecrets(modelConfig || {}),
       beforeAttempt: beforeModelAttempt,
       prepareAttempt: executionContext?.taskCheckout ? args => executionContext.taskCheckout.prepare(args, modelConfig) : null,
       onDispatch: messages => recordStudderDispatch(prompt, messages),

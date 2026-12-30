@@ -1,3 +1,4 @@
+import { superviseMinionChild } from './minion-child-supervisor.mjs';
 import { uncertainLaunch } from './subagent-contracts.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
@@ -18,7 +19,6 @@ import { validateClaudeModelSelection, CLAUDE_SELECTION_ACTIONS } from './claude
 
 const RUNNER_ERROR = Symbol('claudeRunnerError');
 const fail = code => { throw Object.assign(new Error(code), { [RUNNER_ERROR]: code }); };
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 export async function discoverClaudeExecutable(env = process.env) {
   const override = env.BURROW_CLAUDE_EXECUTABLE;
   if (override && !path.isAbsolute(override)) fail('claude_executable_override_must_be_absolute');
@@ -120,7 +120,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
   signal = signal ? AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
   let priorSession;
   let poolEngine, route, resolvedConnectionId, actualModel = null, checkpoint, history = [], launchAttempted = false;
-  let child, client, poll, killTimer, spawned = false, nativeSession, store, authority, recorded = false;
+  let child, client, poll, spawned = false, nativeSession, store, authority, recorded = false;
   let writes = Promise.resolve(), persistenceFailed = false, sequence = 0, pendingWrites = 0, result, lastActivity = 0, initSeen = false;
   const secrets = new Set();
   collectDiagnosticSecrets(secrets, process.env);
@@ -152,19 +152,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     if (++pendingWrites > 32) { pendingWrites--; persistenceFailed = true; cancellation.abort(); return; }
     writes = writes.then(fn).catch(() => { persistenceFailed = true; cancellation.abort(); }).finally(() => { pendingWrites--; });
   };
-  const kill = sig => {
-    if (!child) return;
-    try {
-      if (child.pid && process.platform !== 'win32') process.kill(-child.pid, sig);
-      else child.kill(sig);
-    } catch { /* Process may already be gone. */ }
-  };
-  const abort = () => {
-    kill('SIGTERM');
-    killTimer ||= setTimeout(() => kill('SIGKILL'), 500);
-    killTimer.unref();
-  };
-  signal.addEventListener('abort', abort, { once: true });
+  const supervisor = superviseMinionChild(signal, () => child);
   try {
     signal.throwIfAborted();
     const host = resolveProcessExecutionTarget(parentExecutionContext || {});
@@ -267,18 +255,14 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
         });
       }
     }, redact);
-    if (signal.aborted) abort();
+    if (signal.aborted) supervisor.abort();
     else {
       child.start?.();
       child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content: `${handoff ? claudeHandoffContext(history) : ''}Working directory: ${target.root}\nDo not commit changes unless explicitly permitted: ${policy.mayCommit}.\nReturn readable Markdown findings and disclose verification gaps.\n\n${task}${reviewerInput(reviewerView)}` } })}\n`);
     }
     // Polling also bounds a broken transport/process after cancellation or parser
     // failure, without mistaking a result event for process termination.
-    while (!client.closed) {
-      if (client.failure) { abort(); fail(client.failure); }
-      if (signal.aborted) { abort(); signal.throwIfAborted(); }
-      await Promise.race([client.exit, delay(25)]);
-    }
+    for (const pending of supervisor.wait(client, fail)) await pending;
     await writes;
     if (persistenceFailed) fail('claude_session_persistence_failed');
     signal.throwIfAborted();
@@ -306,19 +290,8 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
   } finally {
     nativeTelemetry?.finish(result, { cancelled: signal.aborted });
     clearInterval(poll);
-    signal.removeEventListener('abort', abort);
-    let cleanupUnconfirmed = false;
-    if (child) {
-      // Kill the local process group even when its leader exited; descendants
-      // must not outlive the runner. Remote adapter forwards group kill to host.
-      kill('SIGTERM');
-      if (!client?.closed) await Promise.race([client?.exit || delay(750), delay(750)]);
-      kill('SIGKILL');
-      if (!client?.closed) await Promise.race([client?.exit || delay(750), delay(750)]);
-      cleanupUnconfirmed = !client?.closed;
-      child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
-    }
-    clearTimeout(killTimer);
+    for (const pending of supervisor.shutdown(client)) await pending;
+    const { cleanupUnconfirmed } = supervisor;
     await writes;
     if (nativeSession && (!result?.ok || cleanupUnconfirmed)) {
       if (!child && priorSession) nativeSession = priorSession;

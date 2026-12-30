@@ -6,9 +6,8 @@ import { AGENT_PROFILE_KINDS, profileFilesFromDocuments } from './agent-profile-
 import { buildConversationContext } from './conversation-context.mjs';
 import { activeConversationLimits } from './context-preparation.mjs';
 import { resolveContextConfig, resolveModelConfig, resolveRuntimeStateConfig, resolveRuntimeTracePath } from './config.mjs';
-import { createModelAdapter } from './model-adapter.mjs';
-import { createModelRequestRecovery } from './model-request-recovery.mjs';
-import { modelFailureResult, providerErrorSecrets } from './model-failure.mjs';
+import { createModelRequestAdapter } from './model-request-adapter.mjs';
+import { modelFailureResult } from './model-failure.mjs';
 import { projectModelRecoveryMetadata } from './model-recovery-projection.mjs';
 import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 import { createTraceLogger } from './trace-logger.mjs';
@@ -381,7 +380,7 @@ function buildMessages(snapshot, question, attachments = []) {
 }
 
 /** One independent, tool-free generation. Persistence of chat inputs is owned by the caller. */
-export async function answerSideQuestion({ job, stores, rootDir, agentRuntime, signal, onTraceRecord, onModelTextDelta, onModelThoughtDelta, onModelContextUsage, telemetry, modelAdapter = null, resolveModel = resolveModelConfig, makeAdapter = createModelAdapter, modelRecoveryOptions = {} } = {}) {
+export async function answerSideQuestion({ job, stores, rootDir, agentRuntime, signal, onTraceRecord, onModelTextDelta, onModelThoughtDelta, onModelContextUsage, telemetry, modelAdapter = null, resolveModel = resolveModelConfig, makeAdapter, modelRecoveryOptions = {} } = {}) {
   const agentId = job?.agentId || agentRuntime?.agentId;
   const sessionId = job?.sessionId;
   const runId = job?.runId;
@@ -440,11 +439,12 @@ export async function answerSideQuestion({ job, stores, rootDir, agentRuntime, s
     assertOwner();
     if (!config?.model && !modelAdapter) throw errorWithStatus('side_question_model_not_selected', 400);
     if (signal?.aborted) throw errorWithStatus('side_question_cancelled', 499);
-    const originalAdapter = modelAdapter || makeAdapter({ config });
-    if (typeof originalAdapter?.complete !== 'function') throw new Error('side_question_model_adapter_invalid');
-    const adapter = recoveryAdapter = createModelRequestRecovery(originalAdapter, {
+    // A null selection historically failed before dispatch, even with an injected adapter.
+    if (config === null) throw errorWithStatus('side_question_failed', 500);
+    const adapter = recoveryAdapter = createModelRequestAdapter({
+      adapter: modelAdapter, makeAdapter, config, invalidAdapterError: 'side_question_model_adapter_invalid',
+    }, {
       ...modelRecoveryOptions,
-      protectedValues: providerErrorSecrets(config),
       ...(owner ? { beforeAttempt: async args => {
         assertOwner();
         await modelRecoveryOptions.beforeAttempt?.(args);

@@ -1,4 +1,4 @@
-import { createModelAdapter } from './model-adapter.mjs';
+import { createModelRequestAdapter } from './model-request-adapter.mjs';
 import { normalizeProviderMessages } from './provider-messages.mjs';
 
 const text = (value) => String(value ?? '').trim();
@@ -22,7 +22,7 @@ export function parseArchiveSummary(value = '') {
 export async function generateArchiveSummary({ modelConfig, title, turns, traceLogger } = {}) {
   if (!modelConfig?.model || !Array.isArray(turns) || !turns.length) return null;
   try {
-    const adapter = createModelAdapter({ config: { ...modelConfig, temperature: 0, reasoningEffort: 'off' } });
+    const adapter = createModelRequestAdapter({ config: { ...modelConfig, temperature: 0, reasoningEffort: 'off' } }, false);
     const result = await adapter.complete({ messages: normalizeProviderMessages([{ role: 'user', content: archiveSummaryPrompt({ title, turns }), metadata: { providerMessageSource: 'archive-summary' } }]), traceLogger });
     return parseArchiveSummary(result?.choice?.text || '');
   } catch { return null; }

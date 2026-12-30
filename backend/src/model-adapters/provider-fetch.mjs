@@ -269,3 +269,39 @@ export async function readProviderText(response, { method = 'text' } = {}) {
   try { return await read.call(response); }
   catch (error) { markProviderTransportError(error, { stage: 'read' }); throw error; }
 }
+
+// Transport only. Parsers choose terminal events, byte limits and when to flush.
+export function openProviderStream(reader, signal) {
+  const decoder = new TextDecoder();
+  let bytes = 0, onAbort;
+  const aborted = signal && new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  return {
+    read: () => aborted ? Promise.race([readProviderChunk(reader), aborted]) : readProviderChunk(reader),
+    count(size) { bytes += size; return bytes; },
+    decode: value => decoder.decode(value, { stream: true }),
+    flush: () => decoder.decode(),
+    // Semantic completion must never wait for the peer to acknowledge cancellation.
+    cancel() { try { Promise.resolve(reader.cancel?.()).catch(() => {}); } catch {} },
+    release() {
+      signal?.removeEventListener('abort', onAbort);
+      reader.releaseLock?.();
+    },
+  };
+}
+
+// Bound media transports and body readers even when they ignore AbortSignal.
+export async function boundedMediaOperation(signal, operation) {
+  signal.throwIfAborted();
+  let abort;
+  try {
+    return await Promise.race([Promise.resolve().then(operation), new Promise((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+    })]);
+  } finally { signal.removeEventListener('abort', abort); }
+}

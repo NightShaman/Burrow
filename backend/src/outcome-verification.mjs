@@ -1,3 +1,4 @@
+import { waitForDeferred } from './deferred-operation.mjs';
 import { createHash } from 'node:crypto';
 
 // Technical work budgets, not release/promotion policy. At most five GETs (one index child when present), no retries.
@@ -205,17 +206,10 @@ function cancelBody(response) {
   try { Promise.resolve(response?.body?.cancel()).catch(() => {}); } catch { /* Cancellation is best-effort; never expose response/error content. */ }
 }
 function abortable(operation, signal) {
-  return new Promise((resolve, reject) => {
-    const abort = () => { signal.removeEventListener('abort', abort); reject(signal.reason); };
-    if (signal.aborted) { reject(signal.reason); return; }
-    signal.addEventListener('abort', abort, { once: true });
-    Promise.resolve().then(() => {
-      if (signal.aborted) throw signal.reason;
-      return operation();
-    }).then(result => { signal.removeEventListener('abort', abort); resolve(result); }, error => {
-      signal.removeEventListener('abort', abort); reject(error);
-    });
-  });
+  return waitForDeferred(() => {
+    if (signal.aborted) throw signal.reason;
+    return operation();
+  }, signal);
 }
 // Never interpolate raw errors, statusText, response bodies, headers or tokens.
 // Report actual safe error types/codes and recognized transport causes instead.

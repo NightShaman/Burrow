@@ -5,7 +5,7 @@ import { googleNativeBase, googleNativeHeaders, googleModelId, googleVideoSuppor
 import { mediaBudgets, mediaBytes, decodeMedia } from './generated-media-budgets.mjs';
 import { videoReferenceImagesSupported, VIDEO_REFERENCE_LIMIT } from './video-contract.mjs';
 import { validatedSourceImages } from './reference-image-capability.mjs';
-import { fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
+import { boundedMediaOperation, fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
 import { providerErrorSecrets, withProviderErrorScope, markProviderTransportError, classifyModelFailure } from '../model-failure.mjs';
 import { readProviderError } from '../forge-diagnostics.mjs';
 
@@ -60,23 +60,11 @@ export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.f
         callerSignal?.addEventListener('abort', cancel, { once: true });
         const timer = setTimeout(() => controller.abort(timeoutError()), timeoutMs);
         const signal = controller.signal;
-        // Bound injected transports and response readers that ignore AbortSignal.
-        async function bounded(action) {
-          signal.throwIfAborted();
-          let onAbort;
-          try {
-            return await Promise.race([Promise.resolve().then(action), new Promise((_, reject) => {
-              onAbort = () => reject(signal.reason);
-              signal.addEventListener('abort', onAbort, { once: true });
-              if (signal.aborted) onAbort();
-            })]);
-          } finally { signal.removeEventListener('abort', onAbort); }
-        }
         try {
           let response;
           try {
             // Exactly one paid POST. Never automatically follow a credentialed redirect.
-            response = await bounded(() => fetchProviderMedia(fetchImpl, url, { method: 'POST', headers,
+            response = await boundedMediaOperation(signal, () => fetchProviderMedia(fetchImpl, url, { method: 'POST', headers,
               body: JSON.stringify({ model, input, ...(images ? { generation_config: { video_config: { task: 'reference_to_video' } } } : {}) }), signal, redirect: 'manual' }));
           } catch (error) {
             if (signal.aborted) throw signal.reason;
@@ -87,7 +75,7 @@ export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.f
           }
           if (!response.ok) {
             let details;
-            try { details = await bounded(() => readProviderError(response, secrets)); }
+            try { details = await boundedMediaOperation(signal, () => readProviderError(response, secrets)); }
             catch {
               if (signal.aborted) throw signal.reason;
               throw markProviderTransportError(new Error('google_video_response_read_failed'), { stage: 'read' });
@@ -96,7 +84,7 @@ export function createGoogleVideoAdapter({ config = {}, fetchImpl = globalThis.f
               errorDetails: details, modelFailure: details.modelFailure };
           }
           let bytes;
-          try { bytes = await bounded(() => mediaBytes(response, budgets.metadata)); }
+          try { bytes = await boundedMediaOperation(signal, () => mediaBytes(response, budgets.metadata)); }
           catch (error) {
             if (signal.aborted) throw signal.reason;
             if (classifyModelFailure(error).origin === 'upstream') throw markProviderTransportError(new Error('google_video_response_read_failed'), { stage: 'read' });

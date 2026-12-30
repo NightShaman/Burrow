@@ -12,7 +12,7 @@ import { createTraceLogger } from './trace-logger.mjs';
 import { completeVerificationAfterMutation, runCommitGate, runProposalLoop, runVerificationGate } from './runtime-orchestrator.mjs';
 import { actionFromNativeToolCall, parseActionProposal } from './action-proposal.mjs';
 import { reviewProposalActions } from './action-safety.mjs';
-import { createModelAdapter } from './model-adapter.mjs';
+import { createModelRequestAdapter } from './model-request-adapter.mjs';
 import { executeReviewedProposalActions } from './proposal-executor.mjs';
 import { createExecutionContext, resolveExecutionTarget } from './execution-context.mjs';
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
@@ -83,7 +83,7 @@ async function completeFinalWorkAnswer({ mode, ok, modelOk, proposal, proposalEx
   if (proposalHasUsableAnswer(proposal)) return null;
   if (!proposal?.actions?.length && !(proposalExecution?.toolResults || []).length) return null;
   try {
-    const adapter = modelAdapter || createModelAdapter({ config: modelConfig || {} });
+    const adapter = createModelRequestAdapter({ adapter: modelAdapter, config: modelConfig || {} }, false);
     if (!Number.isFinite(Number(contextThreshold)) || contextThreshold <= 0 || contextThreshold >= 1) throw new Error('resolved_context_threshold_required');
     const baseInspection = inspectAssembledPromptBudget({ prompt: { text: finalWorkAnswerPrompt({ basePrompt: prompt.text, message, result: partialResult }) }, modelConfig });
     const finalEvidence = await serializeFinalAnswerEvidence({
@@ -302,7 +302,7 @@ export async function runBurrow({
   });
 
   if (mode === 'model' && ok && !verifyCommand && successfulMutation(proposalExecution?.toolResults) && verificationMissingCheck(verificationGate.verification)) {
-    const adapter = modelAdapter || createModelAdapter({ config: modelConfig || {} });
+    const adapter = createModelRequestAdapter({ adapter: modelAdapter, config: modelConfig || {} }, false);
     const verificationRepair = await completeVerificationAfterMutation({ adapter, prompt, message, toolResults: verificationGate.toolResults, modelConfig, contextThreshold, traceLogger: logger });
     const verificationProposal = proposalFromNativeToolCalls(verificationRepair?.choice?.toolCalls, verificationRepair?.choice?.text ?? '') || (verificationRepair ? parseActionProposal(verificationRepair.choice?.text ?? '') : null);
     const verificationReview = (await reviewProposalActions({ actions: verificationProposal?.actions ?? [], workspaceRoot }));

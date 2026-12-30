@@ -1,7 +1,7 @@
 import { responseReasoningItem, isResponsesReasoning, responseTimingItem, canReplayResponsesTiming } from './openai-reasoning.mjs';
 import { DEFAULT_MAX_RESPONSE_BYTES, MAX_MODEL_TEXT_CHARS, boundedText, normalizeToolCall, jsonText, providerResponseModel, providerResponseIdentifier } from './adapter-primitives.mjs';
 import { isGoogleOpenAICompatible } from './google-wire.mjs';
-import { readProviderChunk } from './provider-fetch.mjs';
+import { openProviderStream } from './provider-fetch.mjs';
 import { markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
 function trimSlash(value) { return String(value || '').replace(/\/+$/, ''); }
 
@@ -460,16 +460,11 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
     return { ok: false, bytes: 0, error: 'model_response_budget_exhausted', data: null, streamedTextChars: 0 };
   }
   const parserBytes = Math.max(1024 * 1024, maxBytes);
-  // A provider terminal owns the result; transport teardown is best effort and
-  // must not keep a completed/failed generation waiting for the peer's EOF.
-  const cancelStream = (stream) => {
-    try { Promise.resolve(stream?.cancel?.()).catch(() => {}); } catch {}
-  };
   // SSE is consumed incrementally. Cumulative wire traffic is not retained
   // memory; event, carry, text and tool-argument bounds apply below instead.
   const reader = response?.body?.getReader?.();
   if (!reader) return { ok: false, bytes: 0, error: 'model_stream_unavailable', data: null, streamedTextChars: 0 };
-  const decoder = new TextDecoder();
+  const stream = openProviderStream(reader);
   let buffer = '';
   let bytes = 0;
   let text = '';
@@ -721,10 +716,10 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
   };
   try {
     while (true) {
-      const { done, value } = await readProviderChunk(reader);
+      const { done, value } = await stream.read();
       if (done) break;
-      bytes += value?.byteLength ?? value?.length ?? 0;
-      buffer += decoder.decode(value, { stream: true });
+      bytes = stream.count(value?.byteLength ?? value?.length ?? 0);
+      buffer += stream.decode(value);
       while (true) {
         const match = buffer.match(/\r?\n/);
         if (!match || match.index === undefined) break;
@@ -738,31 +733,31 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
           const dataLine = line.slice(5).trimStart();
           dataBytes += Buffer.byteLength(dataLine) + (dataLines.length ? 1 : 0);
           if (dataBytes > parserBytes) {
-            cancelStream(reader);
+            stream.cancel();
             return { ok: false, bytes, error: `model_stream_event_too_large:${dataBytes}>${parserBytes}`, data: null, streamedTextChars: text.length };
           }
           dataLines.push(dataLine);
         }
       }
       if (toolCallFailure) {
-        cancelStream(reader);
+        stream.cancel();
         return { ok: false, bytes, error: toolCallFailure, data: null, streamedTextChars: text.length };
       }
       if (terminalEventSeen || streamError) {
-        cancelStream(reader);
+        stream.cancel();
         break;
       }
       // A missing newline must not turn buffer concatenation into an unbounded
       // rope. This protects against malformed SSE without storing raw output.
       if (Buffer.byteLength(buffer) > parserBytes) {
-        cancelStream(reader);
+        stream.cancel();
         return { ok: false, bytes, error: `model_stream_line_too_large:${Buffer.byteLength(buffer)}>${parserBytes}`, data: null, streamedTextChars: text.length };
       }
     }
     // Only EOF may finalize an unterminated SSE event. Bytes after a semantic
     // terminal do not belong to this generation and must not replace its result.
     if (!terminalEventSeen && !streamError) {
-      buffer += decoder.decode();
+      buffer += stream.flush();
       if (Buffer.byteLength(buffer) > parserBytes) return { ok: false, bytes, error: `model_stream_line_too_large:${Buffer.byteLength(buffer)}>${parserBytes}`, data: null, streamedTextChars: text.length };
       if (buffer.startsWith('data:')) {
         const dataLine = buffer.slice(5).trimStart();
@@ -774,7 +769,7 @@ async function readResponseSseBounded(response, { mode, allowEmptyResponse = fal
     }
     if (toolCallFailure) return { ok: false, bytes, error: toolCallFailure, data: null, streamedTextChars: text.length };
   } finally {
-    reader.releaseLock?.();
+    stream.release();
     // The held unit already fit. An unmatched surrogate is malformed, not overflow.
     if (pendingHigh) await notifyStreamDelta(onThoughtDelta, pendingHigh.toWellFormed(), thoughtChars + 1);
   }

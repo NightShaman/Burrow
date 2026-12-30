@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { readProviderError } from '../forge-diagnostics.mjs';
 import { classifyModelFailure, markProviderTransportError, providerErrorSecrets, withProviderErrorScope } from '../model-failure.mjs';
 import { mediaBudgets, mediaBytes } from './generated-media-budgets.mjs';
-import { fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
+import { boundedMediaOperation, fetchProviderMedia, providerMediaEnvelopeResult } from './provider-fetch.mjs';
 import { validatedSourceImages } from './reference-image-capability.mjs';
 import { videoContract, videoReferenceImagesSupported, xaiVideoBase } from './video-contract.mjs';
 import { normalizeVideoOptions, validateVideoRequest } from './video-generation-options.mjs';
@@ -44,19 +44,8 @@ export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetc
         const signal = callerSignal ? AbortSignal.any([controller.signal, callerSignal]) : controller.signal;
         const timer = setTimeout(() => controller.abort(Object.assign(new Error('xai_video_timeout'), { name: 'TimeoutError' })), timeoutMs);
         const failure = (status, error, errorDetails) => ({ ...fields, ok: false, status, outputArtifacts: [], error, ...(errorDetails ? { errorDetails, modelFailure: errorDetails.modelFailure } : {}) });
-        async function bounded(operation) {
-          signal.throwIfAborted();
-          let abort;
-          try {
-            return await Promise.race([Promise.resolve().then(operation), new Promise((_, reject) => {
-              abort = () => reject(signal.reason);
-              signal.addEventListener('abort', abort, { once: true });
-              if (signal.aborted) abort();
-            })]);
-          } finally { signal.removeEventListener('abort', abort); }
-        }
         async function fetchStep(target, init, step) {
-          try { return await bounded(() => fetchProviderMedia(fetchImpl, target, { ...init, signal, redirect: 'manual' })); }
+          try { return await boundedMediaOperation(signal, () => fetchProviderMedia(fetchImpl, target, { ...init, signal, redirect: 'manual' })); }
           catch (error) {
             if (signal.aborted) throw signal.reason;
             // Underlying exceptions may include the signed download URL.
@@ -67,10 +56,10 @@ export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetc
         async function jsonStep(target, init, step) {
           const response = await fetchStep(target, init, step);
           if (!response.ok) {
-            const details = await bounded(() => readProviderError(response, secrets));
+            const details = await boundedMediaOperation(signal, () => readProviderError(response, secrets));
             return { failure: failure(response.status, details.message, details) };
           }
-          const bytes = await bounded(() => mediaBytes(response, budgets.metadata));
+          const bytes = await boundedMediaOperation(signal, () => mediaBytes(response, budgets.metadata));
           let payload;
           try { payload = JSON.parse(bytes.toString('utf8')); }
           catch { throw new Error(`xai_video_${step}_json_invalid`); }
@@ -102,16 +91,16 @@ export function createXaiVideoAdapter({ config = {}, fetchImpl = globalThis.fetc
           const response = await fetchStep(downloadUrl(result.payload.video?.url), { method: 'GET' }, 'download');
           if (!response.ok) {
             // CDN errors can echo signed URL data; preserve the status, not the body.
-            await bounded(() => response.body?.cancel());
+            await boundedMediaOperation(signal, () => response.body?.cancel());
             return failure(response.status, `xai_video_download_http_${response.status}`);
           }
           const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
           if (response.status !== 200 || (contentType && !['video/mp4', 'application/octet-stream'].includes(contentType))) {
-            await bounded(() => response.body?.cancel());
+            await boundedMediaOperation(signal, () => response.body?.cancel());
             return failure(response.status, 'xai_video_download_mime_or_status_unsupported');
           }
           let bytes;
-          try { bytes = await bounded(() => mediaBytes(response, Math.min(budgets.asset, budgets.total))); }
+          try { bytes = await boundedMediaOperation(signal, () => mediaBytes(response, Math.min(budgets.asset, budgets.total))); }
           catch (error) {
             if (signal.aborted) throw signal.reason;
             if (classifyModelFailure(error).origin === 'upstream') throw markProviderTransportError(new Error('xai_video_download_read_failed'), { stage: 'read' });

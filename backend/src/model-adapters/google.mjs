@@ -5,7 +5,7 @@ import { redactStructuredJsonText } from '../redaction.mjs';
 import { buildProviderMessageManifest } from './adapter-primitives.mjs';
 import { randomUUID, normalizeProviderMessages, normalizeToolCall, toolOutputText, providerInputAccounting, contextUsageFromRequest, contextUsageFromResponse, contextUsageCallback, providerResponseModel, providerResponseIdentifier, readResponseTextBounded, DEFAULT_MAX_RESPONSE_BYTES } from './adapter-primitives.mjs';
 import { googleNativeBase, googleNativeHeaders, googleModelId, googleSupportsChat } from './google-native-catalog.mjs';
-import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
+import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, openProviderStream, readProviderText } from './provider-fetch.mjs';
 import { emptyGenerationFailure, providerErrorSecrets, classifyModelFailure, providerFailureResult, markProviderEnvelopeFailure, markProviderStreamTruncated } from '../model-failure.mjs';
 
 function partsFor(content) {
@@ -160,45 +160,39 @@ export async function readGoogleSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_
     }
   };
   if (response.body?.getReader) {
-    const reader = response.body.getReader(), decoder = new TextDecoder();
-    let ended = false, timer, onAbort;
-    const aborted = signal && new Promise((_, reject) => {
-      onAbort = () => reject(signal.reason || new DOMException('Aborted', 'AbortError'));
-      signal.addEventListener('abort', onAbort, { once: true });
-      if (signal.aborted) onAbort();
-    });
-    const read = () => aborted ? Promise.race([readProviderChunk(reader), aborted]) : readProviderChunk(reader);
+    const stream = openProviderStream(response.body.getReader(), signal);
+    let ended = false;
+    let timer;
     try {
       while (!terminal()) {
-        const { value, done } = await read();
+        const { value, done } = await stream.read();
         if (done) { ended = true; break; }
-        bytes += value.byteLength;
+        bytes = stream.count(value.byteLength);
         if (bytes > maxBytes) throw new Error('provider_response_too_large');
-        await consume(decoder.decode(value, { stream: true }));
+        await consume(stream.decode(value));
       }
-      if (ended) await consume(decoder.decode(), true);
+      if (ended) await consume(stream.flush(), true);
       else {
         const expired = new Promise(resolve => { timer = setTimeout(() => resolve(null), TRAILING_METADATA_DRAIN_MS); });
         while (bytes < maxBytes) {
           // Only a subsequent transport read is best effort. Abort and local
           // parsing/callback failures are not reclassified as transport loss.
           let chunk;
-          try { chunk = await Promise.race([read(), expired]); }
+          try { chunk = await Promise.race([stream.read(), expired]); }
           catch (error) { signal?.throwIfAborted(); break; }
           signal?.throwIfAborted();
           if (!chunk) break;
-          if (chunk.done) { ended = true; await consume(decoder.decode(), true, true); break; }
-          bytes += chunk.value.byteLength;
+          if (chunk.done) { ended = true; await consume(stream.flush(), true, true); break; }
+          bytes = stream.count(chunk.value.byteLength);
           if (bytes > maxBytes) break;
-          await consume(decoder.decode(chunk.value, { stream: true }), false, true);
+          await consume(stream.decode(chunk.value), false, true);
         }
       }
       signal?.throwIfAborted();
     } finally {
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (!ended) { try { Promise.resolve(reader.cancel?.()).catch(() => {}); } catch {} }
-      try { reader.releaseLock(); } catch {}
+      if (!ended) stream.cancel();
+      try { stream.release(); } catch {}
     }
   } else {
     const text = await readProviderText(response); bytes = Buffer.byteLength(text);

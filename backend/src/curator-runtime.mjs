@@ -3,8 +3,7 @@ import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promises as fs } from 'node:fs';
-import { createModelAdapter } from './model-adapter.mjs';
-import { createModelRequestRecovery } from './model-request-recovery.mjs';
+import { createModelRequestAdapter } from './model-request-adapter.mjs';
 import { resolveModelConfig } from './config.mjs';
 
 export const CURATOR_SETTINGS_KEY = ['curator', 'selection'].join('_');
@@ -134,8 +133,8 @@ export async function completeCurator({ selection, stores = null, root = curator
     if (budget.contextTokens !== null && budget.estimatedTokens > budget.contextTokens) throw new Error('curator_prompt_budget_exceeded');
     await beforeInvoke?.();
     signal?.throwIfAborted();
-    const adapter = createModelAdapter({ config: modelConfig });
-    const completion = beforeInvoke ? createModelRequestRecovery(adapter, { beforeDispatchAttempt: beforeInvoke }) : adapter;
+    const completion = createModelRequestAdapter({ config: modelConfig, protectedValues: [] }, beforeInvoke
+      ? { beforeDispatchAttempt: beforeInvoke } : false);
     const result = await completion.complete({ messages: [{ role: 'user', content: prompt }], traceLogger, signal });
     if (!result?.ok) throw new Error(result?.error || 'curator_external_completion_failed');
     return { ...result, implementation: 'model-connection' };

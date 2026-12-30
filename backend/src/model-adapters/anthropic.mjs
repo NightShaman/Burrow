@@ -1,7 +1,7 @@
 import { prepareAccountHandoff } from './pool-replay.mjs';
 import { requestWindow } from '../request-window.mjs';
 import { providerIdentity, providerUsageValues } from './provider-responsiveness.mjs';
-import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, readProviderChunk, readProviderText } from './provider-fetch.mjs';
+import { invokeProviderFetch, providerTiming, settleProviderDiagnostics, providerDiagnostic, providerCallback, openProviderStream, readProviderText } from './provider-fetch.mjs';
 import { providerErrorSecrets, emptyGenerationFailure, classifyModelFailure, markProviderEnvelopeFailure, providerFailureResult, markProviderStreamTruncated } from '../model-failure.mjs';
 import { CLAUDE_CODE_VERSION, CLAUDE_CODE_BILLING_SYSTEM_BLOCK } from './anthropic-transport.mjs';
 import { redactStructuredJsonText } from '../redaction.mjs';
@@ -508,36 +508,28 @@ async function readAnthropicSse(response, { maxBytes = DEFAULT_MAX_RESPONSE_BYTE
   };
 
   const contentType = String(response?.headers?.get?.('content-type') || '').toLowerCase();
-  const decoder = new TextDecoder();
   if (response?.body?.getReader) {
-    const reader = response.body.getReader();
+    const stream = openProviderStream(response.body.getReader(), signal);
     let ended = false;
-    let onAbort;
-    const aborted = signal && new Promise((_, reject) => {
-      onAbort = () => reject(signal.reason || new DOMException('Aborted', 'AbortError'));
-      signal.addEventListener('abort', onAbort, { once: true });
-      if (signal.aborted) onAbort();
-    });
     try {
       while (!failure && !sawMessageStop) {
-        const { value, done } = await (aborted ? Promise.race([readProviderChunk(reader), aborted]) : readProviderChunk(reader));
+        const { value, done } = await stream.read();
         if (done) { ended = true; break; }
-        bytes += value?.byteLength || 0;
+        bytes = stream.count(value?.byteLength || 0);
         if (bytes > limit) { fail('provider_response_too_large', { maxBytes: limit }); break; }
-        const decoded = decoder.decode(value, { stream: true });
+        const decoded = stream.decode(value);
         text += decoded;
         await consumeText(decoded);
       }
       signal?.throwIfAborted();
       if (!failure && !sawMessageStop) {
-        const tail = decoder.decode();
+        const tail = stream.flush();
         text += tail;
         await consumeText(tail, true);
       }
     } finally {
-      signal?.removeEventListener('abort', onAbort);
-      if (!ended) { try { Promise.resolve(reader.cancel()).catch(() => {}); } catch {} }
-      try { reader.releaseLock(); } catch {}
+      if (!ended) stream.cancel();
+      try { stream.release(); } catch {}
     }
   } else {
     text = String((typeof response?.text === 'function' ? await readProviderText(response) : '') || '');
