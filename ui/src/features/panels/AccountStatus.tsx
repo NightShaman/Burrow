@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   type AnthropicUsage,
@@ -150,6 +150,8 @@ const ACCOUNT_REFRESH_MS = 30_000;
 
 // Session-only display state retains the original sample age and cooldown across remounts.
 // Retained percentages never establish model-pool eligibility.
+let readSequence = 0;
+const publishedSequence = new Map<string, number>();
 const usageCardCache = new Map<string, AccountUsageCard>();
 const accountCacheKey = (id: string, vendor: AccountVendor) => `${vendor}:${id}`;
 
@@ -221,13 +223,175 @@ export function anthropicCard(
   };
 }
 
+async function loadAccount(provider: SavedProvider, vendor: AccountVendor, signal: AbortSignal) {
+  const key = accountCacheKey(provider.id, vendor);
+  let next: AccountUsageCard;
+  const base = {
+    id: provider.id,
+    name: provider.provider || vendor,
+    vendor,
+    plan: null as string | null,
+  };
+  let clock: ServerClock | null = null;
+  let failedBody: Promise<AnthropicUsageResponse | null> | undefined;
+  const options = {
+    onResponse: (response: Response) => {
+      clock = responseClock(response);
+      if (vendor === 'Anthropic' && !response.ok) {
+        // api() intentionally throws on HTTP errors; retain the additive usage metadata.
+        failedBody = response
+          .clone()
+          .json()
+          .catch(() => null);
+      }
+    },
+  };
+  try {
+    if (vendor === 'Antigravity') {
+      const result = await api<{
+        ok: boolean;
+        usage?: { windows?: AntigravityUsageWindow[] } | null;
+      }>(
+        `/api/antigravity/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
+        { signal },
+        options,
+      );
+      if (!result.ok) throw new Error('Usage unavailable');
+      next = {
+        ...base,
+        clock: clock ?? { serverMs: Date.now(), receivedAt: performance.now() },
+        state: 'ready',
+        bars: [],
+        antigravityWindows: result.usage?.windows ?? [],
+      };
+    } else if (vendor === 'Anthropic') {
+      const result = await api<AnthropicUsageResponse>(
+        `/api/anthropic/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
+        { signal },
+        options,
+      );
+      next = anthropicCard(
+        { ...usageCardCache.get(key), ...base, clock, state: 'ready', bars: [] },
+        result,
+      );
+    } else {
+      const result = await api<{ usage?: OpenAiUsage | null }>(
+        `/api/openai/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
+        { signal },
+        options,
+      );
+      next = {
+        ...base,
+        clock,
+        accountStatus: result.usage?.accountStatus,
+        plan: result.usage?.planType ? titleCase(result.usage.planType) : null,
+        state: 'ready',
+        bars: openAiBars(result.usage ?? null),
+      };
+    }
+  } catch (error) {
+    const previous = usageCardCache.get(key);
+    next = {
+      ...base,
+      ...previous,
+      state: 'error',
+      bars: previous?.bars ?? [],
+      error: error instanceof Error ? error.message : 'Usage unavailable',
+    };
+    if (vendor === 'Anthropic') {
+      const metadata = await failedBody;
+      if (metadata && typeof metadata === 'object') {
+        next = anthropicCard({ ...next, clock: clock ?? next.clock }, metadata);
+      } else {
+        // A network failure cannot renew a sample or a cooldown.
+        next.rateLimited = false;
+        next.fullResetsFreshness = {
+          fetchedAt: next.fullResetsFreshness?.fetchedAt ?? null,
+          sampleAgeMs: next.fullResetsFreshness?.sampleAgeMs ?? null,
+          stale: true,
+        };
+      }
+    }
+  }
+  return next;
+}
+
+type Accounts = ReturnType<typeof oauthAccounts>;
+type Listener = (card: AccountUsageCard) => void;
+const polls = new Map<
+  string,
+  { listeners: Set<Listener>; refresh: () => void; stop: () => void }
+>();
+
+// Antigravity accounts progress independently. Other vendors share the original
+// batch barrier, so only identical batches at the same cadence share a timer.
+function subscribeUsage(accounts: Accounts, ms: number, listener: Listener, manual: boolean) {
+  const scope = JSON.stringify([
+    ms,
+    accounts.map(({ provider, vendor }) => accountCacheKey(provider.id, vendor)).sort(),
+  ]);
+  let poll = polls.get(scope);
+  if (!poll) {
+    const listeners = new Set<Listener>();
+    let active: AbortController | undefined;
+    const tick = () => {
+      if (active) return;
+      const controller = new AbortController();
+      active = controller;
+      void Promise.all(
+        accounts.map(async ({ provider, vendor }) => {
+          const sequence = ++readSequence;
+          const card = await loadAccount(provider, vendor, controller.signal);
+          if (controller.signal.aborted) return;
+          // Different batches can overlap on one connection. Never roll back its sample.
+          const key = accountCacheKey(provider.id, vendor);
+          if (sequence > (publishedSequence.get(key) ?? 0)) {
+            publishedSequence.set(key, sequence);
+            usageCardCache.set(key, card);
+          }
+          const latest = usageCardCache.get(key) ?? card;
+          for (const notify of listeners) notify(latest);
+        }),
+      ).finally(() => {
+        if (active === controller) active = undefined;
+      });
+    };
+    const timer = window.setInterval(tick, ms);
+    poll = {
+      listeners,
+      refresh() {
+        active?.abort();
+        active = undefined;
+        tick();
+      },
+      stop() {
+        window.clearInterval(timer);
+        active?.abort();
+      },
+    };
+    polls.set(scope, poll);
+  }
+  poll.listeners.add(listener);
+  if (manual || poll.listeners.size === 1) poll.refresh();
+  return () => {
+    poll.listeners.delete(listener);
+    if (!poll.listeners.size) {
+      poll.stop();
+      polls.delete(scope);
+    }
+  };
+}
+
 export function useAccountUsage(
   providers: SavedProvider[],
   refreshMs = ACCOUNT_REFRESH_MS,
   revision = 0,
 ) {
   const accounts = useMemo(() => oauthAccounts(providers), [providers]);
-  const signature = accounts.map((entry) => `${entry.provider.id}:${entry.vendor}`).join('|');
+  const signature = JSON.stringify(
+    accounts.map(({ provider, vendor }) => [provider.id, vendor, provider.provider]),
+  );
+  const previousRevision = useRef(revision);
   const [cards, setCards] = useState<AccountUsageCard[]>([]);
 
   useEffect(() => {
@@ -235,7 +399,7 @@ export function useAccountUsage(
       setCards([]);
       return;
     }
-    let cancelled = false;
+
     setCards(
       accounts.map(({ provider, vendor }) => ({
         ...(usageCardCache.get(accountCacheKey(provider.id, vendor)) ?? {
@@ -249,134 +413,21 @@ export function useAccountUsage(
       })),
     );
 
-    const loadAccount = async (provider: SavedProvider, vendor: AccountVendor, key: string) => {
-      let next: AccountUsageCard;
-      const base = {
-        id: provider.id,
-        name: provider.provider || vendor,
-        vendor,
-        plan: null as string | null,
-      };
-      let clock: ServerClock | null = null;
-      let failedBody: Promise<AnthropicUsageResponse | null> | undefined;
-      const options = {
-        onResponse: (response: Response) => {
-          clock = responseClock(response);
-          if (vendor === 'Anthropic' && !response.ok) {
-            // api() intentionally throws on HTTP errors; retain the additive usage metadata.
-            failedBody = response
-              .clone()
-              .json()
-              .catch(() => null);
-          }
-        },
-      };
-      try {
-        if (vendor === 'Antigravity') {
-          const result = await api<{
-            ok: boolean;
-            usage?: { windows?: AntigravityUsageWindow[] } | null;
-          }>(
-            `/api/antigravity/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
-            {},
-            options,
-          );
-          if (!result.ok) throw new Error('Usage unavailable');
-          next = {
-            ...base,
-            clock: clock ?? { serverMs: Date.now(), receivedAt: performance.now() },
-            state: 'ready',
-            bars: [],
-            antigravityWindows: result.usage?.windows ?? [],
-          };
-        } else if (vendor === 'Anthropic') {
-          const result = await api<AnthropicUsageResponse>(
-            `/api/anthropic/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
-            {},
-            options,
-          );
-          next = anthropicCard(
-            { ...usageCardCache.get(key), ...base, clock, state: 'ready', bars: [] },
-            result,
-          );
-        } else {
-          const result = await api<{ usage?: OpenAiUsage | null }>(
-            `/api/openai/oauth/usage?connectionId=${encodeURIComponent(provider.id)}`,
-            {},
-            options,
-          );
-          next = {
-            ...base,
-            clock,
-            accountStatus: result.usage?.accountStatus,
-            plan: result.usage?.planType ? titleCase(result.usage.planType) : null,
-            state: 'ready',
-            bars: openAiBars(result.usage ?? null),
-          };
-        }
-      } catch (error) {
-        const previous = usageCardCache.get(key);
-        next = {
-          ...base,
-          ...previous,
-          state: 'error',
-          bars: previous?.bars ?? [],
-          error: error instanceof Error ? error.message : 'Usage unavailable',
-        };
-        if (vendor === 'Anthropic') {
-          const metadata = await failedBody;
-          if (metadata && typeof metadata === 'object') {
-            next = anthropicCard({ ...next, clock: clock ?? next.clock }, metadata);
-          } else {
-            // A network failure cannot renew a sample or a cooldown.
-            next.rateLimited = false;
-            next.fullResetsFreshness = {
-              fetchedAt: next.fullResetsFreshness?.fetchedAt ?? null,
-              sampleAgeMs: next.fullResetsFreshness?.sampleAgeMs ?? null,
-              stale: true,
-            };
-          }
-        }
-      }
-      if (cancelled) return;
-      usageCardCache.set(key, next);
+    const manual = previousRevision.current !== revision;
+    previousRevision.current = revision;
+    const notify: Listener = (next) =>
       setCards((current) =>
-        current.map((card) => (card.id === provider.id && card.vendor === vendor ? next : card)),
+        current.map((card) =>
+          card.id === next.id && card.vendor === next.vendor ? { ...next, name: card.name } : card,
+        ),
       );
-    };
-
-    const antigravity = accounts.filter(({ vendor }) => vendor === 'Antigravity');
-    const otherAccounts = accounts.filter(({ vendor }) => vendor !== 'Antigravity');
-    const pendingAntigravity = new Set<string>();
-    let otherAccountsPending = false;
-    const load = () => {
-      for (const { provider, vendor } of antigravity) {
-        const key = accountCacheKey(provider.id, vendor);
-        if (pendingAntigravity.has(key)) continue;
-        pendingAntigravity.add(key);
-        void loadAccount(provider, vendor, key).finally(() => pendingAntigravity.delete(key));
-      }
-      if (!otherAccountsPending && otherAccounts.length) {
-        otherAccountsPending = true;
-        void Promise.all(
-          otherAccounts.map(({ provider, vendor }) =>
-            loadAccount(provider, vendor, accountCacheKey(provider.id, vendor)),
-          ),
-        ).finally(() => {
-          otherAccountsPending = false;
-        });
-      }
-    };
-
-    load();
-    const interval = window.setInterval(load, refreshMs);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
+    const groups = accounts.filter((a) => a.vendor === 'Antigravity').map((a) => [a]);
+    const batch = accounts.filter((a) => a.vendor !== 'Antigravity');
+    if (batch.length) groups.push(batch);
+    const unsubscribe = groups.map((group) => subscribeUsage(group, refreshMs, notify, manual));
+    return () => unsubscribe.forEach((stop) => stop());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, refreshMs, revision]);
-
   return cards;
 }
 

@@ -127,3 +127,56 @@ it('requests Antigravity usage by OAuth connection metadata', async () => {
     [0, 1, 2].map((id) => `/api/antigravity/oauth/usage?connectionId=google-${id}`),
   );
 });
+it('shares equivalent batches across mount order, manual refresh and last close', async () => {
+  mockUsage();
+  const a = renderHook((n) => useAccountUsage(providers, 30000, n), { initialProps: 0 });
+  await act(async () => {});
+  const b = renderHook(() => useAccountUsage([...providers].reverse()));
+  expect(usageCalls()).toHaveLength(2);
+  expect(b.result.current[0].id).toBe(providers[1].id);
+  vi.mocked(api).mockResolvedValue(usage(40));
+  a.rerender(1);
+  await act(async () => {});
+  expect(usageCalls()).toHaveLength(4);
+  expect(b.result.current[0].bars[0].remainingPercent).toBe(60);
+  await act(async () => vi.advanceTimersByTime(30000));
+  expect(usageCalls()).toHaveLength(6);
+  vi.mocked(api).mockImplementation(() => new Promise(() => {}));
+  await act(async () => vi.advanceTimersByTime(30000));
+  const signal = usageCalls()[6][1]?.signal;
+  a.unmount();
+  expect(signal?.aborted).toBe(false);
+  b.unmount();
+  expect(signal?.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+  await act(async () => vi.advanceTimersByTime(30000));
+  expect(usageCalls()).toHaveLength(8);
+});
+it('isolates different connections and cadences', async () => {
+  mockUsage();
+  renderHook(() => useAccountUsage([providers[0]]));
+  renderHook(() => useAccountUsage([providers[1]]));
+  renderHook(() => useAccountUsage([providers[0]], 15000));
+  await act(async () => {});
+  expect(usageCalls()).toHaveLength(3);
+  await act(async () => vi.advanceTimersByTime(15000));
+  expect(usageCalls()).toHaveLength(4);
+});
+it('keeps the newer sample when overlapping groups finish out of order', async () => {
+  mockUsage();
+  let resolve!: (value: unknown) => void;
+  vi.mocked(api).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const batch = renderHook(() => useAccountUsage(providers));
+  renderHook(() => useAccountUsage([providers[0]]));
+  await act(async () => {});
+  await act(async () => resolve(usage(65)));
+  const joined = renderHook(() => useAccountUsage([providers[0]]));
+  expect(joined.result.current[0].bars[0].remainingPercent).toBe(80);
+  expect(batch.result.current[0].bars[0].remainingPercent).toBe(80);
+  expect(usageCalls()).toHaveLength(3);
+});
