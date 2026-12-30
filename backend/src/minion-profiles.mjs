@@ -1,3 +1,4 @@
+import { MINION_PROFILE_HARNESSES } from './minion-harnesses.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { minionOverrideEnabled } from './minion-depth.mjs';
@@ -6,7 +7,7 @@ import { normalizeCodexModelSelection, validateCodexModelSelection } from './cod
 import { normalizeClaudeModelSelection, validateClaudeModelSelection } from './claude-model-selection.mjs';
 import { resolveProcessExecutionTarget } from './process-execution-router.mjs';
 
-export const MINION_PROFILE_HARNESSES = Object.freeze(['burrow', 'codex', 'claude']);
+export { MINION_PROFILE_HARNESSES };
 const HARNESS = new Set(MINION_PROFILE_HARNESSES);
 
 export const MINION_PROFILE_FIELDS = Object.freeze(['name', 'harness', 'enabled', 'model', 'executionHostId', 'instructions']);

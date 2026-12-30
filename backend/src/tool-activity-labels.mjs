@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import path from 'node:path';
 
 function compactDetail(value = '') {
@@ -34,7 +35,7 @@ export function toolActivityPresentation(input = {}) {
   const commandFile = [...command.matchAll(/([^\s'";&|]+\.(?:tsx|ts|jsx|js|mjs|cjs|json|md|css|html|yaml|yml))/gi)].at(-1)?.[1] || '';
   const label = tool === 'files_read' && filePath
     ? `Reading ${basename(filePath)}`
-    : (tool === 'files_write' || tool === 'files_edit' || tool === 'files_patch') && filePath
+    : FILE_MUTATIONS.includes(tool) && filePath
       ? `Updating ${basename(filePath)}`
       : tool === 'files_list'
         ? 'Listing files'

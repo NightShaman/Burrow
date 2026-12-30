@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import path from 'node:path';
 import { resolveRemotePath } from './remote-execution-path.mjs';
 
@@ -99,7 +100,7 @@ export function recentFileReferentsFromToolResults(toolResults = [], context = {
       if (toolResult.filePath) candidates.push({ path: toolResult.filePath, role: 'read', source: 'tool-result', ...provenance });
       continue;
     }
-    if (!['files_write', 'files_edit', 'files_patch'].includes(toolResult.tool)) continue;
+    if (!FILE_MUTATIONS.includes(toolResult.tool)) continue;
     const role = toolResult.tool === 'files_write' && toolResult.created ? 'created' : 'changed';
     const touchedFiles = Array.isArray(toolResult.touchedFiles) && toolResult.touchedFiles.length
       ? toolResult.touchedFiles
@@ -149,7 +150,7 @@ function uniqueByPath(referents = []) {
 export function recentFileReferentSummaryFromTurns(turns = [], { limit = 12, workspaceRoot = null, remote = false } = {}) {
   const isCanonicalFileResult = (entry) => entry.type === 'tool_result'
     && entry.metadata?.canonicalExecution === true
-    && ['files_read', 'files_write', 'files_edit', 'files_patch'].includes(entry.metadata.tool)
+    && ['files_read', ...FILE_MUTATIONS].includes(entry.metadata.tool)
     && ['local', 'remote'].includes(entry.metadata.normalizedResult?.execution?.kind);
   const eligibleTurns = (turns || []).filter(entry => isReferentBearingTurn(entry) || isCanonicalFileResult(entry));
   const recentTurns = eligibleTurns.slice(Math.max(0, eligibleTurns.length - limit)).reverse();

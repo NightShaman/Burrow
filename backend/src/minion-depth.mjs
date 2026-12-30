@@ -1,11 +1,13 @@
+import { DEFAULT_ELIGIBLE_HARNESSES, MINION_HARNESSES, NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { normalizeAntigravityModelSelection, validateAntigravityModelSelection } from './antigravity-model-selection.mjs';
 import { normalizeClaudeModelSelection, validateClaudeModelSelection } from './claude-model-selection.mjs';
 import { normalizeCodexModelSelection, validateCodexModelSelection } from './codex-model-selection.mjs';
 import { normalizeGeminiModelSelection, validateGeminiModelSelection } from './gemini-model-selection.mjs';
 
-const MODEL_FIELDS = ['burrowModel', 'codexModel', 'claudeModel', 'geminiModel', 'antigravityModel'];
+const MODEL_FIELDS = MINION_HARNESSES.map(id => `${id}Model`);
+const ENABLE_FIELDS = NATIVE_HARNESSES.map(id => `${id}Enabled`);
 const MODEL_LOCK_FIELDS = MODEL_FIELDS.map(field => `${field}Locked`);
-const SIMPLE_SETTINGS_FIELDS = ['maxDepth', 'defaultHarness', 'codexEnabled', 'claudeEnabled', 'geminiEnabled', 'antigravityEnabled',
+const SIMPLE_SETTINGS_FIELDS = ['maxDepth', 'defaultHarness', ...ENABLE_FIELDS,
   'defaultMinionProfileId', ...MODEL_FIELDS, ...MODEL_LOCK_FIELDS];
 
 export const DEFAULT_MINION_DEPTH = 1;
@@ -14,7 +16,7 @@ export const MAX_MINION_DEPTH = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_MINION_HARNESS = 'burrow';
 
 function validHarness(value) {
-  return value === 'burrow' || value === 'codex' || value === 'claude'; // Gemini and Antigravity are explicit per spawn.
+  return DEFAULT_ELIGIBLE_HARNESSES.includes(value); // Gemini and Antigravity are explicit per spawn.
 }
 
 function normalizeSettings(saved) {
@@ -38,8 +40,8 @@ function normalizeSettings(saved) {
     claudeModel,
     geminiModel,
     antigravityModel,
-    ...Object.fromEntries([burrowModel, codexModel, claudeModel, geminiModel, antigravityModel].map((model, index) => {
-      const field = MODEL_LOCK_FIELDS[index];
+    ...Object.fromEntries(Object.entries({ burrowModel, codexModel, claudeModel, geminiModel, antigravityModel }).map(([name, model]) => {
+      const field = `${name}Locked`;
       return [field, model !== null && saved?.[field] === true];
     })),
     defaultMinionProfileId: typeof saved?.defaultMinionProfileId === 'string' ? saved.defaultMinionProfileId : null,
@@ -77,7 +79,7 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
   const hasDepth = object && Object.hasOwn(input, 'maxDepth');
   const hasHarness = object && Object.hasOwn(input, 'defaultHarness');
   const hasBurrow = object && Object.hasOwn(input, 'burrowModel');
-  const enableFields = ['codexEnabled', 'claudeEnabled', 'geminiEnabled', 'antigravityEnabled'].filter(key => object && Object.hasOwn(input, key));
+  const enableFields = ENABLE_FIELDS.filter(key => object && Object.hasOwn(input, key));
   if (enableFields.some(key => typeof input[key] !== 'boolean')) throw Object.assign(new Error('minion_enabled_invalid'), { statusCode: 400 });
   const lockFields = MODEL_LOCK_FIELDS.filter(key => object && Object.hasOwn(input, key));
   if (lockFields.some(key => typeof input[key] !== 'boolean')) throw Object.assign(new Error('minion_model_lock_invalid'), { statusCode: 400 });

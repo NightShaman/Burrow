@@ -1,3 +1,4 @@
+import { workspaceReadScope } from './workspace-tool-capabilities.mjs';
 import { readToolsProfile, toolsProfileWrites } from './agent-profile-tool.mjs';
 import { importantNotesTool, canEditOwnImportantNotes, nativeImportantNotesEdit } from './important-notes-tool.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
@@ -103,7 +104,8 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
     return { index: action.index, tool: action.tool, status: 'allowed', risk, blockers, warnings };
   }
 
-  if (['files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'git_status', 'git_diff'].includes(action.tool)) {
+  const readScope = workspaceReadScope(action.tool);
+  if (readScope) {
     risk.push('read-only');
     const target = action.filePath || action.path || action.dirPath || executionRoot || process.cwd();
     const review = validationReview({
@@ -115,8 +117,6 @@ async function reviewAction(action = {}, { workspaceRoot = null, executionContex
       errors: action.errors
     });
     blockers.push(...review.blockers);
-    const readScope = ['git_status', 'git_diff'].includes(action.tool) ? 'repository'
-      : ['files_list', 'files_find', 'files_search'].includes(action.tool) ? 'recursive' : 'direct';
     await addBoundaryBlockers({ blockers, review, boundaries, remote, operation: 'read', paths: [target], readScope, workspaceRoot: executionRoot, signal, deadline, timeoutMs });
     return {
       index: action.index,

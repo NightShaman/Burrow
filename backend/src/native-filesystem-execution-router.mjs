@@ -1,3 +1,4 @@
+import { FILESYSTEM_TOOLS } from './workspace-tool-capabilities.mjs';
 import { validRemoteTargetId } from './execution-host-identity.mjs';
 import { isAbsoluteRemotePath, isInvalidRemotePath, resolveRemotePath } from './remote-execution-path.mjs';
 import { touchedFilesFromPatch } from './harness/apply-patch.mjs';
@@ -6,7 +7,7 @@ import { remoteTelemetryConfiguration } from './remote-telemetry-configuration.m
 import { startExecutionDispatch } from './execution-operational-telemetry.mjs';
 import { localExecutionTarget, remoteExecutionTarget, resolveProcessExecutionTarget } from './process-execution-router.mjs';
 
-const TOOLS = new Set(['files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_write', 'files_edit', 'files_patch']);
+const TOOLS = new Set(FILESYSTEM_TOOLS);
 
 function failure(tool, args, error) {
   const code = String(error?.code || error?.message || 'native_filesystem_failed').split(':')[0];

@@ -1,8 +1,9 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 // Deterministic projection of existing tool receipts for the compatibility
 // final-answer completion. This owns no storage and performs no interpretation.
 
 function text(value) { return typeof value === 'string' ? value : String(value ?? ''); }
-function isMutation(result = {}) { return ['files_write', 'files_patch', 'files_edit'].includes(result.tool); }
+function isMutation(result = {}) { return FILE_MUTATIONS.includes(result.tool); }
 function isCheck(result = {}) { return result.tool === 'shell_exec'; }
 
 function priority(result = {}) {

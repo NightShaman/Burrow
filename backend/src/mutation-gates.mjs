@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import { finalAnswerAfterToolLoopPrompt } from './runtime-final-synthesis-prompt.mjs';
 import { createModelAdapter } from './model-adapter.mjs';
 import { executedToolResultPrompt } from './tool-continuation-prompt.mjs';
@@ -15,12 +16,12 @@ import { hasExecutedInspectionEvidence, missingInspectionTargets, shouldFollowRe
 import { recordMaterialProgress } from './tool-loop-detection.mjs';
 
 export function hasExecutedMutationEvidence(toolResults = []) {
-  return (toolResults || []).some((result) => result?.ok === true && ['files_write', 'files_edit', 'files_patch'].includes(String(result.tool || '')));
+  return (toolResults || []).some((result) => result?.ok === true && FILE_MUTATIONS.includes(String(result.tool || '')));
 }
 
 function mutationOnlyToolSchemas() {
   return nativeToolSchemas({ includeMutations: true })
-    .filter((tool) => ['files_write', 'files_edit', 'files_patch'].includes(tool.function?.name));
+    .filter((tool) => FILE_MUTATIONS.includes(tool.function?.name));
 }
 
 function execOnlyToolSchemas() {
@@ -29,15 +30,15 @@ function execOnlyToolSchemas() {
 }
 
 function proposalHasMutationAction(proposal = null) {
-  return (proposal?.actions || []).some((action) => ['files_write', 'files_edit', 'files_patch'].includes(action.tool));
+  return (proposal?.actions || []).some((action) => FILE_MUTATIONS.includes(action.tool));
 }
 
 function hasMutationToolResult(toolResults = []) {
-  return (toolResults || []).some((result) => ['files_write', 'files_edit', 'files_patch'].includes(String(result?.tool || '')));
+  return (toolResults || []).some((result) => FILE_MUTATIONS.includes(String(result?.tool || '')));
 }
 
 function failedMutationToolResult(toolResults = []) {
-  return (toolResults || []).find((result) => result?.ok === false && ['files_write', 'files_edit', 'files_patch'].includes(String(result?.tool || ''))) || null;
+  return (toolResults || []).find((result) => result?.ok === false && FILE_MUTATIONS.includes(String(result?.tool || ''))) || null;
 }
 
 function hasFailedMutationToolResult(toolResults = []) {

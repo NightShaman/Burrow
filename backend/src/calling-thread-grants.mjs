@@ -1,3 +1,4 @@
+import { MINION_HARNESSES } from './minion-harnesses.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 
@@ -48,7 +49,7 @@ export function threadAssignmentReader(modStoreFactory) {
 export async function authorizeThreadJob({ ref, ownerModId, key, payload, db, readAssignment }) {
   const id = threadViewId(ownerModId, ref);
   if (typeof key !== 'string' || !key.trim() || key.length > 256 || !db?.describeThreadView || !readAssignment ||
-      !['burrow','codex','claude','gemini','antigravity'].includes(payload.harness)) deny();
+      !MINION_HARNESSES.includes(payload.harness)) deny();
   const row = await db.describeThreadView(ownerModId, id);
   if (!row || !row.resourceId || !row.scopeId) deny();
   const grant = await readAssignment({ ownerModId, settingName: row.settingName, key, task: payload.task });

@@ -1,3 +1,4 @@
+import { MOD_FILESYSTEM_TOOLS } from './workspace-tool-capabilities.mjs';
 import { beginNativeAdmission } from './codex-remote-process.mjs';
 import { observeMod, recordMod, modScope, childObservation } from './mod-observability.mjs';
 import { executionHostRows, validRemoteTargetId } from './execution-host-identity.mjs';
@@ -47,7 +48,6 @@ function capabilityErrorEnvelope(error, fallback = 'mod_capability_failed') {
 }
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-const NATIVE_FILESYSTEM_TOOLS = new Set(['files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_write', 'files_edit']);
 const TRACEPARENT = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 function traceContextCarrier(value) {
   if (value == null) return null;
@@ -1150,7 +1150,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         const parentRunId = String(request.parentRunId || '');
         const toolCallId = String(request.toolCallId || '');
         const tool = String(request.operation?.tool || '');
-        if (!operationId || !validRemoteTargetId(targetId) || !parentRunId || !toolCallId || !NATIVE_FILESYSTEM_TOOLS.has(tool)) return Promise.reject(hostError('remote_filesystem_request_invalid'));
+        if (!operationId || !validRemoteTargetId(targetId) || !parentRunId || !toolCallId || !MOD_FILESYSTEM_TOOLS.includes(tool)) return Promise.reject(hostError('remote_filesystem_request_invalid'));
         let operation;
         const traceContext = traceContextCarrier(request.traceContext);
         const telemetryConfiguration = remoteTelemetryConfiguration(request.telemetryConfiguration);

@@ -1,3 +1,4 @@
+import { NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
 import { renderRuntimeRecovery } from './recovery-prompt.mjs';
 import { minionProfileAction } from './minion-profiles.mjs';
@@ -16,7 +17,7 @@ export async function runCodexSessionFollowup({ stores, executionContext, agentI
   const authority = conversationAuthority({ store: stores.conversations, agentId });
   const metadata = await authority.metadata(sessionId);
   const harness = metadata?.harness;
-  if (!['codex','claude','gemini','antigravity'].includes(harness)) return null;
+  if (!NATIVE_HARNESSES.includes(harness)) return null;
   const native = harness === 'claude' ? metadata.claudeSession : harness === 'gemini' ? metadata.geminiSession : harness === 'antigravity' ? metadata.antigravitySession : metadata.codexSession;
   if (!recoveryManifest) await authority.append({ sessionId, runId, traceDir, type: 'message', role: 'user', content: message,
     metadata: { kind: `${harness}-minion-followup` } });

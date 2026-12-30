@@ -1,3 +1,4 @@
+import { NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { operationalEvent } from './operational-log.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
@@ -367,7 +368,7 @@ export function createOtelRuntime({ env = process.env, destinations = null, serv
         return;
       }
       if (providerProjection?.observe(record, state)) return;
-      const harness = ['codex', 'claude', 'gemini', 'antigravity'].includes(payload.harness) ? payload.harness : null;
+      const harness = NATIVE_HARNESSES.includes(payload.harness) ? payload.harness : null;
       if (record.type === 'native-minion') {
         if (!harness || !payload.activityId) return;
         const key = String(payload.activityId);

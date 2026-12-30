@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import { normalizeOutcomeCheck } from './outcome-verification.mjs';
 import { outcomeEvidenceForResult } from './outcome-tools.mjs';
 import { archiveReadCheckpoint } from './archive-read-scope.mjs';
@@ -98,7 +99,7 @@ function isValidation(result = {}) {
 }
 function isChange(result = {}) {
   const tool = text(result.tool).toLowerCase();
-  return ['files_write', 'files_edit', 'files_patch'].includes(tool)
+  return FILE_MUTATIONS.includes(tool)
     || Boolean(result.sideEffectsApplied || result.changed || result.mutated
       || list(result.changedFiles).length || list(result.touchedFiles).length);
 }

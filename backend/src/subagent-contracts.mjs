@@ -1,3 +1,4 @@
+import { NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { normalizeMinionDepth } from './minion-depth.mjs';
 import { randomUUID } from 'node:crypto';
@@ -130,7 +131,7 @@ function normalizeSpawnRequest(spawnRequest = null) {
     parentConversationId: compactString(spawnRequest.parentConversationId) || null,
     parentRunId: compactString(spawnRequest.parentRunId) || null,
     targetRoot: typeof spawnRequest.targetRoot === 'string' ? spawnRequest.targetRoot || null : null,
-    harness: ['codex','claude','gemini','antigravity'].includes(spawnRequest.harness) ? spawnRequest.harness : 'burrow',
+    harness: NATIVE_HARNESSES.includes(spawnRequest.harness) ? spawnRequest.harness : 'burrow',
     capability: compactString(spawnRequest.capability) || null,
     model: compactString(spawnRequest.model) || null,
     resolvedModel: compactString(spawnRequest.resolvedModel) || null,
@@ -156,7 +157,7 @@ function normalizeMinionProfileSnapshot(snapshot = null) {
   return {
     id,
     name: compactString(snapshot.name) || null,
-    harness: ['codex', 'claude', 'gemini', 'antigravity'].includes(snapshot.harness) ? snapshot.harness : 'burrow',
+    harness: NATIVE_HARNESSES.includes(snapshot.harness) ? snapshot.harness : 'burrow',
     model,
     executionHostId: compactString(snapshot.executionHostId) || null,
     instructions: typeof snapshot.instructions === 'string' ? snapshot.instructions : '',
@@ -270,7 +271,7 @@ export function createSubagentContract({
   const contract = {
     contractVersion: SUBAGENT_CONTRACT_VERSION,
     kind: SUBAGENT_KIND,
-    harness: ['codex','claude','gemini','antigravity'].includes(harness) ? harness : 'burrow',
+    harness: NATIVE_HARNESSES.includes(harness) ? harness : 'burrow',
     id: subagentId(id),
     owner: normalizeOwner(owner),
     ...(minionDepth ? { minionDepth: normalizeMinionDepth(minionDepth) } : {}),

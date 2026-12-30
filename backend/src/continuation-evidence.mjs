@@ -1,9 +1,10 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import { compactSearchMatch, TRAVERSAL_RECEIPT_ROWS } from './search-match-receipt.mjs';
 import { scheduledResultReceipt } from './scheduled-result-receipt.mjs';
 import { inspectAssembledPromptBudget } from './prompt-budget.mjs';
 
 const text = (value) => typeof value === 'string' ? value : String(value ?? '');
-const mutation = (result = {}) => ['files_write', 'files_patch', 'files_edit'].includes(result.tool);
+const mutation = (result = {}) => FILE_MUTATIONS.includes(result.tool);
 const check = (result = {}) => result.tool === 'shell_exec';
 
 function priority(result = {}) {

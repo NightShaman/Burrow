@@ -1,3 +1,4 @@
+import { WORKSPACE_TOOLS } from './workspace-tool-capabilities.mjs';
 import { readRetainedEvidence } from './retained-tool-evidence.mjs';
 import { redactText } from './redaction.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
@@ -208,7 +209,7 @@ export async function executeReviewedProposalActions({ conversationStore = null,
       continue;
     }
 
-    if (['shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_write', 'files_edit', 'files_patch', 'git_status', 'git_diff'].includes(action.tool)) {
+    if (['shell_exec', ...WORKSPACE_TOOLS].includes(action.tool)) {
       const { result, finishTrace } = await executeNativeTool(action, { observedToolResults: [...observedToolResults, ...toolResults] });
       toolResults.push(result);
       await finishTrace?.();

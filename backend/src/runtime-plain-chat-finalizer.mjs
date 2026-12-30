@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import { assistantHistorySuffix } from './provider-turn-replay.mjs';
 import { requireAgentId } from './config.mjs';
 import { mcpAppActivity, mcpAppDescriptor } from './mcp-app-protocol.mjs';
@@ -56,7 +57,7 @@ function activityLabel(result = {}) {
   const filePath = String(result.filePath || result.path || '').trim();
   const command = String(result.command || '').trim();
   if (tool === 'files_read' && filePath) return `Reading ${filePath.split('/').pop()}`;
-  if ((tool === 'files_write' || tool === 'files_edit' || tool === 'files_patch') && filePath) return `Updating ${filePath.split('/').pop()}`;
+  if (FILE_MUTATIONS.includes(tool) && filePath) return `Updating ${filePath.split('/').pop()}`;
   if (tool === 'files_list') return 'Listing files';
   if (tool === 'files_find') return 'Finding files';
   if (tool === 'files_inspect') return 'Checking path';

@@ -1,3 +1,4 @@
+import { NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { toolActivityPresentation, toolActivityStatus } from './tool-activity-labels.mjs';
 import { boundedRedactedValue, redactText } from './redaction.mjs';
 
@@ -23,7 +24,7 @@ export function publicFollowThroughSubagent(record) {
   const value = {
     id: record.id, ...(record.agentId ? { agentId: record.agentId } : {}),
     sessionId: record.sessionId || record.trace.childSessionId,
-    harness: ['codex', 'claude', 'gemini', 'antigravity'].includes(record.harness) ? record.harness : 'burrow',
+    harness: NATIVE_HARNESSES.includes(record.harness) ? record.harness : 'burrow',
     label: displayText(record.label), status: identity(record.status), final: record.final === true,
     parentSessionId: identity(record.parentSessionId || record.owner?.sessionId),
     parentRunId: identity(record.parentRunId || record.owner?.parentRunId || record.owner?.turnId),

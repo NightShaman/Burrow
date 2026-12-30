@@ -1,3 +1,5 @@
+import { WORKSPACE_TOOLS, FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
+import { MINION_HARNESSES } from './minion-harnesses.mjs';
 import { evidenceReadSchema } from './retained-tool-evidence.mjs';
 import { protectedBindingName } from './protected-binding-name.mjs';
 import { GROUP_CHAT_TOOLS, groupChatToolSchemas, validateGroupChatArguments } from './group-chat-contract.mjs';
@@ -16,6 +18,7 @@ import { PROJECT_TOOLS, projectToolSchemas } from './project-tools.mjs';
 import { importantNotesSchema, importantNotesTool, nativeImportantNotesEdit } from './important-notes-tool.mjs';
 import { toolsProfileTools, toolsProfileSchemas, toolsProfileArgumentError } from './agent-profile-tool.mjs';
 import { operatorDecisionSchemas, OPERATOR_DECISION_TOOLS } from './operator-decision-tools.mjs';
+// Explicit allowlist: classifying a new workspace tool must not grant it here.
 export const ALLOWED_TOOLS = new Set(['reference_read', ...OPERATOR_DECISION_TOOLS, importantNotesTool, ...toolsProfileTools, ...GROUP_CHAT_TOOLS, ...PROJECT_TOOLS, ...WORKFLOW_FOLLOW_THROUGH_TOOLS, 'verify_outcome', 'mod_agent_tool', 'runtime_context_inspect', 'run_evidence_read', 'run_evidence_search','brain_search','brain_read','brain_save','brain_update','brain_remove', 'shell_exec', 'files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_edit', 'git_status', 'git_diff', 'session_search', 'session_read_handoff', 'attachment_view', 'memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_write_handoff', 'tasks_list', 'tasks_wait_for_workflow', 'tasks_list_workflow_waits', 'tasks_create', 'tasks_update', 'tasks_assign', 'tasks_delete', 'scheduled_jobs_list', 'scheduled_jobs_read', 'scheduled_jobs_create', 'scheduled_jobs_update', 'scheduled_jobs_delete', 'scheduled_job_runs', 'scheduled_jobs_run_now', 'files_write', 'files_patch', 'spawn_subagent', 'agents_list', 'agent_send_message', 'mcp_providers', 'mcp_capabilities', 'mcp_call', 'forge_catalog', 'forge_create_job', 'forge_list_jobs', 'forge_inspect_job', 'forge_attach_artifact', 'forge_list_gallery_folders', 'forge_list_gallery_images', 'forge_move_gallery_image', 'list_skills', 'load_skill']);
 
 const TARGET_KIND_ALIASES = new Map([
@@ -271,7 +274,7 @@ function normalizeAction(action, index, executionContext = null) {
   if (tool === 'files_write' && normalized.content === null) errors.push('content_required');
   if (tool === 'files_patch' && !normalized.patch) errors.push('patch_required');
   if (tool === 'spawn_subagent') {
-    if (normalized.harness !== null && !['burrow', 'codex', 'claude', 'gemini', 'antigravity'].includes(normalized.harness)) errors.push('harness_invalid');
+    if (normalized.harness !== null && !MINION_HARNESSES.includes(normalized.harness)) errors.push('harness_invalid');
     if (!normalized.task) errors.push('task_required');
     // A profile can select a different host. The selected host validates the root before use.
     const isSpawnRootAbsolute = normalized.minionProfileId
@@ -562,7 +565,7 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
           additionalProperties: false,
           properties: {
             task: { type: 'string' },
-            harness: { type: 'string', enum: ['burrow', 'codex', 'claude', 'gemini', 'antigravity'], description: 'Choose the harness per task: burrow, codex, claude, gemini, or antigravity. Antigravity must be explicitly enabled and configured in effective Minion settings, and runs on the selected execution host.' },
+            harness: { type: 'string', enum: [...MINION_HARNESSES], description: 'Choose the harness per task: burrow, codex, claude, gemini, or antigravity. Antigravity must be explicitly enabled and configured in effective Minion settings, and runs on the selected execution host.' },
             label: { type: 'string', description: 'Optional short display label for the child in the agent tree (maximum 80 characters). Keep the full instruction in task.' },
             model: { type: 'string', description: 'Optional exact enabled model ID on the selected Minion connection for this child only, unless model locking is enabled. Omit to use the configured default, or the parent model for unconfigured Burrow Minions.' },
             target: {
@@ -584,13 +587,13 @@ export function nativeToolSchemas({ includeSpawnSubagent = true, includeForge = 
 
   ];
   for (const tool of tools) {
-    if (['shell_exec', 'files_list', 'files_find', 'files_inspect', 'files_read', 'files_search', 'files_write', 'files_edit', 'files_patch', 'git_status', 'git_diff', 'spawn_subagent', 'runtime_context_inspect'].includes(tool.function?.name)) {
+    if (['shell_exec', ...WORKSPACE_TOOLS, 'spawn_subagent', 'runtime_context_inspect'].includes(tool.function?.name)) {
       tool.function.parameters.properties.executionTarget = { type: 'string', minLength: 1, description: `Optional assigned execution target ID for this operation only. Omit for the default. To discover IDs: ${executionTargetDiscoveryHint} Paths and commands use the selected host.` };
     }
   }
   return tools.filter((tool) => (includeSpawnSubagent || tool.function?.name !== 'spawn_subagent')
     && (includeForge || !['forge_catalog','forge_create_job','forge_list_jobs','forge_inspect_job','forge_attach_artifact','forge_list_gallery_folders','forge_list_gallery_images','forge_move_gallery_image'].includes(tool.function?.name))
-    && (includeMutations || !['files_write', 'files_edit', 'files_patch'].includes(tool.function?.name))
+    && (includeMutations || !FILE_MUTATIONS.includes(tool.function?.name))
     && (includeBrainMemory || !tool.function?.name?.startsWith('brain_'))
     && (includeWorkingMemory || !['memory_working_search', 'memory_rolling_search', 'memory_working_write', 'session_read_handoff', 'session_write_handoff'].includes(tool.function?.name))
     && (includeOperatorDecisions || !tool.function?.name?.startsWith('operator_decision_'))

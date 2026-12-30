@@ -1,3 +1,4 @@
+import { MINION_HARNESSES, NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { uncertainLaunch } from './subagent-contracts.mjs';
 import { traceDatabase } from './postgres-trace-store.mjs';
 import { subagentDatabase, childTraceKey } from './postgres-subagent-store.mjs';
@@ -36,7 +37,6 @@ function compactText(value, maxChars) {
 [${text.length - maxChars} chars omitted]` : text;
 }
 
-const NATIVE_HARNESSES = ['codex', 'claude', 'gemini', 'antigravity'];
 const NATIVE_SELECTION_ACTIONS = Object.freeze({ ...CODEX_SELECTION_ACTIONS, ...CLAUDE_SELECTION_ACTIONS, ...GEMINI_SELECTION_ACTIONS, ...ANTIGRAVITY_SELECTION_ACTIONS });
 
 const SALVAGED_EVIDENCE_BUDGET = 36_000;
@@ -279,7 +279,7 @@ export async function executeSpawnSubagentTool({
   const defaultModel = settings[`${harness}Model`];
   const modelLocked = settings[`${harness}ModelLocked`] === true;
   const configuredModel = modelLocked ? defaultModel : profile?.model ?? defaultModel;
-  if (!['burrow', ...NATIVE_HARNESSES].includes(harness)) blockers.push('subagent_harness_invalid');
+  if (!MINION_HARNESSES.includes(harness)) blockers.push('subagent_harness_invalid');
   if (!task) blockers.push('subagent_task_required');
   if (!dataRoot) blockers.push('subagent_data_root_required');
   if (!NATIVE_HARNESSES.includes(harness) && !modelConfig && !configuredModel) blockers.push('subagent_model_config_required');
@@ -451,6 +451,7 @@ export async function executeSpawnSubagentTool({
     mayExecute: true,
     mayNetwork: true,
     mayCommit: executionPolicyAllowsCommit(executionPolicy),
+    // Explicit allowlist: classifying a new workspace tool must not grant it here.
     allowedTools: ['shell_exec', 'files_list', 'files_find', 'files_inspect', 'files_search', 'git_status', 'git_diff', 'files_read', 'files_write', 'files_edit', 'files_patch', ...(canSpawnMinion(minionDepth) ? ['spawn_subagent'] : [])],
     toolSurface: 'normal-runtime-tools',
   };

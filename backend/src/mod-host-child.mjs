@@ -1,3 +1,4 @@
+import { MOD_FILESYSTEM_TOOLS } from './workspace-tool-capabilities.mjs';
 import { checkPromptEnvelope } from './request-resource-budgets.mjs';
 import { coreOperationIdentity } from './core-operation-holds.mjs';
 import { invokePage } from './secret-reference-pages.mjs';
@@ -79,7 +80,6 @@ function capabilityRequest(method, input, { signal } = {}, onPage) {
 
 const activeSystemProcesses = new Map();
 const activeSystemFilesystems = new Map();
-const NATIVE_FILESYSTEM_TOOLS = new Set(['files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'files_write', 'files_edit']);
 const TRACEPARENT = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 function traceContextCarrier(value) {
   if (value == null) return null;
@@ -465,7 +465,7 @@ process.on('message', async (message) => {
     try {
       const original = Object.freeze(coreOperationIdentity(message.original));
       if (original.modId !== systemModId || original.controllerInstanceId === controllerInstanceId
-        || !(original.kind === 'process' ? original.tool === 'shell_exec' : NATIVE_FILESYSTEM_TOOLS.has(original.tool))) return;
+        || !(original.kind === 'process' ? original.tool === 'shell_exec' : MOD_FILESYSTEM_TOOLS.includes(original.tool))) return;
       restoredLookupPending = true;
       const receipt = await controller.lookupRestoredOperation(original);
       if (receipt?.state === 'terminal' && Object.keys(original).every(key => receipt[key] === original[key])) {
@@ -495,7 +495,7 @@ process.on('message', async (message) => {
     } catch { return; }
     if (!validSystemMessage({ ...message, operationId: operation?.operationId, targetId: operation?.targetId }, 'system-controller-filesystem-execute')
       || typeof operation.parentRunId !== 'string' || !operation.parentRunId || typeof operation.toolCallId !== 'string' || !operation.toolCallId
-      || !NATIVE_FILESYSTEM_TOOLS.has(operation.tool) || !argumentsValue || !systemController?.executeNativeFilesystem) return;
+      || !MOD_FILESYSTEM_TOOLS.includes(operation.tool) || !argumentsValue || !systemController?.executeNativeFilesystem) return;
     const originalIdentity = Object.freeze({ modId: systemModId, controllerInstanceId, requestId: message.requestId,
       operationId: operation.operationId, targetId: operation.targetId, kind: 'filesystem', tool: operation.tool });
     const abort = new AbortController();

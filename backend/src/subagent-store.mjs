@@ -1,3 +1,4 @@
+import { NATIVE_HARNESSES } from './minion-harnesses.mjs';
 import { subagentDatabase } from './postgres-subagent-store.mjs';
 import { minionOmissions } from './minion-omissions.mjs';
 import { randomUUID } from 'node:crypto';
@@ -334,7 +335,7 @@ export function mergeSubagentResult(record = {}) {
 export function subagentVisibilitySummary(record = {}) {
   return {
     id: record.id || null,
-    harness: ['codex','claude','gemini','antigravity'].includes(record.harness) ? record.harness : 'burrow',
+    harness: NATIVE_HARNESSES.includes(record.harness) ? record.harness : 'burrow',
     depth: record.minionDepth?.depth ?? 1,
     maxDepth: record.minionDepth?.maxDepth ?? 1,
     rootSessionId: record.minionDepth?.rootSessionId || null,

@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS, READ_ONLY_TOOLS } from './workspace-tool-capabilities.mjs';
 import { subagentDatabase, childTraceKey } from './postgres-subagent-store.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { runCodexMinion } from './codex-minion-runner.mjs';
@@ -362,8 +363,8 @@ function retainChildResults(history, results, { limit = CHAT_TOOL_RESULT_HISTORY
   for (const result of results) {
     for (const item of (Array.isArray(result.artifacts) ? result.artifacts : (result.artifacts ? [result.artifacts] : []))) history.allArtifacts.add(item);
     if (result.ok) for (const item of (Array.isArray(result.memoryWrites) ? result.memoryWrites : [])) history.allMemoryWrites.add(item);
-    if ((result.sideEffectsApplied === true || (result.ok && ['files_write', 'files_edit', 'files_patch'].includes(result.tool)))) history.sideEffectsApplied = true;
-    else if (result.ok && !['files_read', 'files_list', 'files_find', 'files_search', 'files_inspect', 'git_status', 'git_diff'].includes(result.tool) && result.sideEffectsApplied !== false && history.sideEffectsApplied !== true) history.sideEffectsApplied = null;
+    if ((result.sideEffectsApplied === true || (result.ok && FILE_MUTATIONS.includes(result.tool)))) history.sideEffectsApplied = true;
+    else if (result.ok && !READ_ONLY_TOOLS.includes(result.tool) && result.sideEffectsApplied !== false && history.sideEffectsApplied !== true) history.sideEffectsApplied = null;
     const receipt = compactEvidenceItem(result);
     appendBoundedChatHistory(history, receipt, Math.max(1, Number(limit) || CHAT_TOOL_RESULT_HISTORY_LIMIT), 'omittedToolResults');
   }
@@ -390,8 +391,8 @@ function subagentResult({ ok, summary, outcome = null, blockers = [], warnings =
     memoryWrites: toolResults.allMemoryWrites ? [...toolResults.allMemoryWrites] : toolResults.flatMap(result => result.ok ? (result.memoryWrites || []) : []),
     ...(toolResults.consequences ? { consequences: toolResults.consequences, omittedToolResults: toolResults.omittedToolResults || 0 } : {}),
     ...(verification ? { verification } : {}),
-    sideEffectsApplied: toolResults.consequences ? (toolResults.sideEffectsApplied ?? (toolResults.sideEffectsApplied === null ? null : false)) : toolResults.some(result => (result.sideEffectsApplied === true || (result.ok && ['files_write', 'files_edit', 'files_patch'].includes(result.tool)))) ? true
-      : toolResults.some(result => result.ok && !['files_read', 'files_list', 'files_find', 'files_search', 'files_inspect', 'git_status', 'git_diff'].includes(result.tool) && result.sideEffectsApplied !== false) ? null : false,
+    sideEffectsApplied: toolResults.consequences ? (toolResults.sideEffectsApplied ?? (toolResults.sideEffectsApplied === null ? null : false)) : toolResults.some(result => (result.sideEffectsApplied === true || (result.ok && FILE_MUTATIONS.includes(result.tool)))) ? true
+      : toolResults.some(result => result.ok && !READ_ONLY_TOOLS.includes(result.tool) && result.sideEffectsApplied !== false) ? null : false,
     verificationTarget: target?.root || null,
   };
 }

@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import { redactAndTruncateText } from './redaction.mjs';
 import { summarizeToolResults } from './runtime-result-shapes.mjs';
 
@@ -72,7 +73,7 @@ export function isExecutionMutation(result = {}) {
     result.sideEffectsApplied
     || (Array.isArray(result.changedFiles) && result.changedFiles.length)
     || (Array.isArray(result.touchedFiles) && result.touchedFiles.length)
-    || ['files_write', 'files_edit', 'files_patch'].includes(result.tool),
+    || FILE_MUTATIONS.includes(result.tool),
   );
 }
 

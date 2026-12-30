@@ -1,3 +1,4 @@
+import { FILE_MUTATIONS } from './workspace-tool-capabilities.mjs';
 import path from 'node:path';
 
 function mutatingAction(action) {
@@ -34,7 +35,7 @@ function artifactPathsFromResult(result = {}) {
 }
 
 function resultIsMutationResult(result = {}) {
-  return Boolean(['files_write', 'files_edit', 'files_patch'].includes(result.tool));
+  return Boolean(FILE_MUTATIONS.includes(result.tool));
 }
 
 function resultIsArtifactEvidence(result = {}) {

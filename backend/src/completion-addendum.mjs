@@ -1,9 +1,10 @@
+import { FILE_MUTATIONS, READ_ONLY_TOOLS } from './workspace-tool-capabilities.mjs';
 import { changedPathsFromToolResults } from './runtime-result-shapes.mjs';
 
 const MAX_ITEMS = 8;
 const MAX_CHARS = 1_600;
-const MUTATION_TOOLS = new Set(['files_write', 'files_edit', 'files_patch']);
-const INSPECTION_TOOLS = new Set(['files_read', 'files_list', 'files_find', 'files_inspect', 'files_search', 'git_status', 'git_diff', 'shell_exec', 'mcp_call', 'spawn_subagent']);
+const MUTATION_TOOLS = new Set(FILE_MUTATIONS);
+const INSPECTION_TOOLS = new Set([...READ_ONLY_TOOLS, 'shell_exec', 'mcp_call', 'spawn_subagent']);
 
 function unique(values = []) { return [...new Set(values.filter(Boolean))].slice(0, MAX_ITEMS); }
 function text(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
