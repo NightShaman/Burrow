@@ -79,6 +79,7 @@ export async function runAntigravityMinion({ id, task, reviewerView, preserveTer
   delete session.launchStatus;
   delete session.launchWarning;
   delete session.spawned;
+  delete session.sideEffectsApplied;
   const save = async patch => {
     Object.assign(session, patch);
     await store.updateMetadata({ agentId: owner.agentId, sessionId: childSessionId, update: old => ({ ...old, harness: 'antigravity', antigravitySession: { ...session } }) });
@@ -134,7 +135,7 @@ export async function runAntigravityMinion({ id, task, reviewerView, preserveTer
     if (outcome?.ok) outcome = { ok: false };
     const code = signal?.aborted ? 'antigravity_cancelled' : error?.code || 'antigravity_native_run_failed';
     const cleanupUnconfirmed = remote && outcome?.cleanupUnconfirmed === true;
-    const launch = spawned === null ? { spawned, launchStatus: 'unknown',
+    const launch = spawned === null ? { spawned, sideEffectsApplied: null, launchStatus: 'unknown',
       launchWarning: 'Remote launch unconfirmed. The process may still be running and a follow-up could overlap it. No ACP prompt was sent.' } : {};
     await save(cleanupUnconfirmed ? { state: 'running', cleanupUnconfirmed: true }
       : { ...launch, state: signal?.aborted ? 'interrupted' : 'failed' }).catch(() => {});

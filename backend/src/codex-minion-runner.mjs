@@ -1,3 +1,4 @@
+import { uncertainLaunch } from './subagent-contracts.mjs';
 import { observedEffort, openaiAccountKey } from './openai-usage-evidence.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
@@ -5,7 +6,7 @@ import { createNativeMinionActivity, createNativeMinionTelemetry } from './nativ
 import { diagnosticText, collectDiagnosticSecrets, cleanupFailure, attachDiagnostics } from './native-minion-diagnostics.mjs';
 import { projectCodexCheckpoint, codexHandoffContext, codexObservedEvidence } from './codex-native-checkpoint.mjs';
 import { createCodexPoolRouting } from './codex-pool-routing.mjs';
-import { openRemoteCodexProcess } from './codex-remote-process.mjs';
+import { remoteLaunchFailure, openRemoteCodexProcess } from './codex-remote-process.mjs';
 import { readSubagentRecord, updateSubagentStatus } from './subagent-store.mjs';
 import { constants } from 'node:fs';
 import { promises as fs } from 'node:fs';
@@ -132,7 +133,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     conversationStore = parentExecutionContext?.conversationStore || parentExecutionContext?.stores?.conversations;
     authority = conversationAuthority({ store: conversationStore, agentId: owner.agentId });
     if (!conversationStore.updateMetadata) fail('codex_session_metadata_required');
-    if (continuation && (!continuation.threadId || continuation.state === 'running')) fail('codex_session_unavailable');
+    if (continuation && (!continuation.threadId || continuation.cleanupUnconfirmed || continuation.state === 'running')) fail('codex_session_unavailable');
     const tokens = async (rejectedAccessToken = null) => {
       signal?.throwIfAborted();
       const prior = await models.auth(connectionId);
@@ -174,8 +175,10 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     const policy = normalizeExecutionPolicyInput(executionPolicy);
     if (policy.blockers.length) fail('codex_execution_policy_blocked');
     signal?.throwIfAborted();
+    if (remote) await append('Codex app-server starting.', true);
     launchAttempted = true;
-    const remoteProcess = remote ? await openRemoteCodexProcess(remoteController, executionHost.targetId, target.root) : null;
+    const remoteProcess = remote ? await openRemoteCodexProcess(remoteController, executionHost.targetId, target.root, { signal }) : null;
+    if (remoteProcess) nativeStarted = true;
     client = new CodexMinionClient({ executable, cwd: target.root, redact,
       ...(remoteProcess ? { spawnProcess: () => { queueMicrotask(() => remoteProcess.start()); return remoteProcess; } } : {}),
       refreshAuthTokens: async () => {
@@ -212,10 +215,12 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     };
     signal?.addEventListener('abort', abort, { once: true });
     try {
-      signal?.throwIfAborted();
-      await append('Codex app-server starting.', true);
+      if (!remote) {
+        signal?.throwIfAborted();
+        await append('Codex app-server starting.', true);
+      }
       nativeStarted = true;
-      await client.initialize();
+      await client.initialize(remote ? signal : undefined);
       await client.login(login);
       const threadParams = { cwd: target.root, model: modelConfig.model,
         approvalPolicy: 'never', sandbox: policy.mayMutate ? 'danger-full-access' : 'read-only' };
@@ -238,6 +243,7 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
           continuation = { ...continuation, preparedHistory, portableHistory: pending.priorPortable,
             pendingCheckpoint: null, checkpointFailure: null };
           nativeSession = { ...continuation };
+          for (const key of ['spawned','launchWarning','launchStatus','sideEffectsApplied']) delete nativeSession[key];
           await saveNative({ preparedHistory, portableHistory: pending.priorPortable,
             pendingCheckpoint: null, checkpointFailure: null });
         } catch { fail('codex_checkpoint_repair_required'); }
@@ -331,15 +337,26 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     result = { ...base, ok: false, summary: signal?.aborted ? 'Codex minion cancelled.' : (code === 'codex_turn_timeout' ? 'Codex turn exceeded its explicitly configured time limit.' : null) || CODEX_SELECTION_ACTIONS[code] || (providerReason ? `Codex provider rejected the request (${providerReason}). Check account access or quota and retry.` : 'Codex minion unavailable or failed.'),
       blockers: [code], warnings: [], sideEffectsApplied: dispatched ? null : false };
     if (launchAttempted && !client) attachDiagnostics(result, { stage: 'open', processError: diagnosticText(error?.message, redact), ...(error?.code ? { code: diagnosticText(String(error.code), redact) } : {}) });
+    result = remoteLaunchFailure('codex', error, result);
   } finally {
     nativeTelemetry?.finish(result, { accountKey, cancelled: signal.aborted, timedOut: result?.blockers?.includes('codex_turn_timeout') });
     clearInterval(cancellationPoll);
-    if (nativeSession && !result?.ok) {
+    if (result?.launchStatus === 'unknown') {
+      // No new thread was confirmed. Retain any pinned continuation unchanged.
+      try { await saveNative({ ...continuation, ...uncertainLaunch(result), state: continuation?.state || 'failed' }); }
+      catch { /* Preserve the original launch warning. */ }
+    } else if (nativeSession && !result?.ok) {
       try { await saveNative({ state: signal.aborted ? 'interrupted' : 'failed', ...(checkpointFailure ? { checkpointFailure } : {}) }); }
       catch { /* Original failure stays sanitized; stale running state fails closed. */ }
     }
     await writes;
     try { await client?.close(); } catch {
+      // A correlated remote process can fail during initialization, before
+      // thread/resume returns. Keep the prior thread pinned and blocked.
+      if (!nativeSession && nativeStarted && continuation?.executionHost?.kind === 'remote') {
+        nativeSession = { ...continuation };
+        for (const key of ['spawned','launchWarning','launchStatus','sideEffectsApplied']) delete nativeSession[key];
+      }
       if (nativeSession) {
         try { await saveNative({ state: 'running', cleanupUnconfirmed: true }); } catch { /* Fail closed where possible. */ }
       }
@@ -364,5 +381,5 @@ export async function runCodexMinion({ id, task, reviewerView, target, dataRoot,
     model: poolRecovery?.originalResult && !route ? poolRecovery.originalResult.model
       : { requested: modelConfig?.model || null, actual: actualModel, connectionId: connectionId || null },
     ...(providerReason ? { providerReason } : {}), ...(retryNotBefore ? { retryNotBefore } : {}),
-    spawned: nativeStarted || Boolean(poolRecovery?.originalResult), cancelled: signal.aborted };
+    spawned: result.launchStatus ? null : nativeStarted || Boolean(poolRecovery?.originalResult), cancelled: signal.aborted };
 }

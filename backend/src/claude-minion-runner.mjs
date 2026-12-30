@@ -1,3 +1,4 @@
+import { uncertainLaunch } from './subagent-contracts.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
@@ -10,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { resolveProcessExecutionTarget } from './process-execution-router.mjs';
-import { openRemoteClaudeProcess } from './codex-remote-process.mjs';
+import { remoteLaunchFailure, openRemoteClaudeProcess } from './codex-remote-process.mjs';
 import { updateSubagentStatus, readSubagentRecord } from './subagent-store.mjs';
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
 import { validateClaudeModelSelection, CLAUDE_SELECTION_ACTIONS } from './claude-model-selection.mjs';
@@ -117,6 +118,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
   const cancellation = new AbortController();
   let nativeTelemetry;
   signal = signal ? AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
+  let priorSession;
   let poolEngine, route, resolvedConnectionId, actualModel = null, checkpoint, history = [], launchAttempted = false;
   let child, client, poll, killTimer, spawned = false, nativeSession, store, authority, recorded = false;
   let writes = Promise.resolve(), persistenceFailed = false, sequence = 0, pendingWrites = 0, result, lastActivity = 0, initSeen = false;
@@ -194,6 +196,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     authority = conversationAuthority({ store, agentId: owner.agentId });
     const persisted = (await store.getMetadata({ agentId: owner.agentId, sessionId: childSessionId }))?.claudeSession;
     const saved = persisted || continuation;
+    if (remote) priorSession = saved;
     if (saved) {
       if (!['completed', 'failed', 'interrupted', 'ready'].includes(saved.state) || !saved.sessionId || saved.cleanupUnconfirmed) fail('claude_session_unavailable');
       if (saved.executionHost?.kind !== host.kind || saved.executionHost?.providerId !== host.providerId || saved.executionHost?.targetId !== host.targetId) fail('claude_session_host_changed');
@@ -240,7 +243,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     for (const key of Object.keys(env)) if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$)/.test(key)) delete env[key];
     env.CLAUDE_CODE_OAUTH_TOKEN = resolved.token;
     launchAttempted = true;
-    child = remote ? await openRemoteClaudeProcess(controller, host.targetId, target.root, { args, token: resolved.token })
+    child = remote ? await openRemoteClaudeProcess(controller, host.targetId, target.root, { args, token: resolved.token, signal })
       : spawn(executable, args, { cwd: target.root, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env });
     spawned = true;
     nativeTelemetry?.start({ model:selected.model,connectionId:resolvedConnectionId,poolId:poolEngine ? selected.connectionId : undefined, fresh: !saved?.sessionId || Boolean(handoff) });
@@ -299,6 +302,7 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     result = { ...base, ok: false, summary: signal.aborted ? 'Claude minion cancelled.' : 'Claude minion unavailable or failed.',
       blockers: [code], warnings: [], sideEffectsApplied: spawned ? null : false };
     if (launchAttempted && !client) attachDiagnostics(result, { stage: 'open', processError: diagnosticText(error?.message, redact), ...(error?.code ? { code: diagnosticText(String(error.code), redact) } : {}) });
+    result = remoteLaunchFailure('claude', error, result);
   } finally {
     nativeTelemetry?.finish(result, { cancelled: signal.aborted });
     clearInterval(poll);
@@ -317,7 +321,8 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     clearTimeout(killTimer);
     await writes;
     if (nativeSession && (!result?.ok || cleanupUnconfirmed)) {
-      try { await save({ state: cleanupUnconfirmed ? 'running' : signal.aborted ? 'interrupted' : 'failed', ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) }); } catch { /* Fail closed: running metadata cannot resume. */ }
+      if (!child && priorSession) nativeSession = priorSession;
+      try { await save({ ...uncertainLaunch(result), state: cleanupUnconfirmed ? 'running' : signal.aborted ? 'interrupted' : 'failed', ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) }); } catch { /* Fail closed: running metadata cannot resume. */ }
     }
     if (cleanupUnconfirmed) result = cleanupFailure(result, 'claude_cleanup_failed');
   }
@@ -325,5 +330,5 @@ export async function runClaudeMinion({ id, task, reviewerView, target, dataRoot
     { includeInSummary: result.blockers[0] !== 'claude_cleanup_failed' });
   await nativeTelemetry?.flush();
   await nativeActivity.flush();
-  return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned, cancelled: signal.aborted };
+  return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned: result.launchStatus ? null : spawned, cancelled: signal.aborted };
 }

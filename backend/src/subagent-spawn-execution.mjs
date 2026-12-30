@@ -228,14 +228,20 @@ export async function executeSpawnSubagentTool({
   const activityId = compactString(args.activityId) || null;
   // An abort during toolStart must close the reviewed action without throwing
   // caller-controlled AbortSignal.reason into the proposal's failure trace.
-  const cancelledBeforeLaunch = async () => {
+  const cancelledBeforeLaunch = async harness => {
     const result = { tool: 'spawn_subagent', ok: false, spawned: false, status: 'cancelled',
-      blockers: ['antigravity_cancelled'], warnings: [], evidence: [], record: null,
-      summary: 'Antigravity Minion cancelled before launch.' };
+      blockers: [`${harness}_cancelled`], warnings: [], evidence: [], record: null,
+      summary: `${harness} Minion cancelled before launch.` };
     await (traceLogger?.toolEnd || traceLogger?.tool)?.({ ...result, ...(activityId ? { activityId } : {}) });
     return result;
   };
-  if (abortSignal?.aborted && args.harness === 'antigravity') return cancelledBeforeLaunch();
+  if (abortSignal?.aborted && (!args.harness || NATIVE_HARNESSES.includes(args.harness))) {
+    const selected = args.executionTarget || executionContext?.selectedExecutionTargetId || executionContext?.defaultExecutionTargetId;
+    const target = executionContext?.executionTargets?.find(row => row.id === selected);
+    if (args.harness === 'antigravity' || (target || executionContext?.processExecutionTarget)?.kind === 'remote') {
+      return cancelledBeforeLaunch(NATIVE_HARNESSES.includes(args.harness) ? args.harness : 'subagent');
+    }
+  }
   abortSignal?.throwIfAborted();
   const parentDepth = executionContext?.minionDepth || await resolveTurnMinionDepth({
     metadata: executionContext?.stores?.metadata,
@@ -372,7 +378,8 @@ export async function executeSpawnSubagentTool({
     }
   }
 
-  if (abortSignal?.aborted && harness === 'antigravity') return cancelledBeforeLaunch();
+  if (abortSignal?.aborted && native && (harness === 'antigravity'
+    || resolveNativeFilesystemExecutionTarget(hostExecutionContext || {}).kind === 'remote')) return cancelledBeforeLaunch(harness);
   if (blockers.length) {
     const failed = {
       tool: 'spawn_subagent',
@@ -547,15 +554,15 @@ export async function executeSpawnSubagentTool({
       : await runSubagentProcess({ args: { traceMount, subagentScope:persistence?.scope, id: childId, task: childTask, target: childTarget, dataRoot, childSessionId: childSession, owner: childOwner, minionDepth: childDepth, modelConfig: childModelConfig, traceDir: childTrace, executionPolicy, executionBoundaries: executionContext?.executionBoundaries || null, traceContext: parentTraceContext, otelConfiguration: executionContext?.telemetry?.remoteConfiguration?.(parentRunId) || null }, signal: abortSignal });
   } catch (error) {
     // AbortSignal.reason is caller-supplied, not a safe diagnostic code.
-    const cancelledOpen = remoteExecution && harness === 'antigravity' && abortSignal?.aborted;
-    const blocker = cancelledOpen ? 'antigravity_cancelled'
+    const cancelledOpen = remoteExecution && native && abortSignal?.aborted;
+    const blocker = cancelledOpen ? `${harness}_cancelled`
       : `subagent_child_dispatch_failed:${compactString(error?.code || error?.message || 'subagent_child_dispatch_failed').split(':')[0]}`;
     childRun = {
       ok: false,
       spawned: remoteExecution,
       exitCode: null,
       durationMs: null,
-      result: { ok: false, summary: 'Minion child failed to start or dispatch.', blockers: [blocker], warnings: [], evidence: [], artifacts: [], changedFiles: [], memoryWrites: [], sideEffectsApplied: false },
+      result: { ok: false, ...(cancelledOpen ? { cancelled: true, spawned: false } : {}), summary: 'Minion child failed to start or dispatch.', blockers: [blocker], warnings: [], evidence: [], artifacts: [], changedFiles: [], memoryWrites: [], sideEffectsApplied: false },
     };
   }
   if (NATIVE_HARNESSES.includes(harness)) {

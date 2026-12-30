@@ -71,7 +71,7 @@ export class CodexMinionClient {
     this.closed = false;
   }
 
-  async initialize() {
+  async initialize(handoffSignal) {
     if (this.initializing) return this.initializing;
     if (this.closed) throw failure('CLOSED', 'Codex client is closed');
     this.initializing = (async () => {
@@ -97,6 +97,9 @@ export class CodexMinionClient {
         this.proc.stderr?.setEncoding('utf8');
         this.proc.stderr?.on('data', chunk => this.diagnostics.stderr(chunk));
         this.proc.stderr?.on('error', error => this.diagnostics.error(error, 'stderr'));
+        // Own and drain a correlated remote child even if cancellation won
+        // between adapter resolution and client setup. Do not write to it.
+        if (handoffSignal?.aborted) throw failure('CANCELLED', 'Codex initialization cancelled');
         const result = await this.request('initialize', {
           clientInfo: this.clientInfo, capabilities: { experimentalApi: true },
         });

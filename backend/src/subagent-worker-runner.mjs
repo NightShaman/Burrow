@@ -510,8 +510,9 @@ export async function runSpawnSubagentChild(options = {}) {
       : await runRegisteredSpawnSubagentChild({ ...options, parentExecutionContext: childExecutionContext, signal });
     return result;
   } catch (error) {
-    result = options.harness === 'antigravity' && signal?.aborted
-      ? { ok: false, error: 'antigravity_cancelled', cancelled: true }
+    result = signal?.aborted && (options.harness === 'antigravity' || (['claude', 'gemini', 'codex'].includes(options.harness)
+      && resolveNativeFilesystemExecutionTarget(childExecutionContext).kind === 'remote'))
+      ? { ok: false, error: `${options.harness}_cancelled`, cancelled: true }
       : { ok: false, error: error?.message || String(error), cancelled: error?.name === 'AbortError' };
     throw error;
   } finally {

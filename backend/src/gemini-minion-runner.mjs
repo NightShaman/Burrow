@@ -1,3 +1,4 @@
+import { uncertainLaunch } from './subagent-contracts.mjs';
 import { reviewerInput } from './calling-thread-evidence.mjs';
 import { isAbsoluteRemotePath } from './remote-execution-path.mjs';
 import { createNativeMinionActivity, createNativeMinionTelemetry } from './native-minion-telemetry.mjs';
@@ -9,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { conversationAuthority } from './conversation-authority.mjs';
 import { resolveProcessExecutionTarget } from './process-execution-router.mjs';
-import { openRemoteGeminiProcess } from './codex-remote-process.mjs';
+import { remoteLaunchFailure, openRemoteGeminiProcess } from './codex-remote-process.mjs';
 import { updateSubagentStatus, readSubagentRecord } from './subagent-store.mjs';
 import { normalizeExecutionPolicyInput } from './execution-policy.mjs';
 import { validateGeminiModelSelection, GEMINI_SELECTION_ACTIONS, geminiCliModel } from './gemini-model-selection.mjs';
@@ -248,7 +249,7 @@ export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot
       env.GEMINI_CLI_SYSTEM_SETTINGS_PATH = settingsPath;
     }
     launchAttempted = true;
-    child = remote ? await openRemoteGeminiProcess(controller, host.targetId, target.root, { args, apiKey: auth.apiKey })
+    child = remote ? await openRemoteGeminiProcess(controller, host.targetId, target.root, { args, apiKey: auth.apiKey, signal })
       : spawn(executable, args, { cwd: target.root, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env });
     spawned = true;
     nativeTelemetry?.start({ model:selected.model,connectionId:resolvedConnectionId, fresh: !saved?.sessionId });
@@ -292,18 +293,19 @@ export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot
   } catch (error) {
     // Keep stable blockers; diagnostics are separately sanitized and process-scoped.
     const code = persistenceFailed ? 'gemini_session_persistence_failed' : signal.aborted ? 'gemini_cancelled'
-      : error?.[RUNNER_ERROR] || (error?.code === 'E2BIG' ? 'gemini_process_arguments_too_large' : 'gemini_native_run_failed');
+      : error?.[RUNNER_ERROR] || (!error?.launchStatus && error?.code === 'E2BIG' ? 'gemini_process_arguments_too_large' : 'gemini_native_run_failed');
     result = { ...base, ok: false, summary: signal.aborted ? 'Gemini minion cancelled.' : code === 'gemini_process_arguments_too_large'
       ? 'Gemini process arguments exceed the operating system allocation. The complete task was not dispatched.' : 'Gemini minion unavailable or failed.',
       blockers: [code], warnings: [], sideEffectsApplied: spawned ? null : false };
     // Remote open errors can include a native/transport reason; pre-auth/store
     // exceptions remain opaque because their contents are not process output.
     if (launchAttempted && secrets.size && !client) {
-      const message = error?.code === 'E2BIG' ? 'Operating system rejected process arguments (E2BIG).' : diagnosticText(error?.message, redact);
+      const message = !error?.launchStatus && error?.code === 'E2BIG' ? 'Operating system rejected process arguments (E2BIG).' : diagnosticText(error?.message, redact);
       if (message && !error?.[RUNNER_ERROR]) {
         result.diagnostics = { stage: 'open', ...(error?.code != null ? { code: diagnosticText(String(error.code), redact) } : {}), processError: message }; result.summary += ` ${message}`;
       }
     }
+    result = remoteLaunchFailure('gemini', error, result);
   } finally {
     nativeTelemetry?.finish(result, { cancelled: signal.aborted });
     clearInterval(poll);
@@ -330,11 +332,11 @@ export async function runGeminiMinion({ id, task, reviewerView, target, dataRoot
     clearTimeout(killTimer);
     await writes;
     if (nativeSession && (!result?.ok || cleanupUnconfirmed)) {
-      try { await save({ state: cleanupUnconfirmed ? 'running' : signal.aborted ? 'interrupted' : 'failed', ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) }); } catch { /* Fail closed: running metadata cannot resume. */ }
+      try { await save({ ...uncertainLaunch(result), state: cleanupUnconfirmed ? 'running' : signal.aborted ? 'interrupted' : 'failed', ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) }); } catch { /* Fail closed: running metadata cannot resume. */ }
     }
     if (cleanupUnconfirmed) result = cleanupFailure(result, 'gemini_cleanup_failed');
   }
   await nativeTelemetry?.flush();
   await nativeActivity.flush();
-  return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned, cancelled: signal.aborted };
+  return { ...result, model: { requested: modelConfig?.model || null, actual: actualModel, connectionId: modelConfig?.connectionId || null, resolvedConnectionId: resolvedConnectionId || null }, spawned: result.launchStatus ? null : spawned, cancelled: signal.aborted };
 }

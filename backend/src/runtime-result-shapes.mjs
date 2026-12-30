@@ -223,7 +223,7 @@ export function summarizeToolResults(toolResults = []) {
     ...(toolResult.launchStatus === 'unknown' && toolResult.spawned === null
       ? { spawned: null, launchStatus: 'unknown', launchWarning: toolResult.launchWarning }
       : { spawned: toolResult.spawned === true || undefined }),
-    sideEffectsApplied: toolResult.sideEffectsApplied === true || undefined,
+    sideEffectsApplied: toolResult.launchStatus === 'unknown' ? null : toolResult.sideEffectsApplied === true || undefined,
     senderAgentId: toolResult.senderAgentId || undefined,
     recipientAgentId: toolResult.recipientAgentId || undefined,
     sourceSessionId: toolResult.sourceSessionId || undefined,

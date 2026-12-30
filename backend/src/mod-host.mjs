@@ -1,4 +1,4 @@
-import { beginAntigravityAdmission } from './codex-remote-process.mjs';
+import { beginNativeAdmission } from './codex-remote-process.mjs';
 import { observeMod, recordMod, modScope, childObservation } from './mod-observability.mjs';
 import { executionHostRows, validRemoteTargetId } from './execution-host-identity.mjs';
 import { checkPromptEnvelope } from './request-resource-budgets.mjs';
@@ -976,7 +976,7 @@ export function startModHost({ mod, store, logger = console, systemCapability = 
         });
       },
       async codexRpc(request) {
-        const opening = request?.method === 'antigravity.open' ? beginAntigravityAdmission(request) : null;
+        const opening = beginNativeAdmission(request);
         if (!modAuthority) throw hostError('mod_authority_forbidden');
         await modAuthority.assertAllowed(mod.id, 'execution-provider-v1');
         opening?.signal?.throwIfAborted();

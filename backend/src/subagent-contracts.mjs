@@ -213,7 +213,7 @@ function normalizeVerification(verification = null) {
 
 export function uncertainLaunch(result) {
   return result?.launchStatus === 'unknown' && result.spawned === null
-    ? { spawned: null, launchStatus: 'unknown', launchWarning: result.launchWarning } : {};
+    ? { spawned: null, sideEffectsApplied: null, launchStatus: 'unknown', launchWarning: result.launchWarning } : {};
 }
 
 function normalizeResult(result = null) {
