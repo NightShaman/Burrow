@@ -2,7 +2,7 @@ import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 
-import { Field } from './SettingsPrimitives';
+import { RequestFeedback, Field } from './SettingsPrimitives';
 
 type MaxDepth = 0 | 1 | 2;
 type MinionSettingsResponse = { ok: true; maxDepth: MaxDepth };
@@ -147,20 +147,16 @@ export function MinionDepthSettings({ resourceId }: { resourceId: string }) {
         {depthDescriptions[maxDepth]} Applies to this agent. Existing minion trees cannot gain extra
         depth.
       </p>
-      {state === 'loading' && <p role="status">Loading minion depth…</p>}
-      {state === 'saving' && <p role="status">Saving minion depth…</p>}
+      {state === 'loading' && <RequestFeedback>Loading minion depth…</RequestFeedback>}
+      {state === 'saving' && <RequestFeedback>Saving minion depth…</RequestFeedback>}
       {state === 'error' && (
         <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
           Retry minion depth
         </button>
       )}
       {actions}
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
-      {saved && <p role="status">Minion depth saved.</p>}
+      {error && <RequestFeedback error>{error}</RequestFeedback>}
+      {saved && <RequestFeedback>Minion depth saved.</RequestFeedback>}
     </>
   );
 }

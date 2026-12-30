@@ -5,7 +5,7 @@ import { ProviderModelFields } from './ProviderModelFields';
 import { useEffect, useRef, useState } from 'react';
 import type { SavedProvider } from '../../app/types';
 import { api } from '../../app/api';
-import { Field, SettingSection } from './SettingsPrimitives';
+import { RequestFeedback, Field, SettingSection } from './SettingsPrimitives';
 
 type DreamModel = { modelConnectionId?: string | null; model?: string | null };
 type DreamSettings = {
@@ -527,11 +527,7 @@ export function AgentDreams({
               Generating a no-save preview…
             </p>
           )}
-          {previewError && (
-            <p className="settings-request-error" role="alert">
-              {previewError}
-            </p>
-          )}
+          {previewError && <RequestFeedback error>{previewError}</RequestFeedback>}
           {preview && (
             <div aria-label="Memory preview results" role="region">
               <p className="field-hint">
@@ -653,9 +649,7 @@ export function AgentDreams({
               : 'Unconfigured'}
           </p>
           {modelResolutionError && (
-            <p className="settings-request-error" role="alert">
-              Model resolution error: {modelResolutionError}
-            </p>
+            <RequestFeedback error>Model resolution error: {modelResolutionError}</RequestFeedback>
           )}
           <Field label="Dream prompt">
             <textarea
@@ -666,14 +660,10 @@ export function AgentDreams({
             />
           </Field>
         </div>
-        {state === 'saving' && <p role="status">Saving dream settings…</p>}
+        {state === 'saving' && <RequestFeedback>Saving dream settings…</RequestFeedback>}
         {state !== 'loading' && state !== 'error' && actions}
-        {error && (
-          <p className="settings-request-error" role="alert">
-            {error}
-          </p>
-        )}
-        {notice && <p role="status">{notice}</p>}
+        {error && <RequestFeedback error>{error}</RequestFeedback>}
+        {notice && <RequestFeedback>{notice}</RequestFeedback>}
       </SettingSection>
       {overflowTarget
         ? createPortal(

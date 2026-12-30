@@ -16,7 +16,7 @@ import { useModelSelectionWriter } from '../../app/useModelSelectionWriter';
 import type { AgentSettingsProps } from './AgentSettings';
 import { ProviderModelFields } from './ProviderModelFields';
 import type { Agent } from '../../app/types';
-import { Field, SettingSection } from './SettingsPrimitives';
+import { RequestFeedback, Field, SettingSection } from './SettingsPrimitives';
 
 export function AgentDefaultModel({
   selected,
@@ -280,7 +280,7 @@ export function AgentDefaultModel({
         </>
       )}
       <div className="setting-actions">
-        {busy && draft && <span role="status">Saving…</span>}
+        {busy && draft && <RequestFeedback as="span">Saving…</RequestFeedback>}
         {actions}
         <button
           className="secondary"
@@ -291,12 +291,12 @@ export function AgentDefaultModel({
           Reset all to default
         </button>
       </div>
-      {notice && <span role="status">{notice}</span>}
+      {notice && <RequestFeedback as="span">{notice}</RequestFeedback>}
       {pairInvalid && !error && <span role="alert">{thinking.issue}</span>}
       {error && (
-        <span className="settings-request-error" role="alert">
+        <RequestFeedback as="span" error>
           {error}
-        </span>
+        </RequestFeedback>
       )}
     </SettingSection>
   );

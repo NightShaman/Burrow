@@ -3,7 +3,7 @@ import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type MinionHarness } from '../../app/api';
 
-import { Field } from './SettingsPrimitives';
+import { RequestFeedback, Field } from './SettingsPrimitives';
 import { CodexMinionModel } from './CodexMinionModel';
 import { ClaudeMinionModel } from './ClaudeMinionModel';
 
@@ -135,20 +135,16 @@ export function MinionTypeSettings({
           <option value="claude">Claude Minion</option>
         </select>
       </Field>
-      {state === 'loading' && <p role="status">Loading default minion type…</p>}
-      {state === 'saving' && <p role="status">Saving default minion type…</p>}
+      {state === 'loading' && <RequestFeedback>Loading default minion type…</RequestFeedback>}
+      {state === 'saving' && <RequestFeedback>Saving default minion type…</RequestFeedback>}
       {state === 'error' && (
         <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
           Retry minion type
         </button>
       )}
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <RequestFeedback error>{error}</RequestFeedback>}
       {actions}
-      {saved && <p role="status">Default minion type saved.</p>}
+      {saved && <RequestFeedback>Default minion type saved.</RequestFeedback>}
       {state !== 'loading' &&
         state !== 'error' &&
         (baseline === 'burrow' ? (

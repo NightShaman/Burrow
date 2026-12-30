@@ -1,3 +1,4 @@
+import { Field } from './SettingsPrimitives';
 import { optimizeAvatar } from '../../app/avatar';
 import type { AgentToolbarProps } from './AgentToolbar';
 import { providerOptionLabel } from './ProviderModelFields';
@@ -65,15 +66,6 @@ const claudeLoginStatusLabel = (status?: string) => {
       return status ? status.replace(/[-_]+/g, ' ') : 'Idle';
   }
 };
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="field">
-      {label}
-      {children}
-    </label>
-  );
-}
 
 /** Durable first-run owner; never mounted for ordinary registry creation. */
 export function FirstRunSetup({

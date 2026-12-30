@@ -1,30 +1,13 @@
+import { RequestFeedback, Field, SettingSection } from './SettingsPrimitives';
 import { optimizeAvatar } from '../../app/avatar';
 export { optimizeAvatar } from '../../app/avatar';
 import { AgentReferencePhoto } from './AgentReferencePhoto';
 import { useGeneralActions } from './GeneralDraft';
-import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent } from 'react';
 import { api } from '../../app/api';
 
 type Profile = { name: string; avatar: string };
 type Status = 'loading' | 'idle' | 'processing' | 'saving' | 'error';
-
-function SettingSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="setting-section">
-      <h2>{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
 
 export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => void }) {
   const [name, setName] = useState('');
@@ -267,7 +250,7 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
       </div>
       <AgentReferencePhoto name={name || 'Operator'} disabled={status !== 'idle'} />
       <div className="operator-profile-actions">
-        <Field label="Displayed name">
+        <Field label={<span>Displayed name</span>}>
           <input
             value={name}
             onChange={(event) => {
@@ -287,15 +270,11 @@ export function OperatorProfile({ onSaved }: { onSaved: (profile: Profile) => vo
       )}
       {invalidName && <p role="alert">Your displayed name cannot be empty.</p>}
       {actions}
-      {status === 'loading' && <p role="status">Loading operator profile…</p>}
-      {status === 'processing' && <p role="status">Processing operator avatar…</p>}
-      {status === 'saving' && <p role="status">Saving operator profile…</p>}
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && <p role="status">{notice}</p>}
+      {status === 'loading' && <RequestFeedback>Loading operator profile…</RequestFeedback>}
+      {status === 'processing' && <RequestFeedback>Processing operator avatar…</RequestFeedback>}
+      {status === 'saving' && <RequestFeedback>Saving operator profile…</RequestFeedback>}
+      {error && <RequestFeedback error>{error}</RequestFeedback>}
+      {notice && <RequestFeedback>{notice}</RequestFeedback>}
     </SettingSection>
   );
 }

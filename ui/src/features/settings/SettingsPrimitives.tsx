@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <label className="field">
       {label}
@@ -15,5 +15,21 @@ export function SettingSection({ title, children }: { title: string; children: R
       <h2>{title}</h2>
       {children}
     </section>
+  );
+}
+
+export function RequestFeedback({
+  as: Tag = 'p',
+  error = false,
+  children,
+}: {
+  as?: 'p' | 'span';
+  error?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tag role={error ? 'alert' : 'status'} className={error ? 'settings-request-error' : undefined}>
+      {children}
+    </Tag>
   );
 }

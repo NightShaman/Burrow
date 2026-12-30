@@ -10,7 +10,7 @@ import {
   thinkingModeLabel,
   reasoningEffortsForModel,
 } from '../../app/modelSelectionOptions';
-import { Field } from './SettingsPrimitives';
+import { RequestFeedback, Field } from './SettingsPrimitives';
 import { ProviderModelFields } from './ProviderModelFields';
 
 type Selection = {
@@ -261,7 +261,7 @@ export function DefaultMinionModel({
         Used when this agent spawns a minion. Inherit uses the current parent turn’s model
         selection. An explicit spawn model overrides this default.
       </p>
-      {state === 'loading' && <p role="status">Loading default minion model…</p>}
+      {state === 'loading' && <RequestFeedback>Loading default minion model…</RequestFeedback>}
       {!available && (
         <p className="settings-help">
           The saved connection or model is unavailable. Choose an available model or inherit; no
@@ -355,7 +355,7 @@ export function DefaultMinionModel({
           )}
         </div>
       )}
-      {state === 'saving' && <p role="status">Saving default minion model…</p>}
+      {state === 'saving' && <RequestFeedback>Saving default minion model…</RequestFeedback>}
       {actions}
       {state === 'error' && (
         <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
@@ -363,12 +363,8 @@ export function DefaultMinionModel({
         </button>
       )}
 
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
-      {saved && <p role="status">Default minion model saved.</p>}
+      {error && <RequestFeedback error>{error}</RequestFeedback>}
+      {saved && <RequestFeedback>Default minion model saved.</RequestFeedback>}
     </>
   );
 }

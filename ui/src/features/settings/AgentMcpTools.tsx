@@ -4,7 +4,7 @@ import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
-import { SettingSection } from './SettingsPrimitives';
+import { RequestFeedback, SettingSection } from './SettingsPrimitives';
 
 type McpGrant = { connectionId: string; toolName: string; enabled: boolean };
 
@@ -367,11 +367,7 @@ export function AgentMcpTools({
             })}
           </div>
         )}
-        {error && (
-          <p className="settings-request-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <RequestFeedback error>{error}</RequestFeedback>}
       </SettingSection>
     );
     const overflow = (
@@ -380,12 +376,8 @@ export function AgentMcpTools({
           <SettingSection title={`${selectedConnection.name} tools`}>
             {minimumHelp}
             {toolOptions(selectedConnection)}
-            {error && (
-              <p className="settings-request-error" role="alert">
-                {error}
-              </p>
-            )}
-            {state === 'saving' && <p role="status">Saving MCP tool grants…</p>}
+            {error && <RequestFeedback error>{error}</RequestFeedback>}
+            {state === 'saving' && <RequestFeedback>Saving MCP tool grants…</RequestFeedback>}
             {actions}
           </SettingSection>
         ) : (
@@ -434,12 +426,8 @@ export function AgentMcpTools({
           })}
         </div>
       )}
-      {error && (
-        <p className="settings-request-error" role="alert">
-          {error}
-        </p>
-      )}
-      {state === 'saving' && <p role="status">Saving MCP tool grants…</p>}
+      {error && <RequestFeedback error>{error}</RequestFeedback>}
+      {state === 'saving' && <RequestFeedback>Saving MCP tool grants…</RequestFeedback>}
       {actions}
     </SettingSection>
   );
