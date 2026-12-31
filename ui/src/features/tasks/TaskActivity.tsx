@@ -1,3 +1,4 @@
+import { taskApiPath } from './taskLinks';
 import { useEffect, useRef, useState } from 'react';
 import { api, fetchApi, jsonMutation } from '../../app/api';
 import { TaskWorkflowWaitHistory } from './TaskWorkflowWaitHistory';
@@ -30,7 +31,7 @@ export async function uploadTaskDocument(taskId: string, file: File) {
     reader.readAsDataURL(file);
   });
   await api(
-    `/api/task-board/tasks/${encodeURIComponent(taskId)}/attachments`,
+    `${taskApiPath(taskId)}/attachments`,
     jsonMutation('POST', {
       name: file.name,
       mimeType: file.type || 'application/octet-stream',
@@ -51,7 +52,7 @@ export function TaskActivity({
 }) {
   const confirm = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
-  const base = `/api/task-board/tasks/${encodeURIComponent(taskId)}`;
+  const base = taskApiPath(taskId);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [history, setHistory] = useState<History>({ events: [], hasMore: false, nextCursor: null });
   const [loading, setLoading] = useState(true);

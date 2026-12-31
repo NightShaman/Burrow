@@ -56,7 +56,9 @@ export function createBoardTaskExecutor({
       options.abortSignal?.throwIfAborted();
       let updated;
       try {
-        updated = await store.startExecution(task.id, { agentId: agentRuntime.agentId, sessionId, runId, ...(options.workflowWaitId ? { workflowWaitId: options.workflowWaitId, eventId: options.eventId, eventOwnerId: options.eventOwnerId, eventOwnerLockId: options.eventOwnerLockId } : {}), ...(options.scheduled ? { requiredStatus: 'todo', scheduledRunId: options.scheduledRunId || null } : {}) }, { actor: options.scheduled || options.workflowWaitId ? { type: 'agent', id: agentRuntime.agentId } : { type: 'operator', id: 'default' } });
+        updated = await store.startExecution(task.id, { agentId: agentRuntime.agentId, sessionId, runId, ...(options.workflowWaitId ? { workflowWaitId: options.workflowWaitId, eventId: options.eventId, eventOwnerId: options.eventOwnerId, eventOwnerLockId: options.eventOwnerLockId } : {}), ...(options.scheduled ? { requiredStatus: 'todo', scheduledRunId: options.scheduledRunId || null } : {}) }, options.scheduled || options.workflowWaitId
+          ? { actor: { type: 'agent', id: agentRuntime.agentId } }
+          : options.initiator ?? { actor: { type: 'operator', id: 'default' } });
       } catch (error) {
         if (options.workflowWaitId && error?.message !== 'task_workflow_wait_not_matched') {
           const current = await store.getTask(task.id);

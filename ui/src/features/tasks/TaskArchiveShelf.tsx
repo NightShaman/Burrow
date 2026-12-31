@@ -1,3 +1,4 @@
+import { taskApiPath } from './taskLinks';
 import { CopyReference } from '../../app/references';
 import { useEffect, useMemo, useState } from 'react';
 import { api, jsonMutation } from '../../app/api';
@@ -105,7 +106,7 @@ export function TaskArchiveShelf({
     setReopenError('');
     try {
       const result = await api<{ task: BoardTask }>(
-        `/api/task-board/tasks/${encodeURIComponent(task.id)}`,
+        taskApiPath(task.id),
         jsonMutation('PATCH', { status: 'todo' }),
       );
       setTasks((current) =>

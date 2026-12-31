@@ -677,7 +677,17 @@ export class PostgresTaskBoardStore {
         "UPDATE task_board_tasks SET execution_json=$1::jsonb,updated_at=$2 WHERE id=$3",
         [json(receipt), stamp, current.id],
       );
-      await this.audit.append(c, current.id, 'execution_started', { ...audit, at: stamp, sessionId: receipt.sessionId, runId: receipt.runId, details: { agentId: receipt.agentId, ...(workflowWait ? { workflowWaitId: workflowWait.id, eventId: execution.eventId, checkpoint: workflowWait.checkpoint } : {}) } });
+      // A Core API caller can have a different run (or no run) from the assigned worker.
+      await this.audit.append(c, current.id, 'execution_started', {
+        actor: audit.actor, at: stamp,
+        sessionId: audit.coreApi ? audit.sessionId : receipt.sessionId,
+        runId: audit.coreApi ? audit.runId : receipt.runId,
+        details: {
+          agentId: receipt.agentId,
+          ...(audit.coreApi ? { ownerModId: audit.coreApi.ownerModId, executionSessionId: receipt.sessionId, executionRunId: receipt.runId } : {}),
+          ...(workflowWait ? { workflowWaitId: workflowWait.id, eventId: execution.eventId, checkpoint: workflowWait.checkpoint } : {}),
+        },
+      });
       return { ...await this.getTask(current.id, c), ...(workflowWait ? { workflowWait: waitRow(workflowWait), workflowWaitAdmitted: true } : {}) };
     });
   }

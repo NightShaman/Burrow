@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest';
 import { Tasks } from './TasksPage';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
-const task = {
+const originalTask = {
   id: 't',
   projectId: 'p',
   title: 'Original',
@@ -16,7 +16,8 @@ const task = {
 };
 const response = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
-function fixture(delayed = false, onDispatch = vi.fn()) {
+function fixture(delayed = false, onDispatch = vi.fn(), id = 't') {
+  const task = { ...originalTask, id };
   let resolve!: (value: Response) => void;
   const terminal = new Promise<Response>((r) => {
     resolve = r;
@@ -93,4 +94,20 @@ it('FE033 refuses to execute a saved task while a different unsaved draft is vis
   expect((screen.getByRole('textbox', { name: /Title/ }) as HTMLInputElement).value).toBe(
     'Unsaved',
   );
+});
+
+it.each([
+  ['.', '%20.'],
+  ['..', '%20..'],
+  ['task.1', 'task.1'],
+])('preserves task %s through browser URL normalization', async (id, segment) => {
+  const { calls } = fixture(true, vi.fn(), id);
+  fireEvent.click(await screen.findByText('Original'));
+  fireEvent.click(screen.getByRole('button', { name: /Execute/ }));
+  await waitFor(() => {
+    const paths = calls.map(({ url }) => new URL(url, 'https://example.org').pathname);
+    for (const action of ['history', 'attachments', 'workflow-waits', 'execute']) {
+      expect(paths).toContain(`/api/task-board/tasks/${segment}/${action}`);
+    }
+  });
 });

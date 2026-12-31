@@ -1,3 +1,4 @@
+import { taskApiPath } from './taskLinks';
 import {
   useCallback,
   useEffect,
@@ -79,7 +80,7 @@ export function useTaskWorkflow(
         setError(unavailable);
         return;
       }
-      void api<{ task: BoardTask }>(`/api/task-board/tasks/${encodeURIComponent(taskId)}`, {
+      void api<{ task: BoardTask }>(taskApiPath(taskId), {
         signal: request.signal,
       })
         .then(({ task }) => {
@@ -201,14 +202,11 @@ export function useTaskWorkflow(
     let savedTask: BoardTask | null = null;
     try {
       if (editingTask) {
-        const result = await api<{ task: BoardTask }>(
-          `/api/task-board/tasks/${encodeURIComponent(editingTask.id)}`,
-          {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
-          },
-        );
+        const result = await api<{ task: BoardTask }>(taskApiPath(editingTask.id), {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
         savedTask = result.task;
         const projectChanged = result.task.projectId !== editingTask.projectId;
         setTasks((current) =>
@@ -287,7 +285,7 @@ export function useTaskWorkflow(
     setSaving(owner, true);
     setError('');
     try {
-      await api(`/api/task-board/tasks/${encodeURIComponent(editingTask.id)}`, {
+      await api(taskApiPath(editingTask.id), {
         method: 'DELETE',
       });
       setTasks((current) =>
@@ -331,10 +329,7 @@ export function useTaskWorkflow(
       const result = await api<{
         task: BoardTask;
         execution?: { runId?: string; agentId?: string; sessionId?: string };
-      }>(
-        `/api/task-board/tasks/${encodeURIComponent(editingTask.id)}/execute`,
-        jsonMutation('POST'),
-      );
+      }>(`${taskApiPath(editingTask.id)}/execute`, jsonMutation('POST'));
       setTasks((current) =>
         current.map((task) => (task.id === result.task.id ? result.task : task)),
       );

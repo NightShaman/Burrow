@@ -2,7 +2,12 @@ import { validBoardId } from '../../src/task-board-store.mjs';
 import { coreApiCaller } from '../../src/core-api-dispatch.mjs';
 import { artifactResponseHeaders } from '../../src/artifact-response-policy.mjs';
 
-function operatorAudit(req) { const actor = coreApiCaller(req); return actor ? { actor: { type: 'agent', id: actor.caller.agentId }, runId: actor.caller.runId, sessionId: actor.caller.sessionId } : { actor: { type: 'operator', id: 'default' } }; }
+function operatorAudit(req) {
+  const source = coreApiCaller(req);
+  if (!source) return { actor: { type: 'operator', id: 'default' } };
+  const { agentId, sessionId, runId } = source.caller;
+  return { actor: { type: 'agent', id: agentId }, sessionId, runId, coreApi: { ownerModId: source.ownerModId } };
+}
 function statusCode(error) { return Number(error?.statusCode) || 400; }
 // Full Core API dispatch is administrative; scoped tokens remain restricted.
 function checkProjectSkills(req, body) {
@@ -92,11 +97,12 @@ export function createTaskBoardRoutes({ readJsonBody, sendJson, validateBoundary
           sendJson(res, 400, { ok: false, error: 'task_id_invalid' });
           return true;
         }
-        sendJson(res, 200, await executeBoardTask(id));
+        sendJson(res, 200, await executeBoardTask(id, { initiator: operatorAudit(req) }));
         return true;
       }
       const parts = segments.map(decodeURIComponent);
-      const taskId = parts[0], action = parts[1] || null, attachmentId = action === 'attachments' ? parts[2] || null : null;
+      const taskId = parts[0] === ' .' || parts[0] === ' ..' ? parts[0].slice(1) : parts[0];
+      const action = parts[1] || null, attachmentId = action === 'attachments' ? parts[2] || null : null;
       if (req.method === 'GET' && action === 'workflow-waits' && parts.length === 2) {
         try {
           const exists = await withTaskBoard(store => store.getTask(taskId));
