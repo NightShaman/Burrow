@@ -14,9 +14,16 @@ export function checkoutRoute({
   operatorTurn,
   decisionTask,
   excluded,
+  modAgent,
+  source,
   message,
   runId,
 }) {
+  // Mod-owned agents never inherit conversation focus. Only Core task dispatch
+  // can request a run-pinned objective; the store verifies the live claim.
+  if (modAgent && !decisionTask) return null;
+  if (modAgent && (!['task-board', 'scheduled', 'workflow-event'].includes(source) || !decisionTask.projectId))
+    throw new Error('task_checkout_invalid_origin');
   if (decisionTask && (excluded || !agentId)) throw new Error('task_checkout_invalid_origin');
   if (excluded || !agentId) return null;
   if (decisionTask && (!decisionTask.id || room || !runId)) throw new Error('task_checkout_invalid_run');

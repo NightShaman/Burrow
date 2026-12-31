@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Burrow API",
-    "version": "2026.12.18",
-    "description": "Stable Burrow REST surface, contract 2026.12.18. Breaking: native PostgreSQL reporting replaces the reporting REST operations and bearer scope. See docs/api.md for the SQL migration and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
+    "version": "2026.12.31",
+    "description": "Stable Burrow REST surface, contract 2026.12.31. Breaking: Task Board Execute returns HTTP 400 instead of 500 for invalid task IDs. See docs/api.md for migration instructions and earlier contract changes. This is a contract layer over the existing implementation; streaming and provider-specific event protocols remain documented separately. Model discovery can enrich provider/model ID matches from a cached models.dev catalog; Azure training-date suffixes are removed before exact model lookup. Provider metadata and manual overrides take precedence; catalog failure preserves unknown/existing metadata. Enriched model objects may expose capabilityProvenance {source, snapshotAt, matchedProvider, matchedModel}, discoveredContextWindow, optional contextWindowOverride, and effective contextWindow. No provider credentials or private deployment data are sent to models.dev."
   },
   "servers": [
     {
@@ -3372,7 +3372,7 @@
         ],
         "summary": "Execute task-board task",
         "operationId": "executeTaskBoardTask",
-        "description": "External POST requires Content-Type: application/json even without a body (415 application_json_required otherwise). HTTP 200 returns a running admission receipt or ok:false for task_not_found, task_assigned_agent_required, task_not_executable, task_execution_running or task_assigned_agent_changed. Before the claim, a missing assigned agent returns 404 (agent_not_found), a disabled agent 409 (agent_disabled), and an enabled Mod agent without an active owner 500 (mod_agent_unavailable). An invalid task identifier currently returns 500 (task_id_invalid), not a missing-task rejection. Unexpected server failures also return 500. Admission does not guarantee checkout: an active-owner Mod agent can subsequently fail with task_checkout_invalid_origin before objective delivery.",
+        "description": "External POST requires Content-Type: application/json even without a body (415 application_json_required otherwise). HTTP 200 returns a running admission receipt or ok:false for task_not_found, task_assigned_agent_required, task_not_executable, task_execution_running or task_assigned_agent_changed. Before the claim, a missing assigned agent returns 404 (agent_not_found), a disabled agent 409 (agent_disabled), and an enabled Mod agent without an active owner 500 (mod_agent_unavailable). An invalid task identifier returns 400 (task_id_invalid), not a missing-task rejection. Execute rejects extra path segments (including a trailing slash) with 404 not_found before dispatch. If URL normalization produces an Execute route from a request target containing dot navigation or backslash separators, Core likewise rejects it with 404. This check applies to the path as received by Core, not the query or changes already made upstream. Execute decodes and trims the ID segment after URL normalization. For stored IDs `.` and `..`, send `%20.` and `%20..` respectively. Literal and percent-encoded dot segments alone are URL navigation, not Execute routes. Unexpected server failures also return 500. Admission does not guarantee checkout. Mod assignees use the exact running claim, not conversation focus.",
         "requestBody": {
           "description": "Optional for compatibility. Execute uses the task ID from the path and ignores the body.",
           "required": false,
@@ -3387,6 +3387,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JsonResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
           },
           "404": {
             "$ref": "#/components/responses/ErrorResponse"

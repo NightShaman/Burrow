@@ -4,7 +4,7 @@ import { continuityOwner } from './postgres-continuity-owner.mjs';
 import { taskArchiveState } from './task-archive-state.mjs';
 import { normalizePostgresPool } from './postgres-foundation.mjs';
 import { randomUUID } from "node:crypto";
-import { TASK_STATUSES, TASK_PRIORITIES } from "./task-board-store.mjs";
+import { TASK_STATUSES, TASK_PRIORITIES, validBoardId } from "./task-board-store.mjs";
 import { TaskBoardAuditStore } from './task-board-audit-store.mjs';
 export { TASK_STATUSES, TASK_PRIORITIES };
 import {
@@ -18,7 +18,7 @@ const text = (v) => String(v ?? "").trim();
 const now = () => new Date().toISOString();
 const id = (v, field) => {
   const s = text(v);
-  if (!/^[A-Za-z0-9._-]{1,96}$/.test(s)) throw new Error(`${field}_invalid`);
+  if (!validBoardId(s)) throw new Error(`${field}_invalid`);
   return s;
 };
 const parseJson = (v) => {

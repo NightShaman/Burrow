@@ -1,3 +1,4 @@
+import { validBoardId } from '../../src/task-board-store.mjs';
 import { coreApiCaller } from '../../src/core-api-dispatch.mjs';
 import { artifactResponseHeaders } from '../../src/artifact-response-policy.mjs';
 
@@ -75,7 +76,26 @@ export function createTaskBoardRoutes({ readJsonBody, sendJson, validateBoundary
       sendJson(res, 201, await withTaskBoard(async (store) => ({ ok: true, task: await store.createTask(body, operatorAudit(req)) }))); return true;
     }
     if (url.pathname.startsWith('/api/task-board/tasks/')) {
-      const parts = url.pathname.slice('/api/task-board/tasks/'.length).split('/').map(decodeURIComponent);
+      const segments = url.pathname.slice('/api/task-board/tasks/'.length).split('/');
+      if (req.method === 'POST' && decodeURIComponent(segments[1] || '') === 'execute') {
+        // URL parsing can erase extra segments before this side-effecting route runs.
+        const target = req.originalPath ?? (req.url ?? url.pathname).split(/[?#]/, 1)[0];
+        const navigation = /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(target);
+        if (segments.length !== 2 || navigation || target.includes('\\')) {
+          sendJson(res, 404, { ok: false, error: 'not_found' });
+          return true;
+        }
+        let id;
+        try { id = decodeURIComponent(segments[0]).trim(); }
+        catch (error) { if (!(error instanceof URIError)) throw error; }
+        if (!validBoardId(id)) {
+          sendJson(res, 400, { ok: false, error: 'task_id_invalid' });
+          return true;
+        }
+        sendJson(res, 200, await executeBoardTask(id));
+        return true;
+      }
+      const parts = segments.map(decodeURIComponent);
       const taskId = parts[0], action = parts[1] || null, attachmentId = action === 'attachments' ? parts[2] || null : null;
       if (req.method === 'GET' && action === 'workflow-waits' && parts.length === 2) {
         try {
@@ -91,7 +111,6 @@ export function createTaskBoardRoutes({ readJsonBody, sendJson, validateBoundary
         }
         return true;
       }
-      if (req.method === 'POST' && action === 'execute') { sendJson(res, 200, await executeBoardTask(taskId)); return true; }
       if (action === 'history' && req.method === 'GET') {
         const page = await withTaskBoard((store) => store.taskHistory(taskId, { limit: url.searchParams.get('limit'), before: url.searchParams.get('before') }));
         sendJson(res, page ? 200 : 404, page ? { ok: true, ...page } : { ok: false, error: 'task_not_found' }); return true;

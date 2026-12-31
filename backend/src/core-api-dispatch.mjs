@@ -45,10 +45,11 @@ function target(path) {
       /[\x00-\x20\x7f-\x9f#\\]/.test(path) || /%(?![\da-f]{2})/i.test(path)) {
     throw error('core_api_invalid_path');
   }
+  const originalPath = path.split('?', 1)[0];
   let url;
   try {
     // Namespace validation applies to the pathname, never decoded query data.
-    if (/[\x00-\x1f\x7f-\x9f\\]/.test(decodeURIComponent(path.split('?', 1)[0]))) throw new Error();
+    if (/[\x00-\x1f\x7f-\x9f\\]/.test(decodeURIComponent(originalPath))) throw new Error();
     url = new URL(path, BASE);
     // Encoded separators must not hide an escape that becomes visible when a
     // route decodes its parameters. Literal encoded ?/# remain parameter data.
@@ -62,7 +63,7 @@ function target(path) {
   } catch {
     throw error('core_api_invalid_path');
   }
-  return { url: url.pathname + url.search, route: url.pathname };
+  return { url: url.pathname + url.search, route: url.pathname, originalPath };
 }
 function requestHeaders(value = {}) {
   if (!plain(value)) throw error('core_api_invalid_headers');
@@ -434,6 +435,8 @@ export function createCoreApiDispatcher({ handleRequest, trackRequest, maxRespon
     const body = requestBody(input, headers);
     const brand = callerBrand(caller, ownerModId);
     const req = new ApiRequest({ method: method.toUpperCase(), url: destination.url, headers, body });
+    // Preserve the pre-normalization path for exact route checks, not routing or audit metadata.
+    Object.defineProperty(req, 'originalPath', { value: destination.originalPath });
     const res = new ApiResponse(req.method, maxResponseBytes, onChunk);
     if (brand) callers.set(req, brand);
 

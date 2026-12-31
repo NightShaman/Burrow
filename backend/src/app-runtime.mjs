@@ -636,7 +636,8 @@ async function runAskChatUnserialized({
   const taskCheckout = await openTaskCheckout(stores.tasks, checkoutRoute({
     agentId: runtimeState.agentId, sessionId: resolvedSessionId, conversationId, generation: Number(priorSession.metadata?.resetGeneration || 0),
     room: groupChannelContext, operatorTurn, decisionTask, runId: resolvedRunId, message,
-    excluded: modAgent || minionDepth.depth !== 0 || contextBoundary || followThrough || workflowFollowThrough || recoveryTurn || externalTurnMetadata ||
+    modAgent, source: turnSourceName,
+    excluded: minionDepth.depth !== 0 || contextBoundary || followThrough || workflowFollowThrough || recoveryTurn || externalTurnMetadata ||
       (!decisionTask && (completionEvent || turnSourceName === 'scheduled' || (incomingAgentMessage && !groupChannelContext))),
   }));
   const executionContext = createRuntimeExecutionContext({ taskCheckout, resetGeneration: Number(priorSession.metadata?.resetGeneration || 0),
