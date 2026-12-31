@@ -1,3 +1,4 @@
+import { ImportAttempt } from './ImportAttempt';
 import { Field } from './SettingsPrimitives';
 import { optimizeAvatar } from '../../app/avatar';
 import type { AgentToolbarProps } from './AgentToolbar';
@@ -109,6 +110,7 @@ export function FirstRunSetup({
     importing,
     imported,
     importPayload,
+    receipt,
     importPassword,
     setImportPassword,
     importInput,
@@ -336,6 +338,7 @@ export function FirstRunSetup({
                     >
                       {importing ? 'Importing…' : 'Import export'}
                     </button>
+                    {receipt && <ImportAttempt attempt={{ success: false, receipt }} />}
                     {importPayload && (
                       <div className="wizard-import-password">
                         <Field label="Export password">

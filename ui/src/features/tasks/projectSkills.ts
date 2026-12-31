@@ -1,3 +1,4 @@
+import { projectApiPath } from './taskLinks';
 import { api } from '../../app/api';
 
 export async function listProjectSkills(signal: AbortSignal) {
@@ -15,12 +16,12 @@ export function projectSkillsBridge(signal: AbortSignal) {
       if (signal.aborted) throw signal.reason;
       if (
         !projectId ||
-        ['.', '..'].includes(projectId) ||
+        typeof projectId !== 'string' ||
         !Array.isArray(skillIds) ||
         skillIds.some((id) => typeof id !== 'string' || !id.trim())
       )
         throw new Error('Invalid project skill association.');
-      await api(`/api/task-board/projects/${encodeURIComponent(projectId)}`, {
+      await api(projectApiPath(projectId), {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ skillIds }),

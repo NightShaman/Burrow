@@ -1,5 +1,6 @@
+import { confirmedImport, type Receipt } from './ImportAttempt';
 import { useEffect, useRef, useState } from 'react';
-import { api, importExport } from '../../app/api';
+import { api, importExport, importReceipt } from '../../app/api';
 import { completeOperation } from '../../app/durableOperation';
 import { agentIdFromName, setupOperation } from './setupOperation';
 import type { AgentToolbarProps } from './AgentToolbar';
@@ -52,6 +53,7 @@ export function useFirstRunWorkflow({
     [],
   );
   const setupBusy = useRef(false);
+  const [receipt, setReceipt] = useState<Receipt>(null);
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState(false);
   const [importPayload, setImportPayload] = useState('');
@@ -73,7 +75,8 @@ export function useFirstRunWorkflow({
     setupBusy.current = true;
     setState('creating');
     setError('');
-    let attempted = false;
+    let pendingId = '';
+    let saved = false;
     try {
       const payload = setupOperation({
         operatorName,
@@ -84,12 +87,14 @@ export function useFirstRunWorkflow({
         connectionId,
         model,
       });
-      attempted = true;
+      pendingId = payload.operationId;
       const result = await api<{ agent: { id: string } }>('/api/setup/operation', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
+      if (!result?.agent?.id) throw new Error('Missing setup confirmation');
+      saved = true;
       completeOperation(key, payload.operationId);
       if (!current()) return;
       onOperatorProfileChanged?.(payload.operator);
@@ -100,17 +105,65 @@ export function useFirstRunWorkflow({
       onSelect(result.agent.id);
       setCelebrating(true);
     } catch (cause) {
+      const error = cause as { status?: number; code?: string } | null;
+      const rejected =
+        error?.status === 400 || (error?.status === 409 && error.code === 'agent_id_exists');
+      if (pendingId && !saved && rejected) completeOperation(key, pendingId);
       if (current())
         setError(
-          `Could not finish first-run setup: ${cause instanceof Error ? cause.message : 'Unknown error'}.${attempted ? ' Retry to recover the original submission.' : ''}`,
+          saved
+            ? 'Setup saved, but refresh failed. Reload to continue.'
+            : `Could not finish first-run setup: ${cause instanceof Error ? cause.message : 'Unknown error'}.${pendingId && !rejected ? ' Retry to recover the original submission.' : ''}`,
         );
     } finally {
       setupBusy.current = false;
       if (current()) setState('idle');
     }
   };
+  const applyImport = async (payload: string, password?: string) => {
+    setReceipt(null);
+    let result: Record<string, unknown>;
+    try {
+      result = await importExport({
+        payload,
+        ...(password ? { password } : {}),
+        confirm: true,
+        conflictPolicy: 'replace',
+      });
+    } catch (cause) {
+      const reported = (cause as { importReceipt?: Receipt } | null)?.importReceipt;
+      setReceipt(reported ?? null);
+      const message = importErrorMessage(cause);
+      setError(
+        message === 'Password required.' && !reported
+          ? message
+          : `${message} — Check for changes before trying again.`,
+      );
+      return;
+    }
+    const reported = importReceipt(result);
+    if (!confirmedImport(result, reported)) {
+      setReceipt(reported);
+      setError('Could not confirm import. Check for changes before trying again.');
+      return;
+    }
+    setImportPassword('');
+    setImportPayload('');
+    try {
+      await Promise.all([onModelConnectionsChanged(), onAgentsChanged()]);
+      await markSetupComplete();
+      setImported(true);
+      setCelebrating(true);
+    } catch {
+      setReceipt(reported);
+      setError('Import complete, but setup could not finish. Reload before trying again.');
+    }
+  };
   const readImportFile = async (file?: File) => {
     if (!file) return;
+    setReceipt(null);
+    setImportPayload('');
+    setImportPassword('');
     setError('');
     setImporting(true);
     try {
@@ -119,18 +172,12 @@ export function useFirstRunWorkflow({
         binary += String.fromCharCode(byte);
       });
       const payload = btoa(binary);
-      setImportPayload(payload);
-      setImportPassword('');
       const preview = await importExport({ payload }, true);
       if (preview.requiresPassword === true || preview.encrypted === true) {
-        setImporting(false);
+        setImportPayload(payload);
         return;
       }
-      await importExport({ payload, confirm: true, conflictPolicy: 'replace' });
-      await Promise.all([onModelConnectionsChanged(), onAgentsChanged()]);
-      await markSetupComplete();
-      setImported(true);
-      setCelebrating(true);
+      await applyImport(payload);
     } catch (cause) {
       setError(importErrorMessage(cause));
     } finally {
@@ -145,25 +192,13 @@ export function useFirstRunWorkflow({
     setError('');
     setImporting(true);
     try {
-      await importExport({
-        payload: importPayload,
-        password: importPassword,
-        confirm: true,
-        conflictPolicy: 'replace',
-      });
-      await Promise.all([onModelConnectionsChanged(), onAgentsChanged()]);
-      await markSetupComplete();
-      setImported(true);
-      setImportPassword('');
-      setImportPayload('');
-      setCelebrating(true);
-    } catch (cause) {
-      setError(importErrorMessage(cause));
+      await applyImport(importPayload, importPassword);
     } finally {
       setImporting(false);
     }
   };
   const resetWorkflow = () => {
+    setReceipt(null);
     setupOwner.current = {};
     setImportPayload('');
     setImportPassword('');
@@ -173,6 +208,7 @@ export function useFirstRunWorkflow({
   };
   return {
     importing,
+    receipt,
     imported,
     importPayload,
     importPassword,

@@ -16,7 +16,14 @@ export function clearTaskLink(taskId: string) {
 }
 
 // Browsers collapse even percent-encoded dot segments. Core removes the space on decode.
+function boardSegment(id: string) {
+  return id === '.' || id === '..' ? `%20${id}` : encodeURIComponent(id);
+}
+
 export function taskApiPath(taskId: string) {
-  const segment = taskId === '.' || taskId === '..' ? `%20${taskId}` : encodeURIComponent(taskId);
-  return `/api/task-board/tasks/${segment}`;
+  return `/api/task-board/tasks/${boardSegment(taskId)}`;
+}
+
+export function projectApiPath(projectId: string) {
+  return `/api/task-board/projects/${boardSegment(projectId)}`;
 }

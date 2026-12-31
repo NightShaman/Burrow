@@ -31,12 +31,11 @@ export function referenceText(ref: Reference) {
   return `[${ref.kind}:${parts().map(encodeURIComponent).join(':')}]`;
 }
 
-function valid(value: string) {
+function valid(value: string, kind: string) {
   return (
     !!value &&
     value === value.trim() &&
-    value !== '.' &&
-    value !== '..' &&
+    (kind === 'task' || (value !== '.' && value !== '..')) &&
     !/[\x00-\x1f\x7f]/.test(value)
   );
 }
@@ -47,7 +46,7 @@ export function parseReference(text: string): Reference | undefined {
     if (!parts.every((x) => /^(?:[a-zA-Z0-9_.!~*'()-]|%[a-fA-F0-9]{2})+$/.test(x))) return;
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     const decoded = parts.map(decodeURIComponent);
-    if (!decoded.every(valid)) return;
+    if (!decoded.every((value) => valid(value, kind))) return;
     const [a, b, c] = decoded;
     if (kind === 'task' && parts.length === 1) return { kind, id: a };
     if (kind === 'forge' && parts.length === 2 && decoded.every((x) => uuid.test(x)))
@@ -76,7 +75,7 @@ export const ReferenceNavigation = createContext<((ref: Reference) => void) | nu
 function taskTarget(href: string): Reference | undefined {
   if (!href.startsWith('/?task=') || href.includes('#') || href.includes('&')) return;
   const id = new URLSearchParams(href.slice(2)).get('task');
-  if (id && valid(id)) return { kind: 'task', id };
+  if (id && valid(id, 'task')) return { kind: 'task', id };
 }
 
 // Work on Markdown text nodes only: no replacement inside code, images or links.
@@ -92,7 +91,7 @@ export function referenceLinks() {
       const result: (Text | Link)[] = [];
       let start = 0;
       for (const match of value.matchAll(
-        /\[(?:task|message|group|proof|forge|mod):[^\s\[\]]+\]|(?<![\w/.:])\/\?task=[\w%-]+/g,
+        /\[(?:task|message|group|proof|forge|mod):[^\s\[\]]+\]|(?<![\w/.:])\/\?task=(?:[\w%-]+|\.{1,2}(?![\w%.-]))/g,
       )) {
         const ref = parseReference(match[0]) ?? taskTarget(match[0]);
         if (!ref) continue;

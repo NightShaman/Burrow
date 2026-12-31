@@ -76,10 +76,6 @@ export function useTaskWorkflow(
       setError('');
       const unavailable =
         'This task is not on the current board. It may have been archived or deleted.';
-      if (taskId === '.' || taskId === '..') {
-        setError(unavailable);
-        return;
-      }
       void api<{ task: BoardTask }>(taskApiPath(taskId), {
         signal: request.signal,
       })

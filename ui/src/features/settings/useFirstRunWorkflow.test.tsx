@@ -2,7 +2,11 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, importExport } from '../../app/api';
 import { useFirstRunWorkflow } from './useFirstRunWorkflow';
-vi.mock('../../app/api', () => ({ api: vi.fn(), importExport: vi.fn() }));
+vi.mock('../../app/api', async (original) => ({
+  ...(await original<typeof import('../../app/api')>()),
+  api: vi.fn(),
+  importExport: vi.fn(),
+}));
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => {
@@ -82,7 +86,7 @@ describe('first-run workflow characterization', () => {
     const preview = deferred<Record<string, unknown>>();
     vi.mocked(importExport)
       .mockReturnValueOnce(preview.promise as ReturnType<typeof importExport>)
-      .mockResolvedValueOnce({} as never);
+      .mockResolvedValueOnce({ ok: true, completed: [] } as never);
     const { result } = renderHook(() => useFirstRunWorkflow(props));
     let work!: Promise<void>;
     await act(async () => {
@@ -108,7 +112,7 @@ describe('first-run workflow characterization', () => {
     vi.mocked(importExport)
       .mockResolvedValueOnce({ encrypted: true } as never)
       .mockRejectedValueOnce(new Error('import_password_required'))
-      .mockResolvedValueOnce({} as never);
+      .mockResolvedValueOnce({ ok: true, completed: [] } as never);
     const { result } = renderHook(() => useFirstRunWorkflow(props));
     await act(async () => {
       await result.current.readImportFile(file);
@@ -149,10 +153,55 @@ describe('first-run workflow characterization', () => {
     });
     act(() => result.current.resetWorkflow());
     await act(async () => {
-      commit.resolve({});
+      commit.resolve({ ok: true, completed: [] });
       await work;
     });
     expect(result.current.imported).toBe(true);
     expect(props.onSetupComplete).toHaveBeenCalledTimes(1);
   });
+});
+it.each([
+  [400, 'agent_invalid'],
+  [409, 'agent_id_exists'],
+])('allows correction after %s and reopen', async (status, code) => {
+  vi.mocked(api)
+    .mockRejectedValueOnce(Object.assign(new Error(code as string), { status, code }))
+    .mockResolvedValueOnce({ agent: { id: 'fixed' } });
+  const first = renderHook(() => useFirstRunWorkflow(options()));
+  await act(() => first.result.current.finish());
+  first.unmount();
+  const second = renderHook(() => useFirstRunWorkflow({ ...options(), name: 'Fixed' }));
+  await act(() => second.result.current.finish());
+  const [a, b] = vi.mocked(api).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(b.agent.id).toBe('fixed');
+  expect(b.operationId).not.toBe(a.operationId);
+});
+it.each([true, false])('reports partial restore, encrypted=%s', async (encrypted) => {
+  const props = options();
+  const receipt = {
+    completed: [{ item: 'settings', deleted: false }],
+    failed: 'agents',
+    skipped: 0,
+  };
+  vi.mocked(importExport).mockResolvedValueOnce({ encrypted });
+  if (encrypted)
+    vi.mocked(importExport).mockRejectedValueOnce(
+      Object.assign(new Error('partial'), { importReceipt: receipt }),
+    );
+  else
+    vi.mocked(importExport).mockResolvedValueOnce({
+      ok: true,
+      partial: true,
+      completed: ['settings'],
+      failed: { item: 'agents' },
+    });
+  const { result } = renderHook(() => useFirstRunWorkflow(props));
+  await act(() => result.current.readImportFile(file));
+  if (encrypted) {
+    act(() => result.current.setImportPassword('test'));
+    await act(() => result.current.submitProtectedImport());
+  }
+  expect(props.onSetupComplete).not.toHaveBeenCalled();
+  expect(result.current.receipt).toEqual(receipt);
+  expect(result.current.imported).toBe(false);
 });

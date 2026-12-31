@@ -1,3 +1,4 @@
+import { projectSkillsBridge } from './projectSkills';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
@@ -284,4 +285,28 @@ it('mounts only opted-in controls across projects and resets mixed selection on 
   fireEvent.change(picker, { target: { value: '' } });
   await screen.findByLabelText('Select Check other project');
   expect(screen.getAllByText('Queue selection')).toHaveLength(1);
+});
+
+it.each(['.', '..'])('opens a linked task and updates project skills for %s', async (dot) => {
+  const segment = `%20${dot}`;
+  const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+    response({
+      task: { ...task, id: dot },
+      tasks: [],
+      projects: [{ id: 'project', name: 'Release' }],
+      events: [],
+      attachments: [],
+      waits: [],
+    }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  window.history.replaceState(null, '', `/?task=${dot}`);
+  render(renderTasks([]));
+  expect(await screen.findByRole('dialog', { name: 'Edit task' })).toBeTruthy();
+  await projectSkillsBridge(new AbortController().signal).updateProjectSkills(dot, ['skill']);
+  const paths = fetch.mock.calls.map(
+    ([url]) => new URL(String(url), window.location.href).pathname,
+  );
+  expect(paths).toContain(`/api/task-board/tasks/${segment}`);
+  expect(paths).toContain(`/api/task-board/projects/${segment}`);
 });

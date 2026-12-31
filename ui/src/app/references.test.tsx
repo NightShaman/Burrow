@@ -51,8 +51,11 @@ it('round trips and opens explicit clicks only, leaving code, Markdown links and
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(text));
   expect(request).not.toHaveBeenCalled();
 });
+it.each(['.', '..'])('accepts dot IDs only for task references: %s', (id) => {
+  expect(parseReference(`[task:${id}]`)).toEqual({ kind: 'task', id });
+  expect(parseReference(`[message:a:b:${id}]`)).toBeUndefined();
+});
 it.each([
-  '[task:..]',
   '[task:bad%]',
   '[message:owner::id]',
   '[group:r:g]',

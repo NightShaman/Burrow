@@ -1,3 +1,4 @@
+import { projectApiPath } from './taskLinks';
 import {
   useEffect,
   useRef,
@@ -76,14 +77,11 @@ export function ProjectManager({
     try {
       let savedProject: Project;
       if (projectDraft.id) {
-        const result = await api<{ project: Project }>(
-          `/api/task-board/projects/${encodeURIComponent(projectDraft.id)}`,
-          {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          },
-        );
+        const result = await api<{ project: Project }>(projectApiPath(projectDraft.id), {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
         savedProject = result.project;
         setProjects((current) =>
           current.map((project) => (project.id === result.project.id ? result.project : project)),
@@ -126,7 +124,7 @@ export function ProjectManager({
     setSaving(owner, true);
     setError('');
     try {
-      await api(`/api/task-board/projects/${encodeURIComponent(project.id)}`, { method: 'DELETE' });
+      await api(projectApiPath(project.id), { method: 'DELETE' });
       setProjects((current) => current.filter((item) => item.id !== project.id));
       onProjectDeleted(project.id);
     } catch (deleteError) {
