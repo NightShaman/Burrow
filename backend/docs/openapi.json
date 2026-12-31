@@ -1016,6 +1016,9 @@
           "201": {
             "$ref": "#/components/responses/ProjectResponse"
           },
+          "403": {
+            "description": "Public bearer admission rejects project writes before route handling (api_token_forbidden)."
+          },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
           }
@@ -3658,12 +3661,16 @@
         ],
         "summary": "Update task-board project",
         "operationId": "updateTaskBoardProject",
+        "description": "Optional skillIds array replaces Settings skill associations; omit to preserve, [] to clear. Only operator UI and authorized Full Core API calls can set this field.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JsonBody"
         },
         "responses": {
           "200": {
             "$ref": "#/components/responses/JsonResponse"
+          },
+          "403": {
+            "description": "Public bearer admission rejects project writes before route handling (api_token_forbidden)."
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -14824,6 +14831,183 @@
           }
         }
       }
+    },
+    "/api/sessions/reset-defaults": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Reset idle default conversations",
+        "operationId": "resetDefaultSessions",
+        "description": "Administrative operation. Results are per enabled agent with active owner; inspect status individually (busy, empty, failed or reset).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "operationId"
+                ],
+                "properties": {
+                  "operationId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "results"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "agentId",
+                          "status"
+                        ],
+                        "properties": {
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/settings/agent-conversation-privacy": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Read agent conversation privacy",
+        "operationId": "getAgentConversationPrivacy",
+        "description": "Defaults to enabled.",
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "enabled"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Set agent conversation privacy",
+        "operationId": "putAgentConversationPrivacy",
+        "description": "Requires Core administration; internal calls are denied.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "enabled"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16698,23 +16882,73 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9._-]{1,96}$"
+            "pattern": "^(?:\\s*[A-Za-z0-9._-]{1,96}\\s*)?$",
+            "description": "Omit or send an empty string to generate a UUID. Otherwise the server trims surrounding whitespace before validation; whitespace alone is invalid."
           },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 160
+            "description": "Server validation: the name must contain non-whitespace text. For compatibility, minLength alone does not reject whitespace-only input. Server limit after JavaScript trim(): 160 UTF-16 code units. Check trimmed string.length separately; JSON Schema maxLength counts code points.",
+            "x-max-trimmed-utf16-code-units": 160
           },
           "description": {
             "type": "string",
-            "maxLength": 20000
+            "description": "Server limit after JavaScript trim(): 20000 UTF-16 code units. Check trimmed string.length separately; JSON Schema maxLength counts code points.",
+            "x-max-trimmed-utf16-code-units": 20000
           },
           "skillIds": {
             "type": "array",
-            "description": "Existing Settings skill IDs to associate with the project. Operator UI and authorized Full Core API requests can set these associations. Scoped API tokens are rejected with project_skills_operator_only. Omit to leave associations unchanged; [] clears them; duplicates are deduplicated and unknown IDs are rejected.",
+            "description": "Existing Settings skill IDs to associate with the project. Operator UI and authorized Full Core API requests can set these associations. Public bearer writes are rejected with api_token_forbidden. The separate route-local guard for token-bearing skillIds writes uses project_skills_operator_only. Omit to leave associations unchanged; [] clears them; duplicates are deduplicated and unknown IDs are rejected. IDs are trimmed before validation and deduplication.",
             "items": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+              "pattern": "^\\s*[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\s*$"
+            }
+          },
+          "notes": {
+            "type": "string",
+            "description": "Server limit after JavaScript trim(): 40000 UTF-16 code units. Check trimmed string.length separately; JSON Schema maxLength counts code points.",
+            "x-max-trimmed-utf16-code-units": 40000
+          },
+          "pathEntries": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "label",
+                "path"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^(?:\\s*[A-Za-z0-9._-]{1,96}\\s*)?$",
+                  "description": "Omit or send an empty string to generate a UUID. Otherwise the server trims surrounding whitespace before validation; whitespace alone is invalid."
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "description": "Must contain non-whitespace text. Server limit after JavaScript trim(): 160 UTF-16 code units. Check trimmed string.length separately; JSON Schema maxLength counts code points.",
+                  "x-max-trimmed-utf16-code-units": 160
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "description": "Must contain non-whitespace text. Server limit after JavaScript trim(): 4096 UTF-16 code units. Check trimmed string.length separately; JSON Schema maxLength counts code points.",
+                  "x-max-trimmed-utf16-code-units": 4096
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Server limit after JavaScript trim(): 4000 UTF-16 code units. Check trimmed string.length separately; JSON Schema maxLength counts code points.",
+                  "x-max-trimmed-utf16-code-units": 4000
+                },
+                "sortOrder": {
+                  "type": "integer",
+                  "minimum": -2147483648,
+                  "maximum": 2147483647
+                }
+              }
             }
           }
         },
@@ -26341,6 +26575,7 @@
             "format": "date-time"
           },
           "dispatchedAt": {
+            "description": "Scheduler timestamp, not proof of prompt delivery or execution.",
             "type": [
               "string",
               "null"
