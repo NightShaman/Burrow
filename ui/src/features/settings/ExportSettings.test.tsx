@@ -199,7 +199,7 @@ it('replaces the last receipt on each apply and keeps success after reset', asyn
     .mockRejectedValueOnce(failure(['model-catalog-refresh:a']))
     .mockRejectedValueOnce(failure([]))
     .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({ completed: ['model-catalog-refresh:b'] });
+    .mockResolvedValueOnce({ ok: true, completed: ['model-catalog-refresh:b'] });
   render(<ExportSettings />);
   await choose();
   function apply() {
@@ -218,10 +218,40 @@ it('replaces the last receipt on each apply and keeps success after reset', asyn
   await screen.findByText(/No changes reported/);
   expect(screen.queryByText('Refreshed model catalog: a')).toBeNull();
   apply();
-  await screen.findByText(/Could not import export: offline/);
+  await screen.findByText(
+    /Could not import export: offline.*Check for changes before trying again/,
+  );
+  expect(screen.getByText('Export preview')).toBeTruthy();
   expect(screen.queryByText(/Last import attempt/)).toBeNull();
   apply();
   await screen.findByText('Import complete');
   expect(screen.getByText('Refreshed model catalog: b')).toBeTruthy();
+  expect(screen.queryByText('Export preview')).toBeNull();
+});
+it.each([
+  { ok: true },
+  { ok: true, completed: [42] },
+  { ok: 'false', completed: [] },
+  { ok: true, partial: true, completed: ['settings'] },
+  { ok: true, completed: [], failed: { item: 'settings' } },
+])('keeps the preview for an unconfirmed apply %j', async (result) => {
+  vi.mocked(api).mockResolvedValue(catalog);
+  vi.mocked(importExport)
+    .mockResolvedValueOnce({ categories: [] })
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ ok: true, completed: [], partial: false });
+  render(<ExportSettings />);
+  await choose();
+  const apply = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Import export' }));
+    fireEvent.click(screen.getByRole('alertdialog').querySelector('button.danger')!);
+  };
+  apply();
+  await screen.findByText(/Could not confirm import/);
+  expect(screen.queryByText('Import complete')).toBeNull();
+  expect(screen.getByText('Export preview')).toBeTruthy();
+  if ('partial' in result) expect(screen.getByText('Last import attempt')).toBeTruthy();
+  apply();
+  await screen.findByText('Import complete');
   expect(screen.queryByText('Export preview')).toBeNull();
 });

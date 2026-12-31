@@ -30,7 +30,7 @@ window.fetch = (async (url: string | URL | Request, options?: RequestInit) => {
       unsupported: [],
     });
   }
-  if (path === '/api/export/import') return json({ ok: true });
+  if (path === '/api/export/import') return json({ ok: true, completed: [], partial: false });
   throw new Error(`Unexpected fixture request ${path}`);
 }) as typeof fetch;
 createRoot(document.getElementById('root')!).render(

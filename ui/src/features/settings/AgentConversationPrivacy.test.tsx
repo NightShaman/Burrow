@@ -46,3 +46,15 @@ it('retains a failed privacy draft until discard', async () => {
   fireEvent.click(screen.getByText('Discard'));
   expect((await screen.findByRole<HTMLInputElement>('checkbox')).checked).toBe(false);
 });
+it.each(['false', 1])('rejects nonboolean ok %s on load and save', async (ok) => {
+  apiMock
+    .mockResolvedValueOnce({ ok, enabled: true })
+    .mockResolvedValueOnce({ ok: true, enabled: false })
+    .mockResolvedValueOnce({ ok, enabled: true });
+  render(<AgentConversationPrivacy />);
+  fireEvent.click(await screen.findByText('Reload setting'));
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(screen.getByText('Save changes'));
+  await screen.findByText(/Could not confirm conversation privacy/);
+  expect(screen.getByText('Unsaved changes')).toBeTruthy();
+});

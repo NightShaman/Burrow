@@ -9,7 +9,7 @@ async function privacy(enabled?: boolean) {
     endpoint,
     enabled === undefined ? undefined : { method: 'PUT', body: JSON.stringify({ enabled }) },
   );
-  if (!result.ok || typeof result.enabled !== 'boolean')
+  if (result?.ok !== true || typeof result.enabled !== 'boolean')
     throw new Error('Invalid privacy response');
   return result.enabled;
 }

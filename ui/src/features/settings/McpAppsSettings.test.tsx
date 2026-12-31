@@ -275,3 +275,18 @@ it.each(['port', 'origin', 'enabled', 'transport', 'invalid', 'confirmed'])(
     );
   },
 );
+it.each(['toggle', 'sandbox'])(
+  'retains the direct %s draft when the server returns unchanged settings',
+  async (mode) => {
+    vi.mocked(api).mockResolvedValue(response());
+    render(<McpAppsSettings />);
+    const port = await screen.findByLabelText<HTMLInputElement>('Sandbox port');
+    fireEvent.change(port, { target: { value: '1234' } });
+    const toggle = screen.getByLabelText<HTMLInputElement>('Enable MCP Apps');
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getAllByText('Save changes')[mode === 'toggle' ? 0 : 1]);
+    await screen.findByText(/MCP Apps settings were not confirmed/);
+    expect(toggle.checked).toBe(true);
+    expect(port.value).toBe('1234');
+  },
+);

@@ -93,12 +93,7 @@ export function McpAppsSettings() {
     };
   }, [retry]);
 
-  const write = async (
-    settings: Settings,
-    acceptSandbox: boolean,
-    acceptEnabled = true,
-    verify = false,
-  ) => {
+  const write = async (settings: Settings, acceptSandbox: boolean, acceptEnabled = true) => {
     if (!owner.current || saving.current) return false;
     const ticket = owner.current;
     saving.current = true;
@@ -113,10 +108,12 @@ export function McpAppsSettings() {
       const savedOrigin =
         saved.sandboxPublicOrigin === null ? null : new URL(saved.sandboxPublicOrigin).origin;
       if (
-        verify &&
-        (saved.enabled !== settings.enabled ||
-          saved.sandboxPort !== settings.sandboxPort ||
-          savedOrigin !== settings.sandboxPublicOrigin)
+        saved.enabled !== settings.enabled ||
+        saved.sandboxPort !== settings.sandboxPort ||
+        savedOrigin !==
+          (settings.sandboxPublicOrigin === null
+            ? null
+            : new URL(settings.sandboxPublicOrigin).origin)
       ) {
         throw new Error('MCP Apps settings were not confirmed.');
       }
@@ -155,7 +152,7 @@ export function McpAppsSettings() {
     (port !== (result.settings.sandboxPort?.toString() ?? '') ||
       origin !== (result.settings.sandboxPublicOrigin ?? ''));
   const enabledDirty = !!result && enabled !== result.settings.enabled;
-  const save = async (includeEnabled = true, verify = false) => {
+  const save = async (includeEnabled = true) => {
     if (!result || invalidPort || invalidOrigin) return false;
     return write(
       {
@@ -165,7 +162,6 @@ export function McpAppsSettings() {
       },
       true,
       includeEnabled,
-      verify,
     );
   };
   const discardEnable = () => {
@@ -189,7 +185,7 @@ export function McpAppsSettings() {
         report('MCP Apps settings', 'Not attempted');
         return false;
       }
-      const confirmed = await save(true, true);
+      const confirmed = await save();
       report('MCP Apps settings', confirmed ? 'Acknowledged' : 'Unverified');
       return confirmed;
     },

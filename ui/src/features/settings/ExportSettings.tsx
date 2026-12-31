@@ -209,7 +209,18 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
         confirm: true,
         conflictPolicy,
       });
-      setAttempt({ success: true, receipt: importReceipt(result) });
+      const receipt = importReceipt(result);
+      if (
+        !receipt ||
+        result.ok !== true ||
+        result.failed !== undefined ||
+        (result.partial !== undefined && result.partial !== false)
+      ) {
+        if (receipt) setAttempt({ success: false, receipt });
+        setError('Could not confirm import. Check for changes before trying again.');
+        return;
+      }
+      setAttempt({ success: true, receipt });
       setImportPayload('');
       setImportName('');
       setImportPassword('');
@@ -220,7 +231,7 @@ export function ExportSettings({ overflowTarget }: { overflowTarget?: HTMLElemen
     } catch (reason) {
       const receipt = (reason as { importReceipt?: Receipt } | null)?.importReceipt;
       if (receipt) setAttempt({ success: false, receipt });
-      setError(importErrorMessage(reason));
+      setError(`${importErrorMessage(reason)} — Check for changes before trying again.`);
     } finally {
       applying.current = false;
       if (mounted.current) setImportState('idle');
