@@ -7281,6 +7281,9 @@
           "200": {
             "$ref": "#/components/responses/JsonResponse"
           },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "401": {
             "$ref": "#/components/responses/ErrorResponse"
           },
