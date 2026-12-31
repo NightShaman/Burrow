@@ -3372,17 +3372,32 @@
         ],
         "summary": "Execute task-board task",
         "operationId": "executeTaskBoardTask",
+        "description": "External POST requires Content-Type: application/json even without a body (415 application_json_required otherwise). HTTP 200 returns a running admission receipt or ok:false for task_not_found, task_assigned_agent_required, task_not_executable, task_execution_running or task_assigned_agent_changed. Before the claim, a missing assigned agent returns 404 (agent_not_found), a disabled agent 409 (agent_disabled), and an enabled Mod agent without an active owner 500 (mod_agent_unavailable). An invalid task identifier currently returns 500 (task_id_invalid), not a missing-task rejection. Unexpected server failures also return 500. Admission does not guarantee checkout: an active-owner Mod agent can subsequently fail with task_checkout_invalid_origin before objective delivery.",
         "requestBody": {
-          "$ref": "#/components/requestBodies/JsonBody"
+          "description": "Optional for compatibility. Execute uses the task ID from the path and ignores the body.",
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonObject"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
             "$ref": "#/components/responses/JsonResponse"
           },
-          "400": {
+          "404": {
             "$ref": "#/components/responses/ErrorResponse"
           },
-          "404": {
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
