@@ -1571,6 +1571,9 @@
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
           }
@@ -1579,7 +1582,8 @@
           {
             "$ref": "#/components/parameters/PathJobId"
           }
-        ]
+        ],
+        "description": "Only the owning Mod can edit a Mod-managed job via `context.scheduler.update`, including pause and resume. Core PATCH returns `403 scheduled_job_mod_managed` without mutation for visible Mod jobs. Core Run now and Delete remain available subject to existing checks. Unavailable owners yield `404`."
       },
       "delete": {
         "tags": [

@@ -31,6 +31,10 @@ export function createScheduledChannelRoutes({ readJsonBody, sendJson, validateB
         const patch = req.method === 'PATCH';
         const body = patch ? await readJsonBody(req) : null;
         if (!visible()) return missing();
+        if (patch && job.ownerModId != null) {
+          sendJson(res, 403, { ok: false, error: 'scheduled_job_mod_managed' });
+          return true;
+        }
         const result = await withScheduledJobs(store => patch ? store.updateJob(jobId, body, scope) : store.deleteJob(jobId, scope));
         if (!result || !visible()) return missing();
         sendJson(res, 200, { ok: true, job: result }); return true;
