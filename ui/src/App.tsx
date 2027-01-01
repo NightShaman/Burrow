@@ -1,3 +1,4 @@
+import { StartupSplash } from './app/StartupSplash';
 import { ReferenceNavigation, type Reference, referenceText } from './app/references';
 import { ModDirectoryContext } from './app/modSpeaker';
 import { resetDefaults } from './features/chat/resetDefaults';
@@ -754,18 +755,14 @@ function AppContent({ discovery }: { discovery: ReturnType<typeof useModDiscover
     page !== 'brains' &&
     !activeMod
   ) {
-    const registryMessage =
-      registryState === 'unavailable'
-        ? `Local runtime is unavailable${registryError ? `: ${registryError}` : '.'}`
-        : 'Loading Burrow agents…';
+    if (registryState === 'loading')
+      return <StartupSplash status="Loading Burrow agents…" theme={theme} />;
     return (
       <main className="cockpit loading-app" data-theme={theme}>
-        <p role={registryState === 'unavailable' ? 'alert' : 'status'}>{registryMessage}</p>
-        {registryState !== 'loading' && (
-          <button type="button" onClick={() => setPage('settings')}>
-            Open settings
-          </button>
-        )}
+        <p role="alert">{`Local runtime is unavailable${registryError ? `: ${registryError}` : '.'}`}</p>
+        <button type="button" onClick={() => setPage('settings')}>
+          Open settings
+        </button>
       </main>
     );
   }

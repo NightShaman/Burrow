@@ -1,3 +1,4 @@
+import { StartupSplash } from './StartupSplash';
 import { useEffect, useState, type ReactNode } from 'react';
 import { LoginPage } from '../features/auth/LoginPage';
 import { getBasicAuthHeader } from './auth';
@@ -52,11 +53,5 @@ export function ClientBudgetsGate({ children }: { children: ReactNode }) {
         }}
       />
     );
-  return ready ? (
-    children
-  ) : (
-    <div className="app-loading" aria-label="Loading">
-      Loading…
-    </div>
-  );
+  return ready ? children : <StartupSplash />;
 }

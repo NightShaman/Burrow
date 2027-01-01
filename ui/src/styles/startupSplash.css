@@ -1,0 +1,64 @@
+.startup-splash {
+  display: grid;
+  justify-items: center;
+  align-content: safe center;
+  gap: 1.5rem;
+  height: 100dvh;
+  padding: 1.5rem;
+  overflow: auto;
+  color: var(--text);
+  background:
+    radial-gradient(
+      ellipse 38rem 28rem at 50% 46%,
+      color-mix(in srgb, var(--accent) 14%, transparent),
+      transparent
+    ),
+    var(--surface-sunken);
+}
+.startup-splash img {
+  width: min(100%, 32rem, 78dvh);
+  height: auto;
+  filter: drop-shadow(0 0 1.6rem var(--accent-glow-strong));
+}
+.startup-splash-track {
+  width: min(76%, 19rem);
+  height: 3px;
+  background: var(--line);
+  border-radius: 1rem;
+  overflow: hidden;
+}
+.startup-splash-track::after {
+  display: block;
+  content: '';
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent),
+    var(--accent-strong),
+    var(--accent),
+    transparent
+  );
+}
+@media (prefers-reduced-motion: no-preference) {
+  .startup-splash-track::after {
+    animation: burrow-sweep 1.6s ease-in-out infinite alternate;
+  }
+}
+@keyframes burrow-sweep {
+  from {
+    transform: translateX(-36%);
+  }
+  to {
+    transform: translateX(36%);
+  }
+}
+.startup-splash p {
+  margin: 0;
+  min-height: 2lh;
+  font:
+    500 clamp(15px, 1.25vw, 18px) / 1.5 system-ui,
+    sans-serif;
+  text-align: center;
+  text-wrap: balance;
+}

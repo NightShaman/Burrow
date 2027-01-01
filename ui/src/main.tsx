@@ -1,3 +1,4 @@
+import { StartupSplash } from './app/StartupSplash';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
@@ -29,12 +30,7 @@ function Root() {
     };
   }, []);
 
-  if (authState === 'checking')
-    return (
-      <div className="app-loading" aria-label="Loading">
-        Loading…
-      </div>
-    );
+  if (authState === 'checking') return <StartupSplash />;
   if (authState === 'login') return <LoginPage onAuthenticated={() => setAuthState('open')} />;
   return (
     <ReauthGate>

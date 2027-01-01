@@ -1,4 +1,5 @@
 @import './styles/base.css';
+@import './styles/startupSplash.css';
 @import './styles/rails.css';
 @import './styles/workspace.css';
 @import './features/forge/forge.css';

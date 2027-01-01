@@ -1,3 +1,4 @@
+import { StartupSplash } from './StartupSplash';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { uiPreferenceSync } from './uiPreferences';
 
@@ -22,12 +23,7 @@ export function UiPreferencesGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
-  if (state === 'loading')
-    return (
-      <div className="preference-loading" role="status">
-        Restoring your workspace…
-      </div>
-    );
+  if (state === 'loading') return <StartupSplash status="Restoring your workspace…" />;
   if (state === 'error')
     return (
       <main className="preference-loading">
