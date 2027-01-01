@@ -47,7 +47,7 @@ export const modelConnectionsApi = {
     pool?: ProviderPool;
     models: RuntimeModel[];
   }) =>
-    api<{ models: RuntimeModel[]; discovery?: { status?: string; error?: string } }>(
+    api<{ models: RuntimeModel[]; discovery?: { status?: string; code?: string; error?: string } }>(
       '/api/settings/model-connections/discover',
       jsonPost(connection),
     ),

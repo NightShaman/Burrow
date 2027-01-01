@@ -10,6 +10,36 @@ import { compatiblePoolMembers, isProviderPool } from './providerPools';
 import { useClaudeCodeLoginFlow } from './useClaudeCodeLoginFlow';
 import { useOpenAiOAuthConnectionFlow } from './useOpenAiOAuthConnectionFlow';
 
+// Only render local copy: legacy OAuth responses can include provider diagnostics.
+function oauthProblem(error: unknown, saving: boolean) {
+  const { code, message, status } = (error ?? {}) as {
+    code?: unknown;
+    message?: unknown;
+    status?: number;
+  };
+  for (const value of [code, message]) {
+    if (typeof value !== 'string') continue;
+    if (value === 'model_oauth_access_token_expiry_required')
+      return 'The access token has no readable expiry. Paste the complete access token, or leave it blank to replace only the refresh token.';
+    if (value === 'model_oauth_tokens_conflicting_auth')
+      return 'Clear the API key before saving OAuth tokens.';
+    if (value === 'model_oauth_tokens_invalid')
+      return 'Paste individual token values, not the entire credentials file.';
+    if (
+      /^model_auth_refresh_(invalid_grant|token_(expired|invalidated|required|reused|revoked))$/.test(
+        value,
+      )
+    )
+      return 'The saved refresh token cannot be used. Save a current refresh token or sign in again.';
+    if (/^(model_auth_refresh_|openai_oauth_)/.test(value))
+      return 'Credential refresh failed. Retry, or save a current refresh token or sign in again.';
+    if (/^model_discovery_failed:(401|403)$/.test(value))
+      return 'The provider denied access. Check account permissions or sign in again.';
+  }
+  if (status === 401 || status === 403) return 'Access denied. Check your sign-in and permissions.';
+  return saving ? 'Check the connection and token fields, then save again.' : null;
+}
+
 function routingDraft(item?: SavedProvider) {
   const pool = item?.pool;
   return {
@@ -130,6 +160,7 @@ export function useModelConnectionEditor({
   const [connected, setConnected] = useState(false);
   const [savedProvidersOpen, setSavedProvidersOpen] = useState(false);
   const [requestState, setRequestState] = useState<'idle' | 'connecting' | 'saving'>('idle');
+  const [tokenSaveError, setTokenSaveError] = useState('');
   const [requestError, setRequestError] = useState('');
   // Disclosure state belongs to the current editor, not to generic save/delete errors.
   const [connectionRecoveryRequired, setConnectionRecoveryRequired] = useState(false);
@@ -191,6 +222,7 @@ export function useModelConnectionEditor({
     setAntigravityAuthenticated(false);
     setOauthConnection(false);
     setAutoUseExpiringResets(false);
+    setTokenSaveError('');
     setOauthIdToken('');
     setOauthAccessToken('');
     setOauthRefreshToken('');
@@ -259,7 +291,9 @@ export function useModelConnectionEditor({
       });
       if (!current()) return [];
       if (result.discovery?.status === 'error' || result.discovery?.error)
-        throw new Error(result.discovery.error || 'Discovery failed');
+        throw Object.assign(new Error(result.discovery.error || 'Discovery failed'), {
+          code: result.discovery.code,
+        });
       // Discovery supplies defaults for new OAuth IDs, never an override of user choices.
       const prior = new Map(submitted.map((model) => [model.id, model]));
       const models =
@@ -328,11 +362,19 @@ export function useModelConnectionEditor({
       // Network and discovery-envelope errors may also need URL/credential repair.
       // Keep recovery open through retries without guessing from error messages.
       setConnectionRecoveryRequired(true);
-      setRequestError(
-        error instanceof Error
-          ? `Could not discover models: ${error.message}.${google ? '' : ' Add model IDs manually.'}`
-          : `Could not discover models.${google ? '' : ' Add model IDs manually.'}`,
-      );
+      const oauth = !google && (connection ? connection.authConfigured : oauthConnection);
+      const reason = oauthProblem(error, false);
+      if (oauth || reason) {
+        const safe = reason ?? 'Check the connection and retry.';
+        setRequestError(`Could not discover models: ${safe}`);
+        if (connection && !google) throw new Error(safe);
+      } else {
+        setRequestError(
+          error instanceof Error
+            ? `Could not discover models: ${error.message}.${google ? '' : ' Add model IDs manually.'}`
+            : `Could not discover models.${google ? '' : ' Add model IDs manually.'}`,
+        );
+      }
       if (importingClaude || (connection && !google)) throw error;
       return availableModels;
     } finally {
@@ -352,6 +394,7 @@ export function useModelConnectionEditor({
     const submittedSecretEdits = [...secretEdits.current];
     const generation = ++editorGeneration.current;
     setRequestState('saving');
+    setTokenSaveError('');
     setRequestError('');
     try {
       await api('/api/settings/model-connections', {
@@ -431,7 +474,12 @@ export function useModelConnectionEditor({
       onSaved?.();
       return true;
     } catch (error) {
-      if (isEditorCurrent(generation))
+      if (!isEditorCurrent(generation)) return false;
+      if (oauthIdToken || oauthAccessToken || oauthRefreshToken) {
+        setTokenSaveError(`Could not save provider: ${oauthProblem(error, true)}`);
+      } else if (oauthConnection) {
+        setRequestError(`Provider save failed. ${oauthProblem(error, true)}`);
+      } else
         setRequestError(
           error instanceof Error
             ? `Could not save provider: ${error.message}`
@@ -450,6 +498,10 @@ export function useModelConnectionEditor({
     editorGeneration.current += 1;
     savedFingerprint.current = null;
     writePending.current = false;
+    setTokenSaveError('');
+    setOauthAccessToken('');
+    setOauthRefreshToken('');
+    setOauthIdToken('');
     setEditingId(connection.id);
     setConnectionRecoveryRequired(false);
     setProvider(connection.provider ?? 'OpenAI');
@@ -641,6 +693,7 @@ export function useModelConnectionEditor({
     setMemberConnectionIds(item.pool?.memberConnectionIds ?? []);
     setUrl(item.url);
     setApiKey('');
+    setTokenSaveError('');
     setOauthIdToken('');
     setOauthAccessToken('');
     setOauthRefreshToken('');
@@ -799,6 +852,7 @@ export function useModelConnectionEditor({
         setAutoUseExpiringResets(autoResets);
         setAvailableModels(models);
         setApiKey('');
+        setTokenSaveError('');
         setOauthIdToken('');
         setOauthAccessToken('');
         setOauthRefreshToken('');
@@ -962,6 +1016,7 @@ export function useModelConnectionEditor({
     savedProvidersOpen,
     setSavedProvidersOpen,
     requestState,
+    tokenSaveError,
     requestError,
     connectionRecoveryRequired,
     oauthModal,

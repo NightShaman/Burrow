@@ -42,3 +42,19 @@ export function modelSettingsFailureDiagnostic(error, fallback = 'model_catalog_
 export function modelHttpError(code, status) {
   return Object.assign(new Error(`${code}:${status}`), { code, upstreamStatus: status });
 }
+
+// Public discovery errors are smaller than operational diagnostics. Preserve
+// the legacy code:status for clients, not an exception, stack or provider body.
+export function openAiDiscoveryFailure(error) {
+  const fallback = error?.refreshReason || error?.coolingDown ? 'model_auth_refresh_failed' : 'model_discovery_failed';
+  const { errorCode, upstreamStatus, reauthRequired } = modelSettingsFailureDiagnostic(error, fallback);
+  const code = MODEL_DIAGNOSTIC_CODES.has(errorCode) ? errorCode : fallback;
+  const refresh = code.startsWith('model_auth_refresh_') || code.startsWith('openai_oauth_');
+  const auth = refresh || code === 'model_connection_auth_required' || (code === 'model_discovery_failed' && [401, 403].includes(upstreamStatus));
+  const label = reauthRequired ? 'model_auth_refresh_failed' : code;
+  return {
+    status: auth ? 'error' : 'manual_only', count: 0, code,
+    error: upstreamStatus && (label === 'model_auth_refresh_failed' || label === 'model_discovery_failed') ? `${label}:${upstreamStatus}` : label,
+    ...(reauthRequired ? { reauthRequired: true } : {}),
+  };
+}

@@ -598,11 +598,14 @@ export class PostgresModelSettingsStore {
     await this.resolveAuth(id, { fetchImpl, nowMs, guardian: true });
   }
 
-  async resolveAuth(id, { fetchImpl = fetch, nowMs = Date.now(), signal = null, rejectedAccessToken = null, guardian = false } = {}) {
+  async resolveAuth(id, { fetchImpl = fetch, nowMs = Date.now(), signal = null, rejectedAccessToken = null, guardian = false, freshRead = false } = {}) {
     signal?.throwIfAborted();
     // A forced request cannot join a fast-path read of the rejected token.
     // Track it for shutdown; the database lock and token comparison coalesce rotations.
-    const flight = guardian || rejectedAccessToken ? Symbol() : id;
+    // Explicit Connect must not inherit a failure still pending for the
+    // pre-Save refresh token. The pinned lock, re-read and per-version cooldown
+    // still serialize provider exchanges, including across store instances.
+    const flight = guardian || rejectedAccessToken || freshRead ? Symbol() : id;
     let pending = this.oauthRefreshes.get(flight);
     if (!pending) {
       // Register before the first lookup can yield. Concurrent calls share the

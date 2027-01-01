@@ -1,4 +1,6 @@
 import { veniceCatalog } from '../../src/model-adapters/venice-catalog.mjs';
+import { isChatGptBackendUrl, openAiLikeProvider } from '../../src/model-settings-auth.mjs';
+import { openAiDiscoveryFailure } from '../../src/model-settings-diagnostics.mjs';
 import { projectModelSettings } from '../../src/model-settings-projection.mjs';
 import { NATIVE_REASONING_TOOLS } from '../../src/tool-reasoning-settings.mjs';
 import { MODEL_REASONING_EFFORTS } from '../../src/model-settings-normalization.mjs';
@@ -33,6 +35,24 @@ import {
   startOpenAiOAuthLogin,
   submitOpenAiOAuthCode,
 } from '../../src/openai-oauth-login.mjs';
+
+const tokenEditMessages = new Map([
+  ['model_oauth_access_token_expiry_required', 'Paste only the access_token value, without quotes or Bearer. It must be a complete JWT with a numeric exp claim. Leave it blank to keep the saved access token.'],
+  ['model_oauth_tokens_conflicting_auth', 'Remove the API key or other authentication before saving OAuth token changes.'],
+  ['model_oauth_tokens_invalid', 'Supply only individual text values for id_token, access_token and refresh_token.'],
+  ['model_openai_oauth_connection_required', 'Select an existing OpenAI OAuth connection before replacing its tokens.'],
+]);
+const tokenEditValidation = new Set(['provider_required', 'api_type_required', 'base_url_invalid', 'provider_label_duplicate',
+  'provider_pool_credentials_forbidden', 'provider_pool_member_family_mismatch', 'antigravity_oauth_connection_required']);
+
+function tokenEditFailure(error) {
+  const code = error?.message;
+  const message = tokenEditMessages.get(code);
+  if (message) return { ok: false, status: 400, error: code, code, message };
+  if (tokenEditValidation.has(code)) return { ok: false, status: 400, error: code };
+  return { ok: false, status: 400, error: 'model_oauth_save_failed', message: 'Could not save OAuth changes. Check the connection settings and retry.' };
+}
+
 export function mergeDiscoveredModels(discovered = [], existing = [], normalize = normalizeModels, selectNew = true) {
   const prior = new Map((Array.isArray(existing) ? existing : []).map((model) => [String(model?.id || '').trim(), model]).filter(([id]) => id));
   const merged = [];
@@ -391,6 +411,7 @@ export function createModelConnectionService({
     const baseUrl = body.baseUrl || existing?.baseUrl;
     const apiType = body.apiType || existing?.apiType;
     const priorModels = body.models || existing?.models || [];
+    const openAiOAuth = auth.type === 'oauth' && openAiLikeProvider(auth.provider || existing?.provider);
     try {
       if (apiType === 'antigravity' || existing?.apiType === 'antigravity') {
         if (existing?.apiType !== 'antigravity' || apiType !== existing.apiType || !existing.authConfigured || body.auth || body.apiKey) {
@@ -411,19 +432,28 @@ export function createModelConnectionService({
         const discovered = providerPoolModelsImpl(catalogs);
         return { ok: true, models: discovered, discovery: { status: discovered.length ? 'discovered' : 'manual_only', count: discovered.length } };
       }
-      if (existing && auth?.type === 'oauth' && /openai/i.test(String(auth.provider || existing.provider || '')) && /chatgpt\.com\/backend-api/i.test(String(baseUrl || ''))) auth = { ...auth, ...(await store.resolveAuth(existing.id)) };
-      const apiKey = String(body.apiKey || '').trim() || (auth?.token ? String(auth.token).trim() : '') || (auth?.apiKey ? String(auth.apiKey).trim() : '') || (auth?.accessToken ? String(auth.accessToken).trim() : '') || (existing ? await store.apiKey(existing.id) : null);
-      const hasCredential = Boolean(apiKey || auth?.token || auth?.apiKey || auth?.accessToken);
-      if (!hasCredential) return { ok: false, status: 400, error: 'api_key_required' };
-      const discovered = existing && auth.type === 'oauth' && !body.auth && !body.apiKey && baseUrl === existing.baseUrl && apiType === existing.apiType
-        ? await store.discoverModels({ id: existing.id, useModelsDev: true, signal: AbortSignal.timeout(15_000) })
-        : await discoverModelsImpl({ baseUrl, provider: body.provider || existing?.provider || auth?.provider, useModelsDev: true, apiType, apiKey, auth, store, signal: AbortSignal.timeout(15_000) });
+      const useSaved = existing && auth.type === 'oauth' && !body.auth && !body.apiKey && baseUrl === existing.baseUrl && apiType === existing.apiType;
+      let discovered;
+      if (useSaved) {
+        // The store owns resolution and rotation. Resolving here first would
+        // also join an older in-flight exchange before the fresh read.
+        discovered = await store.discoverModels({ id: existing.id, useModelsDev: true, signal: AbortSignal.timeout(15_000), freshRead: openAiOAuth });
+      } else {
+        if (existing && openAiOAuth && isChatGptBackendUrl(baseUrl)) {
+          auth = { ...auth, ...(await store.resolveAuth(existing.id, { freshRead: true })) };
+        }
+        const apiKey = String(body.apiKey || '').trim() || (auth?.token ? String(auth.token).trim() : '') || (auth?.apiKey ? String(auth.apiKey).trim() : '') || (auth?.accessToken ? String(auth.accessToken).trim() : '') || (existing ? await store.apiKey(existing.id) : null);
+        if (!apiKey) return { ok: false, status: 400, error: 'api_key_required' };
+        discovered = await discoverModelsImpl({ baseUrl, provider: body.provider || existing?.provider || auth?.provider, useModelsDev: true, apiType, apiKey, auth, store, signal: AbortSignal.timeout(15_000) });
+      }
       // Expanding Venice from text-only to all media must not opt an existing
       // connection into new models, including when nothing is selected.
       const selectNew = !veniceCatalog(baseUrl, apiType) || (!existing && !Array.isArray(body.models));
       return { ok: true, models: mergeDiscoveredModels(discovered, priorModels, normalizeModelsImpl, selectNew), discovery: { status: discovered.length ? 'discovered' : 'manual_only', count: discovered.length } };
     } catch (error) {
-      return { ok: true, models: mergeDiscoveredModels([], priorModels, normalizeModelsImpl), discovery: { status: 'manual_only', count: 0, error: String(error?.message || error) } };
+      const discovery = openAiOAuth ? openAiDiscoveryFailure(error)
+        : { status: 'manual_only', count: 0, error: String(error?.message || error) };
+      return { ok: true, models: mergeDiscoveredModels([], priorModels, normalizeModelsImpl), discovery };
     }
   }
 
@@ -446,6 +476,7 @@ export function createModelConnectionService({
       }) : body.models;
       return { ok: true, connection: await modelsStore().save({ ...body, models }, { uiSave: true }) };
     } catch (error) {
+      if (body?.oauthTokens !== undefined) return tokenEditFailure(error);
       return { ok: false, status: 400, error: String(error?.message || error) };
     }
   }

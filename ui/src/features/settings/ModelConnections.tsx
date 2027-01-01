@@ -281,6 +281,13 @@ export function ModelConnections({
               </div>
             )}
           </div>
+          {editor.oauthConnection &&
+            (editor.oauthAccessToken || editor.oauthIdToken || editor.oauthRefreshToken) && (
+              <p className="settings-help" role="status">
+                Connect ignores unsaved OAuth tokens. Save changes first. While the access token is
+                valid, Connect may not use the saved refresh token.
+              </p>
+            )}
           <div className="model-actions">
             {(editor.editingId || editor.poolConnection) && (
               <button className="secondary" onClick={editor.resetProvider}>
@@ -296,6 +303,11 @@ export function ModelConnections({
             </button>
             {editor.draftActions}
           </div>
+          {editor.tokenSaveError && (
+            <p className="settings-request-error" role="alert">
+              {editor.tokenSaveError}
+            </p>
+          )}
           {editor.requestError && (
             <p className="settings-request-error" role="alert">
               {editor.requestError}

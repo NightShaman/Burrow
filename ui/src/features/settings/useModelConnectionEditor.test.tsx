@@ -274,7 +274,7 @@ describe('useModelConnectionEditor', () => {
     expect(apiMock).not.toHaveBeenCalled();
     expect(onModelConnectionsChanged).not.toHaveBeenCalled();
     expect(result.current.oauthModal).toBe('openai');
-    expect(result.current.openAiFlow.error).toContain('unavailable');
+    expect(result.current.openAiFlow.error).toContain('Check the connection');
 
     await act(() => result.current.connect());
     expect(discover).toHaveBeenCalledWith({
@@ -285,7 +285,7 @@ describe('useModelConnectionEditor', () => {
       apiKey: '',
       models: [],
     });
-    expect(result.current.requestError).toContain('Add model IDs manually');
+    expect(result.current.requestError).not.toContain('Add model IDs manually');
     act(() => result.current.setManualModel('gpt-manual'));
     act(() => result.current.addManualModel());
     apiMock.mockRejectedValueOnce(new Error('save failed'));
@@ -786,6 +786,43 @@ describe('useModelConnectionEditor', () => {
     },
   );
 
+  it.each([
+    ['model_auth_refresh_failed:400', undefined, 'refresh token'],
+    ['model_auth_refresh_failed', undefined, 'refresh token'],
+    ['private diagnostic', 'openai_oauth_invalid_grant', 'refresh token'],
+    ['model_discovery_failed:401', undefined, 'permissions'],
+    ['model_discovery_failed:403', undefined, 'permissions'],
+    ['private diagnostic', undefined, 'Check the connection'],
+  ])(
+    'keeps the token draft and Save error separate from discovery: %s %s',
+    async (error, code, help) => {
+      const discover = vi
+        .spyOn(modelConnectionsApi, 'discover')
+        .mockResolvedValue({ models: [], discovery: { status: 'error', error, code } });
+      apiMock.mockRejectedValueOnce(
+        Object.assign(new Error('private diagnostic'), {
+          code: 'model_oauth_access_token_expiry_required',
+        }),
+      );
+      const { result } = renderEditor();
+      act(() => result.current.editProvider({ ...savedProvider, oauthConfigured: true }));
+      act(() => fillTokens(result.current));
+      const before = tokens(result.current);
+      await act(() => result.current.saveProvider());
+      await act(async () => {
+        await result.current.connect();
+      });
+      expect(discover.mock.calls[0][0].id).toBe(savedProvider.id);
+      expect('oauthTokens' in discover.mock.calls[0][0]).toBe(false);
+      expect(tokens(result.current).every((value, i) => value === before[i])).toBe(true);
+      expect(result.current.tokenSaveError).toContain('no readable expiry');
+      expect(result.current.requestError).toContain(help);
+      expect(result.current.requestError).not.toMatch(/private diagnostic|model IDs/);
+      act(() => result.current.resetProvider());
+      expect(result.current.requestError).toBe('');
+    },
+  );
+
   it('retains token drafts after a failed POST and submits the same payload on retry', async () => {
     apiMock.mockRejectedValueOnce(new Error('write failed')).mockResolvedValueOnce({});
     const { result, onModelConnectionsChanged } = renderEditor();
@@ -793,7 +830,7 @@ describe('useModelConnectionEditor', () => {
     act(() => fillTokens(result.current));
     await act(() => result.current.saveProvider());
     expect(tokens(result.current)).toEqual([' id-secret ', ' access-secret ', ' refresh-secret ']);
-    expect(result.current.requestError).toContain('write failed');
+    expect(result.current.tokenSaveError).toContain('Check the connection and token fields');
     expect(onModelConnectionsChanged).not.toHaveBeenCalled();
     await act(() => result.current.saveProvider());
     expect(apiMock.mock.calls[1]).toEqual(apiMock.mock.calls[0]);

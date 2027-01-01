@@ -68,12 +68,14 @@ export function mergeOpenAiOAuthTokens(prior, patch) {
     let payload;
     try {
       const parts = values.access_token.split('.');
-      if (parts.length !== 3) throw new Error();
+      // Decoding only the middle segment would accept quoted JSON values,
+      // Bearer prefixes and other non-token text into the encrypted store.
+      if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) throw new Error();
       payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
     } catch { throw new Error('model_oauth_access_token_expiry_required'); }
     // JWT claims are metadata, not proof of authorization; the provider still
     // validates the token when used. Never reuse the old token's expiry/identity.
-    if (typeof payload?.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= 0) throw new Error('model_oauth_access_token_expiry_required');
+    if (typeof payload?.exp !== 'number' || !Number.isFinite(payload.exp * 1000) || payload.exp <= 0) throw new Error('model_oauth_access_token_expiry_required');
     next.accessToken = values.access_token;
     next.expiresAt = payload.exp * 1000;
     delete next.accountId;
