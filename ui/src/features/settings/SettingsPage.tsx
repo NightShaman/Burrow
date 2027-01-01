@@ -1,6 +1,5 @@
 import { useUnsavedNavigation } from '../../app/UnsavedChanges';
 import { useLocalDraft } from './GeneralDraft';
-import { InnerSelf } from './InnerSelf';
 import { AgentConversationPrivacy } from './AgentConversationPrivacy';
 import { selectableConversationProviders } from '../../app/modelSelectionOptions';
 import { apiErrorMessage } from '../../app/apiError';
@@ -157,7 +156,7 @@ export function Settings({
   const [settingsAgentId, setSettingsAgentId] = useState(selected.id);
   const [agentGlobal, setAgentGlobal] = useState(false);
   const [globalSection, setGlobalSection] = useState<
-    'inner-self' | 'privacy' | 'crons' | 'global-documents' | 'execution-boundaries' | 'minions'
+    'privacy' | 'crons' | 'global-documents' | 'execution-boundaries' | 'minions'
   >('global-documents');
   const [agentSection, setAgentSection] = useState<
     | 'minions'
@@ -515,7 +514,6 @@ export function Settings({
               {(
                 [
                   ['global-documents', 'Global documents'],
-                  ['inner-self', 'Inner Self'],
                   ['privacy', 'Conversation privacy'],
                   ['crons', 'Crons'],
                   ['execution-boundaries', 'Execution boundaries'],
@@ -773,9 +771,7 @@ export function Settings({
 
                   {tab === 'agents' &&
                     (agentGlobal ? (
-                      globalSection === 'inner-self' ? (
-                        <InnerSelf overflowTarget={overflowColumn} />
-                      ) : globalSection === 'privacy' ? (
+                      globalSection === 'privacy' ? (
                         <AgentConversationPrivacy />
                       ) : globalSection === 'crons' ? (
                         <AgentSchedules

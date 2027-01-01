@@ -207,6 +207,7 @@ export function chatTurnSummary(result) {
   };
 }
 
+// Historical inspections may still contain private identity documents after upgrade.
 export function hasPrivateIdentity(result) {
   return result?.prompt?.stats?.profileFiles?.includes('INNER_SELF.md') ||
       [result?.contextEngine, result?.debug?.contextCompression?.preCompressionInspection]

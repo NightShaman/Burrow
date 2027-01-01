@@ -161,7 +161,7 @@ export function AgentAmnesia({
       </header>
       <p>
         {managing
-          ? 'A new era starts without previous memories, Important Notes or conversations, including earlier room messages. The agent keeps its identity and configuration, including Inner Self. You can switch back without losing either history.'
+          ? 'A new era starts without previous memories, Important Notes or conversations, including earlier room messages. The agent keeps its identity and configuration. You can switch back without losing either history.'
           : 'Inspect a dormant era without switching to it. Restore one Brain at a time with its source references. To start or switch eras, open Agent details.'}
       </p>
       {!catalog && !error && <p role="status">Loading eras…</p>}

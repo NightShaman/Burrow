@@ -1,6 +1,5 @@
 import { useGeneralActions } from './GeneralDraft';
 import { AgentAmnesia } from '../brains/AgentAmnesia';
-import { ResetInnerSelf } from './InnerSelf';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Agent } from '../../app/types';
 import { api } from '../../app/api';
@@ -571,7 +570,7 @@ export function AgentDetails({
         </div>
       </SettingSection>
       {!selected.modAgent && (
-        <SettingSection title="Memory and identity">
+        <SettingSection title="Memory eras">
           <div className="settings-stack">
             <div>
               <button
@@ -584,16 +583,8 @@ export function AgentDetails({
               >
                 Agent Amnesia
               </button>
-              <p className="hint">
-                Start a new memory era or switch back. Inner Self stays intact.
-              </p>
             </div>
-            <div>
-              <ResetInnerSelf agentId={resourceId} disabled={busy} />
-              <p className="hint">
-                Clear this agent’s private answers without changing any memory era.
-              </p>
-            </div>
+            <p className="hint">Start a new memory era or switch back to a previous one.</p>
           </div>
           {manageEras && (
             <AgentAmnesia

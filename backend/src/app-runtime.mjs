@@ -732,12 +732,7 @@ async function runAskChatUnserialized({
   // Never reclaim active or deferred work on the strength of a transport boundary.
   const evidenceReplay = groupConversation || priorSession.metadata?.forkedFrom || contextBoundary || recoveryTurn || followThrough || workflowFollowThrough || completionEvent || modAgent
     ? null : createEvidenceReplay(executionContext, { ownedSnapshot: true });
-  // Finish pending orientation before the first normal model turn, even
-  // for a headless runtime with no background scheduler. Inspection is read-only.
-  if (!modAgent && minionDepth.depth === 0 && agentRuntime?.agentId === agentId && modelConfig?.model && !normalizedArgs.no_call_model) {
-    normalizedArgs.abort_signal?.throwIfAborted();
-    await stores.innerSelf?.ensure(agentId);
-  }
+  normalizedArgs.abort_signal?.throwIfAborted();
   const preparedContext = await prepareContextForTurn({
     evidenceReplay,
     // Initial room preparation only; continuation refreshes share the cached prefix.

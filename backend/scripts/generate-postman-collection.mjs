@@ -156,9 +156,6 @@ const collection = {
     folder('Settings / Model Connections', [
       req('Read Anthropic reset inventory (manual dialog only)', 'GET', '/api/models/anthropic/reset-inventory', { query: [['connectionId', '{{connectionId}}', 'OAuth model connection ID']] }),
       req('Activate Anthropic Full reset (after explicit confirmation only)', 'POST', '/api/models/anthropic/reset-activation', { body: { connectionId: '{{connectionId}}', requestId: 'manual-reset-request-1', confirmed: true }, description: 'Manual destructive provider action. Send only after explicit confirmation. Never automatically retry with a new request ID; ambiguous outcomes must not be retried.' }),
-      req('Inner Self status', 'GET', '/api/settings/inner-self'),
-      req('Save Inner Self', 'PUT', '/api/settings/inner-self', {body:{revision:'replace-with-current-revision',enabled:false,questions:[]}}),
-      req('Reset one Inner Self', 'POST', '/api/settings/inner-self/reset', {body:{revision:'replace-with-current-revision',agentId:'{{agentId}}',generation:'replace-with-current-generation'}}),
       req('Get tool reasoning settings', 'GET', '/api/settings/tool-reasoning'),
       req('Set tool reasoning minimum', 'POST', '/api/settings/tool-reasoning', { body: { connectionId: null, toolName: 'shell_exec', effort: 'high' }, description: 'Use null effort to remove this override.' }),
       req('List model connections', 'GET', '/api/settings/model-connections'),

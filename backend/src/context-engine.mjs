@@ -96,11 +96,6 @@ export async function buildTurnContext({
       profileFiles = documents.length === AGENT_PROFILE_KINDS.length
         ? profileFilesFromDocuments(documents, { agentId: agentRuntime.agentId, globalDocuments: await store.listGlobal(), globalProfile: await store.globalProfile(agentRuntime.agentId) })
         : { profileDir: 'postgres:agent_profile_documents', files: [{ id: 'profile-unavailable', name: 'PROFILE_UNAVAILABLE.md', path: `postgres:agent_profile_documents/${agentRuntime.agentId}`, content: 'Agent profile documents are unavailable. Do not borrow another agent profile; report this configuration blocker if it affects the task.', chars: 125 }], chars: 125 };
-      const traits = agentId === agentRuntime.agentId && await stores.innerSelf?.file(agentId);
-      if (traits) {
-        profileFiles.files.splice(1, 0, traits);
-        profileFiles.chars += traits.chars;
-      }
     } finally { /* composed store remains open */ }
   }
   const context = buildContextEngineResult({

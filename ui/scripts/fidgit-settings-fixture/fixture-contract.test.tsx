@@ -45,6 +45,13 @@ it('loads every built-in subsection against isolated realistic fixture data', as
     expect(within(toolbar as HTMLElement).getByRole('button', { name: 'New Agent' })).toBeTruthy();
     expect(within(toolbar as HTMLElement).getByRole('button', { name: 'Global' })).toBeTruthy();
   }
+  await click('Global', '.agent-toolbar button');
+  const globalSections = within(
+    document.querySelector<HTMLElement>('[aria-label="Global settings sections"]')!,
+  );
+  expect(globalSections.getByRole('button', { name: 'Global documents' })).toBeTruthy();
+  expect(globalSections.queryByRole('button', { name: 'Inner Self' })).toBeNull();
+  await click('Hatchet', '.agent-toolbar button');
   expect(() => setAgentCount(0)).toThrow('Synthetic agent count');
   expect(() => setAgentCount(18)).toThrow('Synthetic agent count');
   const matrix: Record<string, string[]> = {
@@ -403,6 +410,9 @@ it('loads every built-in subsection against isolated realistic fixture data', as
   expect(
     (
       window as unknown as { fixtureEvidence: { requests: { path: string }[] } }
-    ).fixtureEvidence.requests.filter((r) => r.path === '/api/settings/browser-origin'),
+    ).fixtureEvidence.requests.filter(
+      (r) =>
+        r.path === '/api/settings/browser-origin' || r.path.startsWith('/api/settings/inner-self'),
+    ),
   ).toEqual([]);
 }, 30000);

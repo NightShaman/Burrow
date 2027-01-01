@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { memoryEraRoute } from './ui/memory-era-routes.mjs';
-import { innerSelfRoute } from './ui/inner-self-routes.mjs';
 import { agentHistoryRoute } from "./ui/agent-history-routes.mjs";
 import { createConversationSettingsRoutes } from './ui/conversation-settings-routes.mjs';
 import { effectiveAgentModelSelection } from '../src/agent-model-selection.mjs';
@@ -682,11 +681,7 @@ async function createAgent(body = {}) {
     // metadata record, the first /api/sessions request returns an empty list
     // until some later action happens to materialize the session.
     await postgresApplication.stores.conversations.updateMetadata({ agentId: agent.id, sessionId: 'default', update: (metadata) => metadata });
-    // Materialize the normal identity documents before Inner Self can reserve
-    // orientation. A new agent must answer alongside a complete profile, not
-    // race profile setup with a catalog-default model.
     await postgresApplication.stores.profiles.ensure(agent.id);
-    postgresApplication.stores.innerSelf.wake();
     return { ok: true, agent, context: { agentWorkspaceRoot: context.agentWorkspaceRoot, agentDataRoot: context.agentDataRoot, skillsRoot: context.skillsRoot } };
   } catch (error) {
     return { ok: false, status: String(error?.message || error) === 'agent_id_exists' ? 409 : 400, error: String(error?.message || error) };
@@ -714,7 +709,6 @@ async function agentProfileDocuments(agentId, body = null) {
   try {
     if (body === null) return { ok: true, ...await store.readWithGlobalProfile(agentId) };
     const result = await store.replaceWithGlobalProfile(agentId, body.documents, body.globalProfile);
-    postgresApplication.stores.innerSelf.wake();
     return { ok: true, ...result };
   } catch (error) {
     const message = String(error?.message || error);
@@ -1990,7 +1984,6 @@ async function handleRequest(req, res) {
     const dispatch = async () => {
       if (await agentHistoryRoute({req,res,url,internal,pool:postgresApplication.pool,sendJson,readJsonBody})) return;
       if (await memoryEraRoute({ req, res, url, internal, service: postgresApplication.stores.memoryEras, sendJson, readJsonBody })) return;
-      if (await innerSelfRoute({ req, res, url, internal, service: postgresApplication.stores.innerSelf, sendJson, readJsonBody })) return;
     if (await mcpAppRoute({ req, res, url, authority, internal })) return;
     if (url.pathname.startsWith('/api/models/anthropic/reset-') && !canAdministerCore(req, internal)) return sendJson(res, 403, {ok:false,error:'boss_authorization_required'});
     if (await completionEventRoute({ req, res, url, internal })) return;
@@ -2292,7 +2285,6 @@ server.listen(port, host, () => {
   await postgresApplication.stores.dreamCycles.reconcileInterrupted();
   if (shuttingDown) return;
   if (backgroundSchedulersEnabled()) {
-    postgresApplication.stores.innerSelf.start();
     void skillGitSync.start().catch(error => serverLogger.event('skill_sync_startup_failed',{ error }, { level: 'warn', component: 'skills' }));
     await postgresApplication.stores.scheduledJobs.markMissedSchedules({ at: startedAt });
     if (shuttingDown) return;

@@ -827,9 +827,10 @@ it('manages eras only for the selected Core resource and keeps archive reads in 
   });
   const view = render(<Form />);
   expect(api).not.toHaveBeenCalled();
-  expect(screen.getByText('Reset Inner Self')).toBeTruthy();
+  expect(screen.queryByText(/Inner Self/i)).toBeNull();
   fireEvent.click(screen.getByText('Agent Amnesia'));
   await screen.findByText('Active era: Present');
+  expect(screen.queryByText(/Inner Self/i)).toBeNull();
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/memory/eras?agentId=node%3A%3Aa');
   expect(screen.getByLabelText('New era name')).toBeTruthy();
   expect(screen.getByText('Switch to this era')).toBeTruthy();
@@ -845,5 +846,5 @@ it('manages eras only for the selected Core resource and keeps archive reads in 
   );
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByText('Agent Amnesia')).toBeNull();
-  expect(screen.queryByText('Reset Inner Self')).toBeNull();
+  expect(screen.queryByText('Memory eras')).toBeNull();
 });
