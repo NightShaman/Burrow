@@ -101,9 +101,8 @@ it('offers keyboard fallback after denied clipboard permission', async () => {
     },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
-  expect(await screen.findByRole('textbox', { name: 'Paste reference photo' })).toBe(
-    document.activeElement,
-  );
+  const fallback = await screen.findByRole('textbox', { name: 'Paste reference photo' });
+  await waitFor(() => expect(document.activeElement).toBe(fallback));
   expect(screen.getByRole('alert').textContent).toContain('denied');
 });
 it('ignores an older clipboard read superseded by a newer Paste click', async () => {

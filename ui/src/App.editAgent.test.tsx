@@ -228,7 +228,7 @@ describe('App Edit Agent shortcut', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chat Settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Agent' }));
     expect(await screen.findByDisplayValue('Target')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Agent details' }).getAttribute('aria-current')).toBe(
+    expect(screen.getByRole('button', { name: 'Details' }).getAttribute('aria-current')).toBe(
       'page',
     );
     expect(screen.getByRole('button', { name: 'Target' }).getAttribute('aria-pressed')).toBe(
