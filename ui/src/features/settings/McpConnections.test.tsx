@@ -59,7 +59,7 @@ describe('MCP server inventory', () => {
     expect(argumentsField.value).toBe('-y\nserver-name');
   });
 
-  it('shows mod-owned providers as read-only without edit, discover, or delete controls', async () => {
+  it('shows the empty inventory when only mod-owned providers exist', async () => {
     vi.mocked(api).mockResolvedValue({
       connections: [
         {
@@ -80,8 +80,8 @@ describe('MCP server inventory', () => {
         <McpConnections />
       </ConfirmProvider>,
     );
-    expect(await screen.findByText('Mod managed · Read only')).toBeTruthy();
-    expect(screen.getByText(/Managed by mod/)).toBeTruthy();
+    expect(await screen.findByText('No MCP servers saved yet.')).toBeTruthy();
+    expect(screen.queryByText('Lore tools')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit Lore tools' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Discover tools' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete Lore tools' })).toBeNull();
@@ -90,6 +90,7 @@ describe('MCP server inventory', () => {
   it('opens a column-4 server card in the column-3 editor without Edit or Diagnose', async () => {
     vi.mocked(api).mockResolvedValue({
       connections: [
+        { id: 'mod.lore', name: 'Lore tools', transport: 'mod', tools: [] },
         {
           id: 'alpha',
           name: 'Alpha',
