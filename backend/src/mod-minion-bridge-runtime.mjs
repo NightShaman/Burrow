@@ -5,7 +5,8 @@ import { MOD_MINION_HARNESSES as HARNESSES } from './mod-minions.mjs';
 import { workerThreadView } from './calling-thread-grants.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { MODEL_REASONING_EFFORT_VALUES, resolveModelConfig } from './config.mjs';
+import { supportedEfforts } from './minion-model-selection.mjs';
+import { resolveModelConfig } from './config.mjs';
 import { createExecutionContext, resolveExecutionTarget } from './execution-context.mjs';
 import { nativeToolSchemas } from './action-proposal.mjs';
 import { createExecutionPolicy } from './execution-policy.mjs';
@@ -29,16 +30,6 @@ import { initialChildRequest, runSpawnSubagentChild } from './subagent-worker-ru
 const VALIDATORS = { codex: validateCodexModelSelection, claude: validateClaudeModelSelection,
   gemini: validateGeminiModelSelection, antigravity: validateAntigravityModelSelection };
 const DISCOVER = { codex: discoverCodexExecutable, claude: discoverClaudeExecutable, gemini: discoverGeminiExecutable };
-
-function supportedEfforts(harness, model) {
-  // Only Burrow and Codex implement explicit effort control.
-  if (harness !== 'burrow' && harness !== 'codex') return [];
-  const declared = (Array.isArray(model.reasoningEfforts) ? model.reasoningEfforts : [])
-    .filter(value => MODEL_REASONING_EFFORT_VALUES.includes(value));
-  // Burrow's direct adapter has an explicit off control. Codex's app-server
-  // forwards an explicit effort verbatim; off is only valid if advertised.
-  return [...new Set(harness === 'burrow' ? ['off', ...declared] : declared)];
-}
 
 async function eligiblePair(models, harness, connection, model) {
   if (connection.enabled === false || model.selected === false || !model.id) return false;

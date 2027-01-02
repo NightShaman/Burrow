@@ -317,6 +317,8 @@ export async function executeSpawnSubagentTool({
       // Per-spawn model IDs select within the configured connection. Never
       // silently switch accounts or fall back after an ineligible request.
       const pair = configuredModel && requestedModel ? { ...configuredModel, model: requestedModel } : configuredModel;
+      // Effort is a default for this Burrow model, not an override for another model.
+      if (harness === 'burrow' && pair?.model !== configuredModel?.model) delete pair.reasoningEffort;
       try {
         if (native) {
           const validate = harness === 'antigravity' ? validateAntigravityModelSelection
@@ -325,7 +327,7 @@ export async function executeSpawnSubagentTool({
         } else {
           await validateBurrowProfileModel(executionContext?.stores?.models, pair);
           childModelConfig = await resolveModelConfig({ stores: executionContext?.stores,
-            modelConnectionId: pair.connectionId, model: pair.model, abortSignal });
+            modelConnectionId: pair.connectionId, model: pair.model, model_reasoning_effort: pair.reasoningEffort, abortSignal });
         }
       } catch (error) {
         childModelConfig = null;

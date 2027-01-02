@@ -1,6 +1,7 @@
 import { MINION_PROFILE_HARNESSES } from './minion-harnesses.mjs';
 import { antigravityApi, ANTIGRAVITY_RUNNER_ONLY } from './antigravity-api.mjs';
 import { selectOperationExecutionContext } from './operation-execution-context.mjs';
+import { supportedEfforts } from './minion-model-selection.mjs';
 import { minionOverrideEnabled } from './minion-depth.mjs';
 import { randomUUID } from 'node:crypto';
 import { normalizeCodexModelSelection, validateCodexModelSelection } from './codex-model-selection.mjs';
@@ -73,7 +74,11 @@ export async function validateBurrowProfileModel(models, selection) {
   const connection = await models.get(selection.connectionId);
   if (!connection) fail('model_connection_not_found');
   if (antigravityApi(connection)) fail(ANTIGRAVITY_RUNNER_ONLY);
-  if (!(connection.models || []).some(row => row.id === selection.model && row.selected !== false)) fail('model_not_enabled_for_connection');
+  const model = (connection.models || []).find(row => row.id === selection.model && row.selected !== false);
+  if (!model) fail('model_not_enabled_for_connection');
+  if (selection.reasoningEffort != null && !supportedEfforts('burrow', model).includes(selection.reasoningEffort)) {
+    fail('model_reasoning_effort_not_supported');
+  }
   return selection;
 }
 

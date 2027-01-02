@@ -25548,7 +25548,7 @@
             }
           },
           "burrowModel": {
-            "$ref": "#/components/schemas/CodexMinionModelSelection",
+            "$ref": "#/components/schemas/BurrowMinionModelSelection",
             "description": "Nullable Burrow model default; null inherits the parent model."
           },
           "codexEnabled": {
@@ -25725,7 +25725,7 @@
             ],
             "properties": {
               "burrowModel": {
-                "$ref": "#/components/schemas/CodexMinionModelSelection",
+                "$ref": "#/components/schemas/BurrowMinionModelSelection",
                 "description": "Nullable Burrow model override; null inherits parent model."
               }
             },
@@ -25957,7 +25957,7 @@
             "$ref": "#/components/schemas/EffectiveMinionSettings"
           },
           "burrowModel": {
-            "$ref": "#/components/schemas/CodexMinionModelSelection",
+            "$ref": "#/components/schemas/BurrowMinionModelSelection",
             "description": "Nullable Burrow model default; null inherits the parent model."
           },
           "codexEnabled": {
@@ -28037,6 +28037,55 @@
         },
         "additionalProperties": true
       },
+      "BurrowMinionModelSelection": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/BurrowMinionModelPair"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "BurrowMinionModelPair": {
+        "type": "object",
+        "required": [
+          "connectionId",
+          "model"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reasoningEffort": {
+            "description": "Off or an effort advertised by this model. Omit or pass null for no explicit effort.",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CodexMinionModelSelection": {
         "description": "Complete direct OpenAI OAuth connection and enabled model pair. Null clears the independent per-agent Codex selection; no parent/Burrow/LB fallback.",
         "anyOf": [
@@ -28384,7 +28433,7 @@
             "minLength": 1
           },
           "burrowModel": {
-            "$ref": "#/components/schemas/CodexMinionModelSelection",
+            "$ref": "#/components/schemas/BurrowMinionModelSelection",
             "description": "Nullable Burrow model default; null inherits the parent model."
           },
           "codexEnabled": {
@@ -28502,7 +28551,7 @@
             ],
             "properties": {
               "burrowModel": {
-                "$ref": "#/components/schemas/CodexMinionModelSelection",
+                "$ref": "#/components/schemas/BurrowMinionModelSelection",
                 "description": "Nullable Burrow model override; null inherits parent model."
               }
             },
@@ -28701,7 +28750,7 @@
             "minLength": 1
           },
           "burrowModel": {
-            "$ref": "#/components/schemas/CodexMinionModelSelection",
+            "$ref": "#/components/schemas/BurrowMinionModelSelection",
             "description": "Nullable Burrow model default; null inherits the parent model."
           },
           "codexEnabled": {
@@ -28789,7 +28838,7 @@
             "minLength": 1
           },
           "burrowModel": {
-            "$ref": "#/components/schemas/CodexMinionModelSelection",
+            "$ref": "#/components/schemas/BurrowMinionModelSelection",
             "description": "Nullable Burrow model default; null inherits the parent model."
           },
           "codexEnabled": {

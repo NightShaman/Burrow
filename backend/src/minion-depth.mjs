@@ -4,6 +4,8 @@ import { normalizeClaudeModelSelection, validateClaudeModelSelection } from './c
 import { normalizeCodexModelSelection, validateCodexModelSelection } from './codex-model-selection.mjs';
 import { normalizeGeminiModelSelection, validateGeminiModelSelection } from './gemini-model-selection.mjs';
 
+import { normalizeBurrowModelSelection } from './minion-model-selection.mjs';
+
 const MODEL_FIELDS = MINION_HARNESSES.map(id => `${id}Model`);
 const ENABLE_FIELDS = NATIVE_HARNESSES.map(id => `${id}Enabled`);
 const MODEL_LOCK_FIELDS = MODEL_FIELDS.map(field => `${field}Locked`);
@@ -21,7 +23,7 @@ function validHarness(value) {
 
 function normalizeSettings(saved) {
   let burrowModel = null;
-  try { burrowModel = normalizeCodexModelSelection(saved?.burrowModel ?? null); } catch {}
+  try { burrowModel = normalizeBurrowModelSelection(saved?.burrowModel ?? null); } catch {}
   let codexModel = null;
   let claudeModel = null, geminiModel = null, antigravityModel = null;
   try { codexModel = normalizeCodexModelSelection(saved?.codexModel ?? null); } catch {}
@@ -98,7 +100,7 @@ export async function saveMinionSettings(metadata, agentId, input = {}, { models
     throw Object.assign(new Error('minion_default_harness_invalid'), { statusCode: 400 });
   }
   if (hasDefaultProfile && input.defaultMinionProfileId !== null && (typeof input.defaultMinionProfileId !== 'string' || !input.defaultMinionProfileId.trim())) throw Object.assign(new Error('minion_default_profile_invalid'), { statusCode: 400 });
-  const burrowModel = hasBurrow ? normalizeCodexModelSelection(input.burrowModel) : null;
+  const burrowModel = hasBurrow ? normalizeBurrowModelSelection(input.burrowModel) : null;
   if (burrowModel) {
     const { validateBurrowProfileModel } = await import('./minion-profiles.mjs');
     await validateBurrowProfileModel(models, burrowModel);
