@@ -19,10 +19,13 @@ export function createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgent
       if (attachments.some(item => !item.content)) return { ok: false, error: 'attachment_content_required' };
       if (!message && !attachments.length) return { ok: false, error: 'message_required' };
       const replyToEntryId = body.replyToEntryId;
+      let replyTargets = null;
       if (replyToEntryId !== undefined) {
         if (typeof replyToEntryId !== 'string' || !replyToEntryId.trim()) return { ok: false, error: 'group_channel_reply_invalid' };
         const reply = await conversationStore.readActiveEntryById({ agentId: 'group-channel', sessionId: channelId, entryId: replyToEntryId });
         if (!reply || reply.type !== 'message') return { ok: false, error: 'group_channel_reply_not_found' };
+        // Never widen a reply to a departed author into a broadcast.
+        if (reply.role === 'agent') replyTargets = [reply.metadata?.fromAgentId];
       }
       const requested = Array.isArray(body.agentIds) ? body.agentIds.map(String) : [];
       const participantProfiles = await Promise.all(channel.participantAgentIds.map(async (agentId) => {
@@ -32,7 +35,8 @@ export function createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgent
       const mentions = resolveGroupMentionTargets({ message, participants: participantProfiles });
       if (!requested.length && mentions.unknown.length) return { ok: false, error: 'group_channel_unknown_mentions', mentions: mentions.unknown };
       const mentionTargets = mentions.targets;
-      const targetIds = requested.length ? requested : (mentionTargets.length ? mentionTargets : channel.participantAgentIds);
+      const addressed = requested.length ? requested : (mentionTargets.length ? mentionTargets : replyTargets);
+      const targetIds = addressed ?? channel.participantAgentIds;
       const targets = [...new Set(targetIds.filter((agentId) => channel.participantAgentIds.includes(agentId)))];
       if (!targets.length) return { ok: false, error: 'group_channel_targets_required' };
       // The first routed participant owns the durable operator artifacts. Never trust
@@ -40,7 +44,7 @@ export function createGroupChannelMessageStarter({ runtimeDataRoot, resolveAgent
       const owner = await resolveAgentRuntime(targets[0]);
       const persisted = await persistChatAttachments({ agentWorkspaceRoot: owner.agentWorkspaceRoot, attachments, retentionDays: await retentionDays() });
       lifecycle?.signal.throwIfAborted();
-      const operatorTurn = await appendTurn({ expectedGeneration: channel.generation, rootDir, conversationStore, channelId, role: 'user', content: message, metadata: { sender: 'operator', ...(replyToEntryId !== undefined ? { replyToEntryId } : {}), ...(persisted.length ? { attachments: attachmentSummary(persisted), attachmentAgentId: owner.agentId } : {}), recipientAgentIds: targets, delivery: requested.length || mentionTargets.length ? 'targeted' : 'broadcast', mentions: mentions.mentions } });
+      const operatorTurn = await appendTurn({ expectedGeneration: channel.generation, rootDir, conversationStore, channelId, role: 'user', content: message, metadata: { sender: 'operator', ...(replyToEntryId !== undefined ? { replyToEntryId } : {}), ...(persisted.length ? { attachments: attachmentSummary(persisted), attachmentAgentId: owner.agentId } : {}), recipientAgentIds: targets, delivery: addressed ? 'targeted' : 'broadcast', mentions: mentions.mentions } });
       const launches = targets.map(agentId => service.launchOperatorTurn({ rootDir, channel,
         agentId, entry: operatorTurn, attachments, abortSignal: lifecycle?.signal }));
       return { ok: true, channelId, operatorTurn, runs: launches };
