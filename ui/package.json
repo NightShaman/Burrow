@@ -1,7 +1,7 @@
 {
   "name": "burrow-ui",
   "private": true,
-  "version": "2027.01.01.3",
+  "version": "2027.01.02.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

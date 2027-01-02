@@ -586,11 +586,18 @@ export class PostgresSessionStore {
   // including batches copied out of the live tail by session compaction.
   async minionPageToolActivity({ agentId, sessionId, entries, transactionClient }) {
     const keys = [...new Set(entries.filter(entry => entry.role === 'assistant').map(proofRunKey).filter(Boolean))];
+    const activity = await this.activeRunEntries({agentId,sessionId,keys,visibility:'activity',transactionClient});
+    return activity.filter(entry => entry.metadata?.toolActivity);
+  }
+
+  // Current reset generation only, including compacted entries. The caller
+  // supplies its transaction so recovery sees the locked session snapshot.
+  async activeRunEntries({agentId,sessionId,keys,visibility:requestedVisibility,transactionClient}) {
     if (!keys.length) return [];
     const indexed = await this.hasProofProjection(transactionClient);
     const runMatch = alias => indexed ? `${alias}.run_key=ANY($3::text[])`
       : `encode(convert_to((burrow_json_members(${alias}.entry,ARRAY['runId']))[1]::text,'UTF8'),'hex')=ANY($3::text[])`;
-    const visibility = alias => `burrow_history_key((burrow_json_members(${alias}.entry,ARRAY['visibility']))[1]::text)=burrow_history_text('activity')`;
+    const visibility = alias => `burrow_history_key((burrow_json_members(${alias}.entry,ARRAY['visibility']))[1]::text)=burrow_history_text($4::text)`;
     const { rows } = await transactionClient.query(`WITH candidates AS (
       SELECT e.entry_id,e.sequence,e.entry FROM conversation_entries e
       WHERE e.agent_id=$1 AND e.session_id=$2 AND ${runMatch('e')} AND ${visibility('e')}
@@ -603,8 +610,8 @@ export class PostgresSessionStore {
           WHERE agent_id=$1 AND session_id=$2 AND kind='reset'), 0)
         AND ${visibility('e')}
     ) SELECT sequence,entry FROM (SELECT DISTINCT ON (entry_id) entry_id,sequence,entry
-      FROM candidates ORDER BY entry_id,sequence) deduplicated ORDER BY sequence`, [agentId, sessionId, keys]);
-    return rows.map(rowEntry).filter(entry => entry.metadata?.toolActivity);
+      FROM candidates ORDER BY entry_id,sequence) deduplicated ORDER BY sequence`, [agentId, sessionId, keys, requestedVisibility]);
+    return rows.map(rowEntry);
   }
 
   // Page, live projections and metadata must share one reset-generation snapshot.

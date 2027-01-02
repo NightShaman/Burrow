@@ -1,3 +1,5 @@
+import { proofRunKey } from './postgres-session-values.mjs';
+import { isStructuredAssistantTurn } from './chat-result-metadata.mjs';
 import { initialBudget } from './persistent-turn.mjs';
 import { randomUUID } from 'node:crypto';
 import { classifyRuntimeOutcome } from './runtime-outcome.mjs';
@@ -30,11 +32,28 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
  const scope = sessionId => ({agentId,sessionId});
  const boundary = sessionId => migrationLockKey(`burrow-session-boundary:${JSON.stringify([agentId,sessionId])}`);
  const matches = (head,args,state='running') => head?.state===state && head.runId===String(args.runId) && Number(head.generation)===Number(args.generation) && head.ownerId===ownerId;
+ // Check the current session under its row lock, not a bounded transcript
+ // preview. A completed answer vetoes replay but cannot mint a missing receipt.
+ async function fenceAnsweredRun(metadata, client, sessionId) {
+  const { interruptedRun: manifest, recoveryQueue: queue } = metadata;
+  if (queue?.status !== 'pending' || !queue.autoResume || manifest?.status !== 'interrupted'
+      || !manifest.runId || manifest.sessionId !== sessionId) return metadata;
+  const turns = await store.activeRunEntries({agentId, sessionId, keys:[proofRunKey(manifest)],
+    visibility:'chat', transactionClient:client});
+  if (!turns.some(turn => turn.runId === manifest.runId && isStructuredAssistantTurn(turn)
+      && turn.metadata.terminalStatus === 'completed')) return metadata;
+  const reason = 'terminal_response_already_persisted';
+  return { ...metadata, interruptedRun: { ...manifest, status: 'recovered', recoveredAt: clock() },
+    recoveryQueue: { ...queue, status: 'completed', autoResume: false, decision: 'skip',
+      decisionReason: reason, result: reason, completedAt: clock() } };
+ }
  const updateMetadata = async args => {
   await owner.ready();
   return state.update({...args, update: async (metadata,client) => {
    await owner.ready();
-   return args.update(metadata,client);
+   const next = await args.update(metadata,client);
+   return next.recoveryQueue !== metadata.recoveryQueue
+    ? fenceAnsweredRun(next,client,args.sessionId) : next;
   }});
  };
  return {
@@ -50,6 +69,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
    const transcript=(await store.projection({...scope(sessionId),visibility:'chat',limit:RECOVERY_TRANSCRIPT_MAX_MESSAGES,predicate:isChatMessage})).filter(isChatMessage);
    const key=repairKey(sessionId), repair=repairs.get(key);
    const reconciled=await updateMetadata({...scope(sessionId),update:async (metadata,client)=>{
+    metadata = await fenceAnsweredRun(metadata,client,sessionId);
     const head=metadata.continuityHead, queue=metadata.recoveryQueue;
     // A finalizer owns the session boundary throughout its callback and receipt.
     // Probe without waiting while holding the session row: a current finalizer
@@ -133,7 +153,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
   async interrupt(args) {
    let manifest;
    const transcript=(await store.projection({...scope(args.sessionId),visibility:'chat',limit:RECOVERY_TRANSCRIPT_MAX_MESSAGES,predicate:isChatMessage})).filter(isChatMessage);
-   await updateMetadata({...scope(args.sessionId),update:async metadata=>{
+   const saved=await updateMetadata({...scope(args.sessionId),update:async metadata=>{
     const head=metadata.continuityHead;
     manifest={version:1,sessionId:args.sessionId,runId:args.runId,generation:args.generation,status:'interrupted',reason:args.reason,interruptedAt:clock(),objective:args.objective||null,lastCompletedStep:args.lastCompletedStep||null,pendingVerification:args.pendingVerification||[],changedFiles:args.changedFiles||[],traceRef:args.traceRef||null};
     if(!['running','finalizing'].includes(head?.state) || head.ownerId!==ownerId || head?.runId!==String(args.runId) || (args.generation!=null && Number(head.generation)!==Number(args.generation))) return metadata;
@@ -141,7 +161,7 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
     const assessment=await assessInterruptedRunRecovery({sessionId:args.sessionId,manifest,readChatMessages:async()=>transcript});
     if(head.recoveryPolicy==='scheduled-task') { manifest.recoveryPolicy=head.recoveryPolicy; assessment.autoResume=false; assessment.action='needs_user_input'; assessment.reason='scheduled_task_requires_explicit_retry'; }
     return {...metadata,interruptedRun:manifest,recoveryQueue:{version:1,key:`${args.runId}:${args.generation ?? 'unknown'}`,status:'pending',decision:assessment.action,decisionReason:assessment.reason,transcriptMessages:assessment.transcriptMessages,...(assessment.transcriptCoverage?{transcriptCoverage:assessment.transcriptCoverage}:{}),autoResume:assessment.autoResume,queuedAt:manifest.interruptedAt,attempts:0},continuityHead:{...head,state:'interrupted',interruptedAt:manifest.interruptedAt}};
-   }});return manifest;
+   }});return saved.interruptedRun?.runId===manifest.runId && saved.interruptedRun.generation===manifest.generation ? saved.interruptedRun : manifest;
   },
   async pending({limit=100,onReconcileFailure=error=>console.warn('continuity_reconciliation_failed',error?.code || error?.name)}={}) {
    const blocked=new Set();
@@ -150,11 +170,20 @@ export function postgresContinuity({ store, agentId, ownerId = runtimeOwner, clo
     catch(error) { blocked.add(session.sessionId); onReconcileFailure(error); }
    }
    const sessions=(await state.sessions({pending:true,limit})).filter(session=>!blocked.has(session.sessionId));
-   return sessions.map(session=>({sessionId:session.sessionId,manifest:session.interruptedRun,continuation:session.recoveryQueue})).filter(item=>item.manifest?.status==='interrupted' && item.continuation?.autoResume && item.continuation.status==='pending').sort((a,b)=>String(a.continuation.queuedAt).localeCompare(String(b.continuation.queuedAt))).slice(0,limit);
+   // Pending queues from earlier versions may predate the answer fence.
+   const eligible = [];
+   for (const {sessionId} of sessions) {
+    try {
+     const checked = await updateMetadata({...scope(sessionId),update:(metadata,client)=>fenceAnsweredRun(metadata,client,sessionId)});
+     eligible.push({sessionId,...checked});
+    } catch (error) { onReconcileFailure(error); }
+   }
+   return eligible.map(session=>({sessionId:session.sessionId,manifest:session.interruptedRun,continuation:session.recoveryQueue})).filter(item=>item.manifest?.status==='interrupted' && item.continuation?.autoResume && item.continuation.status==='pending').sort((a,b)=>String(a.continuation.queuedAt).localeCompare(String(b.continuation.queuedAt))).slice(0,limit);
   },
   async claimRecovery({sessionId,recoveryRunId}) {
    let result={ok:false};
-   await updateMetadata({...scope(sessionId),update:metadata=>{
+   await updateMetadata({...scope(sessionId),update:async (metadata,client)=>{
+    metadata = await fenceAnsweredRun(metadata,client,sessionId);
     const queue=metadata.recoveryQueue,manifest=metadata.interruptedRun;
     if(['scheduled-task','group-chat'].includes(manifest?.recoveryPolicy) || ['running','finalizing'].includes(metadata.continuityHead?.state) || !manifest || !queue?.autoResume || queue.status!=='pending')return metadata;
     const continuation={...queue,status:'running',ownershipProtocol:'postgres-session-lock-v1',claimedAt:clock(),claimedByRunId:recoveryRunId,ownerId,attempts:Number(queue.attempts||0)+1};

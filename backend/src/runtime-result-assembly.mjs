@@ -141,6 +141,7 @@ export function compactExecutionContext(executionContext = null) {
 }
 
 export function compactRuntimeReceipt({
+  evidenceWriteFailed = false,
   decision = null,
   backgroundWork = null,
   prompt = null,
@@ -195,6 +196,7 @@ export function compactRuntimeReceipt({
     runtimeTurn: compactRuntimeTurnContract(runtimeTurn),
     invariantValidation: invariantValidation ? { valid: Boolean(invariantValidation.valid), violations: compactStrings(invariantValidation.violations), severity: invariantValidation.severity || null } : undefined,
     authorityEvidence: createExecutionPolicyEvidence({ decision, routeDecision: routeDecision || canonicalTurnEnvelope?.routeDecision || runtimeTurn?.routeDecision, runtimeTurn, workResult, outcome }),
+    ...(evidenceWriteFailed ? { evidenceWriteFailed: true } : {}),
     completionEvidence: completionEvidence || undefined,
     delegatedWork: delegatedWork ? {
       activeCount: delegatedWork.activeCount ?? 0,
@@ -251,6 +253,7 @@ export function compactRuntimeReceipt({
 export function compactPersistedReceipt({ receipt = {}, logger = null } = {}) {
   return {
     kind: 'runtime-receipt-ref',
+    ...(receipt.evidenceWriteFailed ? { evidenceWriteFailed: true } : {}),
     version: 1,
     runId: logger?.runId || receipt.workResult?.runId || null,
     traceDir: logger?.traceDir || null,

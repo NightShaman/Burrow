@@ -380,20 +380,28 @@ export async function finalizePlainChatRuntimeResult({
     model,
     chatToolLoop,
   });
-  const runEvidence = deriveRunEvidence({
-    agentId,
-    sessionId,
-    runId: logger.runId,
-    traceDir: logger.traceDir,
-    objective: message,
-    answerText: finalAnswerText,
-    toolResults: chatToolLoop?.toolResults || [],
-    completionEvidence: completion,
-    outcome,
-    continuityScope: session?.continuityScope || executionContext?.continuityScope || null,
-    targets: session?.targets || executionContext?.targets || [],
-  });
-  await persistRunEvidence({ rootDir: sessionRoot, sessionId, record: runEvidence, conversationStore:stores?.conversations,agentId });
+  let evidenceWriteFailed = false;
+  try {
+    const runEvidence = deriveRunEvidence({
+      agentId,
+      sessionId,
+      runId: logger.runId,
+      traceDir: logger.traceDir,
+      objective: message,
+      answerText: finalAnswerText,
+      toolResults: chatToolLoop?.toolResults || [],
+      completionEvidence: completion,
+      outcome,
+      continuityScope: session?.continuityScope || executionContext?.continuityScope || null,
+      targets: session?.targets || executionContext?.targets || [],
+    });
+    await persistRunEvidence({ rootDir: sessionRoot, sessionId, record: runEvidence, conversationStore:stores?.conversations,agentId });
+  } catch {
+    // The summary is supplementary. The answer, tool entries and validated
+    // runtime receipt remain mandatory; never copy database error text here.
+    evidenceWriteFailed = true;
+    console.warn('run_evidence_write_failed', { agentId, sessionId, runId: logger.runId });
+  }
 
   const actionRoute = session.actionRoute ?? { kind: session.kind, route: session.kind, reason: session.reason ?? null };
   const observedResultKind = decision === 'answered' ? 'answer' : null;
@@ -460,7 +468,7 @@ export async function finalizePlainChatRuntimeResult({
     dataRoot,
     sessionId,
     logger,
-    receiptInput: { decision: result.decision, ...recoveryMetadata, backgroundWork, prompt, contextUsage, outcome, turnPlan, plannerObservability, routeDecision, canonicalTurnEnvelope, runtimeTurn, executionContext, acceptanceChecklist, terminalIntegrity: terminalIntegrity.integrityViolation, delegatedWork: structuredDelegatedWork || (extraEyesReview ? { ...delegatedWork, extraEyesReview } : delegatedWork), completionEvidence: completion },
+    receiptInput: { evidenceWriteFailed, decision: result.decision, ...recoveryMetadata, backgroundWork, prompt, contextUsage, outcome, turnPlan, plannerObservability, routeDecision, canonicalTurnEnvelope, runtimeTurn, executionContext, acceptanceChecklist, terminalIntegrity: terminalIntegrity.integrityViolation, delegatedWork: structuredDelegatedWork || (extraEyesReview ? { ...delegatedWork, extraEyesReview } : delegatedWork), completionEvidence: completion },
     invariantInput: { runtimeTurn, canonicalTurnEnvelope, chatToolLoop },
     subjectScope,
   });

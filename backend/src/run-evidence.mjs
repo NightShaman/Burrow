@@ -27,7 +27,11 @@ function retainedEvidence(records, now = Date.now()) {
 export async function persistRunEvidence({ rootDir, sessionId, record, conversationStore = null, agentId } = {}) {
   if (!conversationStore) throw new Error('conversation_store_required');
   if (!sessionId || !record) throw new Error('run_evidence_persistence_invalid');
-  const metadata = await conversationStore.updateMetadata({agentId,sessionId,update:current=>({...current,runEvidence:retainedEvidence([...(current.runEvidence || []),record])})});
+  // JSONB cannot store NUL or unmatched surrogates (including those created
+  // by clipping). Normalize only the compact copy, never the raw tool record.
+  const summary = JSON.parse(JSON.stringify(compactRunEvidence(record), (_, value) =>
+    typeof value === 'string' ? value.replaceAll('\0', '\ufffd').toWellFormed() : value));
+  const metadata = await conversationStore.updateMetadata({agentId,sessionId,update:current=>({...current,runEvidence:retainedEvidence([...(current.runEvidence || []),summary])})});
   return {filePath:null,recordCount:metadata.runEvidence.length,deduplicatedCount:Math.max(0,metadata.runEvidence.length-1)};
 }
 function bounded(value, limit = MAX_ITEM_CHARS) { const v = text(value); return v.length <= limit ? v : `${v.slice(0, Math.max(0, limit - 1))}…`; }
