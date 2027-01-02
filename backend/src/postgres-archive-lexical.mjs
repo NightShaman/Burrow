@@ -200,3 +200,24 @@ export function archiveVisibleMessageSQL(alias) {
     AND (${visibleContent}
       OR CASE WHEN json_typeof(${attachments})='array' THEN json_array_length(${attachments})>0 ELSE false END)`;
 }
+
+// Match the displayed body, not the serialized entry (which includes private
+// metadata). The projection is a JSON token. PostgreSQL cannot unescape NUL
+// or lone surrogates into text; use aligned UTF-16 units for escaped Unicode.
+export function archiveBodyMatchSQL(query) {
+  const token = `COALESCE(e.search_projection,burrow_json_member(e.entry,'content')::text,'')`;
+  return `CASE WHEN left(${token},1)<>'"' THEN false
+    WHEN strpos(${token},chr(92)||'u')>0 THEN
+      burrow_recall_position(burrow_history_text(${query}),burrow_recall_lower(burrow_history_key(${token})))>0
+    ELSE strpos(lower((${token})::json #>> '{}'),${query})>0 END`;
+}
+
+// Only ASCII triples are guaranteed by the existing GIN projection. Unknown
+// (legacy or unsafe) projections must always reach the literal body check.
+export function archiveBodyCandidateSQL(search, params) {
+  const grams = new Set();
+  for (const [run] of search.matchAll(/[a-z0-9._-]{3,}/g)) {
+    for (let i = 2; i < run.length; i++) grams.add(run.slice(i - 2, i + 1));
+  }
+  return grams.size ? `AND (e.search_grams IS NULL OR e.search_grams @> $${params.push([...grams])}::text[])` : '';
+}

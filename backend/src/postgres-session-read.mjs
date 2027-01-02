@@ -4,7 +4,7 @@ import { archiveReadTasks } from './archive-read-scope.mjs';
 import { archiveRunBoundary } from './archive-pagination.mjs';
 import { archiveReadQuery, withArchiveRead } from './postgres-archive-read.mjs';
 import { readArchiveTranscriptPage } from './postgres-archive-page.mjs';
-import { archivePayloadKeySQL, archiveTruthyPayloadSQL } from './postgres-archive-lexical.mjs';
+import { archiveBodyCandidateSQL, archiveBodyMatchSQL, archivePayloadKeySQL, archiveTruthyPayloadSQL } from './postgres-archive-lexical.mjs';
 import { exportSessionRawEvidence } from './session-evidence-export.mjs';
 import { groupParticipantRunProvenanceSQL } from './postgres-group-participant.mjs';
 import { normalizePostgresPool, withPostgresTransaction } from './postgres-foundation.mjs';
@@ -67,25 +67,30 @@ function archiveRowsSQL({ occurrences = true, groupChannels = null } = {}) {
   )`;
 }
 
-function archiveOccurrenceDaysSQL({ start, end, timezone }) {
+function archiveOccurrenceDaysSQL({ start, end, timezone, search = false, candidate = '' }) {
+  // Without a window, filter before materialization and winner probes. With
+  // a window keep nonmatching days for title/summary matches as well.
+  const body = search ? archiveBodyMatchSQL('$3') : null;
+  const flag = search ? `,${start ? body : 'true'} AS body_match` : '';
+  const filter = clock => start ? `AND ${clock}>=${start}::timestamptz AND ${clock}<${end}::timestamptz` : `${candidate} AND ${body}`;
   const branch = live => `SELECT e.agent_id,e.session_id,'${live ? 'live' : 'archive'}'::text AS source_store,
       ${live ? 'e.sequence::text' : 'e.source_id'} AS source_id,${live ? 'e.sequence' : 'e.ordinal'} AS ordinal,
       e.entry_key,e.has_payload_id,e.entry_id,CASE WHEN e.has_payload_id IS NULL THEN e.entry END AS entry,
       ${live ? 'NULL::bigint' : 'e.generation'} AS generation,${live ? 'NULL::text' : 'e.archive_kind'} AS archive_kind,
-      e.archive_chat_at AS occurrence_at
+      e.archive_chat_at AS occurrence_at${flag}
       FROM ${live ? 'conversation_entries' : 'conversation_archive_entries'} e
       WHERE e.agent_id=$1 AND e.archive_chat_projected AND e.archive_chat_visible
-        AND e.archive_chat_at>=${start}::timestamptz AND e.archive_chat_at<${end}::timestamptz`;
+        ${filter('e.archive_chat_at')}`;
   const grandfathered = live => `SELECT e.agent_id,e.session_id,'${live ? 'live' : 'archive'}'::text AS source_store,
       ${live ? 'e.sequence::text' : 'e.source_id'} AS source_id,${live ? 'e.sequence' : 'e.ordinal'} AS ordinal,
       e.entry_key,e.has_payload_id,e.entry_id,CASE WHEN e.has_payload_id IS NULL THEN e.entry END AS entry,
       ${live ? 'NULL::bigint' : 'e.generation'} AS generation,${live ? 'NULL::text' : 'e.archive_kind'} AS archive_kind,
-      g.instant AS occurrence_at
+      g.instant AS occurrence_at${flag}
       FROM ${live ? 'conversation_live_chat_grandfathered' : 'conversation_archive_chat_grandfathered'} g
       JOIN ${live ? 'conversation_entries' : 'conversation_archive_entries'} e ON e.agent_id=g.agent_id AND e.session_id=g.session_id
         AND ${live ? 'e.sequence=g.sequence' : 'e.source_store=g.source_store AND e.source_id=g.source_id AND e.ordinal=g.ordinal'}
       WHERE g.agent_id=$1 AND NOT e.archive_chat_projected AND g.visible
-        AND g.instant>=${start}::timestamptz AND g.instant<${end}::timestamptz`;
+        ${filter('g.instant')}`;
   // Only the not-yet-checkpointed portion needs a lexical parse. Completed
   // side projections (including invisible/undated ones) are excluded by key.
   // The state, original and side table are all read under one MVCC snapshot.
@@ -98,7 +103,7 @@ function archiveOccurrenceDaysSQL({ start, end, timezone }) {
       ${live ? 'e.sequence::text' : 'e.source_id'} AS source_id,${live ? 'e.sequence' : 'e.ordinal'} AS ordinal,
       e.entry_key,e.has_payload_id,e.entry_id,CASE WHEN e.has_payload_id IS NULL THEN e.entry END AS entry,
       ${live ? 'NULL::bigint' : 'e.generation'} AS generation,${live ? 'NULL::text' : 'e.archive_kind'} AS archive_kind,
-      p.instant AS occurrence_at
+      p.instant AS occurrence_at${flag}
       FROM (SELECT e.* FROM (SELECT * FROM burrow_archive_chat_backfill state
           WHERE state.id AND NOT state.${live ? 'live_done' : 'archive_done'} OFFSET 0) state
         CROSS JOIN LATERAL (SELECT * FROM ${table} e WHERE e.agent_id=$1 AND NOT e.archive_chat_projected
@@ -108,7 +113,7 @@ function archiveOccurrenceDaysSQL({ start, end, timezone }) {
           AND NOT EXISTS (SELECT 1 FROM ${side} g WHERE ${keys.map(key => `g.${key}=e.${key}`).join(' AND ')}) OFFSET 0) e OFFSET 0) e
       CROSS JOIN LATERAL burrow_archive_chat_projection(e.entry,
         COALESCE(e.search_projection,burrow_json_member(e.entry,'content')::text,'')) p
-      WHERE p.visible AND p.instant>=${start}::timestamptz AND p.instant<${end}::timestamptz`;
+      WHERE p.visible ${filter('p.instant')}`;
   };
   // Separate indexed probes keep ordinary string-ID candidates on the logical
   // identity index. Only non-string/falsey identity cases need scalar coercion;
@@ -143,10 +148,10 @@ function archiveOccurrenceDaysSQL({ start, end, timezone }) {
   return `occurrence_windows AS MATERIALIZED (${[branch(true), branch(false), grandfathered(true), grandfathered(false), pending(true), pending(false)].map(sql => `(${sql})`).join(' UNION ALL ')}),
     occurrence_candidates AS MATERIALIZED (
       SELECT e.agent_id,e.session_id,e.source_store,e.source_id,e.ordinal,e.entry_id,e.generation,e.archive_kind,
-        to_char(e.occurrence_at AT TIME ZONE ${timezone},'YYYY-MM-DD') AS day,
+        to_char(e.occurrence_at AT TIME ZONE ${timezone},'YYYY-MM-DD') AS day,${search ? 'e.body_match,' : ''}
         ${archivePayloadKeySQL('e')} AS payload_key FROM occurrence_windows e),
     matched_days AS (
-      SELECT DISTINCT d.agent_id,d.id,c.day FROM occurrence_candidates c
+      SELECT DISTINCT d.agent_id,d.id,c.day${search ? ',c.body_match' : ''} FROM occurrence_candidates c
       JOIN archive_rows d ON d.agent_id=c.agent_id AND d.session_id=c.session_id
         AND ((NOT d.archive_snapshot AND c.source_store='live')
           OR (c.source_store='archive' AND ((d.archive_snapshot AND c.source_id=d.id)
@@ -795,20 +800,25 @@ export class PostgresSessionReadStore {
     return withArchiveRead(this.pool, async client => {
     await this.hasArchiveDateProjection(client);
     const sortTime = this.archiveNativeCatalogTime ? 'updated_at' : 'burrow_legacy_instant(updated_at::text)';
-    const days = windowKey ? archiveOccurrenceDaysSQL({ start: '$10', end: '$11', timezone: '$6' }) : null;
     let countCache = resetListingCountsByPool.get(this.pool);
     if (!countCache) { countCache = new Map(); resetListingCountsByPool.set(this.pool, countCache); }
-    const cacheArg = days ? '$12' : '$10';
-    const groupChannels = groupChannelIds.length ? (days ? '$13' : '$11') : null;
+    const cacheArg = windowKey ? '$12' : '$10';
+    const groupChannels = groupChannelIds.length ? (windowKey ? '$13' : '$11') : null;
+    const params = [...[agentId, Boolean(includeArchived), search, date, month, timezone, boundary?.t ?? null, boundary?.i ?? null, size + 1, windowStart?.toISOString() || null, windowEnd?.toISOString() || null].slice(0, windowKey ? 11 : 9),
+      JSON.stringify([...countCache].map(([cache_key, turn_count]) => ({ cache_key, turn_count }))), ...(groupChannels ? [groupChannelIds] : [])];
+    const days = windowKey || search ? archiveOccurrenceDaysSQL({ start: windowKey && '$10', end: '$11', timezone: '$6',
+      search: Boolean(search), candidate: windowKey ? '' : archiveBodyCandidateSQL(search, params) }) : null;
+    const matchingDay = body => `EXISTS (SELECT 1 FROM matched_days m WHERE m.agent_id=archive_rows.agent_id AND m.id=archive_rows.id
+          AND ($4::text IS NULL OR m.day=$4) AND ($5::text IS NULL OR left(m.day,7)=$5)${body ? ' AND m.body_match' : ''})`;
     const { rows } = await client.query( `WITH ${archiveRowsSQL({ groupChannels })}${days ? `, ${days}` : ''}, bounded AS (
       SELECT *,agent_id || ':' || id AS identity,
         COALESCE(to_char(${sortTime} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'') AS sort_timestamp FROM archive_rows
-      WHERE ($3::text='' OR lower(concat_ws(' ',id,session_id,source_session_id,metadata->>'archiveTitle',metadata->>'title',metadata->>'name',metadata->>'summary',metadata->>'archiveSummary')) LIKE '%' || $3 || '%')
+      WHERE ((($3::text='' OR strpos(lower(concat_ws(' ',id,session_id,source_session_id,metadata->>'archiveTitle',metadata->>'title',metadata->>'name',metadata->>'summary',metadata->>'archiveSummary')),$3)>0)
       AND (($4::text IS NULL AND $5::text IS NULL)
         OR (($4::text IS NULL OR to_char(burrow_legacy_instant(updated_at::text) AT TIME ZONE $6,'YYYY-MM-DD')=$4)
           AND ($5::text IS NULL OR to_char(burrow_legacy_instant(updated_at::text) AT TIME ZONE $6,'YYYY-MM')=$5))
-        ${days ? `OR EXISTS (SELECT 1 FROM matched_days m WHERE m.agent_id=archive_rows.agent_id AND m.id=archive_rows.id
-          AND ($4::text IS NULL OR m.day=$4) AND ($5::text IS NULL OR left(m.day,7)=$5))` : ''})
+        ${windowKey ? `OR ${matchingDay(false)}` : ''}))
+        ${search ? `OR ${matchingDay(true)}` : ''})
       AND ($7::text IS NULL
         OR ($7::text='' AND ${sortTime} IS NULL AND (agent_id || ':' || id) COLLATE "C"<$8::text COLLATE "C")
         OR ($7::text<>'' AND (${sortTime} IS NULL OR (${sortTime},(agent_id || ':' || id) COLLATE "C")<(NULLIF($7::text,'')::timestamptz,$8::text COLLATE "C"))))
@@ -857,8 +867,7 @@ export class PostgresSessionReadStore {
       FROM bounded LEFT JOIN counts ON counts.agent_id=bounded.agent_id AND counts.session_id=bounded.session_id AND counts.id=bounded.id
         LEFT JOIN cached_counts ON cached_counts.agent_id=bounded.agent_id AND cached_counts.session_id=bounded.session_id AND cached_counts.id=bounded.id
       ORDER BY ${sortTime} DESC NULLS LAST,identity COLLATE "C" DESC`,
-    [...[agentId, Boolean(includeArchived), search, date, month, timezone, boundary?.t ?? null, boundary?.i ?? null, size + 1, windowStart?.toISOString() || null, windowEnd?.toISOString() || null].slice(0, days ? 11 : 9),
-      JSON.stringify([...countCache].map(([cache_key, turn_count]) => ({ cache_key, turn_count }))), ...(groupChannels ? [groupChannelIds] : [])]);
+    params);
     for (const row of rows) if (row.archive_snapshot && row.cache_key && row.turn_count != null && !countCache.has(row.cache_key)) {
       if (countCache.size >= RESET_LISTING_COUNT_CACHE_LIMIT) countCache.delete(countCache.keys().next().value);
       countCache.set(row.cache_key, Number(row.turn_count));

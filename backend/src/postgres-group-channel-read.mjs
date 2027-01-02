@@ -1,3 +1,4 @@
+import { archiveBodyCandidateSQL, archiveBodyMatchSQL } from './postgres-archive-lexical.mjs';
 import { archiveReadCheckpoint } from './archive-read-scope.mjs';
 import { archiveTranscriptBounds, archiveTranscriptPageSize, makeArchiveTranscriptCursor,
   parseArchiveTranscriptCursor, validArchiveTranscriptInstant } from './postgres-archive-page.mjs';
@@ -22,13 +23,19 @@ const utcTimestamp = clock => `to_char((${clock}) AT TIME ZONE 'UTC','YYYY-MM-DD
 
 // Only scalar catalog rows leave SQL. PostgreSQL group metadata owns room
 // identity; its advisory updatedAt is never the catalog or cursor clock.
-export async function listGroupChannelArchiveCatalog(pool, { channels, date = null, timezone = 'UTC', signal, deadline }) {
+export async function listGroupChannelArchiveCatalog(pool, { channels, search = '', metadataMatches = [], date = null, timezone = 'UTC', signal, deadline }) {
   if (!channels.length) return [];
   const params = [channels.map(room => room.id), channels.map(room => room.createdAt)];
-  const where = date ? `WHERE ${localDay('r.updated_at', '$4')}=$3 OR EXISTS (
-    SELECT 1 FROM conversation_entries e WHERE e.agent_id='group-channel' AND e.session_id=r.id
-      AND ${localDay(roomClock, '$4')}=$3)` : '';
+  const message = `SELECT 1 FROM conversation_entries e WHERE e.agent_id='group-channel' AND e.session_id=r.id
+    ${date ? `AND ${localDay(roomClock, '$4')}=$3` : ''}`;
+  const onDay = date ? `(${localDay('r.updated_at', '$4')}=$3 OR EXISTS (${message}))` : 'true';
   if (date) params.push(date, timezone);
+  let where = `WHERE ${onDay}`;
+  if (search) {
+    const ids = params.push(metadataMatches);
+    const body = archiveBodyMatchSQL(`$${params.push(search)}::text`);
+    where = `WHERE (r.id=ANY($${ids}::text[]) AND ${onDay}) OR EXISTS (${message} ${archiveBodyCandidateSQL(search, params)} AND ${body})`;
+  }
   const { rows } = await withArchiveRead(pool, client => client.query(`${roomCatalog}
     SELECT r.id,${utcTimestamp('r.updated_at')} AS sort_timestamp,r.turn_count FROM rooms r ${where}`, params), { signal, deadline });
   return rows.map(row => ({ id: row.id, sortTimestamp: row.sort_timestamp, turnCount: Number(row.turn_count) }));

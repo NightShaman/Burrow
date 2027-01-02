@@ -297,12 +297,12 @@ export function createArchiveService({ stores, agentsStore: registryFactory, dre
   async function archiveGroupRows({ rooms, agents, date, query, timezone, ...options }) {
     const names = agentNames(agents);
     const search = String(query).trim().toLowerCase();
-    const conversations = new Map(rooms.map(room => [room.id, { ...groupChannelConversation(room, names), generation: room.generation ?? '0' }]).filter(([, room]) =>
+    const conversations = new Map(rooms.map(room => [room.id, { ...groupChannelConversation(room, names), generation: room.generation ?? '0' }]));
+    const metadataMatches = [...conversations.values()].filter(room =>
       !search || [room.id, room.archiveTitle, GROUP_CHANNEL_NAME, ...room.participants.flatMap(item => [item.id, item.name])]
-        .some(value => value.toLowerCase().includes(search))));
-    const channels = rooms.filter(room => conversations.has(room.id));
-    if (!channels.length) return [];
-    const catalog = await stores().conversations.listGroupChannelArchiveCatalog({ channels, date, timezone, ...options });
+        .some(value => value.toLowerCase().includes(search))).map(room => room.id);
+    if (!rooms.length) return [];
+    const catalog = await stores().conversations.listGroupChannelArchiveCatalog({ channels: rooms, date, timezone, search, metadataMatches, ...options });
     return catalog.map(row => {
       const { id, channelId, kind, participantAgentIds, participants, archiveTitle, createdAt } = conversations.get(row.id);
       return { sortTimestamp: row.sortTimestamp, item: {
