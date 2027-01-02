@@ -123,6 +123,8 @@ describe('MCP server inventory', () => {
       </ConfirmProvider>,
     );
     await waitFor(() => expect(overflow.textContent).toContain('Beta'));
+    expect(overflow.textContent).not.toContain('https://beta.example/mcp');
+    expect(screen.getByRole('button', { name: 'Edit Beta' }).textContent).toContain('0 tools');
     expect(container.textContent).not.toContain('Beta');
     expect(overflow.querySelectorAll('.memory-connection')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Diagnose' })).toBeNull();

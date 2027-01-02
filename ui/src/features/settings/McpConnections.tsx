@@ -347,10 +347,6 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
     ) : (
       <div className="memory-connection-list">
         {connections.map((connection) => {
-          const endpoint =
-            connection.transport === 'stdio'
-              ? [connection.command, ...(connection.args ?? [])].filter(Boolean).join(' ')
-              : connection.baseUrl;
           return (
             <article className="memory-connection" key={connection.id}>
               <button
@@ -365,7 +361,7 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
               >
                 <strong>{connection.name}</strong>
                 <small>
-                  {endpoint} · {connection.tools.length} tools
+                  {connection.tools.length} {connection.tools.length === 1 ? 'tool' : 'tools'}
                 </small>
               </button>
               <div className="memory-connection-actions">

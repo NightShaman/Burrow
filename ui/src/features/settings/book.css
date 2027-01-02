@@ -213,6 +213,21 @@
   white-space: normal;
   font: 14px system-ui;
 }
+#book .bookList .mcp-server-inventory .memory-connection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 4px 6px;
+}
+#book .bookList .mcp-server-inventory .memory-connection-select {
+  min-width: 0;
+  padding: 4px;
+  gap: 2px;
+}
+#book .mcp-server-inventory .memory-edit {
+  font-size: 12px;
+  padding-inline: 6px;
+}
 #book .bookList small {
   color: var(--muted);
   overflow-wrap: anywhere;
