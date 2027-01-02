@@ -671,3 +671,70 @@ it.each([{ antigravityModel: { connectionId: 'account' } }, { antigravityModelLo
     expect(screen.queryByLabelText('Antigravity Enabled')).toBeNull();
   },
 );
+const effortPair = { connectionId: 'thinking', model: 'first' };
+const effortCatalog: ModelConnection[] = [
+  {
+    ...antigravity,
+    id: 'thinking',
+    apiType: 'anthropic-messages',
+    models: [
+      { id: 'first', reasoningEfforts: ['auto', 'high', 'off', 'high', 'low'] },
+      { id: 'second' },
+    ],
+  },
+];
+for (const agentId of [undefined, 'agent']) {
+  it(`saves and clears Burrow effort (${agentId ?? 'global'})`, async () => {
+    setup(true, { burrowModel: { ...effortPair, reasoningEffort: 'high' } }, effortCatalog);
+    render(<MinionSettings agentId={agentId} />);
+    const effort = await screen.findByLabelText<HTMLSelectElement>('Burrow effort');
+    expect(effort.value).toBe('high');
+    expect(Array.from(effort.options, (o) => o.value)).toEqual(['', 'off', 'high', 'low']);
+    for (const [i, value] of ['low', 'off', ''].entries()) {
+      fireEvent.change(effort, { target: { value } });
+      fireEvent.click(defaultsSave());
+      await waitFor(() => expect(puts()).toHaveLength(i + 1));
+      expect(body(i)).toEqual({
+        burrowModel: { ...effortPair, ...(value ? { reasoningEffort: value } : {}) },
+      });
+      expect(puts()[i][0]).toBe(
+        agentId ? '/api/agents/agent/minion-settings' : '/api/settings/minion-settings',
+      );
+      await waitFor(() => expect(effort.matches(':disabled')).toBe(false));
+      expect(effort.value).toBe(value);
+    }
+  });
+}
+it('resets effort on model switch and disables it for null inheritance', async () => {
+  setup(true, { burrowModel: { ...effortPair, reasoningEffort: 'high' } }, effortCatalog);
+  render(<MinionSettings />);
+  const effort = await screen.findByLabelText<HTMLSelectElement>('Burrow effort');
+  fireEvent.change(screen.getByLabelText('Burrow model'), { target: { value: 'second' } });
+  expect(effort.value).toBe('');
+  expect(Array.from(effort.options, (o) => o.value)).toEqual(['', 'off']);
+  fireEvent.click(defaultsSave());
+  await waitFor(() => expect(body()).toEqual({ burrowModel: { ...effortPair, model: 'second' } }));
+  await waitFor(() => expect(effort.matches(':disabled')).toBe(false));
+  fireEvent.change(screen.getByLabelText('Burrow provider'), { target: { value: '' } });
+  expect(effort.disabled).toBe(true);
+  fireEvent.click(defaultsSave());
+  await waitFor(() => expect(body(1)).toEqual({ burrowModel: null, burrowModelLocked: false }));
+});
+it('shows effective effort read-only and restores the agent override', async () => {
+  setup(
+    false,
+    {
+      burrowModel: { ...effortPair, reasoningEffort: 'low' },
+      effective: { ...defaults, burrowModel: { ...effortPair, reasoningEffort: 'high' } },
+    },
+    effortCatalog,
+  );
+  render(<MinionSettings agentId="agent" />);
+  const effort = await screen.findByLabelText<HTMLSelectElement>('Burrow effort');
+  expect(effort.value).toBe('high');
+  expect(effort.matches(':disabled')).toBe(true);
+  fireEvent.click(screen.getByLabelText('Override global minion settings'));
+  fireEvent.click(screen.getAllByText('Save changes')[0]);
+  await waitFor(() => expect(effort.value).toBe('low'));
+  expect(body()).toEqual({ overrideEnabled: true });
+});

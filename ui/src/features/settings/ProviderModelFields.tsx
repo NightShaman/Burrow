@@ -14,6 +14,7 @@ export function providerOptionLabel(providers: SavedProvider[], item: SavedProvi
 
 /** A connection is chosen before its model; missing saved values remain visible. */
 export function ProviderModelFields({
+  children,
   providers,
   connectionId,
   model,
@@ -23,6 +24,7 @@ export function ProviderModelFields({
   providerLabel = 'Provider',
   modelLabel = 'Model',
 }: {
+  children?: React.ReactNode;
   providers: SavedProvider[];
   connectionId: string | null | undefined;
   model: string | null | undefined;
@@ -74,6 +76,7 @@ export function ProviderModelFields({
           ))}
         </select>
       </Field>
+      {children}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { reasoningEffortsForModel } from '../../app/modelSelectionOptions';
 import { useGeneralActions } from './GeneralDraft';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -8,6 +9,7 @@ import { ProviderModelFields } from './ProviderModelFields';
 import { minionProviders } from './minionProviders';
 
 type Selection = { connectionId: string; model: string } | null;
+
 const nativeHarnessLabels = {
   codex: 'Codex',
   claude: 'Claude',
@@ -27,7 +29,7 @@ function validSelection(model: Selection): boolean {
 type Defaults = {
   maxDepth: number;
   defaultHarness: 'burrow' | 'codex' | 'claude';
-  burrowModel: Selection;
+  burrowModel: (Selection & { reasoningEffort?: string }) | null;
   burrowModelLocked?: boolean;
   codexModelLocked?: boolean;
   claudeModelLocked?: boolean;
@@ -89,6 +91,8 @@ function validate(result: Settings, agent: boolean) {
       (h) => d[`${h}ModelLocked`] === undefined || typeof d[`${h}ModelLocked`] === 'boolean',
     ) &&
     [d.burrowModel, d.codexModel, d.claudeModel, d.geminiModel].every(validSelection) &&
+    (d.burrowModel?.reasoningEffort === undefined ||
+      typeof d.burrowModel.reasoningEffort === 'string') &&
     (d.antigravityModel === undefined || validSelection(d.antigravityModel));
   if (
     !result ||
@@ -299,6 +303,20 @@ export function MinionSettings({
   const change = (body: Partial<Defaults>) => setDraft((d) => (d ? { ...d, ...body } : d));
   const enabled = !agentId || saved?.overrideEnabled === true;
   const shown = enabled ? draft : saved?.effective;
+  const burrowProviders = minionProviders(connections, 'burrow');
+  const burrowModel = shown?.burrowModel;
+  const provider = burrowProviders.find((p) => p.id === burrowModel?.connectionId);
+  const efforts =
+    burrowModel && provider?.models.includes(burrowModel.model)
+      ? [
+          ...new Set(
+            reasoningEffortsForModel(provider, burrowModel.model).filter(
+              (value) => value !== 'auto',
+            ),
+          ),
+        ]
+      : [];
+  const effort = burrowModel?.reasoningEffort ?? '';
   const selectModel = (h: ModelHarness, connectionId: string | null, model: string | null) =>
     change({
       [`${h}Model`]: connectionId ? { connectionId, model: model ?? '' } : null,
@@ -331,27 +349,30 @@ export function MinionSettings({
   const nativeEditor = (
     <fieldset
       disabled={busy || !enabled || override !== undefined}
-      className="minion-model-settings"
+      className="minion-model-settings nativeGrid"
     >
       {nativeHarnesses.map((h) => {
         const label = nativeHarnessLabels[h];
         const harnessEnabled = shown?.[`${h}Enabled`] ?? false;
         return (
           <div key={h}>
-            <h3>{label} defaults</h3>
-            <label className="minion-default-enabled">
-              <input
-                type="checkbox"
-                checked={harnessEnabled}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  change({
-                    [`${h}Enabled`]: next,
-                  });
-                }}
-              />
-              {label} Enabled
-            </label>
+            <header>
+              <h3>{label}</h3>
+              <label className="minion-default-enabled">
+                <input
+                  type="checkbox"
+                  aria-label={`${label} Enabled`}
+                  checked={harnessEnabled}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    change({
+                      [`${h}Enabled`]: next,
+                    });
+                  }}
+                />
+                <span>Enabled</span>
+              </label>
+            </header>
 
             <ProviderModelFields
               providers={minionProviders(connections, h)}
@@ -405,17 +426,53 @@ export function MinionSettings({
         </>
       )}
       {depthActions}
-      <h3>Burrow defaults</h3>
-      <ProviderModelFields
-        providers={minionProviders(connections, 'burrow')}
-        connectionId={shown?.burrowModel?.connectionId}
-        model={shown?.burrowModel?.model}
-        providerLabel="Burrow provider"
-        modelLabel="Burrow model"
-        inheritLabel="Inherit parent turn model"
-        onChange={(connectionId, model) => selectModel('burrow', connectionId, model)}
-      />
-      {lockControl('burrow', 'Burrow')}
+      <div className="baseHarness">
+        <h3>Burrow</h3>
+        <ProviderModelFields
+          providers={burrowProviders}
+          connectionId={shown?.burrowModel?.connectionId}
+          model={shown?.burrowModel?.model}
+          providerLabel="Burrow provider"
+          modelLabel="Burrow model"
+          inheritLabel="Inherit parent turn model"
+          onChange={(connectionId, model) => selectModel('burrow', connectionId, model)}
+        >
+          <Field label="Effort">
+            <select
+              aria-label="Burrow effort"
+              disabled={!efforts.length}
+              value={effort}
+              onChange={(event) => {
+                if (!burrowModel) return;
+                const { connectionId, model } = burrowModel;
+                const reasoningEffort = event.target.value;
+                change({
+                  burrowModel: {
+                    connectionId,
+                    model,
+                    ...(reasoningEffort ? { reasoningEffort } : {}),
+                  },
+                });
+              }}
+            >
+              <option value="">
+                {!burrowModel ? 'Inherit' : !efforts.length ? 'Choose model' : 'Default'}
+              </option>
+              {effort && !efforts.includes(effort) && (
+                <option disabled value={effort}>
+                  Unavailable · {effort}
+                </option>
+              )}
+              {efforts.map((e) => (
+                <option key={e} value={e}>
+                  {e[0].toUpperCase() + e.slice(1)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </ProviderModelFields>
+        {lockControl('burrow', 'Burrow')}
+      </div>
       {!overflowTarget && nativeEditor}
       {!modelsValid && enabled && (
         <p role="alert">Choose an enabled eligible provider and model before saving.</p>

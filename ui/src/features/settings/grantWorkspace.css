@@ -1,0 +1,160 @@
+#book .grantDesk {
+  container-type: inline-size;
+  min-width: 0;
+  --edge: 1px solid #8883;
+}
+#book .grantDesk * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#book .grantBar,
+#book .grantLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+#book .grantBar > * {
+  flex: 1 1 145px;
+  width: auto;
+  max-width: 100%;
+}
+#book .grantBar input {
+  flex: 2 1 210px;
+}
+#book .grantBar select:first-child {
+  flex: 1 1 220px;
+}
+#book .grantIndex,
+#book .grantResults {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 490px), 1fr));
+  gap: 0 24px;
+  margin-top: 8px;
+}
+#book .grantIndex button {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: var(--edge);
+  padding: 14px 8px;
+  white-space: normal;
+  height: auto;
+}
+#book .grantIndex button:hover {
+  background: #ae4ada18;
+}
+#book .grantIndex b {
+  font-size: 21px;
+  color: var(--accent, #d946ef);
+}
+#book .grantIndex span,
+#book .grantLine span,
+#book .grantRow small {
+  font-weight: 400;
+  font-size: 13px;
+  opacity: 0.8;
+}
+#book .grantLine span {
+  margin-right: auto;
+}
+#book .grantLine button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+#book .grantRow {
+  display: grid;
+  grid-template-columns: 1fr 165px;
+  gap: 14px;
+  align-items: center;
+  border-top: var(--edge);
+  padding: 10px 0;
+}
+#book .grantRow label:first-child {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  cursor: pointer;
+}
+#book .grantRow input {
+  flex: none;
+}
+#book .grantRow small,
+#book .grantRow strong {
+  display: block;
+  line-height: 1.45;
+}
+#book .grantRow > :nth-child(2) {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 3px;
+  font-size: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@container (max-width:489px) {
+  #book .grantRow {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  #book .grantBar > * {
+    flex-basis: 100%;
+  }
+  #book .grantIndex button {
+    grid-template-columns: 1fr auto;
+  }
+  #book .grantIndex span {
+    grid-row: 2;
+  }
+  #book .grantIndex b {
+    grid-area: 1/2/3/3;
+  }
+}
+#book .grantBar > * {
+  background: var(--input-bg, #090e16);
+  color: var(--text, #e3e7f0);
+  font: inherit;
+  border: 1px solid #828ba658;
+  border-radius: 7px;
+  padding: 7px 9px;
+  height: 36px;
+  color-scheme: dark;
+}
+#book .grantBar input::placeholder {
+  color: inherit;
+  opacity: 0.7;
+}
+#book .grantBar > *:focus-visible {
+  outline: 2px solid var(--accent, #d946ef);
+}
+@container (min-width:2100px) {
+  #book .grantIndex,
+  #book .grantResults {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+#book .grantArea {
+  position: relative;
+  margin-top: 8px;
+}
+#book .grantArea .grantResults {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 490px), 1fr));
+  margin: 0;
+}
+#book .grantMeasure {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  visibility: hidden;
+  pointer-events: none;
+}
+#book .grantPages {
+  min-height: 46px;
+}

@@ -52,7 +52,8 @@ it('offers Halloween separately from Midnight and persists the selected palette 
   }
   render(<Parent />);
   await screen.findByDisplayValue('Test');
-  fireEvent.click(screen.getByRole('button', { name: 'Personalization' }));
+  fireEvent.click(screen.getByRole('button', { name: 'General' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
   const effects = screen.getByRole('checkbox', { name: 'Forge effects' }) as HTMLInputElement;
   expect(effects.checked).toBe(true);
   const saveSection = async () => {

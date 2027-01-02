@@ -1,7 +1,8 @@
+import { useGridPages } from './useGridPages';
+import './grantWorkspace.css';
 import { useGeneralActions } from './GeneralDraft';
 import { useToolReasoning } from './ToolReasoning';
-import { useUnsavedNavigation } from '../../app/UnsavedChanges';
-import { createPortal } from 'react-dom';
+
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../app/api';
 import { RequestFeedback, SettingSection } from './SettingsPrimitives';
@@ -69,18 +70,17 @@ export const grantableTools = (connection: McpConnection) =>
 
 export function AgentMcpTools({
   agentId,
-  overflowTarget,
 }: {
   agentId: string;
   overflowTarget?: HTMLElement | null;
 }) {
   const resourceId = agentId.includes('::') ? agentId.slice(agentId.indexOf('::') + 2) : agentId;
   const request = <T,>(path: string, init?: RequestInit) => api<T>(path, init);
-  const navigate = useUnsavedNavigation();
+
   const [baseline, setBaseline] = useState<string[]>([]);
   const [connections, setConnections] = useState<McpConnection[]>([]);
   const reasoning = useToolReasoning();
-  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>('');
+
   const [enabled, setEnabled] = useState<Set<string>>(new Set());
   const [preservedGrants, setPreservedGrants] = useState<McpGrant[]>([]);
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'error'>('loading');
@@ -102,7 +102,7 @@ export function AgentMcpTools({
     setBaseline([]);
     setPreservedGrants([]);
 
-    setSelectedConnectionId('');
+    reset('');
     Promise.all([
       request<{ connections: McpConnection[] }>('/api/settings/mcp-connections', {
         signal: controller.signal,
@@ -115,11 +115,6 @@ export function AgentMcpTools({
         if (controller.signal.aborted || requestVersion.current !== version) return;
         const nextConnections = catalog.connections ?? [];
         setConnections(nextConnections);
-        setSelectedConnectionId((current) =>
-          nextConnections.some((connection) => connection.id === current)
-            ? current
-            : (nextConnections[0]?.id ?? ''),
-        );
         if (!Array.isArray(grants.tools) || !grants.tools.every(isMcpGrant))
           throw new Error('Invalid MCP tool grants response.');
         const editableKeys = new Set(
@@ -202,15 +197,6 @@ export function AgentMcpTools({
       }
     }
   };
-  const toggleConnection = (connection: McpConnection) => {
-    const keys = grantableTools(connection).map((tool) => `${connection.id}:${tool.name}`);
-    const selectAll = !keys.every((key) => enabled.has(key));
-    setEnabled((current) => {
-      const next = new Set(current);
-      keys.forEach((key) => (selectAll ? next.add(key) : next.delete(key)));
-      return next;
-    });
-  };
   const toggleTool = (connection: McpConnection, tool: McpTool) => {
     if (isModAuthorizedTool(connection, tool)) return;
     const key = `${connection.id}:${tool.name}`;
@@ -264,170 +250,238 @@ export function AgentMcpTools({
       tools: reasoning.nativeTools.map((name) => ({ name })),
       summary: `${reasoning.nativeTools.length} tools`,
     });
-  const selectedConnection = groups.find((c) => c.id === selectedConnectionId) ?? groups[0];
-  const minimumHelp = (
-    <p className="settings-description">
-      Minimum effort applies to all agents using Auto. Grants apply only to this agent.
-    </p>
-  );
-  const toolOptions = ({ connection, tools, id }: (typeof groups)[number]) => {
-    const grants = connection ? grantableTools(connection) : [];
-    const allSelected =
-      grants.length > 0 && grants.every((tool) => enabled.has(`${id}:${tool.name}`));
-    return (
-      <div className="mcp-tool-options">
-        {connection && grants.length > 0 && (
-          <label className="mcp-tool-select-all">
-            <input
-              type="checkbox"
-              disabled={state !== 'idle'}
-              checked={allSelected}
-              onChange={() => toggleConnection(connection)}
-            />
-            <span>
-              <b>{allSelected ? 'Clear all' : 'Select all'}</b>
-              <small>
-                {grants.length} grantable {grants.length === 1 ? 'tool' : 'tools'}
-              </small>
-            </span>
-          </label>
-        )}
-        {tools.map((tool) => {
-          const key = `${id}:${tool.name}`;
-          const info = (
-            <span>
-              <b>{tool.name}</b>
-              {tool.description && <small>{tool.description}</small>}
-            </span>
-          );
-          return (
-            <div key={key} className="mcp-tool-row">
-              {connection && !isModAuthorizedTool(connection, tool) ? (
-                <label>
-                  <input
-                    type="checkbox"
-                    disabled={state !== 'idle'}
-                    checked={enabled.has(key)}
-                    onChange={() => toggleTool(connection, tool)}
-                  />
-                  {info}
-                </label>
-              ) : (
-                <div className="mcp-tool-info">
-                  {info}
-                  {connection && <small>Mod-authorized</small>}
-                </div>
-              )}
-              {reasoning.control(id, tool.name)}
-            </div>
-          );
-        })}
-      </div>
-    );
+  const [source, setSource] = useState('');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [page, setPage] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  const active = groups.find((g) => JSON.stringify(g.id) === source);
+  const reset = (value: string) => {
+    setSource(value);
+    setQuery('');
+    setFilter('all');
+    setPage(0);
+    search.current?.focus();
   };
-
-  if (overflowTarget) {
-    const serverList = (
-      <SettingSection title="Tool sources">
-        {state === 'error' && (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setRetry((value) => value + 1)}
-          >
-            Retry loading
-          </button>
-        )}
-        <p className="settings-description">Choose a source to configure its tools.</p>
-        {reasoning.status}
-        {state === 'loading' ? (
-          <p className="settings-empty">Loading MCP tools…</p>
-        ) : groups.length === 0 ? (
-          <p className="settings-empty">
-            No tools available. Add and discover one under Connections.
-          </p>
-        ) : (
-          <div className="mcp-server-selector">
-            {groups.map((connection) => {
-              return (
-                <button
-                  type="button"
-                  className={selectedConnection?.id === connection.id ? 'active' : ''}
-                  aria-pressed={selectedConnection?.id === connection.id}
-                  onClick={() => {
-                    if (selectedConnection?.id !== connection.id)
-                      navigate(() => setSelectedConnectionId(connection.id));
-                  }}
-                  key={JSON.stringify(connection.id)}
-                >
-                  <strong>{connection.name}</strong>
-                  <small>{connection.summary}</small>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {error && <RequestFeedback error>{error}</RequestFeedback>}
-      </SettingSection>
+  const overview = !active && !query.trim() && filter === 'all';
+  const matches = (active ? [active] : groups)
+    .flatMap((g) =>
+      g.tools.map((tool) => {
+        const key = `${g.id}:${tool.name}`;
+        const editable = !!g.connection && !isModAuthorizedTool(g.connection, tool);
+        return { g, tool, key, editable, on: enabled.has(key) };
+      }),
+    )
+    .filter(
+      ({ g, tool, on, editable }) =>
+        (filter === 'all' || (editable && (filter === 'granted' ? on : !on))) &&
+        query
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)
+          .every((q) =>
+            `${g.name} ${tool.name} ${tool.description || ''}`.toLowerCase().includes(q),
+          ),
     );
-    const overflow = (
-      <div className="settings-overflow-content mcp-tools-overflow">
-        {selectedConnection ? (
-          <SettingSection title={`${selectedConnection.name} tools`}>
-            {minimumHelp}
-            {toolOptions(selectedConnection)}
-            {error && <RequestFeedback error>{error}</RequestFeedback>}
-            {state === 'saving' && <RequestFeedback>Saving MCP tool grants…</RequestFeedback>}
-            {actions}
-          </SettingSection>
-        ) : (
-          <>
-            <strong>Selectable tools</strong>
-            <p className="settings-empty">Select a tool source.</p>
-          </>
-        )}
-      </div>
-    );
-    return (
-      <>
-        {serverList}
-        {createPortal(overflow, overflowTarget)}
-      </>
-    );
-  }
-
+  const { probe, starts, current, last, start, end } = useGridPages(
+    matches.length,
+    page,
+    !overview && state !== 'loading' && state !== 'error' && !!groups.length,
+  );
+  const keys = matches.filter((r) => r.editable).map((r) => r.key);
+  const bulk = (grant: boolean) =>
+    setEnabled((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) grant ? next.add(k) : next.delete(k);
+      return next;
+    });
+  const changePage = (n: number) => {
+    setPage(starts[n]);
+    search.current?.closest('.bookScroll')?.scrollTo(0, 0);
+  };
   return (
-    <SettingSection title="MCP tools">
-      {state === 'error' && (
-        <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
+    <SettingSection title="Tool access">
+      <p className="settings-description">
+        Grants apply to this agent. Minimum effort applies to all agents using Auto.
+      </p>
+      {reasoning.status}
+      {error && <RequestFeedback error>{error}</RequestFeedback>}
+      {state === 'error' ? (
+        <button type="button" onClick={() => setRetry((r) => r + 1)}>
           Retry loading
         </button>
-      )}
-      {minimumHelp}
-      {reasoning.status}
-      {state === 'loading' ? (
-        <p className="settings-empty">Loading MCP tools…</p>
-      ) : groups.length === 0 ? (
-        <p className="settings-empty">
-          No tools available. Add and discover one under Connections.
-        </p>
+      ) : state === 'loading' ? (
+        <p>Loading MCP tools…</p>
+      ) : !groups.length ? (
+        <p>No tools available. Add and discover one under Connections.</p>
       ) : (
-        <div className="mcp-tool-list">
-          {groups.map((connection) => {
-            return (
-              <details className="mcp-tool-group" key={JSON.stringify(connection.id)}>
-                <summary>
-                  <strong>{connection.name}</strong>
-                  <small>{connection.summary}</small>
-                </summary>
-                {toolOptions(connection)}
-              </details>
-            );
-          })}
+        <div className="grantDesk">
+          <div className="grantBar">
+            <select aria-label="Tool source" value={source} onChange={(e) => reset(e.target.value)}>
+              <option value="">All sources</option>
+              {groups.map((g) => (
+                <option key={JSON.stringify(g.id)} value={JSON.stringify(g.id)}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="search"
+              ref={search}
+              aria-label="Search tools"
+              placeholder={active ? 'Search tools…' : 'Search across all sources…'}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(0);
+              }}
+            />
+            <select
+              aria-label="Grant status"
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="all">All tools</option>
+              <option value="granted">Granted</option>
+              <option value="missing">Not granted</option>
+            </select>
+          </div>
+          {overview ? (
+            <div className="grantIndex">
+              {groups.map((g) => (
+                <button
+                  type="button"
+                  className="secondary"
+                  key={JSON.stringify(g.id)}
+                  aria-label={`${g.name} ${g.summary}`}
+                  onClick={() => reset(JSON.stringify(g.id))}
+                >
+                  <strong>{g.name}</strong>
+                  <span>
+                    {g.summary} {g.summary === 'Mod-authorized' && `· ${g.tools.length}`}
+                  </span>
+                  <b aria-hidden>›</b>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="grantLine">
+                <button type="button" className="secondary" onClick={() => reset('')}>
+                  ‹ Sources
+                </button>
+                <strong>{active?.name ?? 'All sources'}</strong>
+                <span>{active?.summary}</span>
+                {active && keys.length > 0 && (
+                  <>
+                    {[true, false].map((grant) => (
+                      <button
+                        type="button"
+                        key={String(grant)}
+                        className="secondary"
+                        disabled={state !== 'idle' || keys.every((k) => enabled.has(k) === grant)}
+                        onClick={() => bulk(grant)}
+                      >
+                        {grant ? 'Grant' : 'Revoke'}{' '}
+                        {query.trim() || filter !== 'all' ? 'matching' : 'all'} ({keys.length})
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+              <div className="grantLine grantPages">
+                <span role="status">
+                  {matches.length
+                    ? `${start + 1}–${Math.min(end, matches.length)} of ${matches.length} tools`
+                    : 'No matching tools'}
+                </span>
+                {last > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={!current}
+                      onClick={() => changePage(current - 1)}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={current === last}
+                      onClick={() => changePage(current + 1)}
+                    >
+                      Next
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="grantArea">
+                <div className="grantResults">
+                  {matches.slice(start, end).map(({ g, tool, key, editable, on }) => {
+                    const info = (
+                      <span>
+                        {!active && <small>{g.name}</small>}
+                        <strong>{tool.name}</strong>
+                        {!editable && g.connection && <small>Mod-authorized</small>}
+                        {tool.description && <small>{tool.description}</small>}
+                      </span>
+                    );
+                    return (
+                      <div className="grantRow" key={key}>
+                        {editable ? (
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              disabled={state !== 'idle'}
+                              onChange={() => toggleTool(g.connection!, tool)}
+                            />
+                            {info}
+                          </label>
+                        ) : (
+                          info
+                        )}
+                        {reasoning.control(g.id, tool.name)}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div aria-hidden="true" className="grantMeasure">
+                  <div className="grantResults" ref={probe}>
+                    {matches.map(({ g, tool, key, editable }) => {
+                      const info = (
+                        <span>
+                          {!active && <small>{g.name}</small>}
+                          <strong>{tool.name}</strong>
+                          {!editable && g.connection && <small>Mod-authorized</small>}
+                          {tool.description && <small>{tool.description}</small>}
+                        </span>
+                      );
+                      return (
+                        <div className="grantRow" key={key}>
+                          {editable ? (
+                            <label>
+                              <input type="checkbox" disabled />
+                              {info}
+                            </label>
+                          ) : (
+                            info
+                          )}
+                          <span style={{ height: 'var(--effort-height)' }} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
-      {error && <RequestFeedback error>{error}</RequestFeedback>}
-      {state === 'saving' && <RequestFeedback>Saving MCP tool grants…</RequestFeedback>}
       {actions}
     </SettingSection>
   );

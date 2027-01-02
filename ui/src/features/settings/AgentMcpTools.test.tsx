@@ -8,6 +8,9 @@ vi.mock('../../app/api', async (original) => ({
   ...(await original<typeof import('../../app/api')>()),
   api: vi.fn(),
 }));
+async function showServer() {
+  fireEvent.click(await screen.findByRole('button', { name: /^Server .*grants/ }));
+}
 const apiMock = vi.mocked(api);
 
 const emptyPolicy = { ok: true, nativeTools: [], efforts: ['off', 'medium'], overrides: [] };
@@ -65,6 +68,7 @@ it('explicitly saves a tool toggle as the complete accepted grant set after Save
   });
   render(<AgentMcpTools agentId="smatchet" />);
 
+  await showServer();
   const beta = await screen.findByRole('checkbox', { name: 'beta' });
   expect(screen.queryByRole('button', { name: 'Save MCP tools' })).toBeNull();
   fireEvent.click(beta);
@@ -106,6 +110,7 @@ it('keeps a failed grant draft guarded, saves the combined grant draft on retry'
     </UnsavedChangesProvider>,
   );
 
+  await showServer();
   const alpha = await screen.findByRole('checkbox', { name: 'alpha' });
   const beta = screen.getByRole('checkbox', { name: 'beta' });
   fireEvent.click(alpha);
@@ -151,6 +156,7 @@ it('resumes navigation queued behind an acknowledged grant save', async () => {
       <Destination />
     </UnsavedChangesProvider>,
   );
+  await showServer();
   fireEvent.click(await screen.findByRole('checkbox', { name: 'beta' }));
   fireEvent.click(screen.getByText('Leave settings'));
   expect(document.body.getAttribute('data-left')).toBeNull();
@@ -176,6 +182,7 @@ it('does not let an old agent save completion take ownership of the current agen
     return Promise.resolve({ tools: [] });
   });
   const view = render(<AgentMcpTools agentId="a" />);
+  await showServer();
   const beta = await screen.findByRole('checkbox', { name: 'beta' });
   fireEvent.click(beta);
   fireEvent.click(
@@ -184,6 +191,7 @@ it('does not let an old agent save completion take ownership of the current agen
   await waitFor(() => expect(putBodies()).toHaveLength(1));
 
   view.rerender(<AgentMcpTools agentId="node-1::b" />);
+  await showServer();
   await waitFor(() =>
     expect((screen.getByRole('checkbox', { name: 'beta' }) as HTMLInputElement).disabled).toBe(
       false,
@@ -243,6 +251,7 @@ it('preserves enabled and disabled undiscovered grants and historical mod grants
       <Destination />
     </UnsavedChangesProvider>,
   );
+  await showServer();
   const beta = await screen.findByRole('checkbox', { name: 'beta' });
   fireEvent.click(beta);
   fireEvent.click(
@@ -255,7 +264,7 @@ it('preserves enabled and disabled undiscovered grants and historical mod grants
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: 'Retry failed MCP tool changes' })).toBeNull(),
   );
-  fireEvent.click(screen.getByRole('checkbox', { name: /Clear all/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Revoke all/ }));
   fireEvent.click(
     screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
   );
@@ -342,6 +351,7 @@ it.each([
         <Destination />
       </UnsavedChangesProvider>,
     );
+    await showServer();
     const beta = await screen.findByRole('checkbox', { name: 'beta' });
     fireEvent.click(beta);
     fireEvent.click(
@@ -387,6 +397,7 @@ it('does not advance the accepted set after a malformed acknowledgement before a
     });
   });
   render(<AgentMcpTools agentId="smatchet" />);
+  await showServer();
   fireEvent.click(await screen.findByRole('checkbox', { name: 'alpha' }));
   fireEvent.click(
     screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
@@ -424,6 +435,7 @@ it('accepts the backend resource agent ID for a qualified agent and rejects ackn
     return Promise.resolve({ tools: [hidden] });
   });
   render(<AgentMcpTools agentId="node-1::smatchet" />);
+  await showServer();
   fireEvent.click(await screen.findByRole('checkbox', { name: 'beta' }));
   fireEvent.click(
     screen.getAllByText('Save changes').find((button) => !(button as HTMLButtonElement).disabled)!,
@@ -484,31 +496,53 @@ it('persists exact global minimums independently of agent grants, including Mod 
     await waitFor(() => expect(select().disabled).toBe(false));
     expect(select().value).toBe(effort);
   };
+  await showServer();
   await screen.findByLabelText('Minimum effort for alpha');
   expect(select().selectedOptions[0].text).toBe('Inherit · Medium');
   await set('high');
-  fireEvent.click(screen.getByText('Second'));
+  fireEvent.change(screen.getByLabelText('Tool source'), {
+    target: { value: (screen.getByRole('option', { name: 'Second' }) as HTMLOptionElement).value },
+  });
   expect(select().value).toBe('');
   await set('medium');
-  fireEvent.click(screen.getByText('Mod: Example'));
-  expect(host.querySelector('input')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Tool source'), {
+    target: {
+      value: (screen.getByRole('option', { name: 'Mod: Example' }) as HTMLOptionElement).value,
+    },
+  });
+  expect(screen.queryByRole('checkbox')).toBeNull();
   await set('off');
-  fireEvent.click(screen.getByText('Native'));
+  fireEvent.change(screen.getByLabelText('Tool source'), {
+    target: { value: (screen.getByRole('option', { name: 'Native' }) as HTMLOptionElement).value },
+  });
   expect(select().selectedOptions[0].text).toBe('Inherit · None');
   await set('high');
   view.unmount();
   connection.tools.push({ name: 'fresh' });
   const second = render(element);
   try {
+    await showServer();
     await screen.findByLabelText('Minimum effort for fresh');
     expect((screen.getByLabelText('Minimum effort for fresh') as HTMLSelectElement).value).toBe('');
     expect(select().value).toBe('high');
     await set('');
-    fireEvent.click(screen.getByText('Second'));
+    fireEvent.change(screen.getByLabelText('Tool source'), {
+      target: {
+        value: (screen.getByRole('option', { name: 'Second' }) as HTMLOptionElement).value,
+      },
+    });
     expect(select().value).toBe('medium');
-    fireEvent.click(screen.getByText('Mod: Example'));
+    fireEvent.change(screen.getByLabelText('Tool source'), {
+      target: {
+        value: (screen.getByRole('option', { name: 'Mod: Example' }) as HTMLOptionElement).value,
+      },
+    });
     expect(select().value).toBe('off');
-    fireEvent.click(screen.getByText('Native'));
+    fireEvent.change(screen.getByLabelText('Tool source'), {
+      target: {
+        value: (screen.getByRole('option', { name: 'Native' }) as HTMLOptionElement).value,
+      },
+    });
     expect(select().value).toBe('high');
     expect(writes).toEqual(
       [
@@ -534,6 +568,7 @@ it('never presents an unacknowledged policy write as saved or breaks grants on p
     return { ok: true, nativeTools: [], efforts: ['high'], overrides: [] };
   });
   render(<AgentMcpTools agentId="agent" />);
+  await showServer();
   fireEvent.change(await screen.findByLabelText('Minimum effort for alpha'), {
     target: { value: 'high' },
   });

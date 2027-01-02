@@ -48,27 +48,17 @@ function mount() {
   );
   fireEvent.click(screen.getByRole('button', { name: /First provider.*2 models/ }));
 }
-function collapsed() {
-  expect(document.getElementById('models-connection-fields')?.hidden).toBe(true);
-  expect(screen.queryByRole('textbox', { name: 'Provider' })).toBeNull();
-  expect(
-    screen.getByRole('button', { name: 'Edit connection' }).getAttribute('aria-expanded'),
-  ).toBe('false');
-}
-function recovery() {
-  expect(document.getElementById('models-connection-fields')?.hidden).toBe(false);
-  expect(screen.getByRole('textbox', { name: 'Provider' })).toBeTruthy();
-  const hide = screen.getByRole('button', { name: 'Hide connection' }) as HTMLButtonElement;
-  expect(hide.disabled).toBe(true);
-  expect(hide.getAttribute('aria-expanded')).toBe('true');
-  expect(hide.title).toMatch(/retry|connect|switch/i);
-  fireEvent.click(hide);
-  expect(document.getElementById('models-connection-fields')?.hidden).toBe(false);
+function configuration(provider = 'First provider') {
+  expect((screen.getByRole('textbox', { name: 'Provider' }) as HTMLInputElement).value).toBe(
+    provider,
+  );
+  expect(screen.getByLabelText('API key').closest('[hidden]')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^(Edit|Hide) connection$/ })).toBeNull();
 }
 async function fail() {
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-  await screen.findByRole('alert');
-  recovery();
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not discover models');
+  configuration();
 }
 function deferred() {
   let resolve!: (value: unknown) => void;
@@ -81,7 +71,7 @@ function deferred() {
 }
 
 it.each(['http', 'network', 'envelope'] as const)(
-  'opens a collapsed saved connection for %s discovery failures without matching message text',
+  'keeps saved configuration available for %s discovery failures without matching message text',
   async (kind) => {
     if (kind === 'envelope')
       vi.mocked(api).mockResolvedValue({
@@ -95,7 +85,7 @@ it.each(['http', 'network', 'envelope'] as const)(
           : new TypeError('Generic failure'),
       );
     mount();
-    collapsed();
+    configuration();
     fireEvent.click(screen.getByRole('button', { name: 'Select vision' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Use vision' }));
     await fail();
@@ -109,11 +99,11 @@ it.each(['http', 'network', 'envelope'] as const)(
     fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'manual-fallback' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
     expect(screen.getByRole('button', { name: 'Select manual-fallback' })).toBeTruthy();
-    recovery();
+    configuration();
   },
 );
 
-it('keeps credential drafts and recovery disclosure through pending and repeated retries, then clears on success', async () => {
+it('keeps credential drafts visible through pending and repeated retries, then clears errors on success', async () => {
   vi.mocked(api).mockRejectedValueOnce(new Error('Generic failure'));
   mount();
   await fail();
@@ -123,7 +113,7 @@ it('keeps credential drafts and recovery disclosure through pending and repeated
   const pending = deferred();
   vi.mocked(api).mockImplementationOnce(() => pending.promise as ReturnType<typeof api>);
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-  recovery();
+  configuration();
   expect((screen.getByRole('button', { name: 'Connecting…' }) as HTMLButtonElement).disabled).toBe(
     true,
   );
@@ -134,17 +124,22 @@ it('keeps credential drafts and recovery disclosure through pending and repeated
     'synthetic-replacement',
   );
   await act(async () => pending.reject(new Error('Again')));
-  await screen.findByRole('alert');
-  recovery();
+  expect((await screen.findByRole('alert')).textContent).toContain('Again');
+  configuration();
   vi.mocked(api).mockResolvedValueOnce({ models });
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-  await waitFor(collapsed);
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: 'Connect' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  configuration();
   expect(screen.queryByRole('alert')).toBeNull();
   const request = JSON.parse(String(vi.mocked(api).mock.calls.at(-1)?.[1]?.body));
   expect(request.apiKey).toBe('synthetic-replacement');
 });
 
-it('allows keyless discovery and does not expand successful saved connections', async () => {
+it('allows keyless discovery and keeps successful saved connections visible', async () => {
   vi.mocked(api).mockResolvedValue({ models });
   mount();
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
@@ -154,7 +149,7 @@ it('allows keyless discovery and does not expand successful saved connections', 
       false,
     ),
   );
-  collapsed();
+  configuration();
   expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)).apiKey).toBe('');
 });
 
@@ -172,28 +167,28 @@ it.each(['switch', 'reset'] as const)(
         name: destination === 'switch' ? /Second provider.*1 model/ : 'Add provider',
       }),
     );
-    if (destination === 'switch') collapsed();
+    if (destination === 'switch') configuration('Second provider');
     else expect((screen.getByLabelText('Provider') as HTMLInputElement).value).toBe('');
     await act(async () => pending.reject(new Error('Stale failure')));
     expect(screen.queryByRole('alert')).toBeNull();
-    if (destination === 'switch') collapsed();
+    if (destination === 'switch') configuration('Second provider');
     else {
       fireEvent.click(screen.getByRole('button', { name: /First provider.*2 models/ }));
-      collapsed();
+      configuration();
     }
   },
 );
 
-it('does not reopen a collapsed connection for an unrelated failed Save', async () => {
+it('keeps the configuration available after a failed Save', async () => {
   vi.mocked(api).mockRejectedValue(new Error('Generic failure'));
   mount();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Use vision' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByRole('alert');
-  collapsed();
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not save provider');
+  configuration();
 });
 
-it('does not expand for failed Delete or provider-list refresh after Save', async () => {
+it('retains the selected provider after failed Delete or provider-list refresh after Save', async () => {
   vi.mocked(api).mockRejectedValueOnce(new Error('Delete unavailable'));
   render(
     <ModelConnections
@@ -206,13 +201,13 @@ it('does not expand for failed Delete or provider-list refresh after Save', asyn
   );
   fireEvent.click(screen.getByRole('button', { name: /First provider.*2 models/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Delete First provider' }));
-  await screen.findByRole('alert');
-  collapsed();
+  expect((await screen.findByRole('alert')).textContent).toContain('Delete unavailable');
+  configuration();
   vi.mocked(api).mockResolvedValueOnce({});
   fireEvent.click(screen.getByRole('checkbox', { name: 'Use vision' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('refresh failed'));
-  collapsed();
+  configuration();
 });
 
 it('preserves recovery on Stay and clears it after explicit Discard navigation', async () => {
@@ -231,13 +226,15 @@ it('preserves recovery on Stay and clears it after explicit Discard navigation',
   fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-draft' } });
   fireEvent.click(screen.getByRole('button', { name: /Second provider.*1 model/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
-  recovery();
+  configuration();
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('synthetic-draft');
   fireEvent.click(screen.getByRole('button', { name: /Second provider.*1 model/ }));
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }));
-  collapsed();
+  configuration('Second provider');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
   fireEvent.click(screen.getByRole('button', { name: /First provider.*2 models/ }));
-  collapsed();
+  configuration();
 });
 
 it('ignores successful stale discovery after switching providers', async () => {
@@ -247,12 +244,12 @@ it('ignores successful stale discovery after switching providers', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   fireEvent.click(screen.getByRole('button', { name: /Second provider.*1 model/ }));
   await act(async () => pending.resolve({ models: [{ id: 'stale-model', selected: true }] }));
-  collapsed();
+  configuration('Second provider');
   expect(screen.getByRole('button', { name: 'Select other' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Select stale-model' })).toBeNull();
 });
 
-it('reveals masked replacement tokens and sign-in shortcuts after saved OAuth discovery fails', async () => {
+it('keeps masked replacement tokens and sign-in shortcuts available after saved OAuth discovery fails', async () => {
   vi.mocked(api).mockRejectedValue(new Error('Generic failure'));
   const oauth: SavedProvider = { ...providers[0], auth: { provider: 'OpenAI' } };
   render(
@@ -263,7 +260,7 @@ it('reveals masked replacement tokens and sign-in shortcuts after saved OAuth di
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: /First provider.*2 models/ }));
-  collapsed();
+  configuration();
   await fail();
   for (const label of ['OpenAI ID token', 'OpenAI access token', 'OpenAI refresh token']) {
     const input = screen.getByLabelText(label) as HTMLInputElement;
@@ -276,5 +273,5 @@ it('reveals masked replacement tokens and sign-in shortcuts after saved OAuth di
   expect(screen.getByRole('button', { name: /OpenAI OAuth.*Sign in with ChatGPT/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: /Anthropic OAuth.*Claude Code login/ })).toBeTruthy();
   expect((screen.getByLabelText('API key') as HTMLInputElement).type).toBe('password');
-  recovery();
+  configuration();
 });

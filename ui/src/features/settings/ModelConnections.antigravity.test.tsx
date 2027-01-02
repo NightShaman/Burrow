@@ -130,7 +130,6 @@ it('enrolls a named connection, discovers and saves real models, reconnects by I
   expect(screen.getByRole('button', { name: /Google Work.*Antigravity/ })).toBeTruthy();
   const alternate = await screen.findByRole('checkbox', { name: 'Use Discovered Alternate' });
   expect(screen.queryByRole('button', { name: 'Add model' })).toBeNull();
-  fireEvent.click(button('Edit connection'));
   fireEvent.click(alternate);
   fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'Work Draft' } });
   fireEvent.click(button('Antigravity OAuthReconnect'));

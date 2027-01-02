@@ -43,6 +43,8 @@ function savedProvider(c: ModelConnection, models: ModelConnection['models']): S
     apiType: c.apiType,
     url: c.baseUrl,
     apiKey: '',
+    connectionModels: models,
+    modelEfforts: Object.fromEntries(models.map((m) => [m.id, m.reasoningEfforts ?? []])),
     models: models.map((m) => m.id),
     modelLabels: Object.fromEntries(c.models.map((m) => [m.id, m.displayName ?? m.id])),
   };

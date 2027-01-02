@@ -114,11 +114,10 @@ function mount(form: 'profile' | 'MCP' | 'Mods', portal = false) {
     </ConfirmProvider>,
   );
   if (navigationTarget) {
-    expect(
-      within(navigationTarget).getByRole('navigation', { name: 'Settings sections' }),
-    ).toBeTruthy();
-    expect(result.container.querySelector('nav[aria-label="Settings sections"]')).toBeNull();
+    expect(within(navigationTarget).getByRole('button', { name: 'Save changes' })).toBeTruthy();
+    expect(result.container.querySelector(' .bookBar')).toBeNull();
   }
+  click(form === 'profile' ? 'General' : form === 'Mods' ? 'Mods' : 'Connections');
   return navigationTarget;
 }
 const click = (name: string) =>
@@ -152,11 +151,7 @@ async function dirty(form: 'profile' | 'MCP') {
   } else {
     click('MCP servers');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Alpha' }));
-    expect(
-      screen
-        .getByRole('button', { name: 'Edit Alpha' })
-        .closest('[aria-label="Additional settings"]'),
-    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit Alpha' }).closest('.bookList')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'MCP draft' } });
   }
 }
@@ -183,9 +178,10 @@ it.each(cases)(
     await dirty(form);
     const destination = destinations[form][kind];
     const originalCategory = form === 'profile' ? 'General' : 'Connections';
-    const originalSection = form === 'profile' ? 'Personalization' : 'MCP servers';
-    if (target) fireEvent.click(within(target).getByRole('button', { name: destination.button }));
+    const originalSection = form === 'profile' ? 'Operator profile' : 'MCP servers';
+    if (target) fireEvent.click(screen.getByRole('button', { name: destination.button }));
     else click(destination.button);
+    if (kind === 'category') click(destination.heading);
 
     await screen.findByRole('heading', { name: destination.heading });
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -266,11 +262,11 @@ it.each(cases)(
 it.each(['profile', 'MCP'] as const)(
   '%s same subsection and same category (portal) preserve dirty drafts without prompting',
   async (form) => {
-    const target = mount(form, true)!;
+    mount(form, true);
     await dirty(form);
-    click(form === 'profile' ? 'Personalization' : 'MCP servers');
+    click(form === 'profile' ? 'Operator profile' : 'MCP servers');
     fireEvent.click(
-      within(target).getByRole('button', { name: form === 'profile' ? 'General' : 'Connections' }),
+      screen.getByRole('button', { name: form === 'profile' ? 'General' : 'Connections' }),
     );
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(
@@ -309,7 +305,7 @@ it.each(['category', 'subsection'] as const)(
     clickWithFocus(screen.getByRole('button', { name: blurDestination('profile', kind).button }));
     expect(mutations()).toHaveLength(0);
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    click(kind === 'category' ? 'General' : 'Personalization');
+    click(kind === 'category' ? 'General' : 'Operator profile');
     expect(input).toHaveProperty('value', 'Blur draft');
   },
 );
@@ -341,6 +337,8 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
     const write = deferMutation();
     const destination = blurDestination(form, kind);
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
+    if (kind === 'category' && screen.queryByRole('button', { name: 'Authentication' }))
+      click('Authentication');
     expect(mutations()).toHaveLength(0);
     click('Leave');
     click('Save');
@@ -373,11 +371,15 @@ it.each(blurCases.filter(({ form }) => form !== 'profile'))(
     const destination = blurDestination(form, kind);
     click('Save changes');
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
+    if (kind === 'category' && screen.queryByRole('button', { name: 'Authentication' }))
+      click('Authentication');
     await act(async () => {
       if (form === 'profile') write.reject(new Error('offline'));
       else write.resolve({});
     });
     clickWithFocus(screen.getByRole('button', { name: destination.button }));
+    if (kind === 'category' && screen.queryByRole('button', { name: 'Authentication' }))
+      click('Authentication');
     if (kind === 'category') click('Mods');
     click('Automatic source checks');
     click('Leave');
@@ -477,7 +479,8 @@ it('Mods active subsection is a no-op for an unblurred dirty draft', async () =>
 it('saves both General forms with one explicit action', async () => {
   mount('profile');
   await dirty('profile');
-  const suffix = screen.getByLabelText('Browser tab suffix');
+  click('Appearance');
+  const suffix = await screen.findByLabelText('Browser tab suffix');
   fireEvent.change(suffix, { target: { value: 'Prod' } });
   fireEvent.blur(suffix);
   expect(mutations()).toHaveLength(0);
@@ -491,5 +494,6 @@ it('saves both General forms with one explicit action', async () => {
   await screen.findByText('Browser tab suffix saved.');
   await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
   expect(mutations()).toHaveLength(2);
-  expect(screen.getByDisplayValue('Profile draft')).toBeTruthy();
+  click('Operator profile');
+  expect(await screen.findByDisplayValue('Profile draft')).toBeTruthy();
 });

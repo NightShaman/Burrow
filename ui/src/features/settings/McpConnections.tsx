@@ -14,7 +14,11 @@ import {
   type HttpHeaderRow,
 } from './McpHttpHeaders';
 
-type McpTool = { name: string; description?: string | null; inputSchema?: Record<string, unknown> };
+type McpTool = {
+  name: string;
+  description?: string | null;
+  inputSchema?: Record<string, unknown>;
+};
 type McpEnvironmentVariable = { name: string; configured: boolean };
 type EnvironmentRow = McpEnvironmentVariable & { value: string };
 type McpConnection = {
@@ -132,7 +136,10 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
         connection.command ?? '',
         (connection.args ?? []).join('\n'),
         '',
-        (connection.environmentVariables ?? []).map((variable) => ({ ...variable, value: '' })),
+        (connection.environmentVariables ?? []).map((variable) => ({
+          ...variable,
+          value: '',
+        })),
         (connection.headerNames ?? []).map((name) => ({
           name,
           value: '',
@@ -405,6 +412,13 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
     );
   const inventory = overflowTarget ? (
     <div className="settings-overflow-content memory-saved mcp-server-inventory">
+      <button
+        className="secondary"
+        onClick={() => navigate(reset)}
+        disabled={busy !== 'idle' || savedRefreshPending}
+      >
+        Add server
+      </button>
       {inventoryContents}
     </div>
   ) : (
@@ -418,7 +432,13 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
   );
   return (
     <>
-      <SettingSection title="MCP">
+      <SettingSection
+        title={
+          editingId
+            ? connections.find((c) => c.id === editingId)?.name || 'Edit server'
+            : 'New server'
+        }
+      >
         <p className="settings-description">
           Connect an HTTP or local stdio MCP server, then discover its tools for agent grants.
           Mod-provided servers are managed by their mod.
@@ -556,7 +576,12 @@ export function McpConnections({ overflowTarget }: { overflowTarget?: HTMLElemen
                 onClick={() =>
                   setEnvironmentVariables((rows) => [
                     ...rows,
-                    { name: '', value: '', configured: false, rowId: nextEnvironmentId.current++ },
+                    {
+                      name: '',
+                      value: '',
+                      configured: false,
+                      rowId: nextEnvironmentId.current++,
+                    },
                   ])
                 }
               >

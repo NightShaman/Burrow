@@ -1,0 +1,818 @@
+.bookBar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 0 12px;
+}
+.bookBar h1 {
+  font: 700 18px/1.25 system-ui;
+  margin: 0;
+}
+.bookBar h1 span {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 15px;
+}
+#book {
+  display: flex;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  font: 14px/1.45 system-ui;
+  --tint: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+#book [hidden] {
+  display: none !important;
+}
+#book .bookMobile {
+  display: none;
+}
+#book .bookNav,
+#book .bookList {
+  flex: 0 0 clamp(182px, 16vw, 238px);
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+  border-right: 1px solid var(--line-soft);
+  background: var(--surface-sunken);
+}
+#book .bookNav > div + div {
+  margin-top: 24px;
+}
+#book :is(.bookNav, .bookList) h2 {
+  font: 700 11px/1.4 system-ui;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 8px 10px;
+}
+#book :is(.bookNav, .bookList > div) > div > button:not(.secondary),
+#book .bookList > div > button:not(.secondary) {
+  text-align: left;
+  display: block;
+  width: 100%;
+  padding: 10px;
+  font: 500 14px/1.35 system-ui;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#book :is(.bookNav, .bookList) button:hover {
+  background: var(--line-soft);
+}
+#book :is(.bookNav, .bookList) button:is([aria-current], [aria-pressed='true']) {
+  box-shadow: inset 3px 0 var(--accent);
+  background: var(--tint);
+  font-weight: 700;
+}
+#book .bookBody {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+#book .bookList {
+  flex-basis: clamp(254px, 21vw, 354px);
+  background: transparent;
+}
+#book .bookScroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(14px, 1.4vw, 32px);
+  container-type: inline-size;
+  background: color-mix(in srgb, var(--surface-sunken) 50%, transparent);
+}
+#book .bookForm {
+  width: 100%;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+#book :is(.setting-section, .models-connection-editor, .models-catalog-workspace) {
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 20px 20px;
+  margin: 0;
+  min-width: 0;
+  overflow: visible;
+  height: auto;
+}
+#book :is(.setting-section > h2, .models-connection-heading, .models-catalog-picker > h3) {
+  font: 650 17px/1.4 system-ui;
+  border-bottom: 1px solid var(--line-soft);
+  margin: 0 -20px;
+  padding: 14px 20px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  border-radius: 10px 10px 0 0;
+  color: var(--text);
+}
+#book .models-connection-heading h3 {
+  font: inherit;
+  margin: 0;
+}
+#book .field-pair,
+#book .models-connection-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+  min-width: 0;
+}
+#book .field {
+  display: grid;
+  grid-template-columns: minmax(145px, 32%) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  font: 500 14px/1.4 system-ui;
+  color: var(--text);
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+}
+#book .field :is(input:not([type='checkbox']), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  font-size: 13px;
+}
+#book .field small {
+  grid-column: 2;
+}
+#book .settings-checkbox-row {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  font: 500 14px system-ui;
+}
+#book .settings-description,
+#book .settings-help {
+  font: 13px/1.55 system-ui;
+  color: var(--muted);
+  margin: 0;
+}
+#book :is(.models-workspace, .models-editor-column, .models-catalog-picker) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  gap: 18px;
+  padding: 0;
+}
+#book
+  .bookList
+  :is(
+    .settings-overflow-content,
+    .memory-connection-list,
+    .provider-list,
+    .models-provider-inventory
+  ) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  gap: 8px;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+}
+#book .bookList :is(.provider-card, .memory-connection) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--line-soft);
+  padding: 6px;
+  border-radius: 8px;
+}
+#book .bookList :is(.provider-card-select, .memory-connection-select) {
+  width: 100%;
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  border: 0;
+  color: var(--text);
+  background: none;
+  padding: 7px;
+  white-space: normal;
+  font: 14px system-ui;
+}
+#book .bookList small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#book .provider-card > .danger {
+  align-self: end;
+  font-size: 11px;
+}
+#book .models-workspace-header {
+  display: block;
+  margin-bottom: 8px;
+}
+#book :is(.models-workspace-header, .mcp-server-inventory) > button {
+  width: 100%;
+}
+@container (max-width:540px) {
+  #book .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  #book .field small {
+    grid-column: 1;
+  }
+  #book .theme-picker {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 950px) {
+  #book .bookNav,
+  .bookBar h1 span {
+    display: none;
+  }
+  #book {
+    flex-direction: column;
+  }
+  #book .bookMobile {
+    display: block;
+    margin: 8px;
+    width: calc(100% - 16px);
+    min-height: 36px;
+  }
+}
+@media (max-width: 680px) {
+  #book .bookBody {
+    flex-direction: column;
+  }
+  #book .bookList {
+    flex: 0 0 26%;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .bookBar h1 {
+    display: none;
+  }
+  .bookBar {
+    padding: 0;
+  }
+  #book .bookScroll {
+    padding: 8px;
+  }
+}
+#book .models-catalog-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: start;
+}
+#book :is(.models-catalog-picker, .models-capabilities-workspace, .model-capability-editor) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  grid-area: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  padding: 0;
+}
+#book .models-catalog-picker > h3 {
+  margin: 0;
+  padding: 12px 0;
+  background: none;
+}
+#book .model-options {
+  max-height: none;
+  height: auto;
+  overflow: visible;
+}
+#book .bookNav button[aria-current='page'],
+#book .bookList button[aria-pressed='true'] {
+  background-color: var(--tint) !important;
+  color: var(--text);
+  font-weight: 700;
+}
+#book .theme-picker {
+  min-width: 0;
+}
+#book .models-connection-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 950px) {
+  .cockpit.settings-mode:has(#book) .workspace.settings-workspace {
+    height: calc(100dvh - 250px);
+    min-height: 360px;
+  }
+  #book {
+    height: 100%;
+  }
+  #book .bookScroll {
+    min-height: 0;
+  }
+}
+#book :is(.connections-stack, .connections-models-column) {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: auto;
+  overflow: visible;
+}
+#book :is(.setting-section, .models-connection-editor) {
+  align-items: stretch;
+}
+#book .setting-section > button {
+  align-self: end;
+}
+#book :is(.setting-section, .models-connection-editor) > :is(.agent-enabled, .pool-account),
+#book .models-connection-options .settings-checkbox-row {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  font: 500 14px/1.45 system-ui;
+}
+#book .field > .field-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+#book .theme-picker button * {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#book .model-actions {
+  display: flex;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#book .model-actions:empty {
+  display: none;
+}
+#book .bookList button:focus-visible,
+#book .bookNav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#book select.bookMobile {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  padding: 0 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  color-scheme: dark;
+}
+#book .model-actions {
+  position: static;
+}
+#book {
+  position: relative;
+  --rail: clamp(275px, 20vw, 390px);
+}
+#book.has-utility-panel > .settings-utility-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--rail);
+  min-height: 0;
+  max-height: none;
+  position: relative;
+  inset: auto;
+  width: auto;
+  height: auto;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
+#book .system-rail-content {
+  min-height: 0;
+  overflow: auto;
+}
+#book:not(.has-utility-panel) .settings-utility-panel-toggle {
+  display: grid;
+  top: 6px;
+}
+#book:not(.has-utility-panel) .bookScroll {
+  padding-right: 40px;
+}
+#book .bookList .provider-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+}
+#book .bookList .provider-card-select {
+  padding: 6px;
+  gap: 3px;
+  min-width: 0;
+}
+#book .bookList .provider-card > .danger {
+  align-self: center;
+}
+#book .bookList > div > button:not(.secondary) {
+  padding-block: 7px;
+}
+#book .bookForm > * {
+  min-width: 0;
+}
+#book .bookForm .models-catalog-workspace {
+  padding-top: 16px;
+}
+@container (min-width:1000px) {
+  #book .bookForm .models-catalog-workspace {
+    grid-template-columns: minmax(300px, 32%) minmax(0, 1fr);
+    grid-template-rows: auto;
+    gap: 24px;
+  }
+}
+@container (min-width:1550px) {
+  #book .bookForm {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  #book .bookForm > :only-child,
+  #book .bookForm > .models-workspace {
+    grid-column: 1/-1;
+  }
+  #book .models-editor-column {
+    grid-template-columns: minmax(430px, 30%) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+@media (max-width: 1200px) {
+  #book.has-utility-panel > .settings-utility-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 6;
+    width: min(100%, 320px);
+    background: var(--panel);
+    box-shadow: -10px 0 30px #0005;
+  }
+}
+@media (max-width: 950px) {
+  #book .bookMobile {
+    width: calc(100% - 52px);
+  }
+  #book:not(.has-utility-panel) .bookScroll {
+    padding-right: 12px;
+  }
+}
+#book .pool-accounts {
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+#book .pool-accounts:empty {
+  display: none;
+}
+#book .provider-pool .settings-empty {
+  min-height: 0;
+  height: auto;
+  padding: 6px;
+  text-align: left;
+  margin: 0;
+  display: block;
+}
+#book .setting-section div:has(> #pool-weekly-reset-help) > .pool-account {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 34px;
+}
+#book .bookForm .connections-stack:has(.provider-pool) {
+  margin: 0;
+  padding: 0;
+}
+#book .mcp-tool-list {
+  max-height: none;
+  overflow: visible;
+  min-width: 0;
+}
+#book .mcp-tool-group summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#book .mcp-tool-row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#book .mcp-tool-row .field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+@container (max-width:610px) {
+  #book .mcp-tool-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #book .mcp-tool-row .field {
+    width: 100%;
+  }
+}
+#book .mcp-tool-group summary strong {
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+}
+@container (min-width:1250px) {
+  #book .setting-section:has(> .provider-pool) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+    align-items: start;
+  }
+  #book .setting-section:has(> .provider-pool) > * {
+    grid-column: 1/-1;
+  }
+  #book
+    .setting-section:has(> .provider-pool)
+    > :is(.field-pair, .pool-account, div:has(> #pool-weekly-reset-help), #pool-reserve) {
+    grid-column: 1;
+  }
+  #book .setting-section > .provider-pool {
+    grid-column: 2;
+    grid-row: 2 / span 5;
+    margin: 0;
+  }
+  #book .mcp-tool-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px;
+  }
+  #book .mcp-tool-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 240px;
+    align-items: center;
+    gap: 18px;
+  }
+  #book .mcp-tool-row .field {
+    width: 100%;
+  }
+  #book .mcp-tool-group summary {
+    justify-content: start;
+  }
+}
+#book .bookNav > div + div {
+  margin-top: 14px;
+}
+#book .bookNav > div > button:not(.secondary) {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+#book .bookNav h2 {
+  position: sticky;
+  top: -12px;
+  background: var(--surface-sunken);
+  padding: 7px 0;
+  margin: 0 10px;
+  z-index: 1;
+}
+#book .bookList > .secondary {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#book .bookList .settings-prototype-section-items {
+  display: grid;
+  gap: 5px;
+  overflow: visible;
+  height: auto;
+  max-height: none;
+}
+#book .bookList .settings-prototype-section-items button {
+  text-align: left;
+  white-space: normal;
+}
+#book .bookExtra:empty {
+  display: none;
+}
+#book .bookForm :is(.profile-document-selector, .card-actions) {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#book .bookForm textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+#book .bookForm :is(.settings-overflow-content, .mod-settings-mount) {
+  min-width: 0;
+  height: auto;
+  overflow: visible;
+}
+#book :is(.bookList, .bookScroll, .bookNav) {
+  scrollbar-width: thin;
+}
+#book .bookNav {
+  scroll-padding-block: 42px 8px;
+}
+#book .bookForm .field:has(textarea) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+#book .bookForm .field:has(textarea) small {
+  grid-column: 1;
+}
+#book .bookForm textarea {
+  background: var(--surface-sunken);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+#book .bookForm .profile-document-selector {
+  grid-template-columns: none;
+  max-height: none;
+}
+#book .bookForm .profile-document-selector button {
+  flex: 1 1 130px;
+  width: auto;
+  min-width: 0;
+}
+#book .bookEditor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container: editor / inline-size;
+}
+#book .scopeNav {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 9px 40px 9px clamp(14px, 1.4vw, 32px);
+  gap: 3px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface-sunken);
+}
+#book .scopeNav button {
+  font: inherit;
+  font-size: 13px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  border-radius: 5px;
+  padding: 9px 10px;
+  cursor: pointer;
+}
+#book .scopeNav button:hover,
+#book .scopeNav button[aria-current] {
+  background: var(--tint);
+}
+#book .scopeNav button[aria-current] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+#book .scopeNav select {
+  display: none;
+  width: 100%;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 8px;
+}
+@container editor (width < 740px) {
+  #book .scopeNav button {
+    display: none;
+  }
+  #book .scopeNav select {
+    display: block;
+  }
+  #book .scopeNav {
+    padding: 8px 40px 8px 12px;
+  }
+}
+@media (max-width: 950px) {
+  #book .scopeNav {
+    padding-inline: 10px;
+  }
+}
+#book .bookNav > div + div {
+  margin-top: 4px;
+}
+#book .bookNav > div > button:not(.secondary) {
+  padding: 9px 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#book .bookNav > div > button.sectionToggle:not(.secondary) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#book .bookNav .sectionToggle span {
+  font: 20px/16px system-ui;
+  color: var(--muted);
+}
+#book .bookNav .sectionToggle[aria-expanded='true'] span {
+  transform: rotate(90deg);
+}
+#book .bookNav .sectionToggle[data-active='true'][aria-expanded='false'] {
+  box-shadow: inset 3px 0 var(--accent);
+  background: var(--tint);
+}
+#book .bookNav > div > button.sectionToggle ~ button:not(.secondary) {
+  padding: 7px 10px 7px 22px;
+  font: 500 13px/1.4 system-ui;
+}
+#book fieldset.minion-model-settings {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#book .minion-model-settings:not(.nativeGrid) {
+  container-type: inline-size;
+}
+#book :is(.nativeGrid > div, .baseHarness) {
+  display: grid;
+  align-content: start;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+}
+#book :is(.nativeGrid, .baseHarness) header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#book :is(.nativeGrid, .baseHarness) h3 {
+  margin: 0;
+  font: 650 15px/1.5 system-ui;
+}
+#book .minion-default-enabled {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 13px/1.4 system-ui;
+}
+#book .minion-model-settings > .field {
+  max-width: 440px;
+  grid-template-columns: 1fr minmax(70px, 35%);
+}
+#book :is(.nativeGrid, .baseHarness) .field-pair .field {
+  grid-template-columns: 1fr;
+  gap: 5px;
+  font-size: 13px;
+}
+#book :is(.nativeGrid, .baseHarness) .field-pair .field select {
+  max-width: 100%;
+}
+@container (min-width:620px) {
+  #book fieldset.nativeGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width:1280px) {
+  #book fieldset.nativeGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (min-width:620px) {
+  #book .baseHarness .field-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(125px, 0.52fr);
+  }
+}
+@container (min-width:850px) {
+  #book .baseHarness {
+    grid-template-columns: 100px minmax(0, 1fr) auto;
+  }
+}

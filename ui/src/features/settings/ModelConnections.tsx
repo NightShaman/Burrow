@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import './modelsWorkspace.css';
 import { createPortal } from 'react-dom';
 import type { SavedProvider } from '../../app/types';
@@ -36,15 +36,9 @@ export function ModelConnections({
     loadBalancing,
   });
   const accountEmail = savedProviders.find((item) => item.id === editor.editingId)?.accountEmail;
-  const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [antigravityTarget, setAntigravityTarget] = useState<
     { connectionId: string } | { provider: string } | null
   >(null);
-  useEffect(() => {
-    setConnectionExpanded(false);
-  }, [editor.editingId]);
-  const showConnectionFields =
-    !editor.editingId || connectionExpanded || editor.connectionRecoveryRequired;
   const visibleProviders = savedProviders.filter(
     (item) => isProviderPool(item.apiType) === loadBalancing,
   );
@@ -81,58 +75,47 @@ export function ModelConnections({
       />
     );
 
+  const inventory = (
+    <>
+      <header className="models-workspace-header">
+        <button type="button" className="secondary" onClick={editor.resetProvider}>
+          Add provider
+        </button>
+      </header>
+      <section className="models-provider-inventory" aria-label="Saved providers">
+        <SavedProviders
+          providers={visibleProviders}
+          open
+          onOpenChange={editor.setSavedProvidersOpen}
+          onEdit={editor.editProvider}
+          selectedId={editor.editingId}
+          onDelete={(item) => void editor.deleteProvider(item)}
+          expanded
+        />
+      </section>
+    </>
+  );
   return (
     <div className="models-workspace">
-      <aside className="models-provider-column" aria-label="Model connections">
-        <header className="models-workspace-header">
-          <h2>Models</h2>
-          <button type="button" className="secondary" onClick={editor.resetProvider}>
-            Add provider
-          </button>
-        </header>
-        <section className="models-provider-inventory" aria-label="Saved providers">
-          <h3>Saved providers</h3>
-          <SavedProviders
-            providers={visibleProviders}
-            open
-            onOpenChange={editor.setSavedProvidersOpen}
-            onEdit={editor.editProvider}
-            selectedId={editor.editingId}
-            onDelete={(item) => void editor.deleteProvider(item)}
-            expanded
-          />
-        </section>
-      </aside>
-      <div className="models-editor-column">
+      {overflowTarget ? (
+        createPortal(inventory, overflowTarget)
+      ) : (
+        <aside className="models-provider-column" aria-label="Model connections">
+          {inventory}
+        </aside>
+      )}
+      <div
+        className="models-editor-column"
+        style={overflowTarget ? { gridColumn: '1 / -1' } : undefined}
+      >
         <section className="models-connection-editor" aria-label="Provider connection">
           <div className="models-connection-heading">
             <h3>
               {editor.editingId ? editor.provider : 'New provider'}
               <AccountEmail email={accountEmail} />
             </h3>
-            {editor.editingId && (
-              <button
-                type="button"
-                className="secondary"
-                aria-expanded={showConnectionFields}
-                aria-controls="models-connection-fields"
-                disabled={editor.connectionRecoveryRequired}
-                title={
-                  editor.connectionRecoveryRequired
-                    ? 'Connection recovery stays open until Connect succeeds or you switch providers.'
-                    : undefined
-                }
-                onClick={() => setConnectionExpanded((value) => !value)}
-              >
-                {showConnectionFields ? 'Hide connection' : 'Edit connection'}
-              </button>
-            )}
           </div>
-          <div
-            id="models-connection-fields"
-            className="models-connection-fields"
-            hidden={!showConnectionFields}
-          >
+          <div id="models-connection-fields" className="models-connection-fields">
             <div className="field-pair">
               <Field label="Provider">
                 <input
@@ -385,7 +368,7 @@ function LoadBalancingPools({
   return (
     <div className="connections-stack">
       <div className="connections-models-column">
-        <SettingSection title="Load Balancing">
+        <SettingSection title={editor.editingId ? editor.provider : 'New pool'}>
           <div className="field-pair">
             <Field label="Name">
               <input
@@ -438,7 +421,10 @@ function LoadBalancingPools({
                 aria-describedby="pool-reserve"
                 value={editor.routing.headroomPercent}
                 onChange={(e) =>
-                  editor.setRouting({ ...editor.routing, headroomPercent: e.target.value })
+                  editor.setRouting({
+                    ...editor.routing,
+                    headroomPercent: e.target.value,
+                  })
                 }
               />
             </Field>
@@ -450,7 +436,12 @@ function LoadBalancingPools({
             <input
               type="checkbox"
               checked={editor.routing.sticky}
-              onChange={(e) => editor.setRouting({ ...editor.routing, sticky: e.target.checked })}
+              onChange={(e) =>
+                editor.setRouting({
+                  ...editor.routing,
+                  sticky: e.target.checked,
+                })
+              }
             />
             <span>Sticky routing</span>
           </label>
@@ -555,7 +546,10 @@ function LoadBalancingPools({
       {overflowTarget &&
         createPortal(
           <div className="settings-overflow-content">
-            <SettingSection title="Saved pools">{saved}</SettingSection>
+            <button className="secondary" onClick={editor.resetProvider}>
+              Add pool
+            </button>
+            {saved}
           </div>,
           overflowTarget,
         )}

@@ -703,12 +703,18 @@ describe('agent settings sections', () => {
         <AgentMcpTools agentId="smatchet" />
       </ConfirmProvider>,
     );
-    expect(await screen.findByText('write')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /^Lore / }));
+    expect(screen.getByRole('checkbox', { name: /write/ })).toBeTruthy();
     expect(screen.getByLabelText('Minimum effort for search')).toBeTruthy();
-    expect(screen.getByText('GSS')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tool source'), {
+      target: { value: JSON.stringify('mod.only') },
+    });
     expect(screen.queryByText('mod.only')).toBeNull();
     expect(screen.getByLabelText('Minimum effort for private')).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: /search|private/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Tool source'), {
+      target: { value: JSON.stringify('mod.lore') },
+    });
     const write = screen.getByRole('checkbox', { name: /write/ });
     fireEvent.click(write);
     fireEvent.click(

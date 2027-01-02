@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '../../app/ConfirmDialog';
 import { UnsavedChangesProvider, type UnsavedDraft } from '../../app/UnsavedChanges';
@@ -100,7 +100,8 @@ it('retains a real mod draft through subsection and category changes in Settings
       </UnsavedChangesProvider>
     </ConfirmProvider>,
   );
-  fireEvent.click(await within(top).findByRole('button', { name: 'Fixture mod' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Mod settings' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Fixture mod' }));
   const input = await screen.findByLabelText('Mod draft');
   fireEvent.input(input, { target: { value: 'changed' } });
   fireEvent.click(screen.getByRole('button', { name: 'One' }));
@@ -111,7 +112,8 @@ it('retains a real mod draft through subsection and category changes in Settings
   fireEvent.click(screen.getByRole('button', { name: 'One' }));
   expect(screen.getByRole('textbox', { name: 'Mod draft' })).toBe(input);
   expect((input as HTMLInputElement).value).toBe('changed');
-  fireEvent.click(within(top).getByRole('button', { name: 'General' }));
+  fireEvent.click(screen.getByRole('button', { name: 'General' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Operator profile' }));
   expect(discard).not.toHaveBeenCalled();
   expect(screen.queryByRole('alertdialog')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));

@@ -35,6 +35,17 @@ vi.mock('./ModSettingsHostFixture', () => ({
   createSettingsContribution: undefined,
 }));
 vi.mock('./SystemStatsRail', () => ({ SystemStatsRail: () => null }));
+
+function openPage(group: string, name: string) {
+  const nav = within(screen.getByRole('navigation', { name: 'Settings pages' }));
+  const toggle = nav.getByRole('button', { name: group });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+  fireEvent.click(nav.getByRole('button', { name }));
+}
+function region(name: string) {
+  return within(screen.getByRole('region', { name }));
+}
+
 afterEach(() => {
   cleanup();
   localStorage.removeItem(accountStatusOrderKey);
@@ -73,51 +84,29 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
       />
     );
   }
-  const { container } = render(<Parent />, { wrapper: ConfirmProvider });
+  render(<Parent />, { wrapper: ConfirmProvider });
   await screen.findByDisplayValue('Test');
-  expect(container.querySelector('.settings-baseline-hidden')).toBeNull();
-  expect(
-    container.querySelector('.settings-content-normalized[data-composition="paired"]'),
-  ).toBeTruthy();
-  const profile = screen
-    .getByRole('heading', { name: 'Operator profile' })
-    .closest('.setting-section');
-  const timezone = screen
-    .getByRole('heading', { name: 'Operator timezone' })
-    .closest('.setting-section');
-  expect(profile?.closest('.settings-prototype-configuration')).toBeTruthy();
-  expect(profile?.parentElement?.classList.contains('settings-personalization-profile')).toBe(true);
-  expect(timezone?.parentElement?.classList.contains('settings-personalization-profile')).toBe(
-    true,
+  const profile = region('Operator profile');
+  expect(profile.getByRole('heading', { name: 'Operator profile' })).toBeTruthy();
+  expect(profile.getByRole('heading', { name: 'Operator timezone' })).toBeTruthy();
+  expect(vi.mocked(api).mock.calls.map(([path]) => path)).not.toContain(
+    '/api/settings/browser-tab',
   );
-  expect(screen.queryByRole('button', { name: 'Operator timezone' })).toBeNull();
-  expect(
-    screen.getByRole('heading', { name: 'Browser tab' }).closest('.settings-prototype-overflow'),
-  ).toBeTruthy();
-  expect(
-    screen
-      .getByRole('heading', { name: 'Appearance' })
-      .closest('.settings-personalization-appearance'),
-  ).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Operator profile' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
+  openPage('General', 'Appearance');
+  expect(screen.queryByDisplayValue('Test')).toBeNull();
+  expect(region('Appearance').getByRole('heading', { name: 'Browser tab' })).toBeTruthy();
+  expect(region('Appearance').getByRole('heading', { name: 'Appearance' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Browser tab' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Continuity' }));
-  expect(
-    screen.getByRole('heading', { name: 'Continuity' }).closest('[data-composition="paired"]'),
-  ).toBeTruthy();
-  expect(
-    screen
-      .getByRole('heading', { name: 'Continuity' })
-      .closest('.settings-prototype-configuration'),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole('heading', { name: 'Tiddle Signal' }).closest('.settings-prototype-overflow'),
-  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Operator timezone' })).toBeNull();
+  openPage('General', 'Continuity');
+  const continuity = region('Continuity');
+  expect(continuity.getByRole('heading', { name: 'Continuity' })).toBeTruthy();
+  expect(continuity.getByRole('heading', { name: 'Tiddle Signal' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Tiddle Signal' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Personalization' }));
+  openPage('General', 'Operator profile');
   await screen.findByDisplayValue('America/Chicago');
-  fireEvent.click(screen.getByRole('button', { name: /^Connections$/ }));
+  openPage('Connections', 'Authentication');
+
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(
       true,
@@ -150,8 +139,9 @@ it('mounts only the selected configuration, with no hidden duplicate reads', asy
     screen.getByRole('button', { name: /^Authentication$/ }).getAttribute('aria-current'),
   ).toBe('page');
   // Returning to Connections must not mount the retired security settings UI.
-  fireEvent.click(screen.getByRole('button', { name: /^General$/ }));
-  fireEvent.click(screen.getByRole('button', { name: /^Connections$/ }));
+  openPage('General', 'Operator profile');
+  openPage('Connections', 'Authentication');
+
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(
       true,
@@ -199,13 +189,10 @@ it('shows agent options from active rail selections without focusing a dropdown'
     );
   }
   render(<Parent />);
-  fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
+  openPage('General', 'Rail panels');
   const agentList = screen.getByRole('list', { name: 'Reorder Agents' });
-  const selector = screen.getByLabelText('Panel options');
-  expect(agentList.closest('.settings-prototype-overflow')).toBe(
-    selector.closest('.settings-prototype-overflow'),
-  );
-  expect(selector.closest('label')?.nextElementSibling?.contains(agentList)).toBe(true);
+  expect(region('Rail panels').getByRole('list', { name: 'Reorder Agents' })).toBe(agentList);
+
   fireEvent.focus(screen.getByLabelText('Right · panel'));
   expect(screen.getByText('Agent panel options')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Left · panel'), {
@@ -218,18 +205,16 @@ it('shows agent options from active rail selections without focusing a dropdown'
   expect(screen.getByText('Agent panel options')).toBeTruthy();
   await saveLayout();
   expect(screen.queryByText('Agent panel options')).toBeNull();
-  expect(selector.closest('.settings-prototype-overflow')).toBeTruthy();
+  expect(screen.queryByRole('list', { name: 'Reorder Agents' })).toBeNull();
   fireEvent.change(screen.getByLabelText('Left · layout'), {
     target: { value: 'divided' },
   });
   await saveLayout();
   expect(screen.getByText('Agent panel options')).toBeTruthy();
-  expect(
-    screen.getByText('Agent panel options').closest('[data-composition="paired"]'),
-  ).toBeTruthy();
+  expect(region('Rail panels').getByRole('list', { name: 'Reorder Agents' })).toBeTruthy();
 });
 
-it('shares visibility and cross-provider order from the column 3 selector with both account rails', async () => {
+it('shares visibility and cross-provider order from Rail panels with both account rails', async () => {
   vi.mocked(api).mockResolvedValue({ wizardStep: 'ready', usage: { windows: [] } });
   localStorage.setItem(accountStatusOrderKey, JSON.stringify(['open-a', 'remote', 'open-b']));
   const providers: SavedProvider[] = (
@@ -273,21 +258,21 @@ it('shares visibility and cross-provider order from the column 3 selector with b
     ['.account-card .account-top b', '.account-line .account-top b'].map((selector) =>
       [...container.querySelectorAll(selector)].map((name) => name.textContent),
     );
-  fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
-  const selector = screen.getByLabelText('Panel options');
+  openPage('General', 'Rail panels');
   const configuration = screen
     .getByRole('heading', { name: 'Rail Panels' })
-    .closest('.settings-prototype-configuration');
-  const options = selector.closest('.settings-prototype-overflow');
-  expect(configuration?.nextElementSibling).toBe(options);
-  expect(configuration?.contains(selector)).toBe(false);
+    .closest('.setting-section');
+
   expect(configuration?.contains(screen.getByLabelText('Left · panel'))).toBe(true);
   expect(configuration?.contains(screen.getByLabelText('Right · panel'))).toBe(true);
-  expect((selector as HTMLSelectElement).value).toBe('agents');
-  fireEvent.change(selector, { target: { value: 'accounts' } });
-  const accountSettings = screen.getByRole('list', { name: 'Reorder Accounts' });
-  expect(accountSettings.closest('.settings-prototype-overflow')).toBe(options);
-  expect(selector.closest('label')?.nextElementSibling?.contains(accountSettings)).toBe(true);
+  const accountSettings = region('Rail panels').getByRole('list', { name: 'Reorder Accounts' });
+  expect(configuration?.contains(accountSettings)).toBe(false);
+  expect(
+    accountSettings
+      .closest('.setting-section')
+      ?.contains(screen.getByRole('heading', { name: 'Account panel options' })),
+  ).toBe(true);
+
   expect(within(accountSettings).queryByRole('combobox')).toBeNull();
   expect(
     container.querySelectorAll('.account-card[draggable], .account-line[draggable]'),
@@ -336,13 +321,13 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   expect(railOrder()).toEqual(Array.from({ length: 2 }, () => ['Personal OpenAI', 'Work OpenAI']));
   expect(readAccountRailPreferences().hiddenIds).toEqual(['claude']);
   expect(claude.getAttribute('aria-label')).toContain('position 2 of 3');
-  fireEvent.change(selector, { target: { value: 'agents' } });
+  openPage('General', 'Operator profile');
   expect(screen.queryByRole('list', { name: 'Reorder Accounts' })).toBeNull();
 
   unmount();
   const reloaded = render(view);
-  fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
-  fireEvent.change(screen.getByLabelText('Panel options'), { target: { value: 'accounts' } });
+  openPage('General', 'Rail panels');
+
   expect(
     (screen.getByRole('checkbox', { name: 'Show Personal Claude' }) as HTMLInputElement).checked,
   ).toBe(false);
@@ -362,7 +347,7 @@ it('shares visibility and cross-provider order from the column 3 selector with b
   expect(screen.getAllByText('All accounts are hidden in Rail panels settings.')).toHaveLength(2);
 });
 
-it('places Skills navigation in the supplied card without duplicating it in the workspace', async () => {
+it('places the Skills header in the supplied card and navigation in the workspace', async () => {
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/api/settings/skills') return { skills: [] };
     if (path.includes('/skills')) return { skills: [] };
@@ -386,54 +371,29 @@ it('places Skills navigation in the supplied card without duplicating it in the 
       />
     </ConfirmProvider>,
   );
-  expect(navigationTarget.querySelector('nav[aria-label="Settings sections"]')).not.toBeNull();
-  expect(container.querySelector('nav[aria-label="Settings sections"]')).toBeNull();
-  expect(screen.getAllByRole('navigation', { name: 'Settings sections' })).toHaveLength(1);
-  const layout = container.querySelector('.settings-blank-slate.has-top-navigation');
-  expect(layout?.querySelectorAll(':scope > .settings-blank-column')).toHaveLength(1);
-  expect(container.querySelector('.skills-settings-workspace')).toBeNull();
+  const layout = within(container).getByRole('main', { name: 'Settings workspace' });
   expect(
-    screen
-      .getByRole('navigation', { name: 'Skills settings sections' })
-      .closest('.settings-prototype-sections'),
+    within(navigationTarget).getByRole('heading', {
+      name: /Settings \/ Skills \/\s*Installed skills$/,
+    }),
   ).toBeTruthy();
-  expect(
-    (await screen.findByRole('heading', { name: 'Installed skills' })).closest(
-      '.settings-prototype-configuration',
-    ),
-  ).toBeTruthy();
-  expect(
-    screen
-      .getByRole('region', { name: 'Additional settings' })
-      .classList.contains('settings-prototype-overflow'),
-  ).toBe(true);
-  expect(
-    screen
-      .getByRole('searchbox', { name: 'Search skills' })
-      .closest('.settings-prototype-overflow'),
-  ).toBeTruthy();
-  const inventory = container.querySelector(
-    '.settings-content-standard.settings-content-inventory',
-  );
-  expect(inventory?.getAttribute('data-composition')).toBe('inventory');
-  expect(inventory?.classList.contains('settings-content-normalized')).toBe(true);
-  expect(inventory?.firstElementChild?.classList.contains('settings-prototype-overflow')).toBe(
-    true,
-  );
-  expect(inventory?.lastElementChild?.classList.contains('settings-prototype-configuration')).toBe(
-    true,
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Import from repository' }));
+  expect(within(container).queryByRole('heading', { level: 1 })).toBeNull();
+  expect(screen.getAllByRole('navigation', { name: 'Settings pages' })).toHaveLength(1);
+  expect(within(layout).getByRole('navigation', { name: 'Settings pages' })).toBeTruthy();
+  const inventory = screen.getByRole('complementary', { name: 'Skills' });
+  expect(await within(inventory).findByRole('searchbox', { name: 'Search skills' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Installed skills' })).toBeTruthy();
+  openPage('Skills', 'Import from repository');
+
   await screen.findByRole('button', { name: 'Preview skill' });
-  expect(container.querySelector('.settings-content-single')).not.toBeNull();
-  expect(screen.queryByRole('region', { name: 'Additional settings' })).toBeNull();
-  expect(
-    screen.getByLabelText('Repository').closest('.settings-prototype-configuration'),
-  ).toBeTruthy();
+  expect(screen.queryByRole('complementary', { name: 'Skills' })).toBeNull();
+  expect(region('Import from repository').getByLabelText('Repository')).toBeTruthy();
+
   expect(screen.queryByText('Sync history')).toBeNull();
   expect(screen.queryByLabelText('Search skills')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'New text skill' }));
-  await screen.findByRole('button', { name: 'Save changes' });
+  await region('New text skill').findByRole('heading', { name: 'Create text skill' });
+  expect(within(navigationTarget).getByRole('button', { name: 'Save changes' })).toBeTruthy();
   expect(screen.queryByLabelText('Search skills')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Installed skills' }));
   expect(screen.getByLabelText('Search skills')).toBeTruthy();
@@ -448,7 +408,7 @@ it('places Skills navigation in the supplied card without duplicating it in the 
   navigationTarget.remove();
 });
 
-it('groups a mod settings contributions under one top-level tab and exposes secondary sections', async () => {
+it('groups manifest-only mod settings contributions under one page and exposes secondary sections', async () => {
   loadModSettingsContributions.mockResolvedValue([
     {
       modId: 'burrow-switchboard',
@@ -500,32 +460,36 @@ it('groups a mod settings contributions under one top-level tab and exposes seco
       />
     );
   }
-  render(<Parent />);
+  render(<Parent />, { wrapper: ConfirmProvider });
+  fireEvent.click(await screen.findByRole('button', { name: 'Mod settings' }));
   const switchboard = await screen.findByRole('button', {
     name: 'Switchboard',
   });
   expect(screen.getAllByRole('button', { name: 'Switchboard' })).toHaveLength(1);
   fireEvent.click(switchboard);
-  const secondary = screen.getByRole('navigation', {
+  const secondary = await screen.findByRole('navigation', {
     name: 'Switchboard settings sections',
   });
-  for (const name of ['Status', 'Configuration', 'Pending admissions', 'Chat mappings'])
+  await waitFor(() =>
     expect(
-      secondary.querySelector(
-        `button:nth-child(${['Status', 'Configuration', 'Pending admissions', 'Chat mappings'].indexOf(name) + 1})`,
-      )?.textContent,
-    ).toBe(name);
+      within(secondary)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Status', 'Configuration', 'Pending admissions', 'Chat mappings']),
+  );
+
   expect(screen.getByRole('button', { name: 'Status' }).getAttribute('aria-current')).toBe('page');
   fireEvent.click(screen.getByRole('button', { name: 'Chat mappings' }));
-  expect(screen.getByRole('button', { name: 'Chat mappings' }).getAttribute('aria-current')).toBe(
-    'page',
-  );
+  expect(
+    await screen.findByRole('button', { name: 'Chat mappings', current: 'page' }),
+  ).toBeTruthy();
+
   expect(screen.getByRole('button', { name: 'Switchboard' }).getAttribute('aria-current')).toBe(
     'page',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'General' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Switchboard' }));
-  expect(screen.getByRole('button', { name: 'Status' }).getAttribute('aria-current')).toBe('page');
+  openPage('General', 'Operator profile');
+  openPage('Mod settings', 'Switchboard');
+  expect(await screen.findByRole('button', { name: 'Status', current: 'page' })).toBeTruthy();
 });
 
 it('uses dynamic mod sections when manifest metadata is only a top-level contribution', async () => {
@@ -578,6 +542,7 @@ it('uses dynamic mod sections when manifest metadata is only a top-level contrib
       <Parent />
     </ConfirmProvider>,
   );
+  fireEvent.click(await screen.findByRole('button', { name: 'Mod settings' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Node Goblin' }));
   const secondary = await screen.findByRole('navigation', {
     name: 'node-goblin settings sections',
@@ -598,7 +563,7 @@ it('uses dynamic mod sections when manifest metadata is only a top-level contrib
   expect(await screen.findByText('Mounted gateways')).toBeTruthy();
 });
 
-it('uses the top menu with paired Personalization identity and appearance panes', async () => {
+it('updates the supplied header between Operator profile and Appearance', async () => {
   vi.mocked(api).mockImplementation(async (path) =>
     path === '/api/settings/browser-tab'
       ? { suffix: '' }
@@ -625,19 +590,20 @@ it('uses the top menu with paired Personalization identity and appearance panes'
     />,
   );
   await screen.findByDisplayValue('Test');
-  expect(navigationTarget.querySelector('nav[aria-label="Settings sections"]')).not.toBeNull();
-  expect(container.querySelector('.settings-prototype-menu')).toBeNull();
-  const layout = container.querySelector('.settings-blank-slate.has-top-navigation');
-  expect(layout).not.toBeNull();
-  expect(layout?.querySelectorAll(':scope > .settings-blank-column')).toHaveLength(1);
-  expect(container.querySelector('.settings-prototype-sections')).not.toBeNull();
-  expect(container.querySelector('.settings-prototype-configuration')).not.toBeNull();
+  const header = within(navigationTarget);
   expect(
-    container.querySelector('.settings-prototype-overflow .settings-personalization-appearance'),
-  ).not.toBeNull();
+    header.getByRole('heading', { name: /Settings \/ General \/\s*Operator profile$/ }),
+  ).toBeTruthy();
+  expect(header.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+  expect(within(container).queryByRole('heading', { level: 1 })).toBeNull();
+  expect(within(container).getByRole('navigation', { name: 'Settings pages' })).toBeTruthy();
+  openPage('General', 'Appearance');
   expect(
-    container.querySelector('.settings-content-normalized[data-composition="paired"]'),
-  ).not.toBeNull();
+    header.getByRole('heading', { name: /Settings \/ General \/\s*Appearance$/ }),
+  ).toBeTruthy();
+  expect(region('Appearance').getByRole('group', { name: 'Theme' })).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Operator profile' })).toBeNull();
+
   unmount();
   expect(navigationTarget.childElementCount).toBe(0);
   navigationTarget.remove();
@@ -666,25 +632,17 @@ it('navigates between separate Models and Load Balancing editors without leaking
       />
     </ConfirmProvider>,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Models' }));
-  expect(
-    screen.getByRole('heading', { name: 'Models' }).closest('.settings-content-models'),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole('heading', { name: 'Models' }).closest('.settings-content-standard'),
-  ).toBeNull();
-  expect(
-    screen.getByRole('heading', { name: 'Models' }).closest('.settings-content-normalized'),
-  ).toBeNull();
+  openPage('Connections', 'Models');
+  expect(screen.getByRole('complementary', { name: 'Providers' })).toBeTruthy();
+  expect(region('Models').getByLabelText('Provider')).toBeTruthy();
+
   fireEvent.change(screen.getByLabelText('Provider'), {
     target: { value: 'Direct draft' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Load Balancing' }));
-  expect(
-    screen
-      .getByRole('heading', { name: 'Load Balancing' })
-      .closest('[data-composition="inventory"]'),
-  ).toBeTruthy();
+  openPage('Connections', 'Load balancing');
+  expect(screen.getByRole('complementary', { name: 'Pools' })).toBeTruthy();
+  expect(region('Load balancing').getByLabelText('Name')).toBeTruthy();
+
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('OpenAI LB');
   expect(screen.queryByRole('combobox', { name: 'API type' })).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'URL' })).toBeNull();
@@ -696,7 +654,7 @@ it('navigates between separate Models and Load Balancing editors without leaking
   await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalled());
 });
 
-it('scopes scheduling splits while preserving inventory/editor and Dreams portal direction', async () => {
+it('keeps scheduling inventories and Dreams controls with their scoped editors', async () => {
   const agent = { id: 'hatchet', name: 'Hatchet', avatar: '', enabled: true };
   vi.mocked(api).mockImplementation(async (path) => {
     if (path.startsWith('/api/scheduled-jobs')) return { jobs: [] };
@@ -728,7 +686,7 @@ it('scopes scheduling splits while preserving inventory/editor and Dreams portal
       tools: [],
     };
   });
-  const { container } = render(
+  render(
     <ConfirmProvider>
       <Settings
         {...({
@@ -743,65 +701,49 @@ it('scopes scheduling splits while preserving inventory/editor and Dreams portal
       />
     </ConfirmProvider>,
   );
-  expect(container.querySelector('.settings-content-scheduling')).toBeNull();
+  const agents = screen.getByRole('complementary', { name: 'Agents' });
+  expect(within(agents).getByRole('button', { name: 'Hatchet', pressed: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Cron jobs' }));
-  await screen.findByRole('heading', { name: 'Saved jobs' });
-  const cron = container.querySelector('[data-family="cron"]');
-  expect(cron?.classList.contains('settings-content-scheduling')).toBe(true);
-  expect(cron?.getAttribute('data-composition')).toBe('inventory');
-  expect(cron?.firstElementChild?.classList.contains('settings-prototype-overflow')).toBe(true);
-  expect(
-    screen.getByRole('heading', { name: 'Saved jobs' }).closest('.settings-prototype-overflow'),
-  ).toBeTruthy();
-  expect(screen.getByLabelText('Prompt').closest('.settings-prototype-configuration')).toBeTruthy();
-  expect(cron?.classList.contains('settings-content-bounded')).toBe(false);
+  const cron = region('Cron jobs');
+  expect(await cron.findByText('No scheduled jobs for this agent.')).toBeTruthy();
+  expect(cron.getByLabelText('Prompt')).toBeTruthy();
+
   fireEvent.click(screen.getByRole('button', { name: 'Workflow events' }));
-  await screen.findByLabelText('Repository');
-  expect(
-    container
-      .querySelector('[data-family="workflow"]')
-      ?.firstElementChild?.classList.contains('settings-prototype-overflow'),
-  ).toBe(true);
-  expect(
-    screen.getByLabelText('Repository').closest('.settings-prototype-configuration'),
-  ).toBeTruthy();
-  expect(
-    screen.getByText('GitHub webhook setup').closest('.settings-prototype-configuration'),
-  ).toBeTruthy();
+  const events = region('Workflow events');
+  await events.findByLabelText('Repository');
+  expect(events.getByRole('heading', { name: 'Saved watches' })).toBeTruthy();
+  expect(events.getByText('GitHub webhook setup')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Cron jobs' })).toBeNull();
+
   fireEvent.click(screen.getByRole('button', { name: 'Dreams' }));
   await screen.findByDisplayValue('Dream diary');
-  const dreams = container.querySelector('[data-family="dreams"]');
-  expect(dreams?.getAttribute('data-composition')).toBe('paired');
-  expect(dreams?.firstElementChild?.classList.contains('settings-prototype-configuration')).toBe(
-    true,
-  );
-  expect(
-    screen.getByLabelText('Dream prompt').closest('.settings-prototype-configuration'),
-  ).toBeTruthy();
-  expect(
-    screen
-      .getByRole('heading', { name: 'Dream memory' })
-      .closest('.settings-prototype-configuration'),
-  ).toBeNull();
-  expect(
-    screen.getByRole('heading', { name: 'Dream memory' }).closest('.settings-prototype-overflow'),
-  ).toBeTruthy();
+  const dreams = screen.getByRole('region', { name: 'Dreams' });
+  const prompt = within(dreams).getByLabelText('Dream prompt');
+  const memory = within(dreams).getByRole('heading', { name: 'Dream memory' });
+  expect(prompt.compareDocumentPosition(memory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
   expect(
     screen.getByRole('button', { name: 'Preview memories' }).classList.contains('secondary'),
   ).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Open system statistics' }));
   expect(dreams?.closest('.has-utility-panel')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'MCP tools' }));
-  expect(container.querySelector('.settings-content-scheduling')).toBeNull();
-  expect(container.querySelector('[data-family="tools"].settings-content-bounded')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Profile documents' }));
-  expect(container.querySelector('.settings-content-scheduling')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'MCP grants' }));
+  expect(screen.queryByRole('region', { name: 'Dreams' })).toBeNull();
+  expect(region('MCP grants').getByRole('heading', { name: 'Tool access' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  expect(screen.queryByRole('region', { name: 'MCP grants' })).toBeNull();
   expect(
-    container.querySelector('[data-family="documents"].settings-content-bounded'),
+    region('Profile documents').getByRole('heading', { name: 'Profile documents' }),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole('complementary', { name: 'Agents' })).getByRole('button', {
+      name: 'Hatchet',
+      pressed: true,
+    }),
   ).toBeTruthy();
 });
 
-it('combines identity and appearance in Personalization and preserves suffix preview, explicit save, and navigation', async () => {
+it('opens Appearance from Operator profile and preserves suffix preview, explicit save, and navigation', async () => {
   let suffix = 'Dev';
   vi.mocked(api).mockImplementation(async (path, options) => {
     if (path === '/api/settings/browser-tab') {
@@ -827,8 +769,10 @@ it('combines identity and appearance in Personalization and preserves suffix pre
       } as unknown as ComponentProps<typeof Settings>)}
     />,
   );
-  expect(screen.getAllByRole('button', { name: 'Personalization' })).toHaveLength(1);
-  expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
+  await screen.findByDisplayValue('Test');
+  openPage('General', 'Appearance');
+  expect(screen.queryByDisplayValue('Test')).toBeNull();
+
   await screen.findByDisplayValue('Dev');
   expect(screen.getAllByRole('heading', { name: 'Browser tab' })).toHaveLength(1);
   expect(screen.getByRole('group', { name: 'Theme' })).toBeTruthy();
@@ -847,7 +791,7 @@ it('combines identity and appearance in Personalization and preserves suffix pre
   );
   fireEvent.click(screen.getByRole('button', { name: 'Trace retention' }));
   expect(screen.queryByLabelText('Browser tab suffix')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Personalization' }));
+  openPage('General', 'Appearance');
   await screen.findByDisplayValue('Test lab');
   expect(screen.getByText('Burrow — Test lab')).toBeTruthy();
   expect(
@@ -859,9 +803,9 @@ it('combines identity and appearance in Personalization and preserves suffix pre
   ).toHaveLength(1);
 });
 
-it('keeps the empty agent setup in one left-track configuration without an empty mounted supporting pane', () => {
+it('keeps Add agent available beside an empty details editor', () => {
   vi.mocked(api).mockResolvedValue({ wizardStep: 'ready' });
-  const { container } = render(
+  render(
     <Settings
       {...({
         tab: 'agents',
@@ -873,15 +817,14 @@ it('keeps the empty agent setup in one left-track configuration without an empty
       } as unknown as ComponentProps<typeof Settings>)}
     />,
   );
+  const details = region('Agent details');
+  expect(details.getByText('No agents configured.')).toBeTruthy();
+  expect(details.queryByRole('textbox')).toBeNull();
   expect(
-    screen.getByRole('heading', { name: 'Agent setup' }).closest('[data-composition="single"]'),
+    within(screen.getByRole('complementary', { name: 'Agents' })).getByRole('button', {
+      name: 'Add agent',
+    }),
   ).toBeTruthy();
-  expect(
-    container
-      .querySelector('.settings-content-normalized')
-      ?.querySelectorAll(':scope > .settings-blank-column'),
-  ).toHaveLength(1);
-  expect(container.querySelector('.settings-prototype-overflow')).toBeNull();
 });
 
 it('uses the empty native agent editor for an only-resident catalog', async () => {
@@ -907,14 +850,15 @@ it('uses the empty native agent editor for an only-resident catalog', async () =
       } as unknown as ComponentProps<typeof Settings>)}
     />,
   );
-  expect(await screen.findByText(/No agents configured yet/)).toBeTruthy();
-  expect(screen.queryByLabelText('Resident Only settings sections')).toBeNull();
+  expect(await screen.findByText('No agents configured.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Resident Only' })).toBeNull();
+
   expect(vi.mocked(api).mock.calls.some(([path]) => String(path).includes('/resident-only/'))).toBe(
     false,
   );
 });
 
-it('places owner-managed entity buttons in the native top row and keeps sections and statistics separate', async () => {
+it('places owner-managed entity buttons in the mod editor and keeps sections and statistics separate', async () => {
   loadModSettingsContributions.mockResolvedValue([
     {
       modId: 'menagerie',
@@ -969,25 +913,32 @@ it('places owner-managed entity buttons in the native top row and keeps sections
   );
   await screen.findByRole('button', { name: 'Resident 24' });
   const shell = container.querySelector('.settings-fidgit')!;
-  const selector = shell.querySelector(':scope > .settings-prototype-agent-selector')!;
-  expect(shell.classList.contains('has-agent-selector')).toBe(true);
+  const selector = region('Menagerie').getByRole('group', { name: 'Residents buttons' });
+
   expect(selector.hasAttribute('hidden')).toBe(false);
   expect(selector.querySelectorAll('[data-agent-id]')).toHaveLength(24);
   expect(selector.querySelector('select')).toBeNull();
   expect(
-    shell.querySelector('.settings-prototype-sections [aria-label="menagerie settings sections"]'),
+    within(screen.getByRole('complementary', { name: 'Sections' })).getByRole('navigation', {
+      name: 'menagerie settings sections',
+    }),
   ).toBeTruthy();
-  expect(shell.querySelector('.settings-content-workspace .agent-toolbar')).toBeNull();
+  expect(screen.getAllByRole('group', { name: 'Residents buttons' })).toHaveLength(1);
+
   if (shell.classList.contains('has-utility-panel'))
     fireEvent.click(screen.getByRole('button', { name: 'Collapse system statistics' }));
   fireEvent.click(screen.getByRole('button', { name: 'Open system statistics' }));
   expect(shell.classList.contains('has-utility-panel')).toBe(true);
-  expect(shell.querySelector(':scope > .settings-prototype-agent-selector')).toBe(selector);
+  expect(region('Menagerie').getByRole('group', { name: 'Residents buttons' })).toBe(selector);
   fireEvent.click(screen.getByRole('button', { name: 'Collapse system statistics' }));
   expect(shell.classList.contains('has-utility-panel')).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Gateways' }));
   await screen.findByRole('heading', { name: 'Owner gateways' });
-  expect(selector.querySelectorAll('[data-agent-id]')).toHaveLength(24);
+  expect(
+    within(region('Menagerie').getByRole('group', { name: 'Residents buttons' })).getAllByRole(
+      'button',
+    ),
+  ).toHaveLength(24);
   unmount();
 });
 
@@ -1036,7 +987,7 @@ it.each(['owner-only', 'mixed', 'agents-only', 'empty'] as const)(
         } as unknown as ComponentProps<typeof Settings>)}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Rail panels' }));
+    openPage('General', 'Rail panels');
     const roster = (name: string) => {
       const list = screen.queryByRole('list', { name: `Reorder ${name}` });
       return (
@@ -1128,14 +1079,15 @@ it('keeps native and Mod drafts across sections, guards departure, and retries o
     </ConfirmProvider>,
   );
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  openPage('General', 'Appearance');
   await screen.findByDisplayValue('Dev');
   expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(true);
   fireEvent.change(screen.getByLabelText('Browser tab suffix'), { target: { value: 'New' } });
-  click('Sample');
+  openPage('Mod settings', 'Sample');
   fireEvent.click(await screen.findByRole('button', { name: 'Edit controller' }));
   click('Gateways');
   await screen.findByRole('button', { name: 'Edit gateways' });
-  click('General');
+  openPage('General', 'Appearance');
   expect(screen.getByDisplayValue('New')).toBeTruthy();
   expect(write).not.toHaveBeenCalled();
   expect(modSave).not.toHaveBeenCalled();

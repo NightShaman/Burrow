@@ -200,7 +200,7 @@ it('keeps direct Models separate from pool API types and saved pools', () => {
   );
   expect(screen.queryByRole('option', { name: 'OpenAI LB' })).toBeNull();
   expect(screen.queryByRole('option', { name: 'Anthropic LB' })).toBeNull();
-  fireEvent.click(screen.getByText('Saved providers'));
+  expect(screen.getByRole('region', { name: 'Saved providers' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /OpenAI LB.*accounts/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /first.*1 model/ }));
   expect(screen.getByLabelText('URL')).toBeTruthy();
@@ -287,7 +287,7 @@ it('keeps multiple pools separately editable without exposing direct accounts or
       overflowTarget={overflow}
     />,
   );
-  expect(screen.getByRole('heading', { name: 'Saved pools' })).toBeTruthy();
+  expect(overflow.contains(screen.getByRole('button', { name: /Overflow.*accounts/ }))).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: /Overflow.*accounts/ }));
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Overflow');
   fireEvent.click(screen.getByRole('button', { name: /OpenAI LB.*accounts/ }));
